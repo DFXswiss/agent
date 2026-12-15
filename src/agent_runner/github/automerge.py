@@ -297,9 +297,17 @@ MERGED, REFUSED, OUTDATED = "merged", "refused", "outdated"
 UNSETTLED = "unsettled"
 """What `carry_out` answers for an attempt whose merge call's answer was lost and that GitHub does not report merged
 at the ordered head yet: its row keeps no outcome, and `outcome_of` settles it on a later round, never this one."""
-REFUSALS: Mapping[int | None, str] = {405: "rights_denied", 409: "merge_outdated"}
-"""GitHub's refusals of the merge call as `github.merge` passes them on (`merge._put`); any other is
-`upstream_error`."""
+REFUSALS: Mapping[int | None, str] = {
+    403: "rights_denied",
+    405: "rights_denied",
+    409: "merge_outdated",
+    422: "rights_denied",
+}
+"""GitHub's clear refusals of the merge call: `405` (not mergeable by its rules) and `409` (the head moved) as
+`github.merge` passes them on (`merge._put`), and `403` (the merge account may not merge) and `422` (GitHub refuses the
+request, for example a merge method the base does not allow) as `rights_denied` - each `refused`, counted against the
+head. Any other failure - a timeout, a `5xx`, an answer out of form - is `upstream_error`, whose outcome stays unsettled
+until GitHub tells whether it merged (`carry_out`)."""
 CHECK_REFUSALS: Mapping[str, str] = {"branch_protected": "rights_denied", "rights_denied": "rights_denied"}
 """The refusals of `github.merge`'s own checks (`merge._decide`) that refuse the attempt, by the code it reports (the
 contract's codes: a protected base is `rights_denied`); its other refusals - not open or a draft, another head - mean
@@ -635,10 +643,10 @@ Lists = tuple[list[dict[str, Any]], list[dict[str, Any]]]
 
 
 async def _lists(client: GitHubClient, repo: str, sha: str) -> Lists | None:
-    """The check runs and statuses of a commit (`merge.checks_of`), None when they were read only in part or not at
-    all."""
+    """The check runs and statuses of a commit (`merge.checks_of`, each run with its check suite), None when they were
+    read only in part or not at all."""
     try:
-        found = await merge.checks_of(client, repo, sha)
+        found = await merge.checks_of(client, repo, sha, suites=True)
     except GitHubError:
         return None
     if found["truncated"] is True:
@@ -731,15 +739,37 @@ def placeholder(run: Mapping[str, Any]) -> bool:
     return run["conclusion"] in {"skipped", "neutral"} and "${{" in str(run["name"])
 
 
-def ran_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]], verdicts: frozenset[str]) -> str:
+CANCELLER_JOB = "nothing to run"
+"""The one job of the canceller's called workflow (`ci-cancel-nothing.yml`, ADR-957 point 4): skipped by design, its
+check run is named `nothing to run` or `<calling job> / nothing to run`."""
+
+
+def documented_skip(run: Mapping[str, Any], ignored: frozenset[int]) -> bool:
+    """A check run that is no result of the head (`ran_state`): a placeholder (`placeholder`), a run of a workflow the
+    trusted lifecycle ignores (its check suite in `ignored`, `ignored_suites`), or the skipped `nothing to run` job of a
+    canceller (`CANCELLER_JOB`)."""
+    if placeholder(run) or (run.get("suite") is not None and run.get("suite") in ignored):
+        return True
+    name = str(run["name"])
+    canceller = name == CANCELLER_JOB or name.endswith(" / " + CANCELLER_JOB)
+    return canceller and run["status"] == "completed" and run["conclusion"] == "skipped"
+
+
+def ran_state(
+    runs: list[dict[str, Any]],
+    statuses: list[dict[str, Any]],
+    verdicts: frozenset[str],
+    ignored: frozenset[int] = frozenset(),
+) -> str:
     """The state of every check of the head and the merge commit for an automatic merge (module docstring, `checks`):
-    `none` when no check ran - none at all, only placeholders (`placeholder`), or only the verdicts on the head
-    (`verdicts`: the guard's status, the gate's check run and `agent/migrations`, which judge the pull request and test
-    nothing) -, else each run `success` only (a skipped, neutral, cancelled or other conclusion is `failure`, one that
-    still runs `pending`) and each status `success` only (`pending` while it waits, any other state `failure`), the
-    verdicts included. Stricter than Ready's `merge.checks_state`, which takes skipped and neutral as passed: a head
-    whose only check was skipped never merges by itself."""
-    kept = [run for run in runs if not placeholder(run)]
+    the documented skips are left out (`documented_skip`: placeholders, the runs of the lifecycle's ignored workflows
+    `ignored`, the cancellers' `nothing to run`); `none` when no check ran - none at all, only such skips, or only the
+    verdicts on the head (`verdicts`: the guard's status, the gate's check run and `agent/migrations`, which judge the
+    pull request and test nothing) -, else each run `success` only (a skipped, neutral, cancelled or other conclusion is
+    `failure`, one that still runs `pending`) and each status `success` only (`pending` while it waits, any other state
+    `failure`), the verdicts included. Stricter than Ready's `merge.checks_state`, which takes skipped and neutral as
+    passed: a head whose only check was skipped never merges by itself."""
+    kept = [run for run in runs if not documented_skip(run, ignored)]
     ran = [run for run in kept if run["name"] not in verdicts]
     if not ran and all(status["context"] in verdicts for status in statuses):
         return "none"
@@ -792,16 +822,35 @@ async def _workflow_runs(client: GitHubClient, repo: str, sha: str, number: int)
         links = item.get("pull_requests")
         if isinstance(links, list) and links and not any(ops.obj(link).get("number") == number for link in links):
             continue
-        ident = item.get("id")
+        ident, suite = item.get("id"), item.get("check_suite_id")
         runs.append(
             {
                 "path": item.get("path"),
                 "status": item.get("status"),
                 "conclusion": item.get("conclusion"),
                 "order": (str(item.get("created_at") or ""), ident if type(ident) is int else 0),
+                "suite": suite if type(suite) is int else None,
             }
         )
     return runs
+
+
+async def ignored_suites(
+    client: GitHubClient, repo: str, number: int, config: Mapping[str, Any], shas: tuple[str, ...]
+) -> frozenset[int] | None:
+    """The check suites of the workflow runs of the head and the merge commit whose workflow the trusted file's
+    `lifecycle.ignored_workflows` names (as `agent_cli.pr_lifecycle` leaves them out of Ready's inventory: the
+    cancellers of ADR-957, the CI gate); their check runs are no result of the head (`ran_state`). Empty without a
+    lifecycle or ignored workflows, without a read; None when the workflow runs do not read (fail closed)."""
+    lifecycle = config.get("lifecycle")
+    ignored = set(lifecycle.get("ignored_workflows", [])) if isinstance(lifecycle, Mapping) else set()
+    if not ignored:
+        return frozenset()
+    try:
+        runs = [run for sha in shas for run in await _workflow_runs(client, repo, sha, number)]
+    except GitHubError:
+        return None
+    return frozenset(run["suite"] for run in runs if run["path"] in ignored and run["suite"] is not None)
 
 
 async def migrations_state(client: GitHubClient, repo: str, base_ref: str, statuses: list[dict[str, Any]]) -> str:
@@ -1014,9 +1063,12 @@ def review1_of(first: Mapping[str, Any] | None, head: str) -> str:
     one with any, `missing` without one, for a block that does not parse or for one of another head.
 
     It is not `label_ci.review1_head`, the rule of the CI gate `ci-after-review-1.yml`: the merge needs the Review 1 the
-    guard counts (the guard's own choice of comment, poster and head, `select_review_comment`), while the gate also asks
-    for the compact `"defects":0` and judges the poster by its author association. A clean comment in the spaced form
-    is clean here but starts no light checks (`docs/platform/runbooks/auto-merge.md`, "Missing light checks")."""
+    guard counts (the guard's own choice of comment, poster and head, `select_review_comment`: a comment of the pull
+    request's author), while the gate judges the poster by its author association or the platform App's allowlist. The
+    hub's start of the gate is a `workflow_dispatch`, whose script reads the block as strict JSON, so a spaced
+    `"defects": 0` starts the light checks as well; only the gate's `issue_comment` trigger asks for the compact text.
+    A clean comment of an author the gate does not count (another bot) is clean here but starts no light checks
+    (`docs/platform/runbooks/auto-merge.md`, "Missing light checks")."""
     return judged(first, head)
 
 
@@ -1230,7 +1282,9 @@ async def _check_facts(
         required, light_missing = await lifecycle_of(
             client, repo, number, pull, config, shas=shas, base_ref=base_ref, lists=both
         )
-        checks = checks_with(ran_state(*both, own_verdicts(base_ref) | {MIGRATIONS}), required)
+        ignored = await ignored_suites(client, repo, number, config, shas)
+        if ignored is not None:  # workflow runs that do not read leave `checks` `failure` (fail closed)
+            checks = checks_with(ran_state(*both, own_verdicts(base_ref) | {MIGRATIONS}, ignored), required)
     return {
         "checks": checks,
         "light_missing": light_missing,
@@ -1523,7 +1577,7 @@ async def read_facts(
 # -- the device's records ----------------------------------------------------------------------------------------------
 
 BEGIN = (
-    "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag) VALUES (%s, %s, %s, %s, %s)"
+    "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, head_key) VALUES (%s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (id) DO NOTHING RETURNING id"
 )
 UNBEGUN = (
@@ -1532,8 +1586,8 @@ UNBEGUN = (
 )
 FINISH = "UPDATE runner.auto_merge_attempt SET outcome = %s, code = %s, done_at = now() WHERE id = %s"
 UNREPORTED = (
-    "SELECT id::text, outcome, code FROM runner.auto_merge_attempt WHERE wg_id = %s AND epoch = %s AND tag = %s"
-    " AND reported_at IS NULL ORDER BY created_at, id LIMIT 1"
+    "SELECT id::text, outcome, code, head_key FROM runner.auto_merge_attempt WHERE wg_id = %s AND epoch = %s"
+    " AND tag = %s AND reported_at IS NULL ORDER BY created_at, id LIMIT 1"
 )
 ACKNOWLEDGE = (
     "UPDATE runner.auto_merge_attempt SET reported_at = now() WHERE id = ANY(%s::uuid[]) AND outcome IS NOT NULL"
@@ -1548,9 +1602,11 @@ SETTLE = "UPDATE runner.auto_merge_attempt SET reported_at = now() WHERE id = AN
 
 
 async def begin(env: SessionEnv, target: Target, attempt: Attempt) -> bool:
-    """Write the attempt's row; False when it has one already (carried out before: never again)."""
+    """Write the attempt's row with the head key it was ordered for (`outcome_of` settles a row without an outcome only
+    by a merge of exactly that head); False when it has one already (carried out before: never again)."""
+    row = (attempt.id, target.task_id, target.wg_id, target.epoch, target.tag, attempt.head_key)
     async with env.transaction() as conn:
-        cur = await conn.execute(BEGIN, (attempt.id, target.task_id, target.wg_id, target.epoch, target.tag))
+        cur = await conn.execute(BEGIN, row)
         return await cur.fetchone() is not None
 
 
@@ -1827,20 +1883,18 @@ async def report_merge(env: SessionEnv, target: Target, order: Order, found: Rea
     return True
 
 
-async def merged_now(env: SessionEnv, target: Target, order: Order, head_key: str | None = None) -> bool | None:
-    """Whether GitHub reports the pull request merged - at exactly the head of `head_key`, the head the hub ordered the
-    attempt for, when the order names it (a merge of another head, a person's merge of a newer one, is no outcome of the
-    attempt: False); None when it cannot be read. An attempt the order names only by its ID (`pending_attempt`) names
-    no head: then the merge alone counts, as for a row whose daemon stopped during its merge call."""
+async def merged_now(env: SessionEnv, target: Target, order: Order, head_key: str | None) -> bool | None:
+    """Whether GitHub reports the pull request merged at exactly the head of `head_key`, the head the hub ordered the
+    attempt for (a merge of another head, a person's merge of a newer one, is no outcome of the attempt: False); None
+    when it cannot be read. Without a head key - a row written before the device recorded it - no merge can be the
+    attempt's: False (Review 2 of #1228 at 92738b7, fail closed)."""
     try:
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, _settings):
             pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
     except Exception:
         return None
-    if pull.get("merged") is not True:
+    if pull.get("merged") is not True or head_key is None:
         return False
-    if head_key is None:
-        return True
     sha = ops.obj(pull.get("head")).get("sha")
     if not isinstance(sha, str) or not ops.SHA_RE.fullmatch(sha):
         return False
@@ -1859,13 +1913,14 @@ async def outcome_of(
         row = await cur.fetchone()
     if row is None:
         return None
-    ident, outcome, code = str(row[0]), row[1], row[2]
+    ident, outcome, code, recorded = str(row[0]), row[1], row[2], row[3]
     if outcome is None and ident == unsettled:
         return None
     if outcome is None:
-        # the head of the attempt when the order still names it, so only a merge of exactly that head is its outcome
+        # the head of the attempt - the order's when it still names it, else the one its row recorded (an attempt the
+        # order names only by its ID) - so only a merge of exactly that head is its outcome
         ordered = order.attempt if order is not None and order.attempt is not None else None
-        head_key = ordered.head_key if ordered is not None and ordered.id == ident else None
+        head_key = ordered.head_key if ordered is not None and ordered.id == ident else recorded
         merged = None if order is None else await merged_now(env, target, order, head_key)
         if merged is None:
             return None

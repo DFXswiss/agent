@@ -1945,6 +1945,23 @@ def test_refusals_are_told_and_a_stop_is_told(checkpoints: Checkpoints) -> None:
     assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("stopped", "stopped")
 
 
+@pytest.mark.parametrize("reason", ["review1", "review2", "checks"])
+def test_a_told_reason_with_a_digit_is_stored(checkpoints: Checkpoints, reason: str) -> None:
+    """Review 2 of #1228 at 92738b7: `told_key` is the head key, a space and the reason told; the reasons `review1` and
+    `review2` carry a digit, which the column's check takes (migration `20261214182732_auto_merge_finished`)."""
+    ready(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, refusals, updated_at, told_key)"
+        " VALUES (%s, 1, %s, 'waiting', %s, 0, now(), %s)",
+        checkpoints.scene.wg,
+        TAG,
+        reason,
+        f"{HEAD} {reason}",
+    )
+    assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(f"{HEAD} {reason}",)]
+
+
 def test_merge_calls_without_a_clear_answer_stop_after_three(checkpoints: Checkpoints) -> None:
     """Review 1 of #1228 at 4c26d80: GitHub keeps answering the merge call with 5xx and then reports no merge, so the
     device settles each attempt `outdated` with `upstream_error`. The hub orders the same facts again (nothing was

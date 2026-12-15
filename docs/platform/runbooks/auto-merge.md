@@ -123,9 +123,10 @@ Nothing is told while a required light workflow has no run on the head and no ch
 
 A finished head with a clean Review 1 whose light checks never ran (no run of a workflow the trusted `lifecycle` requires, `platform-pr-check`) gets them started once: the hub orders the device to start `ci-after-review-1.yml` with `pr=<n>` with the merge account (audit event `dispatched`), and merges once they are green.
 A red check never starts it; an order whose answer was lost is not repeated for the same head: a new head, or a person who starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), goes on.
-The gate counts only a Review 1 comment with the compact `"defects":0` in its text (its job condition, `agent_runner.github.label_ci.review1_head`), while the hub counts Review 1 as the guard does, also with a spaced `"defects": 0`.
-For a head whose only clean Review 1 comment is spaced, the start therefore does nothing: the head waits with `checks` or `guard`, and the task is not told, because its light checks are still missing.
-A second Review 1 comment of the same head and result is refused as `review_duplicate` (ADR-1145), so the remedy is a person's start of the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`); the next head's Review 1 comment, which `github.comment` with `a38_review` writes in the compact form, starts it by itself.
+The hub's start is a `workflow_dispatch`, whose job condition always holds; the gate's script then reads the Review 1 block as strict JSON, so a spaced `"defects": 0` starts the light checks like the compact form (only the `issue_comment` trigger asks for the compact text).
+What still differs is how the poster is judged: the hub counts Review 1 as the guard does, a comment of the pull request's author, while the gate counts a comment of a person whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of an allowlisted platform App, and never another bot.
+For a head whose only clean Review 1 comment comes from an author the gate does not count (another bot), the start therefore does nothing: the head waits with `checks` or `guard`, and the task is not told, because its light checks are still missing.
+A second Review 1 comment of the same head and result is refused as `review_duplicate` (ADR-1145), so the remedy is a person's start of the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`); the next head's Review 1 comment of a poster the gate counts starts it by itself.
 
 ## Drafts
 

@@ -216,6 +216,46 @@ def test_a_head_with_no_check_or_only_skipped_checks_is_not_merged(
     assert audited == (["dispatched", "waiting"] if lifecycle and found["red_checks"] is False else ["waiting"])
 
 
+CANCEL_YML = ".github/workflows/light-cancel-pr-ci.yml"
+"""DFXswiss/app's canceller of `pr.yml` (ADR-957), listed in the trusted lifecycle's `ignored_workflows`."""
+
+
+def suite(found: dict[str, Any], ident: int) -> dict[str, Any]:
+    """A check run as GitHub lists it with its check suite."""
+    return {**found, "check_suite": {"id": ident}}
+
+
+@pytest.mark.parametrize(
+    ("build", "checks"),
+    [
+        ("success", "success"),  # the light jobs passed beside the skipped canceller: the head merges
+        ("cancelled", "failure"),  # a cancelled light job is no pass, whatever the canceller did
+    ],
+)
+def test_the_skipped_canceller_of_a_dfxswiss_app_head_is_no_result(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, build: str, checks: str
+) -> None:
+    """Review 2 of #1228 at 92738b7: a DFXswiss/app head carries its `cancel older run`, skipped by design and a run of
+    `light-cancel-pr-ci.yml`, which the trusted lifecycle ignores. Its check suite leaves it out (`ran_state`), so the
+    light jobs of `pr.yml` decide; before, the skip held every head as `failure` and the hub told every task a red
+    check."""
+    ready(checkpoints)
+    second = ("clear", review_comment(device.HEAD, 0, user=device.REVIEWER_ID))
+    runs = [
+        suite(device.run("Lint and Markdown format"), 21),
+        suite(device.run("Build and test", build), 21),
+        suite(device.run("cancel older run", "skipped"), 22),
+    ]
+    workflows = [
+        {**device.wf(PR_YML, "success" if build == "success" else "cancelled", ident=1), "check_suite_id": 21},
+        {**device.wf(CANCEL_YML, "skipped", ident=2), "check_suite_id": 22},
+    ]
+    found = device_facts(monkeypatch, second=second, runs=runs, workflows=workflows)
+    assert (found["review1"], found["review2"], found["checks"]) == ("clean", "clean", checks)
+    [decision] = decided(checkpoints, merge_item(found))
+    assert decision["state"] == ("merging" if checks == "success" else "waiting")
+
+
 def merged_rows(checkpoints: Checkpoints) -> list[dict[str, Any]]:
     """The details of the `pr.auto_merge` audit rows `merged`, checked against their contract."""
     return [row[3] for row in audit_rows(checkpoints.outbox.desk, store.AUDIT) if row[3]["event"] == "merged"]

@@ -213,13 +213,16 @@ def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> 
     return "pending" if waiting else "success"
 
 
-async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]:
+async def checks_of(github: GitHubClient, repo: str, ref: str, *, suites: bool = False) -> dict[str, Any]:
     """The check runs and statuses of `ref` and their state, as `github.get_checks` answers them (a request per hundred
     check runs and one for the statuses; also the gate of `github.merge` and the `checks` of a brief
     `github.get_pull_request`). A commit can carry far more than a hundred check runs (every run of a workflow on
     `issue_comment` or `schedule` adds one to the default branch's tip, the head of its release pull request), so every
     page is read: a failed run on a later page must not leave the state `success`. The combined status is read with
-    `per_page` 100; a commit with more status contexts than it lists (`total_count`) is `truncated` (ADR-871)."""
+    `per_page` 100; a commit with more status contexts than it lists (`total_count`) is `truncated` (ADR-871).
+    `suites`: each run also names the ID of its check suite (`suite`, None when GitHub names none), for auto-merge's
+    reading of the runs of the trusted lifecycle's `ignored_workflows` (`automerge.ran_state`); the answer of
+    `github.get_checks` never carries it."""
     found_runs = await github.items(
         f"/repos/{repo}/commits/{ref}/check-runs", key="check_runs", max_pages=CHECKS_SHOWN // PER_PAGE
     )
@@ -231,7 +234,7 @@ async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]
         raise ops.invalid()
     total = combined.get("total_count")
     unseen = isinstance(total, int) and not isinstance(total, bool) and total > len(found_statuses)
-    runs = [
+    runs: list[dict[str, Any]] = [
         {
             "name": str(ops.obj(run).get("name"))[:NAME_LENGTH] or "check",
             "status": ops.text(ops.obj(run).get("status"), WORD_RE),
@@ -241,6 +244,11 @@ async def checks_of(github: GitHubClient, repo: str, ref: str) -> dict[str, Any]
         }
         for run in found_runs
     ]
+    if suites:
+        for entry, raw in zip(runs, found_runs, strict=True):
+            found = ops.obj(raw).get("check_suite")
+            suite = found.get("id") if isinstance(found, dict) else None
+            entry["suite"] = suite if type(suite) is int else None
     statuses = [
         {
             "context": str(ops.obj(item).get("context"))[:NAME_LENGTH] or "default",

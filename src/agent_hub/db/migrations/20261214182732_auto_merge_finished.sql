@@ -22,10 +22,11 @@ ALTER TABLE hub.auto_merge_state ADD CONSTRAINT auto_merge_state_method
 ALTER TABLE hub.auto_merge_state ADD COLUMN readied text
   CHECK (length(readied) = 43 AND readied ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$');
 -- `told_key` is the head key, a space and the waiting reason the task was last told of: kept apart from `reason`,
--- because a reason may become one to tell while it stays (a pending check that fails), so each is told once.
+-- because a reason may become one to tell while it stays (a pending check that fails), so each is told once. A reason
+-- may carry a digit (`review1`, `review2`).
 ALTER TABLE hub.auto_merge_state ADD COLUMN told_key text
   CHECK (length(told_key) BETWEEN 45 AND 80 AND substr(told_key, 44, 1) = ' '
-    AND left(told_key, 43) ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$' AND substr(told_key, 45) ~ '^[a-z_]+$');
+    AND left(told_key, 43) ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$' AND substr(told_key, 45) ~ '^[a-z0-9_]+$');
 -- `ordered` is the attempt the hub last ordered for the link; it stays when the state lets the attempt go (an outdated
 -- or refused attempt, a person's restart), so a `merged` outcome of that attempt that comes later still ends the link
 -- and writes its audit row `merged` without a read of hub.audit in the report (ADR-1191 section 6). A row that holds

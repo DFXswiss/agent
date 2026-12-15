@@ -140,7 +140,7 @@
         },
         "merge_release": {
           "type": "object",
-          "description": "for github.merge, only to a hub with limits.api >= 4 (ADR-695 addendum of 2026-12-14): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - base_release: the base is one of the hub's limits.release_bases (any case; null: not read); head_release: the head is a branch of the same repository named in limits.release_heads (any case; null: not read). The hub refuses the merge with merge_release_base when either is not false, and refuses a github.merge without merge_release with rights_denied (fail closed, with a code every runner knows)",
+          "description": "for github.merge, only to a hub with limits.api >= 5 (ADR-695 addendum of 2026-12-14): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - base_release: the base is one of the hub's limits.release_bases (any case; null: not read); head_release: the head is a branch of the same repository named in limits.release_heads (any case; null: not read). The hub refuses the merge with merge_release_base when either is not false, and refuses a github.merge without merge_release with rights_denied (fail closed, with a code every runner knows)",
           "properties": {
             "base_release": {
               "anyOf": [

@@ -17,7 +17,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -822,6 +822,75 @@ def wf(
     if links is not None:
         found["pull_requests"] = links
     return found
+
+
+AGENT_TARGETS = ("platform-pr-check", "platform-runner", "platform-static", "platform-web", "platform-web-e2e", "test")
+"""The six targets of DFXswiss/agent's `ci-cancel.yml` (ADR-957): each head carries one skipped canceller run each."""
+AGENT_VERDICTS = frozenset({"A38 / report (develop)", "agent/migrations"})
+
+
+def agent_head(*, suites: bool = True) -> list[dict[str, Any]]:
+    """The check runs of a DFXswiss/agent head as GitHub lists them on 92738b7: `static` and `check` passed (suites 1
+    and 2), and the six cancellers `cancel older runs (<target>) / nothing to run` skipped by design (suites 11-16, the
+    runs of `ci-cancel.yml`, which the trusted lifecycle ignores); `suites` false: GitHub names no suite."""
+    found = [{**run("static"), "suite": 1}, {**run("check"), "suite": 2}]
+    for index, target in enumerate(AGENT_TARGETS):
+        found.append({**run(f"cancel older runs ({target}) / nothing to run", "skipped"), "suite": 11 + index})
+    return found if suites else [{**entry, "suite": None} for entry in found]
+
+
+AGENT_IGNORED = frozenset(range(11, 17))
+
+
+@pytest.mark.parametrize("ignored", [AGENT_IGNORED, frozenset()])
+@pytest.mark.parametrize("suites", [True, False])
+def test_the_cancellers_of_a_dfxswiss_agent_head_are_no_result(ignored: frozenset[int], suites: bool) -> None:
+    """Review 2 of #1228 at 92738b7: every DFXswiss/agent head carries six skipped `nothing to run` cancellers (ADR-957
+    point 4, `ci-cancel-nothing.yml`); `ran_state` leaves them out - by their suite of an ignored workflow and by the
+    canceller's job name -, so `static` and `check` decide: `success`, not `failure`."""
+    assert automerge.ran_state(agent_head(suites=suites), [], AGENT_VERDICTS, ignored) == "success"
+    only = [entry for entry in agent_head(suites=suites) if entry["conclusion"] == "skipped"]
+    assert automerge.ran_state(only, [], AGENT_VERDICTS, ignored) == "none"  # only documented skips: nothing ran
+    red = [*agent_head(suites=suites), {**run("check", "cancelled"), "suite": 3}]
+    assert automerge.ran_state(red, [], AGENT_VERDICTS, ignored) == "failure"
+
+
+def test_a_skipped_run_of_an_ignored_workflow_is_left_out_by_its_suite_alone() -> None:
+    """DFXswiss/app's `cancel older run` (`light-cancel-pr-ci.yml`, ignored by its trusted lifecycle): no canceller
+    name, its suite decides; the same run outside an ignored suite stays `failure` (fail closed)."""
+    cancel = {**run("cancel older run", "skipped"), "suite": 22}
+    light = [{**run("Lint and Markdown format"), "suite": 21}, {**run("Build and test"), "suite": 21}]
+    assert automerge.ran_state([*light, cancel], [], AGENT_VERDICTS, frozenset({22})) == "success"
+    assert automerge.ran_state([cancel], [], AGENT_VERDICTS, frozenset({22})) == "none"
+    assert automerge.ran_state([*light, cancel], [], AGENT_VERDICTS, frozenset()) == "failure"
+    cancelled = [light[0], {**run("Build and test", "cancelled"), "suite": 21}, cancel]
+    assert automerge.ran_state(cancelled, [], AGENT_VERDICTS, frozenset({22})) == "failure"
+
+
+def test_the_ignored_suites_are_read_from_the_trusted_lifecycle() -> None:
+    """`ignored_suites`: the check suites of the workflow runs of the head and the merge commit whose path the trusted
+    file's `lifecycle.ignored_workflows` names; nothing is read without them; runs that do not read are None."""
+    config = {"lifecycle": {"required_workflows": [CI], "ignored_workflows": [".github/workflows/ci-cancel.yml"]}}
+    head_runs = [
+        {**wf(".github/workflows/ci-cancel.yml", "skipped", ident=2), "check_suite_id": 11},
+        {**wf(CI, ident=3), "check_suite_id": 1},
+        {**wf(".github/workflows/ci-cancel.yml", "skipped", ident=4)},  # no suite named
+    ]
+    client = FakeClient(
+        {
+            ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}"): head_runs,
+            ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}"): [
+                {**wf(".github/workflows/ci-cancel.yml", "skipped", ident=5), "check_suite_id": 12}
+            ],
+        }
+    )
+    found = asyncio.run(automerge.ignored_suites(cast(Any, client), REPO, 5, config, (HEAD, MERGE)))
+    assert found == frozenset({11, 12})
+    empty = FakeClient()
+    assert asyncio.run(automerge.ignored_suites(cast(Any, empty), REPO, 5, {"lifecycle": {}}, (HEAD,))) == frozenset()
+    assert asyncio.run(automerge.ignored_suites(cast(Any, empty), REPO, 5, {}, (HEAD,))) == frozenset()
+    assert empty.calls == []  # nothing to leave out: nothing read
+    assert asyncio.run(automerge.ignored_suites(cast(Any, empty), REPO, 5, config, (HEAD,))) is None
 
 
 def requiring(
@@ -2327,6 +2396,9 @@ def test_an_attempt_on_another_head_or_other_facts_is_outdated_without_a_merge_c
     [
         (GitHubError("unprocessable", status=405), "rights_denied"),
         (GitHubError("conflict", status=409), "merge_outdated"),
+        # Review 2 of #1228 at 92738b7: a clear refusal is refused and counted against the head, never unsettled
+        (GitHubError("forbidden", status=403), "rights_denied"),
+        (GitHubError("unprocessable", status=422), "rights_denied"),
         (ops.NotConnected(), "github_not_connected"),
     ],
 )
@@ -2633,6 +2705,38 @@ def test_an_attempt_the_order_still_names_is_settled_merged_only_at_its_head(
     with_env(store_dsn, body)
 
 
+@pytest.mark.parametrize(
+    ("head", "recorded", "expected"), [(HEAD, True, "merged"), (OTHER, True, "outdated"), (HEAD, False, "outdated")]
+)
+def test_an_attempt_named_only_by_its_id_is_merged_only_at_its_recorded_head(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, head: str, recorded: bool, expected: str
+) -> None:
+    """Review 2 of #1228 at 92738b7: the order no longer names the attempt with its head (`ORDER`), so the head its row
+    recorded at `begin` decides - a merge of another head is `outdated`, and a row without a recorded head (written
+    before the column) is never `merged` (fail closed)."""
+    merger = Merger()
+    merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(
+        state="closed", merged=True, head={"sha": head, "ref": "feature-x", "repo": {"full_name": REPO}}
+    )
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        if recorded:
+            assert await automerge.begin(env, TARGET, ATTEMPT)
+        else:
+            async with env.transaction() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag)"
+                    " VALUES (%s, %s, %s, %s, %s)",
+                    (ATTEMPT_ID, TARGET.task_id, TARGET.wg_id, TARGET.epoch, TARGET.tag),
+                )
+        code = None if expected == "merged" else "upstream_error"
+        assert await automerge.outcome_of(env, TARGET, ORDER) == {"id": ATTEMPT_ID, "outcome": expected, "code": code}
+        assert merger.puts() == []
+
+    with_env(store_dsn, body)
+
+
 def test_an_attempt_the_daemon_stopped_in_waits_while_github_cannot_tell(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2800,7 +2904,7 @@ def test_an_order_without_a_merge_account_opens_no_client(store_dsn: str, monkey
         with pytest.raises(ops.NotConnected):
             async with automerge.merger_client(env, TARGET, order, ops.READ_CONTENTS):
                 pass  # never entered: the client is refused before its body
-        assert await automerge.merged_now(env, TARGET, order) is None
+        assert await automerge.merged_now(env, TARGET, order, ATTEMPT.head_key) is None
         assert looked_up == []
 
     with_env(store_dsn, body)
