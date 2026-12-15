@@ -96,6 +96,12 @@ Pool = ConnectionPool[psycopg.Connection[Any]]
 Connection = psycopg.Connection[Any]
 STALE_PERSONS = 14
 """The members the old pull-request links are set to by hand (`pr_links`): more than the ten of a landing page."""
+OLD_LINKS_BACK = timedelta(days=3)
+"""How far back the older half of the pull-request links starts (`pr_links`): clearly older than 24 hours, also after
+the cache's `MAX_AGE` of 12 hours (`scripts/hub_test_volume_cache.py`) and a run of hours on top."""
+YOUNG_LINKS_BACK = timedelta(hours=2)
+"""How far back the younger half starts: past the 15 minutes of ADR-608's bound as before, and inside 24 hours with
+more than eight hours to spare after the cache's `MAX_AGE` of 12 hours, so it never turns old during a volume run."""
 
 COUNTS: dict[str, int] = {
     "chat_per_kind": 10_000,
@@ -1073,17 +1079,20 @@ class Seeder:
     def pr_links(
         self, founder: Actor, org: Org, tasks: Sequence[str], count: int, members: Sequence[Actor] = ()
     ) -> None:
-        """`count` pull requests linked by the founder (`link_by_user`, sealed bodies), 3 of 4 to the big task; the
-        first half older than 24 hours, so the pages of the old ones per responsible person (PR-STALE-BY-PERSON) have
-        rows, the other half not. Every second old link has a person of its own set by hand, in turn one of the first
-        `STALE_PERSONS` members (the task's person the others), so the breakdown names more than ten persons and its
-        "Show all {n}" leads to the sub-page. The links' ages move back by a day (`start`), so the first half is older
-        than 24 hours; their order, the tasks and the tasks' persons stay as they were."""
+        """`count` pull requests linked by the founder (`link_by_user`, sealed bodies), 3 of 4 to the big task, one
+        second apart in their order. The older half starts `OLD_LINKS_BACK` (3 days) back and the younger half
+        `YOUNG_LINKS_BACK` (2 hours) back, so the first half is older than 24 hours and the second half is not, with
+        hours to spare on both sides for the whole time a cached data set is used: the pages of the old ones per
+        responsible person (PR-STALE-BY-PERSON) have rows and the figure "Older than 24 h" is exactly half the links.
+        Every second old link has a person of its own set by hand, in turn one of the first `STALE_PERSONS` members (the
+        task's person the others), so the breakdown names more than ten persons and its "Show all {n}" leads to the
+        sub-page. The links' relative order, their tasks and the tasks' persons stay as they were."""
         key = org.keys[("wg", org.wg, 1)]
         link_key, body_key = context_format.pr_link_key(key), context_format.pr_link_body_key(key)
-        start = now() - timedelta(days=1, seconds=count // 2)
+        at, half = now(), count // 2
         with self.pool.connection() as connection, connection.transaction():
             for index in range(count):
+                start = at - (OLD_LINKS_BACK if index < half else YOUNG_LINKS_BACK)
                 repo, number = f"volume-org/repository-{index % 20:02d}", index + 1
                 task = tasks[0] if index % 4 else tasks[1]
                 tag = context_format.pr_link_tag(link_key, repo, number)
