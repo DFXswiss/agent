@@ -71,30 +71,32 @@ def test_a_pass_stores_the_figures_of_the_organizations_with_an_open_hold(keys: 
 
 
 def test_a_pass_computes_first_and_holds_no_lock_while_it_computes(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1191 section 3: the pass computes every organization's figures before it writes any, so a request that
-    stores a figure meanwhile - a hold that begins in an organization the pass computed already - does not wait for
-    the rest of the pass."""
+    """ADR-1191 section 3: the pass computes every organization's figures before it writes any, so while it computes
+    it holds no lock on `hub.urgency_figure` that a reader or the next pass could wait for; it writes all of them in
+    one short upsert at the end."""
     first_task, first = started(keys)
     recorded(keys, subject(keys, first, first_task), 1.0)
     other = UUID(str(uuid7()))
     second_task, second = started(keys)
     recorded(keys, subject(keys, second, second_task, org=other), 1.0)
     earlier, last = sorted([UUID(keys.org), other], key=str)
-    stored: list[UUID] = []
+    locks: list[int] = []
+    held = (
+        "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+        " WHERE c.relname = 'urgency_figure' AND l.mode = 'RowExclusiveLock'"
+    )
 
     def org_figures(_connection: object, org: UUID, now: datetime, _platform: object) -> tuple[OrgFigure, None]:
         if org == last:
-            # a request stores the figure of the organization the pass computed before this one, and must not wait
-            with keys.hub.pool.connection() as request, request.transaction():
-                request.execute("SET LOCAL lock_timeout = '200ms'")
-                store.keep_figure(request, earlier, rule.GENERAL, (2.0, now), now)
-                stored.append(earlier)
+            # the pass computed the first organization already: nothing of it is written yet
+            [(count,)] = keys.rows(held)
+            locks.append(int(count))
         return figure_at(5.0, now), None
 
     monkeypatch.setattr(rule, "org_figures", org_figures)
     keys.hub.clock.advance(60)
     assert jobs.figures(keys.hub) == 2
-    assert stored == [earlier]
+    assert locks == [0]
     assert keys.rows("SELECT org_id, variant, free_percent FROM hub.urgency_figure ORDER BY org_id, variant") == [
         (earlier, "fable", None),
         (earlier, "general", 5.0),

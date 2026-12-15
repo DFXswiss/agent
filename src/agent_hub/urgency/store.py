@@ -229,28 +229,6 @@ def totals(connection: Connection) -> dict[str, int]:
     return _per_urgency(rows)
 
 
-KEEP_FIGURE = (
-    "INSERT INTO hub.urgency_figure (org_id, variant, free_percent, measured_at, computed_at)"
-    " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (org_id, variant) DO UPDATE SET free_percent = EXCLUDED.free_percent,"
-    " measured_at = EXCLUDED.measured_at, computed_at = EXCLUDED.computed_at"
-    " WHERE hub.urgency_figure.computed_at <= EXCLUDED.computed_at"
-)
-"""Store the figure of an organization in one variant; a computation older than the stored one changes nothing."""
-
-
-def keep_figure(
-    connection: Connection,
-    org: UUID,
-    variant: str,
-    found: tuple[float, datetime] | None,
-    computed_at: datetime,
-) -> None:
-    """Store the figure `found` (`(free_percent, measured_at)`; None: the organization has none) of `org` in `variant`
-    as computed at `computed_at` (`hub.urgency_figure`, migration `20261215092422_urgency_figure`)."""
-    free, measured = (None, None) if found is None else found
-    connection.execute(KEEP_FIGURE, (org, variant, free, measured, computed_at))
-
-
 def _pair(found: OrgFigure | None) -> tuple[float, datetime] | None:
     return None if found is None else (found.free_percent, found.measured_at)
 
@@ -290,8 +268,8 @@ KEEP_FIGURES = (
     " measured_at = EXCLUDED.measured_at, computed_at = EXCLUDED.computed_at"
     " WHERE hub.urgency_figure.computed_at <= EXCLUDED.computed_at"
 )
-"""Store figures of several organizations in one statement, rows in the order given; a computation older than the
-stored one changes nothing (as `KEEP_FIGURE`)."""
+"""Store figures of several organizations in one statement (`hub.urgency_figure`, migration
+`20261215092422_urgency_figure`), rows in the order given; a computation older than the stored one changes nothing."""
 
 
 def keep_figures(connection: Connection, computed: Computed, now: datetime) -> int:

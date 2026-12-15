@@ -10,7 +10,8 @@ does every statement behind them.
   decision runs right after the answer on the notification worker (`agent_hub.urgency.task_fields`,
   `agent_hub.urgency.signals`); that decision is reported beside the calls, not bound (no call).
 - The statements behind them and behind the attention derivation of a held task (`store.held_sessions`,
-  `store.task_hold`, `store.summary_holds`, `attention.store.refresh`, `store.keep_figure`), each on its own, and the
+  `store.task_hold`, `store.summary_holds`, `attention.store.refresh`, the decision's read `rule.kept_figure`), each on
+  its own, and the
   job's pass of one organization (reported, not bound).
 - The calls that decide accesses (`test_every_decision_call_holds_the_bound`): placement, consent, a change of the
   task's model, of the owner's settings, a credential store and an outbox push, with several live sessions of one
@@ -46,7 +47,7 @@ from agent_hub.models import access, occasions
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
-from agent_hub.urgency import jobs
+from agent_hub.urgency import jobs, rule
 from agent_hub.urgency import signals as urgency_signals
 from agent_hub.urgency import store as urgency
 from tests.platform.hub.conftest import HubDatabase, hub_environ
@@ -169,8 +170,8 @@ def test_every_call_and_statement_holds_the_bound(keys: Keys, owner: psycopg.Con
             "urgency.store.summary_holds": lambda: urgency.summary_holds(connection, user, now(keys)),
             "attention.store.refresh (held task)": lambda: attention.refresh(connection, task, now(keys), Effects()),
             "urgency.store.held_sessions": lambda: urgency.held_sessions(connection, [UUID(session)]),
-            "urgency.store.keep_figure": lambda: urgency.keep_figure(
-                connection, UUID(keys.org), "general", (5.0, now(keys)), now(keys)
+            "urgency.rule.kept_figure (the decision's read)": lambda: rule.kept_figure(
+                connection, UUID(keys.org), now(keys), False
             ),
         }
         for name, call in statements.items():

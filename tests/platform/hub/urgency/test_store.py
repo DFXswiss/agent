@@ -268,9 +268,13 @@ def _computing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rule, "org_figures", computed)
 
 
-def _keep(keys: Keys, variant: str, found: tuple[float, Any] | None, at: Any) -> None:
+def _keep(keys: Keys, general: float | None, fable: float | None, at: Any) -> None:
+    """A pass of the job that kept the organization's figures of both variants, measured and computed at `at`
+    (`store.keep_figures`; None: no figure)."""
+    first = None if general is None else figure_at(general, at)
+    second = None if fable is None else figure_at(fable, at)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        store.keep_figure(connection, UUID(keys.org), variant, found, at)
+        store.keep_figures(connection, [(UUID(keys.org), first, second)], at)
 
 
 def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -292,22 +296,21 @@ def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None
         "figure": None,
     }
     assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(0,)]
-    _keep(keys, rule.FABLE, (5.0, held.now), held.now)
+    _keep(keys, None, 5.0, held.now)
     with keys.hub.pool.connection() as connection:
         shown = store.task_hold(connection, task, now(keys))
     assert shown is not None
     assert shown["figure"] == {"free_percent": 5.0, "measured_at": format_time(held.now)}
     later = held.now + timedelta(minutes=1)
     # the other variant's figure is not the hold's; a newer computation without a figure shows none
-    _keep(keys, rule.GENERAL, (1.0, later), later)
-    _keep(keys, rule.FABLE, None, later)
+    _keep(keys, 1.0, None, later)
     with keys.hub.pool.connection() as connection:
         assert store.task_hold(connection, task, now(keys))["figure"] is None  # type: ignore[index]
     # an older computation changes nothing, a newer one replaces the stored figure
-    _keep(keys, rule.FABLE, (9.0, held.now), held.now)
+    _keep(keys, 9.0, 9.0, held.now)
     with keys.hub.pool.connection() as connection:
         assert store.task_hold(connection, task, now(keys))["figure"] is None  # type: ignore[index]
-    _keep(keys, rule.FABLE, (4.5, later), later)
+    _keep(keys, 1.0, 4.5, later)
     with keys.hub.pool.connection() as connection:
         again = store.task_hold(connection, task, now(keys))
     assert again is not None
@@ -344,8 +347,7 @@ def test_the_holds_of_my_subscriptions(keys: Keys, monkeypatch: pytest.MonkeyPat
         one = store.summary_holds(connection, writer, now(keys))
     # no figure stored yet (the job stores it), then each variant as stored
     assert one["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": None}]
-    _keep(keys, rule.GENERAL, (5.0, now(keys)), now(keys))
-    _keep(keys, rule.FABLE, (5.5, now(keys)), now(keys))
+    _keep(keys, 5.0, 5.5, now(keys))
     with keys.hub.pool.connection() as connection:
         both = store.summary_holds(connection, writer, now(keys))
     assert both["orgs"] == [{"org_id": keys.org, "held": 1, "general": 5.0, "fable": 5.5}]
@@ -506,8 +508,7 @@ def test_a_stale_figure_is_never_shown(keys: Keys, monkeypatch: pytest.MonkeyPat
     task, session = _hold_of(keys)
     first = now(keys)
     # the job's pass in the first period of holds
-    _keep(keys, rule.GENERAL, (1.0, first), first)
-    _keep(keys, rule.FABLE, (5.0, first), first)
+    _keep(keys, 1.0, 5.0, first)
     keys.hub.clock.advance(rule.HOLD_MIN.total_seconds())
     assert recorded(keys, replace(subject(keys, session, task), now=now(keys)), 9.0).cause == rule.FIGURE
     # days later a new period of holds begins: the rows of the earlier period are not shown
@@ -520,8 +521,7 @@ def test_a_stale_figure_is_never_shown(keys: Keys, monkeypatch: pytest.MonkeyPat
     assert (shown["session_id"], shown["figure"]) == (held, None)
     assert mine["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": None}]
     # the job's pass of the new period counts
-    _keep(keys, rule.GENERAL, (1.0, now(keys)), now(keys))
-    _keep(keys, rule.FABLE, (5.0, now(keys)), now(keys))
+    _keep(keys, 1.0, 5.0, now(keys))
     with keys.hub.pool.connection() as connection:
         shown = store.task_hold(connection, again, now(keys))
         mine = store.summary_holds(connection, writer, now(keys))
