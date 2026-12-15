@@ -379,6 +379,9 @@ Measure the real daily growth after a cleanup with the `growth` line of
   autovacuum keeps up:
   `SELECT relname, n_dead_tup, last_autovacuum FROM pg_stat_all_tables WHERE relid IN ('hub.context_chunk'::regclass,
   (SELECT reltoastrelid FROM pg_class WHERE oid = 'hub.context_chunk'::regclass));`
+- `hub.audit` and `hub.session_transition` are vacuumed after 10,000 inserted rows instead of a fifth of the table (migration `20261214231626_insert_vacuum_routing_tables`, ADR-111 addendum of 2026-12-14 on the visibility map), so the routing's index-only reads find their pages all-visible except a tail of about 10,000 rows.
+  Whether the insert vacuum keeps up:
+  `SELECT relname, n_ins_since_vacuum, last_autovacuum, relpages, relallvisible FROM pg_stat_all_tables JOIN pg_class ON pg_class.oid = relid WHERE relid IN ('hub.audit'::regclass, 'hub.session_transition'::regclass);`
 - `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) bounds one checkpoint.
   A runner keeps the limit a refusal named for that
   session and does not send its larger checkpoints again (log line `upload_skipped`) until it restarts: after raising
