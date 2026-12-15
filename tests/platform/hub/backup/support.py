@@ -1294,6 +1294,17 @@ class Estate:
                 " booked_at, updated_at) VALUES (%s, %s, %s, 1000, 3, 1, %s, %s)",
                 (org, "B" * 21 + "Q", date(2026, 11, 20), now, now),
             ),
+            # the AI value settings (ADR-1164): a monthly price of a tier and the tier of a subscription
+            (
+                "INSERT INTO hub.subscription_tier_price (org_id, tier, valid_from, monthly_price_micro_usd, set_by)"
+                " VALUES (%s, 'max_20x', %s, 200000000, %s)",
+                (org, now, writer.id),
+            ),
+            (
+                "INSERT INTO hub.subscription_tier_assignment (org_id, credential_id, set_at, tier, set_by)"
+                " VALUES (%s, %s, %s, 'max_20x', %s)",
+                (org, new_id(), now, writer.id),
+            ),
             # the consumption per person and a withdrawn prompt (KOR-46)
             (
                 "INSERT INTO hub.charge_person_daily (org_id, day, user_id, kind, amount_micro_usd, quantity)"

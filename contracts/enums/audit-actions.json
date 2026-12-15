@@ -882,6 +882,14 @@
       "group": "read"
     },
     {
+      "action": "read.org.costs.value",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs.value.settings",
+      "group": "read"
+    },
+    {
       "action": "read.org.catch_up",
       "group": "read"
     },
@@ -1383,6 +1391,10 @@
     },
     {
       "action": "org.task_handling",
+      "group": "org"
+    },
+    {
+      "action": "org.ai_value_settings",
       "group": "org"
     },
     {

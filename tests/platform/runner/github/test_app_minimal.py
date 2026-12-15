@@ -30,7 +30,7 @@ from ..credentials.identity_kit import ORG_A, choose, operation_of
 from ..credentials.kit import ALICE
 from ..operations.kit import TASK, WG
 from .conftest import REPO
-from .run10_kit import R10, run10
+from .run10_kit import R10, hub_links, run10
 from .run10_kit import world as run10_world
 from .test_a38_models import OPUS, real, record
 from .test_app_pipeline import Kit, app_world
@@ -40,6 +40,7 @@ from .test_merge import REVIEW as REVIEW_PROFILE
 from .test_merge import profiles, verdict, with_reviews
 from .test_merge_base import advance, repo
 from .test_merge_base import world as keeper_base
+from .test_workflow_dispatch import allow
 
 GRANTS = {"checks": "read", "statuses": "read", "workflows": "write", "actions": "write"}
 """Granted on top of the double's default installation permissions (contents, issues, pull requests write)."""
@@ -289,6 +290,39 @@ def test_the_actions_types_need_each_permission_of_their_set(store_dsn: str, sta
         assert needed("github.rerun", {"repo": REPO, "run_id": 9001}) == ["actions", "pull_requests"]
         await exact(r, sid, company, "github.rerun", {"repo": REPO, "run_id": 9001})
         assert run.run_attempt == 2
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_workflow_dispatch_needs_each_permission_of_its_set(
+    store_dsn: str,
+    start_github: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """`github.workflow_dispatch` reads the open pull requests of the branch (`pull_requests`; the hub decides which is
+    the task's) and the workflow file on its head and on the default branch (`contents`; `feature` takes it unchanged
+    from `main`) and starts the workflow with `actions: write` (ADR-1259, ADR-681 section 2)."""
+    allow(monkeypatch, tmp_path_factory.mktemp("contract"), {REPO: frozenset({"visual-update.yml"})})
+    data = world_with()
+    main = next(branch for branch in data["repositories"][0]["branches"] if branch["name"] == "main")
+    main["commits"].append({"files": {".github/workflows/visual-update.yml": "on:\n  workflow_dispatch:\n"}})
+    github = start_github(world=data)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        opened = {"repo": REPO, "head": "feature", "base": "main", "title": "Change", "body": "Closes #17."}
+        found = await r.run(sid, "github.create_pull_request", {**opened, "github_identity": company})
+        assert found.state == "succeeded", found.answer
+        assert found.result is not None
+        hub_links(r, found.result["number"])  # the hub's link of the task decides (ADR-1259 section 3, check H4c)
+        params = {"repo": REPO, "workflow": "visual-update.yml", "ref": "feature"}
+        assert needed("github.workflow_dispatch", params) == ["actions", "contents", "pull_requests"]
+        started = await exact(r, sid, company, "github.workflow_dispatch", params)
+        assert started["run_id"] == repo(github).workflow_runs[-1].id
 
     run10(store_dsn, github, tmp_path, body)
 

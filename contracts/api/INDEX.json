@@ -3238,6 +3238,63 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/costs/value",
+      "name": "org-costs-value",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-costs-value.request.json",
+      "response": "api/org-costs-value.response.json",
+      "read_resource": "org.costs.value",
+      "streaming": false,
+      "owner": "ADR-1164"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/costs/value/settings",
+      "name": "org-costs-value-settings",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-costs-value-settings.request.json",
+      "response": "api/org-costs-value-settings.response.json",
+      "read_resource": "org.costs.value.settings",
+      "streaming": false,
+      "owner": "ADR-1164"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/costs/value/settings",
+      "name": "org-costs-value-settings-put",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-costs-value-settings-put.request.json",
+      "response": "api/org-costs-value-settings-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1164"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/placement",
       "name": "workgroup-placement-get",
       "section": "4.5",
