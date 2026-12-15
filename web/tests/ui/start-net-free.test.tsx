@@ -47,11 +47,16 @@ const LIST = 'GET /v1/me/subscriptions';
 const ACROSS_PATH = '/v1/me/attention/summary';
 const ACROSS = `GET ${ACROSS_PATH}`;
 
-/** The figure of the measured subscription in both variants: its one reading (5 minutes old) has one counted window,
- *  the 5 hours at 91.9 % used, which resets in 3 hours (`RESET`). It names no week of Fable, so the variant `fable`
- *  counts the same window (`for_fable`) and gives the same 8.1 %. */
+/** The measured subscription's one reading (5 minutes old): the 5 hours at 91.9 % used, which reset in 3 hours
+ *  (`RESET`), and the week of Fable at 50 % used, which resets in 2 days (`WEEK_RESET`). The general variant leaves the
+ *  week of Fable out of the reading (`for_fable`): its figure is the 5 hours alone, 8.1 % (`FREE`). The variant `fable`
+ *  counts both (`factors`): 8.1 % of 50 %, 4.05 % (`FABLE_FREE`), with the reset of the 5 hours, its tightest window
+ *  (`tightest_reset`). The page shows the general variant, so a page that read the variant `fable` would show 4.05 %. */
 const FREE = 8.1;
+const FABLE_FREE = 4.05;
 const RESET = NOW + 3 * 3_600_000;
+const WEEK_RESET = NOW + 2 * 86_400_000;
+const FABLE_WEEK = 'weekly:claude-fable-5-2';
 const READ_AT = NOW - 5 * 60_000;
 /** When the subscription was stored: before every reading and every measured step of its course. */
 const CREATED = NOW - 30 * 86_400_000;
@@ -139,13 +144,26 @@ const milestonesOf = (x: readonly number[], values: readonly (number | null)[]) 
         return { mark, at: index < 0 ? null : iso(x[index]!) };
       });
 
-/** How the measured subscription recovers over `length` ms from now, as the hub's `preview` gives it for a usable one
- *  whose windows reset in 3 hours: `free` now, 100 % from the reset on when that lies inside it, the point at the end,
- *  its milestones (`milestonesOf`) and nothing held. */
-const recovery = (free: number, length: number) => {
-  const recovers = NOW + length > RESET;
-  const x = recovers ? [NOW, RESET, NOW + length] : [NOW, NOW + length];
-  const values = recovers ? [free, 100, 100] : [free, free];
+/** How the measured subscription recovers over `length` ms from now in a variant, as the hub's `preview` gives it for a
+ *  usable one: each window back at 100 % from its reset on (`outlook`), so the general variant goes from 8.1 % to
+ *  100 % at `RESET`, and the variant `fable` from 4.05 % to 50 % at `RESET` (the week of Fable still half used) and to
+ *  100 % at `WEEK_RESET`; a change after the end is left out, the end is a point, its milestones (`milestonesOf`) and
+ *  nothing held. */
+const recovery = (fable: boolean, length: number) => {
+  const end = NOW + length;
+  const steps: readonly (readonly [number, number])[] = fable
+    ? [
+        [NOW, FABLE_FREE],
+        [RESET, 50],
+        [WEEK_RESET, 100],
+      ]
+    : [
+        [NOW, FREE],
+        [RESET, 100],
+      ];
+  const inside = steps.filter(([at]) => at < end);
+  const x = [...inside.map(([at]) => at), end];
+  const values = [...inside.map(([, value]) => value), inside.at(-1)![1]];
   return preview(
     NOW,
     [{ category: 'workspace', provider: 'claude', values, milestones: milestonesOf(x, values), held: [] }],
@@ -155,46 +173,49 @@ const recovery = (free: number, length: number) => {
 };
 
 /** The chart's preview as long as its range (`ahead`), which every read with a course asks for and the hub then always
- *  sends (`preview(..., ahead)`): measured, its `recovery` over that length; without a figure the lines of `rows`
- *  without a value and without milestones, as `hubLines` gives them. */
-const ahead = (target: string, free: number | null, rows = [account(SUB)]) => {
+ *  sends (`preview(..., ahead)`): measured, the variant's `recovery` over that length (`fable` null: no figure); without
+ *  a figure the lines of `rows` without a value and without milestones, as `hubLines` gives them. */
+const ahead = (target: string, fable: boolean | null, rows = [account(SUB)]) => {
   const query = new URLSearchParams(target.split('?')[1]);
   if (!query.has('ahead')) return null;
   const length = Number(query.get('ahead')) * 1000;
-  return free === null ? preview(NOW, hubLines(NOW, rows), undefined, length) : recovery(free, length);
+  return fable === null ? preview(NOW, hubLines(NOW, rows), undefined, length) : recovery(fable, length);
 };
 
-/** The measured subscription as the hub's `subscription` gives it: usable, its figure the product of its counted
- *  windows (`account_free`) with the reset of the tightest one (`tightest_reset`), and that window as its one factor. */
-const MEASURED = account(SUB, {
-  measured_at: iso(READ_AT),
-  state: 'usable',
-  figure: figure(FREE, true, RESET),
-  factors: [factor('five_hour', 91.9, RESET, FREE)],
-});
+/** The measured subscription as the hub's `subscription` gives it in a variant: usable, its figure the product of its
+ *  counted windows (`account_free`) with the reset of the tightest one (`tightest_reset`, the 5 hours in both), and its
+ *  counted windows as factors - the general variant without the week of Fable (`for_fable` drops it from the reading,
+ *  so it is no uncounted window either), the variant `fable` with it as a second binding factor. */
+const measuredRow = (fable: boolean) =>
+  account(SUB, {
+    measured_at: iso(READ_AT),
+    state: 'usable',
+    figure: figure(fable ? FABLE_FREE : FREE, true, RESET),
+    factors: [factor('five_hour', 91.9, RESET, FREE), ...(fable ? [factor(FABLE_WEEK, 50, WEEK_RESET, 50)] : [])],
+  });
 
 /** The rows of the two subscriptions that ask their owner (`ASKING`): verified, without a reading, so without a figure
  *  and left out of the headline as `unmeasured`, but counted in "DFX Workspace". */
 const ASKING_ROWS = ASKING_KEYS.map((key) => account(key));
 
-/** The figures of the user's subscriptions in the hub's order of the rows: the measured one, then the two that ask -
- *  their sections and orders as the hub computes them for the rows (`variant`), the course and the chart's preview for
- *  the window asked for, and the `recovery` over the next 7 days with its milestones (50, 75 and 100 % at the reset in
- *  3 hours), which "My subscriptions" shows as "When free again"; only the measured one has a figure, so the headline
- *  and every line are its own. */
-const measured = (target: string) =>
-  variant(NOW, [MEASURED, ...ASKING_ROWS], {
-    preview: recovery(FREE, 7 * 86_400_000),
-    ahead: ahead(target, FREE),
-    history: course(target, FREE),
+/** The figures of the user's subscriptions in a variant, in the hub's order of the rows: the measured one, then the two
+ *  that ask - their sections and orders as the hub computes them for the rows (`variant`), the course and the chart's
+ *  preview for the window asked for, and the `recovery` over the next 7 days with its milestones, which "My
+ *  subscriptions" shows as "When free again"; only the measured one has a figure, so the headline and every line are
+ *  its own. */
+const measured = (target: string, fable: boolean) =>
+  variant(NOW, [measuredRow(fable), ...ASKING_ROWS], {
+    preview: recovery(fable, 7 * 86_400_000),
+    ahead: ahead(target, fable),
+    history: course(target, fable ? FABLE_FREE : FREE),
   });
 
-/** The figures of the hub: `measured`, or without a headline the subscription without a reading yet beside the two that
- *  ask, as the hub gives them - no figure, every part left out as `unmeasured`, so "DFX Workspace" has no headline
- *  (`assertHubAnswer` refuses a headline of null beside a part with a figure), and its course and the chart's preview
- *  the same steps without a value. */
-const figures = (target: string, withHeadline = true) => {
-  if (withHeadline) return measured(target);
+/** The figures of the hub in a variant: `measured`, or without a headline the subscription without a reading yet beside
+ *  the two that ask, as the hub gives them - no figure, every part left out as `unmeasured`, so "DFX Workspace" has no
+ *  headline (`assertHubAnswer` refuses a headline of null beside a part with a figure), and its course and the chart's
+ *  preview the same steps without a value. */
+const figures = (target: string, withHeadline: boolean, fable: boolean) => {
+  if (withHeadline) return measured(target, fable);
   const rows = [account(SUB), ...ASKING_ROWS];
   return variant(NOW, rows, { ahead: ahead(target, null, rows), history: course(target, null) });
 };
@@ -206,13 +227,17 @@ const none = (target: string) => {
   return variant(NOW, [], { ahead: ahead(target, null, []), history: steps === null ? null : { ...steps, lines: [] } });
 };
 
-/** The hub's answer to a read of the summary with the variant `of` gives (the same in both, see `FREE`): only the
+/** The hub's answer to a read of the summary with the variants `of` gives (`of(true)`: the variant `fable`): only the
  *  variant asked for (`variant`, the other one null; both without it), and in every answer `owner_requests`, the keys
  *  of the subscriptions that ask their owner (`asking`) in the order of the rows. */
-const summaryOf = (target: string, of: () => ReturnType<typeof variant>, asking: readonly string[] = ASKING_KEYS) => {
+const summaryOf = (
+  target: string,
+  of: (fable: boolean) => ReturnType<typeof variant>,
+  asking: readonly string[] = ASKING_KEYS,
+) => {
   const only = new URLSearchParams(target.split('?')[1]).get('variant');
-  const general = only === 'fable' ? null : of();
-  const fable = only === 'general' ? null : of();
+  const general = only === 'fable' ? null : of(false);
+  const fable = only === 'general' ? null : of(true);
   const found = asked(NOW, asking, general ?? fable!, fable ?? general!);
   return { ...found, general, fable };
 };
@@ -258,7 +283,7 @@ async function world(options: { headline?: boolean; on?: boolean } = {}): Promis
       // stored before its readings: the hub keeps a reading only of a record that exists (`UPSERT_READING`)
       listItem(t, SUB, CREATED, {
         reading: listedReading(
-          summaryOf(SUMMARY, () => figures(SUMMARY, withHeadline)),
+          summaryOf(SUMMARY, (fable) => figures(SUMMARY, withHeadline, fable)),
           SUB,
         ),
         state,
@@ -274,7 +299,7 @@ async function world(options: { headline?: boolean; on?: boolean } = {}): Promis
     const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name, use: { pool: true, orgs: [] } }, { id });
     t.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: t.me.id, primary: false, record }));
   }
-  t.client.on(SUMMARY, (_body, target) => summaryOf(target, () => figures(target, withHeadline)));
+  t.client.on(SUMMARY, (_body, target) => summaryOf(target, (fable) => figures(target, withHeadline, fable)));
   across(t, ASKING.length);
   await assertServedPair(t.client);
   return t;
