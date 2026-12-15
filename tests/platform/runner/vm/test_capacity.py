@@ -8,6 +8,7 @@ import dataclasses
 import inspect
 import subprocess
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -524,6 +525,29 @@ def test_the_smallest_sold_device_always_holds_its_twelve_packages() -> None:
     assert studio is not None
     assert mini >= 12 * 15
     assert studio >= 36 * 24
+
+
+def test_a_stopped_vm_books_what_it_really_allocated() -> None:
+    """ADR-1085 D3 addendum of 2026-12-15: a VM that may grow books its whole disk; a stopped one, which cannot grow,
+    only the GiB it really allocated, never more than its disk; without a measurement its whole disk."""
+    for state in ("pool", "assigning", "running", "stopping"):
+        assert capacity.booked_disk_gib(state, 60, 9) == 60
+    assert capacity.booked_disk_gib("stopped", 60, 9) == 9
+    assert capacity.booked_disk_gib("stopped", 60, 75) == 60  # never more than its disk
+    assert capacity.booked_disk_gib("stopped", 60, None) == 60  # not measured
+
+
+def test_the_allocated_gib_of_a_sparse_instance(tmp_path: Path) -> None:
+    """A sparse disk image counts with the blocks it really has, rounded up to whole GiB, not with its size."""
+    instance = tmp_path / "vm-a"
+    instance.mkdir()
+    with (instance / "diffdisk").open("wb") as disk:
+        disk.truncate(60 * capacity.GIB)  # a 60 GiB disk that holds nothing yet
+        disk.write(b"x" * 4096)
+    found = capacity.allocated_gib(tmp_path, "vm-a")
+    assert found is not None
+    assert 1 <= found < 60
+    assert capacity.allocated_gib(tmp_path, "vm-missing") is None
 
 
 def test_the_disks_of_the_areas_add_up() -> None:

@@ -164,7 +164,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import NoReturn
@@ -176,7 +176,14 @@ from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.vm import guest_stand, records
-from agent_runner.vm.capacity import LEGACY_VM_DISK_GIB, Candidate, Capacity, lru_victim, vm_footprint_mib
+from agent_runner.vm.capacity import (
+    LEGACY_VM_DISK_GIB,
+    Candidate,
+    Capacity,
+    booked_disk_gib,
+    lru_victim,
+    vm_footprint_mib,
+)
 from agent_runner.vm.extensions import Retire
 from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
@@ -212,6 +219,17 @@ PASSING = frozenset({"disk", "turn"})
 """Refusals of a slot that pass on their own within a minute (`ensure_vm`): disk freed by a finished build, the turn of
 a request of another kind. Memory is not among them: its refusal comes only after idle VMs were asked to give room
 back. The CPU refuses no session's VM (ADR-819 section 8)."""
+
+
+class LastingRefusal(RunnerError):
+    """A refusal `disk` by the disk booking (`Pool.disk_room_gib`, ADR-1085 D3): unlike a full volume after a golden
+    build it does not pass within a minute - only a VM that is deleted gives booked disk back -, so a session start is
+    refused at once (2026-12-15: a subagent waited `SLOT_WAIT_S` for it and then failed). The hub places the next
+    attempt of a main session (`agent_hub.sessions.retry`); a refused child session ends `failed`, and gets a next
+    attempt only with the hub's child retry of pull request 1310, a follow-up. Its code and name stay
+    `capacity_exhausted` `disk`."""
+
+
 SLOT_WAIT_S = 60.0
 """How long a session start waits for a passing refusal (`PASSING`) before it is refused `capacity_exhausted`: twice the
 boot of a VM (`admission.START_S`), and after a golden build the starts got through 32 s after the first refusal
@@ -342,6 +360,8 @@ class VmManager:
         env.admission.pending = lambda: (
             self.pool.filling * vm_footprint_mib(env.settings.memory_mib) + self.reserved_mib
         )
+        # the disk in flight likewise: a restart's growth, a clone before its row (ADR-1085 D3, review 1 of #1306)
+        env.admission.pending_disk = self.pool.disk_in_flight
         env.admission.counters[SESSION] = self.active
         env.admission.store = env.db
         self._locks: dict[str, asyncio.Lock] = {}
@@ -532,7 +552,8 @@ class VmManager:
                         else:
                             row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
                     except RunnerError as exc:
-                        if exc.code != "capacity_exhausted" or exc.name not in PASSING or waited >= SLOT_WAIT_S:
+                        passing = exc.name in PASSING and not isinstance(exc, LastingRefusal)
+                        if exc.code != "capacity_exhausted" or not passing or waited >= SLOT_WAIT_S:
                             self._placed(wg_id, logged, None, placement, code=exc.code, detail=exc.name)
                             raise
                         reason = str(exc.name)
@@ -1214,8 +1235,8 @@ class VmManager:
     async def _restart(self, row: VmRow, *, evict: bool = True) -> VmRow:
         """Start a stopped (or interrupted `stopping`) VM of the workgroup again."""
         env = self.env
-        # the VM keeps its size: the admission counts its own RAM
-        async with self._slot(row.wg_id, (row.cpus, row.memory_mib), evict=evict):
+        # the VM keeps its size: the admission counts its own RAM, and the disk it may grow by again (`_slot`)
+        async with self._slot(row.wg_id, (row.cpus, row.memory_mib), evict=evict, restart_of=row.id):
             # its guest boots again and touches its memory only later: it settles (ADR-364 addendum of 2026-12-15)
             env.admission.settle(vm_footprint_mib(row.memory_mib), row.id)
             try:
@@ -1231,6 +1252,24 @@ class VmManager:
                 await self._restart_failed(row, exc, set_aside=False)
         self._failures.pop(row.id, None)
         return running
+
+    async def _restart_disk(self, vm_id: str) -> int:
+        """The disk a restart of the VM `vm_id` must book (ADR-1085 D3, addendum of 2026-12-15), read under the slot
+        lock from the store's row (`_slot`): a stopped VM books only what it really allocated
+        (`capacity.booked_disk_gib`), so its start books the rest of its disk, which a running VM may grow into -
+        checked against the disk room like a clone's disk (`_take_slot`). A `stopping` row books the same rest: its stop
+        may end before the VM runs again, and from then on it counts only with what it allocated (review 1 of #1306); as
+        long as it is `stopping` it counts twice, on the safe side. 0 for a row in any other state or gone, and on a
+        device of a class that is not sold (no disk bound)."""
+        env = self.env
+        if vm_size.overcommit(env.settings.vm_class):
+            return 0
+        row = await records.get(env.db, vm_id)
+        if row is None or row.state not in ("stopped", "stopping"):
+            return 0
+        nominal = await records.disk_of(env.db, vm_id)
+        found = await asyncio.to_thread(env.allocated_gib, row.lima_name)
+        return nominal - booked_disk_gib("stopped", nominal, found)
 
     async def _restart_failed(self, row: VmRow, exc: RunnerError | GuestError, *, set_aside: bool) -> NoReturn:
         env = self.env
@@ -1307,13 +1346,21 @@ class VmManager:
 
     @contextlib.asynccontextmanager
     async def _slot(
-        self, wg_id: str | None, size: tuple[int, int], *, evict: bool = True, disk_gib: int = 0
+        self,
+        wg_id: str | None,
+        size: tuple[int, int],
+        *,
+        evict: bool = True,
+        disk_gib: int = 0,
+        restart_of: str | None = None,
     ) -> AsyncIterator[Callable[[], None]]:
         """Claim one slot for a restart or clone while it runs (section 3.4), or raise `capacity_exhausted`; without
         `evict` no other workgroup's VM is stopped for it (a pool VM may still be given up). `size` is `(cpus,
         memory_mib)` of the VM's own size - the placed size of a clone, the size a restarted VM has (ADR-1085 D5), never
         the warm pool's: the admission, the room given back and a refusal count it. `disk_gib` is the disk of a clone
-        (ADR-1085 D3: it must fit the device's disk room, `_take_slot`); a restart's VM holds its disk already.
+        (ADR-1085 D3: it must fit the device's disk room, `_take_slot`). `restart_of` is the VM ID of a restart: the
+        disk it may grow by again is read under the lock from the store's row (`_restart_disk`, addendum of
+        2026-12-15), never from the caller's snapshot.
 
         Yields `release`: a clone calls it once its `assigning` row exists, because from then on the row occupies the
         slot (`capacity.SLOT_STATES`) and holds the disk (`records.disk_promised`); counting both would take two slots
@@ -1333,6 +1380,9 @@ class VmManager:
         # (review 2 of c789f2e0); a refusal or a cancellation gives the core back with the slot.
         footprint = vm_footprint_mib(size[1])
         async with self.pool.slot_lock:
+            if restart_of is not None:
+                # the growth of a restart from the store's row now, under the lock (review 1 of #1306)
+                disk_gib = await self._restart_disk(restart_of)
             short = await self._free_slot(wg_id, size, disk_gib)
             self.reserved += 1
             self.reserved_mib += footprint
@@ -1412,10 +1462,20 @@ class VmManager:
     def _refuse(self, wg_id: str | None, reason: str, **numbers: float | int | str) -> NoReturn:
         """Refuse a slot with `capacity_exhausted` and the reason, and log the numbers the refusal was decided with
         (`vm.slot_refused`; Release 44: three starts were refused with 337 GiB really free and no line said why)."""
+        self._log_refusal(wg_id, reason, numbers)
+        raise RunnerError("capacity_exhausted", reason)
+
+    def _refuse_lasting(self, wg_id: str | None, reason: str, **numbers: float | int | str) -> NoReturn:
+        """`_refuse` for a refusal that does not pass on its own within a minute although its reason is `PASSING`: the
+        disk booking (`LastingRefusal`, not waited for by `ensure_vm`)."""
+        self._log_refusal(wg_id, reason, numbers)
+        raise LastingRefusal("capacity_exhausted", reason)
+
+    def _log_refusal(self, wg_id: str | None, reason: str, numbers: Mapping[str, float | int | str]) -> None:
+        """The line `vm.slot_refused` with the numbers a refusal was decided with."""
         fields: dict[str, str | int] = {"wg_id": wg_id or "none", "reason": reason}
         fields |= {key: f"{value:g}" if isinstance(value, float) else value for key, value in numbers.items()}
         self.env.log("vm.slot_refused", fields)
-        raise RunnerError("capacity_exhausted", reason)
 
     async def _take_slot(self, wg_id: str | None, memory_mib: int, disk_gib: int = 0) -> str | None:
         """The checks under the device's lock (store reads and the host's measurement, never a Lima call) for a VM of
@@ -1435,7 +1495,7 @@ class VmManager:
         if disk_gib:
             room = await self.pool.disk_room_gib()
             if room is not None and room < disk_gib:
-                self._refuse(wg_id, "disk", disk_room_gib=room, need_gib=disk_gib)
+                self._refuse_lasting(wg_id, "disk", disk_room_gib=room, need_gib=disk_gib)
         capacity = await self.capacity()
         numbers = self._numbers(capacity, need)
         # fewest active first: waiting requests of another kind that go first keep the RAM they need

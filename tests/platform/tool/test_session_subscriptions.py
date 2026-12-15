@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_platform import subscriptions
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -81,6 +82,46 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     ):
         sessions_of(hub).served[session] = broken
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
+
+
+def test_an_own_record_is_named_with_its_address_or_that_it_is_unknown(tool: Tool, hub: HubFake, account: User) -> None:
+    """The owner's order of 2026-12-15: an own record names the address of its account, in the served subscriptions
+    and in the line of the decision, word for word as the page (`fullName`, `emailText`); one that names none says
+    "e-mail unknown"; one without a name is named by its address once; one that does not verify says nothing of it."""
+    named = add(hub, account.id, sealed(hub, account, body(name="Team", email=None)), reading(40.0))
+    unnamed = add(hub, account.id, sealed(hub, account, body()), reading(30.0))
+    stranger = add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+
+    def show(chosen: str, *served: Json) -> Any:
+        decision = _decision(_candidate(40.0, subscription_id=chosen))
+        sessions_of(hub).served[session] = {**_block("subscription", None, *served), "decision": decision}
+        code, found = tool.run("session", "show", "--session", session)
+        assert code == 0, found
+        return found["subscriptions"]
+
+    found = show(named, _served(named, account.id, 0.5), _served(stranger, account.id, 0.5))
+    assert found["decision"]["text"].startswith("Runs on Team (e-mail unknown) \N{EN DASH} 40% free")
+    first, second = found["served"]
+    assert (first["name"], first["email"], first["email_text"]) == ("Team", None, "e-mail unknown")
+    # one that does not verify says nothing of its address
+    assert "email" not in second
+    assert "email_text" not in second
+    found = show(unnamed)
+    assert found["decision"]["text"].startswith("Runs on team@example.com \N{EN DASH} 40% free")
+    found = show(stranger)
+    chosen = found["decision"]["chosen"]
+    assert (chosen["email"], chosen["email_text"]) == (None, None)
+
+
+def test_email_text_and_with_email() -> None:
+    assert subscriptions.email_text({}) is None
+    assert subscriptions.email_text({"status": "unverifiable", "email": "a@example.com"}) is None
+    assert subscriptions.email_text({"status": "logged_in", "email": None}) == subscriptions.EMAIL_UNKNOWN_TEXT
+    assert subscriptions.email_text({"status": "logged_in", "email": "a@example.com"}) == "a@example.com"
+    assert subscriptions.with_email("Team", None) == "Team"
+    assert subscriptions.with_email("a@example.com", "a@example.com") == "a@example.com"
+    assert subscriptions.with_email("Team", "a@example.com") == "Team (a@example.com)"
 
 
 def _candidate(free: float | None = None, **more: Any) -> Json:
@@ -181,7 +222,9 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
         " usable."
     )
     unread = shown(_decision(_candidate(subscription_id=own), most_free=False))
-    assert unread["text"] == "Runs on Team \N{EN DASH} its quota has not been read yet."
+    # an own record with the address of its account in brackets, as the page (`fullName`)
+    assert unread["text"] == "Runs on Team (team@example.com) \N{EN DASH} its quota has not been read yet."
+    assert (unread["chosen"]["email"], unread["chosen"]["email_text"]) == ("team@example.com", "team@example.com")
     unnamed = shown(_decision(_candidate(55.0)))
     assert unnamed["text"] == (
         "Runs on a subscription of the organization \N{EN DASH} 55% free, the most of the subscriptions it may use."

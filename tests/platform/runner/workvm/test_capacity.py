@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_runner import registry
-from agent_runner.vm.capacity import Usage
+from agent_runner.vm.capacity import Usage, vm_footprint_mib
 from agent_runner.workvm import capacity, records
 
 from .kit import START, TASK_B
@@ -37,14 +37,24 @@ def test_live_work_vms_and_pool_entries_count_against_the_budget(dsn: str) -> No
                 ROW, id="wvm-0000000d", lima_name="wp-t-d", slot=3, scope="run", session_id=ROW.task_id
             ),
         )
-        await records.pool_add(db, records.Pooled("wp-t-wvm-0000000b", 1, "img", 4096, "ready", START))
+        await records.pool_add(db, records.Pooled("wp-t-wvm-0000000b", 1, "img", 4096, "starting", START))
         return [empty, await capacity.usage(context)]
 
     assert run(dsn, body) == [
         Usage(0, 0),
         # running work keeps its RAM (the task and the run VM); the pool entry yields to a workgroup VM; every VM that
-        # is not deleted holds its disk, the stopped one too, and the pool entry the disk of the pool's size (ADR-1085)
-        Usage(vms=3, memory_mib=2 * 8192 + 4096, yielding_vms=1, yielding_mib=4096, disk_gib=3 * 50 + 60),
+        # is not deleted holds its disk, the stopped one too, and the pool entry the disk of the pool's size (ADR-1085);
+        # the pool entry still boots, so it settles with its memory and host share (ADR-364 addendum of 2026-12-15),
+        # and the keys name the VMs that hold memory - not the stopped one (`Admission.settling_mib`)
+        Usage(
+            vms=3,
+            memory_mib=2 * 8192 + 4096,
+            yielding_vms=1,
+            yielding_mib=4096,
+            disk_gib=3 * 50 + 60,
+            settling_mib=vm_footprint_mib(4096),
+            keys=frozenset({ROW.id, "wvm-0000000d", "wp-t-wvm-0000000b"}),
+        ),
     ]
 
 
@@ -54,6 +64,8 @@ def test_idle_task_and_session_vms_yield(dsn: str, monkeypatch: pytest.MonkeyPat
     asked: list[bool] = []
 
     class Fake:
+        pool_gib = 60  # the disk of a pool clone (`WorkVms.pool_gib`); no pool entry here
+
         async def idle(self, *, jobs: bool = True) -> list[Any]:
             asked.append(jobs)
             return [ROW]
@@ -63,7 +75,9 @@ def test_idle_task_and_session_vms_yield(dsn: str, monkeypatch: pytest.MonkeyPat
         return await capacity.usage(SimpleNamespace(pool=db))
 
     monkeypatch.setattr(capacity, "existing", lambda context: Fake())
-    assert run(dsn, body) == Usage(vms=1, memory_mib=8192, yielding_vms=1, yielding_mib=8192, disk_gib=50)
+    assert run(dsn, body) == Usage(
+        vms=1, memory_mib=8192, yielding_vms=1, yielding_mib=8192, disk_gib=50, keys=frozenset({ROW.id})
+    )
     assert asked == [False]
 
 

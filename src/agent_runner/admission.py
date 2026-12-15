@@ -277,8 +277,17 @@ class Admission:
         """Active instances per kind (or group) on this device, registered by the areas."""
         self.pending: Callable[[], int] = _nothing
         """MiB admitted for workgroup VMs that are not in the store yet (clones in flight; set by the VM manager)."""
+        self.pending_disk: Callable[[], int] = _nothing
+        """GiB of disk booked for workgroup VMs that the store's rows do not show yet (set by the VM manager,
+        `Pool.disk_in_flight`): the growth of a restarting VM whose row is still `stopped`, a clone before its row and
+        the pool VMs being filled. Every area's disk room counts it (`workvm.service.disk_room_of`, ADR-1085 D3)."""
         self.store: Any = None
         """The store for the mirror of the waiting requests (set by the VM area); None: no mirror."""
+
+    def disk_in_flight(self) -> int:
+        """`pending_disk` now: a bound method another area keeps (`workvm.service.disk_room_of`), so the provider the
+        VM manager sets after it was handed over still counts."""
+        return self.pending_disk()
 
     # -- the waiting requests --------------------------------------------------------------------------------------
 
