@@ -4247,9 +4247,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     `GET /v1/tasks/{task}/queue` hält nur warm: 18 ms, schlechteste 21 ms (26 ms); ganz kalt 306 ms (2,2 s), Audit kalt 96 ms, schlechteste 119 ms, 2 von 5 über 100 ms (886 ms).
     Das Zurückziehen eines Prompts (`POST /v1/tasks/{task}/prompts/{event}/withdraw`) hält nur warm: 24 ms, schlechteste 35 ms (47 ms); ganz kalt 309 ms (1,4 s), Audit kalt 100 ms, schlechteste 150 ms, 3 von 5 über 100 ms (822 ms).
     `POST /v1/device/outbox` mit einem Übergang `idle` hält nur warm: 38 ms, schlechteste 96 ms (36 ms, schlechteste 212 ms); ganz kalt 421 ms, schlechteste 862 ms (385 ms), Audit kalt 100 ms, schlechteste 108 ms, 2 von 5 über 100 ms (87 ms).
-    Ursache der kalten Zellen dieser vier Routen, nicht einzeln profiliert: kalte Seiten von PostgreSQL und des Betriebssystems und die erste Anfrage eines frisch gestarteten Hub-Prozesses.
+    Ursache der kalten Zellen dieser vier Routen: noch nicht bestimmt, denn keine ihrer kalten Anfragen ist profiliert.
     Reparatur des Gerätezustands: Der Hub hält das Ergebnis des Routings je Main-Session (zugestellte und wartende Prompts) beim Eingang eines Prompts oder Schritts aktuell und liest es statt aller Prompts und aller Übergänge, auch der beendeten Main-Sessions, deren Schritte sich nicht mehr ändern (ADR-1191 Abschnitt 4).
-    Reparatur der kalten Zellen: je Route ein Profil der kalten Anfrage und weniger gelesene Seiten je Anfrage.
+    Reparatur der kalten Zellen: zuerst je Route ein Profil der kalten Anfrage, das die Ursache bestimmt; die Reparatur folgt aus ihm.
     Das sind offene Verstösse gegen E-87, keine Ausnahme; sie stehen nicht in ADR-1191 Abschnitt 5 oder 9 (ADR-1191 Abschnitte 5 und 6)
   - Schließt: je ein eigener Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
