@@ -8,9 +8,9 @@ such a close while it waits for their row."""
 
 from __future__ import annotations
 
-import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -196,26 +196,14 @@ def waits_before_the_row(desk: Desk, seed: Seed, repo: str, write: Callable[[], 
     for a lock, and probe whether the pull request's row is still free; then commit the link and wait for `write`."""
     task = seed.task(desk.scene.wg, desk.scene.writer.id)
     pool = desk.hub.pool
-    failed: list[BaseException] = []
     free = False
-    with pool.connection() as one, pool.connection() as probe:
+    with pool.connection() as one, pool.connection() as probe, ThreadPoolExecutor(max_workers=1) as workers:
         with one.transaction():
             link_row(seed, repo, 9, task, "created")(one)
-            done = threading.Event()
-
-            def run() -> None:
-                try:
-                    write()
-                except BaseException as error:  # pragma: no cover - reported by the assertion below
-                    failed.append(error)
-                finally:
-                    done.set()
-
-            worker = threading.Thread(target=run)
-            worker.start()
+            worker = workers.submit(write)
             deadline = time.monotonic() + 10
             waiting = False
-            while not done.is_set() and time.monotonic() < deadline and not waiting:
+            while not worker.done() and time.monotonic() < deadline and not waiting:
                 rows = probe.execute(
                     "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
                     " AND datname = current_database() AND pid <> pg_backend_pid()"
@@ -232,9 +220,8 @@ def waits_before_the_row(desk: Desk, seed: Seed, repo: str, write: Callable[[], 
                 free = True
             except psycopg.errors.LockNotAvailable:
                 free = False
-        worker.join(10)
-    assert not failed, failed
-    assert done.is_set()
+        # the write's own error, if any, is raised here; a write still running after 10 s times out
+        worker.result(10)
     return free
 
 

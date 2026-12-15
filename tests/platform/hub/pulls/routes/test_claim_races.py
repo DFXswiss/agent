@@ -7,9 +7,9 @@ wrong (each race test fails on its claim without them)."""
 
 from __future__ import annotations
 
-import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 
@@ -95,36 +95,32 @@ def race(desk: Desk, first: Write, second: Write) -> bool:
     """Write `first` uncommitted, `second` on another connection until it committed or waits for a lock, then commit
     `first` and wait for `second`; True when `second` waited (the locks serialised the two)."""
     pool = desk.hub.pool
-    failed: list[BaseException] = []
-    with pool.connection() as one, pool.connection() as two, pool.connection() as watch:
+    with (
+        pool.connection() as one,
+        pool.connection() as two,
+        pool.connection() as watch,
+        ThreadPoolExecutor(max_workers=1) as workers,
+    ):
         pid = two.info.backend_pid
-        done = threading.Event()
 
         def run() -> None:
-            try:
-                with two.transaction():
-                    second(two)
-            except BaseException as error:  # pragma: no cover - reported by the assertion below
-                failed.append(error)
-            finally:
-                done.set()
+            with two.transaction():
+                second(two)
 
         with one.transaction():
             first(one)
-            worker = threading.Thread(target=run)
-            worker.start()
+            worker = workers.submit(run)
             waited = False
             deadline = time.monotonic() + 10
-            while not done.is_set() and time.monotonic() < deadline:
+            while not worker.done() and time.monotonic() < deadline:
                 row = watch.execute("SELECT wait_event_type FROM pg_stat_activity WHERE pid = %s", (pid,)).fetchone()
                 watch.commit()
                 if row is not None and row[0] == "Lock":
                     waited = True
                     break
                 time.sleep(0.01)
-        worker.join(10)
-    assert not failed, failed
-    assert done.is_set()
+        # the second write's own error, if any, is raised here; a write still running after 10 s times out
+        worker.result(10)
     return waited
 
 
