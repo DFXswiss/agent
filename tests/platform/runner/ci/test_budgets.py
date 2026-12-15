@@ -16,7 +16,7 @@ import pytest
 from agent_runner.ci import budgets as ci_budgets
 from agent_runner.ci import controller
 from agent_runner.ci.area import Area
-from agent_runner.ci.github import APP_PENDING, CI_KIND, GitHubUnavailable
+from agent_runner.ci.github import APP_PENDING, CI_KIND, CI_SESSION, GitHubUnavailable
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.github import budgets as github_budgets
 from agent_runner.github import quota
@@ -103,6 +103,7 @@ def test_the_controller_polls_while_github_has_quota_above_the_write_reserve() -
     asyncio.run(app.definition(repository, "c" * 40))  # above the read floor: it goes (another commit, not cached)
     assert budget.counted == {"read": 1}
     assert budget.held == {}
+    assert set(budget.spent) == {CI_SESSION}  # the fair share bounds the controller like a session
     view(1000)
     with pytest.raises(GitHubUnavailable) as held:  # below the write reserve: it waits, as a session's read does
         asyncio.run(app.definition(repository, "d" * 40))

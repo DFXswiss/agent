@@ -8,7 +8,7 @@ Status: Accepted (2026-12-12)
   the hub merges them into one view per identity and resource and decides the floors of the lanes from the measured rates - reads never use what the writes need until the reset plus a margin, background work only what the steps a person waits for leave over.
   Every request of an operation type that writes is in the write lane, and a write is sent once even at a closed rate gate.
   The hub shows every budget to the platform's admins and the operator and alarms below 30 % early in the window and on every hold of a step a person waits for.
-  The CI controller, a fourth consumer of the same installation, reports its budgets through the runner and polls as background work.
+  The CI controller, a fourth consumer of the same installation, reports its budgets through the runner; it polled as background work until the addendum of 2026-12-15 made its polls reads of its own session.
   Two webhook alarms show an App that does not send every routed event and a hook silent for 30 minutes while its owner has open pull requests.
   Amends ADR-798 section 3.
 
@@ -256,7 +256,14 @@ That is right for the keeper, the outcome reads and the overview, which nobody w
 controller, whose every poll a person waits for (the checks of a pull request, the release pull requests).
 So the controller's requests (`ci`) are no background work any more: its polls are reads, which wait only below the
 read floor (the write reserve), like a session's reads; its status and check-run writes stay writes.
-Section 6's "background work" and the share of the background work in Follow-up 3 are amended by this.
+Its requests count for a session of its own (`ci.github.CI_SESSION`), so the fair share of section 3 bounds its polls
+like a busy session's once the budget falls behind its window; the name is no session ID, and the report to the hub
+leaves it out.
+The replay of section 4 (`tests/platform/runner/github/replay.py`) shows the price: at today's load nothing waits, as
+before; at twice today's load the sessions' reads now wait up to about 17 minutes of the hour (before: none, while the
+controller's polls waited the whole hour); at three times, reads wait as before.
+Section 6's "background work", the Summary's line on the controller, the Consequences' "Reads wait only while ..." and
+the share of the background work in Follow-up 3 are amended by this.
 
 ## Rejected alternatives
 
@@ -273,7 +280,8 @@ Section 6's "background work" and the share of the background work in Follow-up 
 - Writes never wait for the scheduler or a daemon's closed gate; they meet GitHub's 0 only when the writes alone exceed
   the budget, which the alarm shows long before.
 - Reads wait only while the writes' need until the reset and the margin are all that is left; with #1052's cuts that
-  does not happen at today's load.
+  does not happen at today's load (since the addendum of 2026-12-15 the CI controller's polls are among the reads: at
+  twice today's load the reads wait up to about 17 minutes of the hour).
 - Background work stops earlier (40 %, or earlier when the steps a person waits for need the rest).
 - Each executor sends one report every ten seconds; the hub keeps a row per executor and budget, a row per budget and
   minute and a row per budget and window.
