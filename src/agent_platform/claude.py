@@ -18,8 +18,9 @@ The address (`email`) is the account's the token belongs to: the address the pro
 (`oauthAccount.emailAddress` of `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`; only `emailAddress` and
 `accountUuid` are taken, read-only) when the endpoint refused the token or names the same account
 (`accountUuid`); null when neither knows it - a setup token, whose account the endpoint never names. `sync` writes an
-unchanged token again once while the stored record has no address and the local login knows one, so a record stored
-without it gets it on the next sync without a person acting; every new token is written with the address read anew.
+unchanged token again once while the stored record has no address and the local login knows one - and only when that
+write gets an address, else it is `unchanged` (no write in every round) -, so a record stored without it gets it on the
+next sync without a person acting; every new token is written with the address read anew.
 
 The account (HOT-39, ADR-081 section 8): when the record is about to be written, the tool reads the provider's profile
 endpoint with the token (`AGENT_PLATFORM_ANTHROPIC_PROFILE_URL`, default `PROFILE_URL`; the headers, time window and
@@ -252,6 +253,10 @@ def email_of(named: Named | None, local: LocalAccount | None) -> str | None:
     return local.email if named is None or named.account_ref == local.account_ref else None
 
 
+class _Unchanged(Exception):
+    """The same token would be written again without an address (`store`): nothing is written."""
+
+
 def _duplicate(token: str, account_ref: str | None) -> PlatformError:
     error = PlatformError(DUPLICATE)
     error.detail["refusal"] = Refusal(token_digest(token), account_ref)
@@ -273,6 +278,14 @@ def store(
     when it is the account of `refused` (then the hub is not asked)."""
     token = str(body["token"])
     named: list[str | None] = []
+    rules = _guard(replace, only_changed)
+    refill = [False]
+
+    def guard(new: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        skipped = rules(new, record, current)
+        # the same token passed the guard only to get an address (`_guard`): written only when it gets one
+        refill[:] = [skipped is None and only_changed and current is not None and current.get("token") == token]
+        return skipped
 
     def fields() -> dict[str, Any]:
         found = read_profile(environ, token)
@@ -280,12 +293,17 @@ def store(
         named.append(ref)
         if refused is not None and ref is not None and ref == refused.account_ref:
             raise _duplicate(token, ref)
+        email = email_of(found, local)
+        if email is None and refill[0]:
+            raise _Unchanged
         # asked for right before the body is sealed (`credentials.put_record`): the address goes into this version
-        body["email"] = email_of(found, local)
+        body["email"] = email
         return {} if ref is None else {"account_ref": ref}
 
     try:
-        result = put_record(account, KIND, body, _guard(replace, only_changed), fields)
+        result = put_record(account, KIND, body, guard, fields)
+    except _Unchanged:
+        return {"stored": False, "reason": "unchanged", "email": None}
     except PlatformError as error:
         if error.fields.get("hub_error") != DUPLICATE:
             raise

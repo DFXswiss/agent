@@ -599,6 +599,30 @@ def test_a_record_without_an_address_gets_it_on_the_next_sync(
     assert hub.credentials[(account.id, claude.KIND)]["record"]["header"]["version"] == 2
 
 
+def test_the_same_token_is_not_written_again_without_an_address(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    """The local login names an address, but the profile names another account without one: no address can be
+    stored, so the same token is not written again in every round."""
+    tool.claude_file(login())
+    profile.answer = _profile_of(OTHER_ACCOUNT, email=None)
+    assert tool.run("claude", "connect")[1]["email"] is None  # no local address yet: stored without one
+    _local(tool, _oauth_account())
+    for _ in range(2):
+        assert tool.run("claude", "sync")[1] | {"expires_at": None} == {
+            "ok": True,
+            "stored": False,
+            "reason": "unchanged",
+            "kind": "login_token",
+            "expires_at": None,
+            "email": None,
+        }
+    assert hub.credentials[(account.id, claude.KIND)]["record"]["header"]["version"] == 1
+    # a new token is written as always, also without an address
+    tool.claude_file(login(token=TOKEN + "n"))
+    assert tool.run("claude", "sync")[1]["stored"] is True
+
+
 def test_a_kept_setup_token_names_its_address(tool: Tool, hub: HubFake, account: User) -> None:
     _setup_record(tool, hub, account)
     tool.claude_keychain(login())
