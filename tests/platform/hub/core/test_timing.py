@@ -24,6 +24,7 @@ import pytest
 from fastapi import WebSocket
 from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg import sql
+from psycopg.adapt import PyFormat
 from psycopg_pool import ConnectionPool
 from starlette.types import Message, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
@@ -1082,6 +1083,122 @@ def test_the_shapes_remembered_are_bounded(monkeypatch: pytest.MonkeyPatch) -> N
     second = timing.shape_of("SELECT b")
     assert timing.shape_of("SELECT b") == second
     assert list(timing._SHAPES) == ["SELECT a"]
+
+
+COMPOSED_QUERIES = (
+    sql.SQL("SELECT {} FROM {} WHERE id = {} AND b = {}").format(
+        sql.Literal(SECRET), sql.Identifier("hub", "task"), sql.Placeholder(), sql.Literal(3)
+    ),
+    sql.SQL("UPDATE {} SET {} WHERE {} = {}").format(
+        sql.Identifier("t"),
+        sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(c), sql.Placeholder(c)) for c in ("a", "b")),
+        sql.Identifier("id"),
+        sql.Placeholder("id", PyFormat.BINARY),
+    ),
+    sql.SQL("SELECT 'x' || {}, 12 FROM t").format(sql.Literal(SECRET)),
+    sql.Composed([sql.SQL("SELECT "), sql.Composed([sql.Identifier('we"ird'), sql.SQL(", 1")]), sql.Literal(None)]),
+    sql.SQL("SELECT 1"),
+    sql.Identifier("only"),
+    sql.Literal(SECRET),
+)
+
+
+@pytest.mark.parametrize("query", COMPOSED_QUERIES)
+def test_a_composed_shape_is_the_same_with_and_without_the_cache(
+    query: sql.Composable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The remembered shape of a composed query (SQL parts, identifiers, placeholders, literals, nested) is the shape
+    of its text, as without the cache; the second call is a lookup; no value is in the shape or the key."""
+    monkeypatch.setattr(timing, "_COMPOSED", {})
+    uncached = timing._shape(timing.composed_text(query))
+    first = timing.shape_of(query)
+    assert first == uncached
+    assert timing.shape_of(query) is first
+    assert SECRET not in first.text
+    assert SECRET not in repr(timing.composed_key(query))
+    assert list(timing._COMPOSED.values()) == [first]
+
+
+def test_two_composed_queries_share_a_key_only_when_their_text_is_the_same() -> None:
+    """Different parts never share a key - also an SQL part and an identifier of the same letters, or a nested
+    composition that spells an identifier's tag; literals do, as their values are masked in the text anyway."""
+    different = [
+        sql.SQL("x"),
+        sql.Identifier("x"),
+        sql.Composed([sql.SQL("I"), sql.SQL("x")]),
+        sql.Composed([sql.Identifier("x")]),
+        sql.Placeholder(),
+        sql.Placeholder("x"),
+        sql.Placeholder("x", PyFormat.BINARY),
+        sql.Identifier("x", "y"),
+        sql.Identifier("x.y"),
+    ]
+    keys = [timing.composed_key(query) for query in different]
+    assert len(set(keys)) == len(keys)
+    texts = [timing.composed_text(query) for query in different]
+    for one, key_one in enumerate(keys):
+        for two, key_two in enumerate(keys):
+            assert (key_one == key_two) <= (texts[one] == texts[two])
+    same = (sql.SQL("a = {}").format(sql.Literal(SECRET)), sql.SQL("a = {}").format(sql.Literal(7)))
+    assert timing.composed_key(same[0]) == timing.composed_key(same[1]) == ("C", ("S", "a = "), ("?",))
+    assert timing.shape_of(same[0]) is timing.shape_of(same[1])
+
+
+def test_the_composed_key_reads_psycopgs_parts() -> None:
+    """`composed_key` reads psycopg's own field `_obj` of each part: this fails when psycopg moves it."""
+    query = sql.SQL("SELECT {} FROM {} WHERE a = {}").format(
+        sql.Literal(1), sql.Identifier("s", "t"), sql.Placeholder()
+    )
+    assert timing.composed_key(query) == (
+        "C",
+        ("S", "SELECT "),
+        ("?",),
+        ("S", " FROM "),
+        ("I", "s", "t"),
+        ("S", " WHERE a = "),
+        ("P", "%s"),
+    )
+
+
+def test_the_composed_shapes_remembered_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timing, "_COMPOSED", {})
+    monkeypatch.setattr(timing, "MAX_SHAPES", 1)
+    first = timing.shape_of(sql.SQL("SELECT a"))
+    assert timing.shape_of(sql.SQL("SELECT a")) is first
+    second = timing.shape_of(sql.Identifier("b"))
+    assert timing.shape_of(sql.Identifier("b")) == second
+    assert list(timing._COMPOSED) == [("S", "SELECT a")]
+
+
+def test_a_command_seen_before_is_looked_up_and_the_commands_remembered_are_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A command text or bytes is shaped once and then looked up, at most `MAX_SHAPES` of them; a composed command is
+    shaped each time and never remembered."""
+    monkeypatch.setattr(timing, "_COMMAND_SEEN", {})
+    monkeypatch.setattr(timing, "MAX_SHAPES", 1)
+    assert timing.command_shape(b"BEGIN") is timing._COMMAND_SHAPES["BEGIN"]
+    assert timing.command_shape(b"BEGIN") is timing._COMMAND_SHAPES["BEGIN"]
+    assert timing.command_shape("COMMIT") is timing._COMMAND_SHAPES["COMMIT"]
+    assert timing.command_shape(sql.SQL("ROLLBACK")) is timing._COMMAND_SHAPES["ROLLBACK"]
+    assert list(timing._COMMAND_SEEN.items()) == [(b"BEGIN", timing._COMMAND_SHAPES["BEGIN"])]
+
+
+def test_no_request_line_is_built_for_a_logger_without_info(
+    figures: timing.Timings, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the timing logger above INFO the request still counts, and the line's arguments are not even computed."""
+    caplog.set_level(logging.WARNING, logger=timing.LOGGER)
+
+    def never(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("no INFO line is built")
+
+    monkeypatch.setattr(timing.LOG, "info", never)
+    clock = timing.begin({"type": "http", "method": "GET", "path": "/x"}, time.perf_counter())
+    clock.finish()
+    found = figures.snapshot()
+    assert [(route.method, route.count) for route in found.routes] == [("GET", 1)]
+    assert found.failures == 0
 
 
 def test_statement_figures_are_bounded() -> None:

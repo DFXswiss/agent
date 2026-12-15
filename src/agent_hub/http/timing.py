@@ -377,17 +377,18 @@ class RequestClock:
         seconds = max(0.0, now - self.begun)
         owner = self.owner
         TIMINGS.request(owner.method, owner.route, owner.kind, seconds)
-        LOG.info(
-            "hub.request method=%s route=%s kind=%s status=%d ms=%.1f budget=%s statements=%d db_ms=%.1f",
-            owner.method,
-            owner.route,
-            owner.kind,
-            self.status,
-            seconds * 1000,
-            "over" if seconds > BUDGET_SECONDS else "ok",
-            owner.statements,
-            owner.statement_seconds * 1000,
-        )
+        if LOG.isEnabledFor(logging.INFO):  # its arguments are not even computed for a logger that writes no INFO
+            LOG.info(
+                "hub.request method=%s route=%s kind=%s status=%d ms=%.1f budget=%s statements=%d db_ms=%.1f",
+                owner.method,
+                owner.route,
+                owner.kind,
+                self.status,
+                seconds * 1000,
+                "over" if seconds > BUDGET_SECONDS else "ok",
+                owner.statements,
+                owner.statement_seconds * 1000,
+            )
         # what still runs in this context - an open stream or WebSocket, a task the request started - is named apart
         owner.answered = True
 
@@ -509,16 +510,53 @@ def query_text(query: object) -> str:
     return f"({type(query).__name__})"
 
 
+_COMPOSED: dict[tuple[object, ...], Shape] = {}
+"""The shapes of composed statements, by `composed_key`; at most `MAX_SHAPES`, like `_SHAPES`."""
+
+
+def composed_key(query: sql.Composable) -> tuple[object, ...]:
+    """The key under which the shape of a composed query is remembered: its structure with the SQL parts and
+    identifiers as written and the text of its placeholders, each part tagged by its kind, and every other part (a
+    `sql.Literal` and anything else `composed_text` writes as `?`) as the bare tag `?` - so no value reaches the key,
+    and two queries share a key only when `composed_text` gives both the same text. It reads the parts without
+    rendering them (`_obj`, psycopg's own field; `test_timing.test_the_composed_key_reads_psycopgs_parts` fails when it
+    moves)."""
+    if isinstance(query, sql.Composed):
+        return ("C", *(composed_key(part) for part in query._obj))
+    if isinstance(query, sql.SQL):
+        return ("S", query._obj)
+    if isinstance(query, sql.Identifier):
+        return ("I", *query._obj)
+    if isinstance(query, sql.Placeholder):
+        return ("P", query.as_string(None))
+    return ("?",)
+
+
+def _shape(text: str) -> Shape:
+    folded = _SPACE.sub(" ", _LITERALS.sub("?", text)).strip() or EMPTY_STATEMENT
+    digest = hashlib.blake2b(folded.encode("utf-8"), digest_size=6).hexdigest()
+    # a constant the pattern did not recognise could carry a value: such a statement is named by its hash alone
+    return Shape(digest, f"(statement {digest})" if _LEFTOVER.search(folded) else folded[:SQL_SHOWN])
+
+
 def shape_of(query: object) -> Shape:
-    """The shape of a statement (module docstring); a text seen before is looked up, not shaped again."""
+    """The shape of a statement (module docstring); a text seen before is looked up, not shaped again, and so is a
+    composed query of the same structure (`composed_key`), without rendering its text again."""
+    if isinstance(query, sql.Composable):
+        key = composed_key(query)
+        known = _COMPOSED.get(key)
+        if known is not None:
+            return known
+        shape = _shape(composed_text(query))
+        with _SHAPES_LOCK:
+            if len(_COMPOSED) < MAX_SHAPES:
+                _COMPOSED[key] = shape
+        return shape
     text = query_text(query)
     found = _SHAPES.get(text)
     if found is not None:
         return found
-    folded = _SPACE.sub(" ", _LITERALS.sub("?", text)).strip() or EMPTY_STATEMENT
-    digest = hashlib.blake2b(folded.encode("utf-8"), digest_size=6).hexdigest()
-    # a constant the pattern did not recognise could carry a value: such a statement is named by its hash alone
-    shape = Shape(digest, f"(statement {digest})" if _LEFTOVER.search(folded) else folded[:SQL_SHOWN])
+    shape = _shape(text)
     with _SHAPES_LOCK:
         if len(_SHAPES) < MAX_SHAPES:
             _SHAPES[text] = shape
@@ -551,14 +589,28 @@ _COMMAND_SHAPES = {
 }
 
 
+_COMMAND_SEEN: dict[str | bytes, Shape] = {}
+
+
 def command_shape(command: object) -> Shape:
     """The shape of a command the connection sends itself (`TimedConnection`): the fixed name of its prefix in
-    `COMMANDS`, else `OTHER_COMMAND` - never the savepoint, cursor, statement or transaction name that follows it."""
+    `COMMANDS`, else `OTHER_COMMAND` - never the savepoint, cursor, statement or transaction name that follows it. A
+    command text or bytes seen before is looked up (at most `MAX_SHAPES`; the remembered texts never reach a line or a
+    figure)."""
+    known = _COMMAND_SEEN.get(command) if isinstance(command, str | bytes) else None
+    if known is not None:
+        return known
     text = _SPACE.sub(" ", query_text(command)).strip().upper()
+    shape = _COMMAND_SHAPES[OTHER_COMMAND]
     for prefix, name in COMMANDS:
         if text == prefix or text.startswith(prefix + " "):
-            return _COMMAND_SHAPES[name]
-    return _COMMAND_SHAPES[OTHER_COMMAND]
+            shape = _COMMAND_SHAPES[name]
+            break
+    if isinstance(command, str | bytes):
+        with _SHAPES_LOCK:
+            if len(_COMMAND_SEEN) < MAX_SHAPES:
+                _COMMAND_SEEN[command] = shape
+    return shape
 
 
 def statement_done(query: Any, seconds: float, *, command: bool = False) -> None:
