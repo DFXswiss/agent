@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/read.monitoring.runner_hours.json",
+  "title": "audit detail read.monitoring.runner_hours",
+  "description": "detail of audit rows with action read.monitoring.runner_hours (08-monitoring.md section 6.3a, ADR-1291, feature start_device_capacity): authenticated read of the used device capacity per hour of an organization, per person and per kind; the target is in target_kind/target_id. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "$ref": "../common.json#/$defs/empty"
+}

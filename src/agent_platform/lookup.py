@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import re
 import unicodedata
+import weakref
 from collections.abc import Iterator
 from dataclasses import dataclass
 from importlib import resources
@@ -162,7 +163,21 @@ def usage(parser: Parser) -> str:
     return text.removeprefix("usage: ")
 
 
+_READ: weakref.WeakKeyDictionary[argparse.ArgumentParser, list[Entry]] = weakref.WeakKeyDictionary()
+"""The entries of every tree read so far (`entries`), while the tree lives."""
+
+
 def entries(root: argparse.ArgumentParser) -> list[Entry]:
+    """Every command of the tree with its usage and its tokens, read once per tree: the tree does not change after
+    `cli.build_parser` built it, and the usage of each command (`argparse`'s `format_usage`) is the costly part of a
+    search, so a second search on the same tree reads none of it again."""
+    found = _READ.get(root)
+    if found is None:
+        found = _READ[root] = _entries(root)
+    return found
+
+
+def _entries(root: argparse.ArgumentParser) -> list[Entry]:
     found = []
     for command, parser in walk(root):
         doc = parser.doc
