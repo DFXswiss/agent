@@ -13,8 +13,9 @@ extension point `<area>/device_state.py:SECTION`).
   with, nor a `subagent.stop`) and those it refused (`refused`, each with its code), both only while their operation is
   `accepted` or `executing`, oldest first, at most `LIST_MAX` each. Empty while no such child exists.
 - `refused_children` (SUBAGENT-RETRY), only to a device that announced `subagent.retry`: the children of its sessions
-  a device refused for capacity before they worked, each with the hub's next attempt or without one
-  (`agent_hub.operations.remote.refused`), so the parent's device learns the hub's decision instead of waiting.
+  that have not ended that a device refused for capacity before they worked, each with the hub's next attempt or
+  without one (`agent_hub.operations.remote.refused`), so the parent's device learns the hub's decision instead of
+  waiting - as long as the parent lives, also when the device reads its state only much later.
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "release_heads": list(releases.RELEASE_HEADS),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
-        "refused_children": remote.refused(request.connection, request.device_id, request.now) if follows else OMIT,
+        "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,
     }
 
 

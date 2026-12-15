@@ -15,11 +15,13 @@ its `operation_id` and the `reason` it waits. This area follows the chain:
   on the attempt (the answer of `get_subagent_result` keeps the ID asked for);
 - `waits` (from the view and the end ping): the hub decides in the refusal's transaction whether an attempt follows
   and says so in `refused_children` of the device state (the refused child with `attempt_id`, or without one); this
-  device keeps no clock of its own (E-76, ADR-820). The hub lists a decision for an hour; `keep` stores it with the
-  session once first seen (`runner.session.retry_decided`), so after that hour and after a restart of this daemon the
-  decision still counts and a missing one means only "never decided". A local child that a device refused for
-  capacity before it ever started (`runner.session.failure_reason`, `ready_at` NULL) the hub has not decided about yet
-  - it has not received its end - is answered `requested` and its end is not pinged; with an attempt its own end is
+  device keeps no clock of its own (E-76, ADR-820). The hub lists a decision as long as the parent has not ended,
+  whenever this device reads its state; `keep` stores it with the session once first seen
+  (`runner.session.retry_decided`), so it also counts after a restart of this daemon and after the parent's end, and a
+  missing one means only "not decided yet". A local child that a device refused for capacity before it ever started
+  (`runner.session.failure_reason`, `ready_at` NULL) the hub has not decided about yet - it has not received its end -
+  is answered `requested` with a cause that promises no retry (`undecided`) and its end is not pinged; with an
+  attempt its own end is
   never pinged (the attempt's turns and end are), without one its end counts as before (`alone`: no other device can
   take it). A hub without the field (an older one) decides nothing: the end counts at once;
 - `explained`: the answer of a failed child, and of a child that waits for capacity, carries `reason` (`{code,
@@ -46,6 +48,9 @@ FIELD = "refused_children"
 CAUSE_WAITING = (
     "The device had no {what} for this subagent ({code}); the platform tries it again on another device and starts it"
     " as soon as one has room."
+)
+CAUSE_UNDECIDED = (
+    "The device had no {what} for this subagent ({code}); the hub has not decided yet whether another device takes it."
 )
 CAUSE_FAILED = "The subagent failed ({code}{detail})."
 CAUSE_FAILED_CAPACITY = "The subagent could not start: the device had no {what} for it ({code}{detail})."
@@ -77,8 +82,8 @@ NONE = "none"
 
 async def keep(conn: AsyncConnection[Any], desired: Mapping[str, Any] | None) -> None:
     """Keep the hub's decisions of `refused_children` with the sessions here, once first seen
-    (`runner.session.retry_decided`): the hub lists a decision for an hour only, and a missing entry must mean only
-    "never decided", also after that hour and after a restart of this daemon (module docstring)."""
+    (`runner.session.retry_decided`): a missing entry must mean only "not decided yet", also after a restart of this
+    daemon and after the parent's end, when the hub no longer lists it (module docstring)."""
     found = decisions(desired) or {}
     by_value: dict[str, list[str]] = {ATTEMPT: [], NONE: []}
     for child_id, attempt in found.items():
@@ -123,9 +128,12 @@ def reason_of(code: str, detail: str | None) -> dict[str, str]:
     return {"code": code} if not detail else {"code": code, "detail": detail}
 
 
-def cause_of(code: str, detail: str | None, *, waiting: bool, single: bool = False) -> str:
-    """`cause` of an answer: one English sentence, two for a refused child no other device can take (`single`)."""
+def cause_of(code: str, detail: str | None, *, waiting: bool, single: bool = False, undecided: bool = False) -> str:
+    """`cause` of an answer: one English sentence, two for a refused child no other device can take (`single`); for a
+    refused child the hub has not decided about yet (`undecided`) one that promises no retry."""
     what = WHAT.get(detail or "", "room")
+    if undecided:
+        return CAUSE_UNDECIDED.format(what=what, code=code if not detail else f"{code}, {detail}")
     if waiting:
         return CAUSE_WAITING.format(what=what, code=code if not detail else f"{code}, {detail}")
     suffix = f", {detail}" if detail else ""
@@ -142,6 +150,7 @@ async def explained(
     *,
     waiting: bool = False,
     single: bool = False,
+    undecided: bool = False,
 ) -> dict[str, Any]:
     """`answer` with `reason` and `cause` for a guest that knows them (module docstring), else as it is; nothing
     without a `code`."""
@@ -149,7 +158,7 @@ async def explained(
     if code is None or not await guest_features.current_guest(conn, caller.vm_id, guest_features.SUBAGENT_RETRY):
         return out
     out["reason"] = reason_of(code, detail)
-    out["cause"] = cause_of(code, detail, waiting=waiting, single=single)
+    out["cause"] = cause_of(code, detail, waiting=waiting, single=single, undecided=undecided)
     return out
 
 

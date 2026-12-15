@@ -13,8 +13,8 @@ ALTER TABLE runner.session ADD COLUMN failure_reason text NULL CHECK (failure_re
 ALTER TABLE runner.session ADD COLUMN failure_detail text NULL CHECK (failure_detail ~ '^[a-z][a-z0-9_]{0,63}$');
 -- `runner.session.retry_decided`: the hub's decision about a child a device refused for capacity before it worked, kept
 -- once this device first saw it in `refused_children` (`subagents.retries.keep`): `attempt` (an attempt follows) or
--- `none` (no other device can take it); NULL: never decided - the hub lists a decision for an hour only, and the
--- device keeps no clock of its own.
+-- `none` (no other device can take it); NULL: not decided yet - the hub lists a decision while the parent has not
+-- ended, and the kept one also holds after the parent's end and without a hub.
 ALTER TABLE runner.session ADD COLUMN retry_decided text NULL CHECK (retry_decided IN ('attempt', 'none'));
 ALTER TABLE runner.remote_child ADD COLUMN retry_of uuid NULL;
 CREATE INDEX remote_child_retry_of ON runner.remote_child (retry_of) WHERE retry_of IS NOT NULL;

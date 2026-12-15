@@ -1603,7 +1603,7 @@
         },
         "refused_children": {
           "type": "array",
-          "description": "SUBAGENT-RETRY: the children of this device's sessions that a device refused with capacity_exhausted before they worked and that ended within the last hour, each with the hub's next attempt (attempt_id, also listed in remote_children with retry_of) or without one: then no attempt follows. Sent only to a device that announced subagent.retry. Absent: an older hub, or a device without the feature",
+          "description": "SUBAGENT-RETRY: the children of this device's sessions that have not ended that a device refused with capacity_exhausted before they worked, listed as long as their parent has not ended, each with the hub's next attempt (attempt_id, also listed in remote_children with retry_of) or without one: then no attempt follows. Sent only to a device that announced subagent.retry. Absent: an older hub, or a device without the feature",
           "items": {
             "type": "object",
             "properties": {

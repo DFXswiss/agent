@@ -691,12 +691,13 @@ class Subagents:
                 return {"session_id": child_id, "state": "requested"} if requested else None
             if row.parent_id != caller.id or row.task_id != caller.task_id:
                 return None
-            if retries.waits(row, self.env.desired) or retries.attempted(row, self.env.desired):
-                # refused for capacity before it started: the hub has not decided yet, or it tries it again and the
-                # attempt is not recorded here yet (`retries`)
+            undecided = retries.waits(row, self.env.desired)
+            if undecided or retries.attempted(row, self.env.desired):
+                # refused for capacity before it started: the hub has not decided yet (a cause that promises no
+                # retry), or it tries it again and the attempt is not recorded here yet (`retries`)
                 waiting = {"session_id": child_id, "state": "requested"}
                 return await retries.explained(
-                    conn, caller, waiting, row.failure_reason, row.failure_detail, waiting=True
+                    conn, caller, waiting, row.failure_reason, row.failure_detail, waiting=True, undecided=undecided
                 )
         full = await self.turns.view(row) if await self.turns.current(row) else None
         answer = full if full is not None else await self._former_view(row)

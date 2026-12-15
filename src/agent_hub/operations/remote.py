@@ -181,24 +181,26 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
 REFUSED_SQL = (
     "SELECT c.id::text, (SELECT a.id::text FROM hub.session a WHERE a.retry_of = COALESCE(c.retry_of, c.id)"
     " AND (a.created_at, a.id) > (c.created_at, c.id) ORDER BY a.created_at, a.id LIMIT 1)"
-    " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+    " FROM hub.session p JOIN hub.session c ON c.parent_session_id = p.id"
     # the literals of the index predicate, never parameters: a generic plan matches the partial index only so
-    " WHERE c.parent_session_id IS NOT NULL AND c.state = 'failed' AND c.state_reason = 'capacity_exhausted'"
-    " AND c.first_working_at IS NULL AND c.ended_at > %s AND p.device_id = %s ORDER BY c.ended_at, c.id"
+    " WHERE p.device_id = %s AND p.state NOT IN ('stopped', 'failed')"
+    " AND c.state = 'failed' AND c.state_reason = 'capacity_exhausted' AND c.first_working_at IS NULL"
+    " ORDER BY c.ended_at, c.id"
 )
-"""The refused children of a device's sessions (`refused`), driven by the children refused within `RECENT`: a range
-scan of the partial index `session_child_refused` (`ended_at`, predicate as above), each parent by the session primary
-key, the attempt by `session_retry_of`. The cost follows the refusals of the last hour, never the device's history
-(ADR-1191 section 6)."""
+"""The refused children of a device's sessions (`refused`), driven by the device's sessions that have not ended: the
+partial index `session_device_live` (`device_id`, predicate as above), their children by `session_parent`, the attempt
+by `session_retry_of`. The cost follows the sessions running on the device now, never its history (ADR-1191 section
+6)."""
 
 
-def refused(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:
+def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
     """`refused_children` of the device state, for a device that announced `subagent.retry`: every child of its
-    sessions that a device refused with `capacity_exhausted` before it ever worked and that ended within `RECENT`, with
-    the hub's next attempt (`attempt_id`) or without one - then no attempt follows (`agent_hub.sessions.child_retry`
-    decided so in the refusal's transaction). The parent's device waits for nothing of its own: a refused child it
-    does not find here yet is one the hub has not received."""
-    rows = connection.execute(REFUSED_SQL, (now - RECENT, device_id)).fetchall()
+    sessions that have not ended that a device refused with `capacity_exhausted` before it ever worked, with the hub's
+    next attempt (`attempt_id`) or without one - then no attempt follows (`agent_hub.sessions.child_retry` decided so
+    in the refusal's transaction). Listed as long as the parent has not ended, whenever the device reads its state
+    (no window: a device that reads it only hours later still learns the decision). The parent's device waits for
+    nothing of its own: a refused child it does not find here yet is one the hub has not received."""
+    rows = connection.execute(REFUSED_SQL, (device_id,)).fetchall()
     return [
         {"session_id": child} if attempt is None else {"session_id": child, "attempt_id": attempt}
         for child, attempt in rows

@@ -146,6 +146,22 @@ def test_without_another_device_that_follows_the_chain_no_attempt_is_made(ops: O
     assert _state(ops, ops.device)["refused_children"] == [{"session_id": child}]
 
 
+def test_a_device_that_reads_its_state_only_after_hours_still_gets_the_decision(ops: Ops) -> None:
+    """Review 2 of #1310: the hub lists its decision as long as the parent has not ended, whenever the parent's device
+    reads its state - not only for an hour - so a device that was away never leaves its child undecided; once the
+    parent ended the entry is gone."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, other, 3)
+    _task, parent, _operation, child = _child(ops)
+    _refuse(ops, child)
+    (attempt,) = [found[0] for found in _attempts(ops, child)]
+    ops.hub.clock.advance(3 * 3600)  # the device read no state for three hours
+    assert _state(ops, ops.device)["refused_children"] == [{"session_id": child, "attempt_id": attempt}]
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE id = %s", ops.hub.clock(), parent)
+    assert _state(ops, ops.device)["refused_children"] == []
+
+
 def test_no_attempt_for_a_closed_task_or_an_ending_parent(ops: Ops) -> None:
     other = ops.scene.other_device
     _announce(ops, ops.device, other)

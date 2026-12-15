@@ -65,7 +65,9 @@ def test_a_refused_child_waits_for_the_hubs_decision_and_fails_when_no_attempt_f
         assert found.pinged == []  # no end ping while the hub's decision is not here
         waiting = await found.read(parent, {"session_id": child})
         assert (waiting["state"], waiting["reason"]) == ("requested", {"code": "capacity_exhausted"})
-        assert "tries it again on another device" in waiting["cause"]
+        # undecided: the cause promises no retry (Review 2 of #1310)
+        assert waiting["cause"] == retries.CAUSE_UNDECIDED.format(what="room", code="capacity_exhausted")
+        assert "tries it again" not in waiting["cause"]
         state(found, refused_children=[{"session_id": child}])  # no attempt follows
         await found.tick()
         assert [ping.child_session_id for ping in found.pinged] == [child]
@@ -78,9 +80,9 @@ def test_a_refused_child_waits_for_the_hubs_decision_and_fails_when_no_attempt_f
 
 
 def test_the_hubs_decision_is_kept_after_its_window_and_a_restart(rig: Rig) -> None:
-    """The hub lists a decision for an hour only: kept with the session once first seen, so after the entry disappeared
-    and after a restart of the daemon (its memory of pings gone) the child stays failed with its reason - never
-    `requested` again."""
+    """The hub lists a decision while the parent lives: kept with the session once first seen, so after the entry
+    disappeared and after a restart of the daemon (its memory of pings gone) the child stays failed with its reason -
+    never `requested` again."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -89,7 +91,7 @@ def test_the_hubs_decision_is_kept_after_its_window_and_a_restart(rig: Rig) -> N
         state(found, refused_children=[{"session_id": child}])
         await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
         assert (await found.stored(child)).retry_decided == retries.NONE
-        state(found, refused_children=[])  # the hour passed: the hub lists it no more
+        state(found, refused_children=[])  # the hub lists it no more
         await found.tick()
         assert [ping.child_session_id for ping in found.pinged] == [child]
         failed = await found.read(parent, {"session_id": child})
@@ -250,5 +252,9 @@ def test_the_failure_reason_and_detail_are_kept_with_the_session(rig: Rig) -> No
             "The device had no disk space for this subagent (capacity_exhausted, disk)"
         )
         assert retries.cause_of("agent_exited", None, waiting=False) == "The subagent failed (agent_exited)."
+        assert retries.cause_of("capacity_exhausted", "disk", waiting=True, undecided=True) == (
+            "The device had no disk space for this subagent (capacity_exhausted, disk); the hub has not decided yet"
+            " whether another device takes it."
+        )
 
     run(rig, body)
