@@ -16,14 +16,16 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.central import store as central
 from agent_hub.device import runner_version
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, reschedule
 from agent_hub.scheduler.core import CATEGORIES, DEVICE_OUTDATED, Candidate, NoPlacement, Placement, choose, judge
 from agent_hub.stream import presence
 from agent_runner.sync import ws as runner_ws
-from tests.platform.hub.device.support import org_device_scene
+from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
+from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.scheduler.test_core import NOW, A, B, C, dev
 from tests.platform.hub.tasks.support import Desk
 
@@ -185,6 +187,56 @@ def test_no_child_starts_on_a_parent_device_below_the_minimum(world: World) -> N
     _set(desk, device, None)
     with desk.hub.pool.connection() as connection:
         assert placement.below_minimum(connection, UUID(device))
+
+
+def test_a_central_executor_below_the_minimum_is_handed_no_operation(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`central.store.route_operation`: an operation that needs a credential goes to the online executor that serves
+    the workgroup; one whose runner is below the minimum gets none, and the session's own device executes it (None)."""
+    desk = Desk(org_device_scene(world))
+    device, executor = desk.scene.device, desk.scene.other_device
+    desk.execute(
+        "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = ANY(%s::uuid[])", [device.id, executor.id]
+    )
+    desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [central.HANDOVER], device.id)
+    monkeypatch.setattr(central, "serving", lambda _connection, _root, _function: [UUID(executor.id)])
+    monkeypatch.setattr(central, "online", lambda _connection, devices, **_options: list(devices))
+
+    def routed() -> UUID | None:
+        with desk.hub.pool.connection() as connection:
+            return central.route_operation(
+                connection,
+                device=UUID(device.id),
+                wg_id=UUID(desk.wg),
+                operation_type="github.comment",
+                root_key=desk.hub.config.platform_root_key,
+                now=desk.hub.clock(),
+                online_seconds=desk.hub.config.device_online_seconds,
+            )
+
+    assert routed() == UUID(executor.id)
+    _set(desk, executor.id, None)
+    assert routed() is None
+    _set(desk, executor.id, runner_version.MINIMUM)
+    assert routed() == UUID(executor.id)
+
+
+def test_the_platform_overview_shows_the_runner_version(world: World, fleet: Fleet) -> None:
+    """`GET /v1/platform/fleet` names the running and the expected runner version of every device."""
+    desk = Desk(org_device_scene(world))
+    grant_operator(desk, fleet, desk.scene.writer)
+    _set(desk, desk.scene.other_device.id, None)
+    answer = desk.scene.writer.browser.get("/v1/platform/fleet")
+    assert answer.status_code == 200, answer.text
+    shown = {row["device_id"]: row["runner_version"] for row in answer.json()["devices"]}
+    current = runner_version.MINIMUM
+    assert shown[desk.scene.device.id] == {"state": "ok", "running": current, "expected": current}
+    assert shown[desk.scene.other_device.id] == {
+        "state": "below_minimum_version",
+        "running": None,
+        "expected": current,
+    }
 
 
 def test_the_device_list_shows_below_minimum_version_with_both_versions(world: World) -> None:

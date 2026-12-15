@@ -31,10 +31,13 @@ working: queued by the runner); after `stopping`/`stopped`/`failed` (or on a clo
 creates a new main session placed by the scheduler on any suitable device (triggered by the prompt's author). The hint
 carries `via_agent: true` when the user's agent sent the prompt (ADR-083 section 1). A prompt that waits for a device
 (the main session has none and waits with a reason of the category `waiting_for_device`, or its device is offline)
-notifies its author once (`prompt.waiting_for_device`). That session continues the **same conversation**: the device
-state names the previous main session (`resume_from`) and the task's newest context checkpoint (`context`), which the
-runner restores before it resumes the agent (03-api.md section 4.6.3, ADR-072); only when no checkpoint can be used does
-the session start a new conversation, and the runner reports that. Replays answer the original `scope_seq` and session.
+notifies its author once (`prompt.waiting_for_device`); so does a prompt to a started main session on a device below the
+minimum runner version, which gets no hint (KONZEPT E-88: its device state withholds the prompt, and the failover
+sweep continues the session on another device, `agent_hub.failover.outdated`). That session continues the **same
+conversation**: the device state names the previous main session (`resume_from`) and the task's newest context
+checkpoint (`context`), which the runner restores before it resumes the agent (03-api.md section 4.6.3, ADR-072);
+only when no checkpoint can be used does the session start a new conversation, and the runner reports that. Replays
+answer the original `scope_seq` and session.
 **A task that moves** (ADR-631 sections 3 and 4, `agent_hub.capacity`): behind the gate `AGENT_HUB_CAPACITY_MOVE`, the
 room of a task whose main session waits (`idle`, `suspended`) on a short device is computed before `append_events`
 (`rebalance.prepare`), and after `lock_task` the prompt asks the device to release the session (`rebalance.on_prompt`,
@@ -81,6 +84,7 @@ from agent_hub.capacity import rebalance, room
 from agent_hub.config import ModelCatalog
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import notify
 from agent_hub.events.store import StoredEvent, append_events, hub_error, stored_event
@@ -872,6 +876,33 @@ def _routed(connection: Connection, task_id: UUID, item: StoredEvent, session_id
     return {"scope_seq": item.scope_seq, "session_id": session_id}
 
 
+def _to_live(
+    connection: Connection,
+    task: TaskRow,
+    main: SessionRow,
+    item: StoredEvent,
+    *,
+    now: datetime,
+    window: int,
+    effects: Effects,
+) -> bool:
+    """A prompt routed to the live main session `main` (module docstring): the hint `prompt` to its device; whether
+    the prompt waits for a device. A session without a device waits with the task's scheduling reason; a started
+    session on a device below the minimum runner version takes no new prompt (KONZEPT E-88): no hint, it waits like
+    one on an offline device, and the failover sweep continues it on another device (`agent_hub.failover.outdated`)."""
+    if main.device_id is None:
+        # a person wrote: the platform's automatic attempt waits no longer for its time (HOT-51)
+        recovery.hurry(connection, main.id)
+        return CATEGORIES.get(task.state_reason or "") == WAITING_FOR_DEVICE
+    if runner_version.withheld(runner_version.device_below(connection, main.device_id), main.state):
+        return True
+    hint: dict[str, Any] = {"session_id": str(main.id), "scope_id": item.scope_id, "scope_seq": item.scope_seq}
+    if ACTING_AGENT.get() is not None:
+        hint["via_agent"] = True
+    effects.hint(main.device_id, PROMPT_HINT, hint)
+    return not presence.is_online(connection, main.device_id, now, window)
+
+
 def add_prompt(
     context: HubContext,
     user: UUID,
@@ -961,21 +992,7 @@ def add_prompt(
             waiting = waits_for_device(decision)
         else:
             session_id = str(main.id)
-            if main.device_id is None:  # it waits with the task's scheduling reason
-                waiting = CATEGORIES.get(task.state_reason or "") == WAITING_FOR_DEVICE
-                # a person wrote: the platform's automatic attempt waits no longer for its time (HOT-51)
-                recovery.hurry(connection, main.id)
-            else:
-                waiting = not presence.is_online(connection, main.device_id, now, window)
-            if main.device_id is not None:
-                hint: dict[str, Any] = {
-                    "session_id": session_id,
-                    "scope_id": item.scope_id,
-                    "scope_seq": item.scope_seq,
-                }
-                if ACTING_AGENT.get() is not None:
-                    hint["via_agent"] = True
-                outcome.effects.hint(main.device_id, PROMPT_HINT, hint)
+            waiting = _to_live(connection, task, main, item, now=now, window=window, effects=outcome.effects)
             refresh_task(connection, task, now, actor, outcome.effects)
         if waiting:
             outcome.notices.extend(notify_waiting(connection, item.id, now))

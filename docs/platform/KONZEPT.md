@@ -3917,6 +3917,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Der Runner nennt seine Version bei jeder Verbindung seines Live-Kanals; ein Runner, der keine nennt, ist älter als diese Regel und liegt unter jeder Mindestversion.
   3. **Keine Aufträge unter der Mindestversion.**
      Ein solches Gerät bekommt keine neue Session, keine Folge-Session, keinen Umzug, keinen Subagenten, keine neue Geräte-Anfrage und als zentraler Ausführer keine Operation.
+     Auch ein neuer Prompt und eine neue Anweisung an einen Subagenten sind Aufträge: Für sie gilt das Gerät wie ein Gerät, das offline ist.
+     Die ruhende Session macht als Nachfolgerin auf einem Gerät mit der Mindestversion weiter, aus dem neuesten Checkpoint, wie nach einem Geräteausfall; ein Subagent dort endet wie einer auf einem ausgefallenen Gerät.
      Was dort läuft, wird nicht beendet.
      Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
   4. **Sichtbar.**

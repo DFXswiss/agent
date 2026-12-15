@@ -39,6 +39,8 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.sessions.derive import STARTUP
+
 Connection = psycopg.Connection[Any]
 HEADER = "agent-runner-version"
 """The header of the upgrade request of `GET /v1/device/ws` that names the runner's version (lower case, as Starlette
@@ -80,6 +82,13 @@ def below(version: int | None) -> bool:
 def meets_sql(alias: str) -> str:
     """SQL over a device `alias` of `hub.device`: its running runner meets `MINIMUM` (NULL, unknown, does not)."""
     return f"COALESCE({alias}.runner_version >= {MINIMUM:d}, false)"
+
+
+def withheld(below: bool, state: str) -> bool:
+    """A device holds no new instruction for a session in `state` (a prompt, an instruction of `subagent.instruct`):
+    its runner is below the minimum (`below`) and the session has started - a start handed before keeps its first
+    instruction (`agent_hub.failover.outdated`)."""
+    return below and state not in STARTUP
 
 
 def device_below(connection: Connection, device_id: object) -> bool:

@@ -17,6 +17,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.device import runner_version
+from agent_hub.failover import sweep as failover_sweep
 from agent_hub.operations import placement
 from agent_hub.operations.register import CHILD_VERSION_REFUSAL
 from agent_hub.sessions.taskstate import TaskRow, lock_task
@@ -30,6 +31,7 @@ from tests.platform.hub.operations.test_child_model import (
     _parent_on_old,
     _room,
 )
+from tests.platform.hub.operations.test_remote_children import _remote_child, _route, _state
 
 
 @pytest.fixture(params=[False, True], ids=["switch-off", "switch-on"])
@@ -89,6 +91,33 @@ def test_a_child_bound_to_a_parent_below_the_minimum_is_refused(ops: Ops, moving
     )
     operation, answer = ops.decide(parent, SUBAGENT)
     _assert_denied(ops, operation, answer)
+
+
+def test_an_instruction_to_a_resting_child_on_an_old_device_ends_it_like_a_failed_device(ops: Ops) -> None:
+    """`subagent.instruct` to a child placed on another device (ADR-631 section 7) whose runner then falls below the
+    minimum: its device state does not list the instruction, and the failover sweep ends the child like one on a failed
+    device (`stopped`/`device_failed`; the main session elsewhere may ask for a new subagent)."""
+    original = ops.hub.app.state.hub
+    ops.hub.app.state.hub = replace(original, config=replace(original.config, capacity_move=True))
+    try:
+        _task, parent, request, child = _remote_child(ops)
+        other = ops.scene.other_device
+        assert _route(ops, request, child, "accepted", other) == [(1, "ok", None)]
+        ops.desk.walk(child, "vm_assigning", "prompt_delivering", "working", "idle", device=other)
+        instruct = ops.decide(parent, "subagent.instruct")[0]
+        assert _route(ops, instruct, child)[0][1] == "ok"
+        listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
+        assert [item["operation_id"] for item in listed[child]["child_prompts"]] == [instruct]
+        ops.desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", other.id)
+        listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
+        assert "child_prompts" not in listed[child]
+        assert failover_sweep.sweep(ops.hub.app.state.hub) == 1
+        assert ops.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [
+            ("stopped", "device_failed")
+        ]
+        assert ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", parent) != [("stopped",)]
+    finally:
+        ops.hub.app.state.hub = original
 
 
 def test_the_placement_never_falls_back_to_a_parent_below_the_minimum(ops: Ops) -> None:
