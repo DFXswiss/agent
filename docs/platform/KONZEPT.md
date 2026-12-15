@@ -4204,6 +4204,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
     Es gibt keine Messung der Dauer jeder Anfrage und jeder Anweisung, keinen Alarm für eine einzelne Anfrage über der Grenze, keine Ansicht für den Betreiber, keinen Test in CI, der fehlschlägt, wenn eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht, und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7)
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers
+- Regel / Stelle: [E-87](#e-87) Das Routing der Prompts eines grossen Batches, ganz kalt
+  - Gebauter Stand heute: `GET /v1/device/state` für ein Gerät mit vielen Tasks und die anderen Routen, die die Anweisung des Routings ausführen (`GET /v1/tasks/{task}/queue`, das Zurückziehen eines Prompts, `GET /v1/me/orchestrator` und die Einträge `session` und `release` von `POST /v1/device/outbox`), brauchen ganz kalt mehr als 100 ms, wenn der Batch gross ist.
+    Gemessen nach Pull Request #1190 (Messung der Anweisung bei 12 Millionen Audit-Zeilen und 5,3 Millionen Übergängen, ein Batch von 30 Tasks mit 406 Main-Sessions): ganz kalt 60 bis 189 ms, mit gecachten Übergängen 24 bis 55 ms, warm 16 bis 18 ms; die Messung je Route steht im Pull Request.
+    Ursache: `MAIN_SESSIONS_SQL` (`agent_hub.sessions.prompts`) liest bei jeder Anfrage die Übergänge beendeter Main-Sessions erneut, deren Schritte sich nicht mehr ändern; ganz kalt sind das etwa 760 bis 870 Seiten von `session_transition_working`.
+    Reparatur: Der Hub speichert beim Ende einer Main-Session eine Zusammenfassung ihrer Schritte und liest diese statt ihrer Übergänge.
+    Das ist ein offener Verstoss gegen E-87, keine Ausnahme; er steht nicht in ADR-1191 Abschnitt 5 oder 9 (ADR-1191 Abschnitte 5 und 6)
+  - Schließt: ein eigener Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))
