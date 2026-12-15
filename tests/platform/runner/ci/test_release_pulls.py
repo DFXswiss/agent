@@ -246,6 +246,7 @@ def test_the_app_calls_answer_what_github_answers(tmp_path: Path) -> None:
     assert asyncio.run(app.ahead(repository, "nowhere", "develop")) is None
     number = asyncio.run(app.open_release(repository, "develop", "staging", title="t", body="b"))
     assert number == 100
+    assert setup.double.pulls[REPO][-1]["draft"] is True  # a new pull request is a draft (ADR-1298)
     with pytest.raises(GitHubUnavailable, match="unprocessable"):  # GitHub keeps one open per head and base
         asyncio.run(app.open_release(repository, "develop", "staging", title="t", body="b"))
     with pytest.raises(GitHubUnavailable, match="unprocessable"):  # no commit to release

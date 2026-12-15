@@ -1013,10 +1013,11 @@ class AppGitHub:
         return found
 
     async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int:
-        """Open the pull request `head` -> `base` from the repository's own branch; its number (module docstring)."""
+        """Open the pull request `head` -> `base` from the repository's own branch, as a draft (ADR-1298: the GitHub
+        client refuses a new pull request that is not one; a person marks it ready); its number (module docstring)."""
 
         async def post(client: GitHubClient) -> int:
-            payload = {"title": title, "head": head, "base": base, "body": body}
+            payload = {"title": title, "head": head, "base": base, "body": body, "draft": True}
             answer = await client.request("POST", f"/repos/{repository.repo}/pulls", body=payload)
             number = answer.data.get("number") if isinstance(answer.data, dict) else None
             if not isinstance(number, int) or isinstance(number, bool) or number < 1:

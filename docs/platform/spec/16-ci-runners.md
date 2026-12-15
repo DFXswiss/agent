@@ -2442,7 +2442,8 @@ A restarted controller follows a head again under a new run; the page lists the 
   through the app (`GET /repos/{repo}/compare/{base}...{head}`, `ahead_by`) and, when the head branch has commits the
   base branch lacks, opens the pull request itself (`POST /repos/{repo}/pulls`, title `Release: <head> -> <base>`, a
   body with the commit count and the checklist of the old workflows: review all changes, verify CI passes, approve and
-  merge when ready for the base - "production" for `main`).
+  merge when ready for the base - "production" for `main`), as a draft (`draft: true`): the runner's GitHub client
+  refuses a new pull request that is not one (ADR-1298), and a person marks it ready.
   The next poll serves it by its release rule: attributed to
   the fixed task and its session, billed there (D-13), not held for Review 1, its checks as in 18.1.
   The controller
