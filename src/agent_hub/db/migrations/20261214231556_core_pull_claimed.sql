@@ -16,6 +16,17 @@
 -- hub, so nothing else changes it. The column is derived, so a change of it alone keeps no version (`hub.keep_row()`'s
 -- bump columns, `agent_hub.storage.history`); every existing pull request gets its value here.
 --
+-- Concurrent writers: a trigger sees only the committed rows of other transactions, so the three writers (the pull
+-- request, a link, the close or reopen of a task) wait for each other, and each computes the claim only after it holds
+-- its locks: the transaction-level advisory lock of the repository (`core_pull_claimed:<repo_id>`) in all three, so a
+-- pull request written while a link of it is not yet committed (or the other way round) is computed by the later of the
+-- two; and a working row locks its task's row `FOR SHARE`, which conflicts with the update of a close or reopen, so a
+-- working row and a change of its task's state wait for each other. The lock is per repository, not per pull request,
+-- so a transaction that writes many pull requests or links (a backup restore, a reconcile) takes one advisory lock per
+-- repository, never one per row. Order: the task's row before the repository, and a close or reopen locks its
+-- repositories in the order of their keys. Every other update of the task waits for an open transaction that inserted a
+-- working row of it (and that one for it), never longer than such a transaction.
+--
 -- The previous hub code writes the same rows; the column has a default and the triggers set it, so it runs unchanged.
 
 ALTER TABLE hub.core_pull ADD COLUMN claimed boolean NOT NULL DEFAULT false;
@@ -32,20 +43,40 @@ $$;
 REVOKE ALL ON FUNCTION hub.core_pull_claimed_now(uuid, integer, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION hub.core_pull_claimed_now(uuid, integer, uuid) TO {writer};
 
+-- The locks (the header): every branch takes them before it reads, and each statement of this function reads with a
+-- new snapshot (READ COMMITTED, a volatile function), so it reads what the transaction it waited for committed.
 CREATE FUNCTION hub.core_pull_claimed() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  repo_key bigint;
 BEGIN
   IF TG_TABLE_NAME = 'core_pull' THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('core_pull_claimed:' || NEW.repo_id, 0));
     NEW.claimed := hub.core_pull_claimed_now(NEW.repo_id, NEW.number, NEW.org_id);
     RETURN NEW;
   END IF;
   IF TG_TABLE_NAME = 'core_pull_task' THEN
+    -- a working row counts only while its task is not closed: the task's row shared, so a close or reopen of the
+    -- task waits for this transaction, and this one for a close or reopen not yet committed
+    IF NEW.role IN ('adopted', 'pushed', 'rebased', 'resolved_conflicts', 'asked') THEN
+      PERFORM 1 FROM hub.task WHERE id = NEW.task_id FOR SHARE;
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('core_pull_claimed:' || NEW.repo_id, 0));
     IF hub.core_pull_claimed_now(NEW.repo_id, NEW.number, NEW.org_id) THEN
       UPDATE hub.core_pull SET claimed = true
         WHERE repo_id = NEW.repo_id AND number = NEW.number AND org_id = NEW.org_id AND NOT claimed;
     END IF;
     RETURN NULL;
   END IF;
-  -- a task closed or opened again: its pull requests with a working row of it (the index `core_pull_task_task`)
+  -- a task closed or opened again (its row locked by the update): the locks of the repositories of its working rows
+  -- in the order of their keys (the index `core_pull_task_task`), then the claims
+  FOR repo_key IN
+    SELECT k FROM (SELECT DISTINCT hashtextextended('core_pull_claimed:' || x.repo_id, 0) AS k
+      FROM hub.core_pull_task x
+      WHERE x.task_id = NEW.id AND x.role IN ('adopted', 'pushed', 'rebased', 'resolved_conflicts', 'asked')) keys
+    ORDER BY k
+  LOOP
+    PERFORM pg_advisory_xact_lock(repo_key);
+  END LOOP;
   UPDATE hub.core_pull p SET claimed = NOT p.claimed
     FROM (SELECT DISTINCT x.repo_id, x.number FROM hub.core_pull_task x
           WHERE x.task_id = NEW.id AND x.role IN ('adopted', 'pushed', 'rebased', 'resolved_conflicts', 'asked')) w
