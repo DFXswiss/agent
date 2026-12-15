@@ -39,7 +39,8 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   these facts (`label_forbidden`), and it refuses such a type without them;
 - `review_once` (ADR-1145): for a type that can write a review comment (`github.review_once.HUB_TYPES`) that passed
   the local checks, the facts its pre-check read - whether the comment is a review, its kind, the pull request's head,
-  its number of defects and the reviews of the same kind the pull request's author already posted for that head -
+  its number of defects, for a Review 2 its blocks_merge, and the reviews of the same kind the pull request's author
+  already posted for that head -
   with the pull request as its link tag (`review_field`),
   and for a `web.request` whether its body carries the review marker (`review_once.web_facts`), in plaintext, only
   towards a hub with `limits.api` 3 or more (`review_facts`, `review_once.hub_takes_facts`): the hub refuses on these
@@ -332,7 +333,7 @@ def review_field(
     a `web.request` those of its parameters (`review_once.web_facts`); empty for every other type. A review comment
     names its pull request as `pull`: the epoch and tag of `crypto.pr_link_tag` of repository and number under the
     workgroup's current key, as a link of a pull request is named (`milestone_fields`), so the hub keeps one review of
-    a kind per pull request and head without reading either (`agent_hub.operations.reviews.claim`)."""
+    a kind per pull request, head and result without reading either (`agent_hub.operations.reviews.claim`)."""
     found = (
         review_once.web_facts(params, github_api_url).registration()
         if op_type == review_once.WEB

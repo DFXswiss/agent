@@ -890,7 +890,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("by_id", U),
     ],
     "dedupe_slot": [("wg_id", U), ("epoch", INT), ("tag", T), ("operation_id", U), ("expires_at", TS)],
-    # ADR-1145, migration 20261214181503_review_claims: one live review comment of a kind per pull request and head
+    # ADR-1145, migration 20261214181503_review_claims: one live review comment of a kind per pull request, head and
+    # result
     "review_claim": [
         ("operation_id", U),
         ("wg_id", U),

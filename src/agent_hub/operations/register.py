@@ -759,7 +759,8 @@ def _decide(
         held = dedupe.claim(connection, slot, UUID(request.operation_id), now + window(request.type), now)
     if held is not None:
         return "duplicate", None, held
-    # H3b: one live review of a kind per pull request and head, also against a registration close before (ADR-1145)
+    # H3b: one live review of a kind per pull request, head and result, also against a registration close before
+    # (ADR-1145)
     if not reviews.claim(
         connection, request.type, request.review_once, wg_id=task.wg_id, operation=UUID(request.operation_id), now=now
     ):

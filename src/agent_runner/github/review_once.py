@@ -29,7 +29,7 @@ refuses (fail closed); the one local refusal is the guard's own, of a review blo
   `defects`, is a local rejection `params_invalid` with the guard's reason (never the hub's `review_duplicate`); then
   the facts in the pre-check data (`DATA`), read with the resolved identity; a comment that is no review record reads
   nothing. The registration adds the pull request as its link tag (`operations.register.review_field`), under which
-  the hub keeps one live review of a kind per pull request and head (`agent_hub.operations.reviews.claim`).
+  the hub keeps one live review of a kind per pull request, head and result (`agent_hub.operations.reviews.claim`).
 - `web_facts(params)`: the facts of a `web.request` - a request whose decoded texts (`web_texts`: the body and its
   percent and form decodings, JSON at any depth with JSON inside strings and GraphQL variables, as `label_names`
   reads a label write, and the query string) carry the review marker in any case, or that do not decode to the end, or

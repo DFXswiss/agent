@@ -1,4 +1,4 @@
--- 20261214181503_review_claims: one live review comment of a kind per pull request and head (ADR-1145)
+-- 20261214181503_review_claims: one live review comment of a kind per pull request, head and result (ADR-1145)
 -- requires: 20261214072516_work_logs
 --
 -- `hub.review_claim`: the review comment an operation the hub accepted is to post (`agent_hub.operations.reviews.claim`,

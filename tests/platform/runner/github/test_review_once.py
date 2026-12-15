@@ -466,7 +466,7 @@ KEY = bytes(range(32))
 
 def test_the_registration_field() -> None:
     """A review comment names its pull request as the link tag of repository and number under the workgroup key (the
-    hub keeps one live review of a kind per pull request and head under it, `hub.review_claim`)."""
+    hub keeps one live review of a kind per pull request, head and result under it, `hub.review_claim`)."""
     noted = {review_once.DATA: {**facts(), "extra": 1}}
     params = {"repo": REPO, "number": 1105}
     found = register.review_field("github.comment", params, noted, workgroup_key=KEY, epoch=4)
