@@ -158,7 +158,6 @@ from agent_runner.operations.extensions import (
     PrecheckResult,
     finished_notifier,
     known_code,
-    message_text,
     prechecks,
 )
 from agent_runner.operations.failures import conforming_message, hub_reason
@@ -1316,10 +1315,11 @@ class Pipeline:
             fields: dict[str, object] = {"state": "succeeded", "result": result}
         else:
             code = known_code(failure.code)
-            error: dict[str, Any] = {"code": code, "retryable": failure.retryable}
-            message = message_text(failure.message)
-            if message is not None:
-                error["message"] = message
+            error: dict[str, Any] = {
+                "code": code,
+                "retryable": failure.retryable,
+                "message": conforming_message(failure.message, code, refused=False),
+            }
             body = {"operation_id": op.id, "status": "failed", **connection, "error": error}
             draft = self._result_draft(op, event_id, body, at)
             answer = {"operation_id": op.id, "status": "failed", "error": error}

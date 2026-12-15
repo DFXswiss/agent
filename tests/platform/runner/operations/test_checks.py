@@ -702,8 +702,16 @@ def test_check_order_gives_the_first_failing_code() -> None:
 
 
 def test_check_failures_build_the_error_object() -> None:
-    assert CheckFailed("x").error() == {"code": "upstream_error"}  # nothing outside the closed list
-    assert CheckFailed("timeout", message="non-ASCII ü").error() == {"code": "timeout"}
+    assert CheckFailed("x").error() == {  # nothing outside the closed list, and always a message
+        "code": "upstream_error",
+        "message": "The operation was refused with the code upstream_error; nothing was done.",
+    }
+    # a message outside the contract keeps its words (ADR-1145 addendum of 2026-12-15)
+    assert CheckFailed("timeout", message="non-ASCII ü").error() == {"code": "timeout", "message": "non-ASCII ?"}
+    assert CheckFailed("params_invalid", message="Ungültige Parameter").error() == {
+        "code": "params_invalid",
+        "message": "Ung?ltige Parameter",
+    }
     failed = CheckFailed("params_invalid", pointers=[f"/p/{n}" for n in range(40)], message="M.")
     assert failed.error() == {"code": "params_invalid", "message": "M.", "pointers": [f"/p/{n}" for n in range(32)]}
 

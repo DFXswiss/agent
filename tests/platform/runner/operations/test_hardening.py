@@ -18,7 +18,15 @@ import pytest
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations import records, register
-from agent_runner.operations.extensions import OPERATION_ERROR_CODES, OperationContext, OperationFailed, known_code
+from agent_runner.operations.extensions import (
+    OPERATION_ERROR_CODES,
+    CheckFailed,
+    OperationContext,
+    OperationFailed,
+    PrecheckRequest,
+    PrecheckResult,
+    known_code,
+)
 from agent_runner.operations.pipeline import clean_error
 
 from ..reconcile.rig import Rig, seal
@@ -359,9 +367,45 @@ def test_executor_codes_and_messages_outside_the_contract_are_replaced(rig: Rig)
         assert op.answer == {
             "operation_id": op.id,
             "status": "failed",
-            "error": {"code": "upstream_error", "retryable": False},
+            # the message is made conforming, never dropped (ADR-1145 addendum of 2026-12-15)
+            "error": {"code": "upstream_error", "retryable": False, "message": "Zu viele Anfragen ? sp?ter"},
         }
         await kit_.kit.pushed_events()  # contract-valid result event and transition
+
+    run(rig, body)
+
+
+def test_an_executor_failure_without_a_message_names_its_code(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        async def silent(ctx: OperationContext) -> dict[str, Any]:
+            raise OperationFailed("timeout")
+
+        kit_ = await setup(env, executors={"task.set_title": silent})
+        sid = await kit_.session()
+        op = await kit_.run(sid, "task.set_title", {"title": "x"})
+        assert op.answer["error"] == {
+            "code": "timeout",
+            "retryable": False,
+            "message": "The operation failed with the code timeout.",
+        }
+        await kit_.kit.pushed_events()
+
+    run(rig, body)
+
+
+def test_a_pre_check_refusal_outside_the_contract_keeps_its_words(rig: Rig) -> None:
+    """Review 1 of #1293: a pre-check's `CheckFailed` with a non-ASCII sentence reaches the session with its words, the
+    characters outside printable ASCII replaced, never as a bare code or the generic text."""
+
+    async def body(env: Any) -> None:
+        async def refuse(_request: PrecheckRequest) -> PrecheckResult:
+            raise CheckFailed("params_invalid", message="Ungültige Parameter: “title”.")
+
+        kit_ = await setup(env, prechecks={"task.set_title": refuse})
+        sid = await kit_.session()
+        op = await kit_.run(sid, "task.set_title", {"title": "x"})
+        assert op.answer is not None
+        assert op.answer["error"] == {"code": "params_invalid", "message": "Ung?ltige Parameter: ?title?."}
 
     run(rig, body)
 

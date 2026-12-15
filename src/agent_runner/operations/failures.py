@@ -146,11 +146,10 @@ class CheckFailed(Exception):
         self.next_step = next_step
 
     def error(self) -> dict[str, Any]:
-        """The operation error object (`ops/objects.json#/$defs/error`)."""
-        found: dict[str, Any] = {"code": known_code(self.code)}
-        message = message_text(self.message)
-        if message:
-            found["message"] = message
+        """The operation error object (`ops/objects.json#/$defs/error`), always with a message: the refusal's own
+        sentence made conforming, or one that names the code (`conforming_message`)."""
+        code = known_code(self.code)
+        found: dict[str, Any] = {"code": code, "message": conforming_message(self.message, code)}
         if self.pointers:
             found["pointers"] = self.pointers[:32]
         return found
