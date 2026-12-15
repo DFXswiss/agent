@@ -14,9 +14,9 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge.rules import checks, methods, paths, reviews
-from agent_runner.github import automerge as device
 from agent_runner.github import merge as device_merge
 from agent_runner.reviews import criteria as device_criteria
+from tests.platform.hub.automerge.rules import device_original as device
 
 STATES = (("completed", "success"), ("completed", "failure"), ("completed", "skipped"), ("completed", "neutral"),
           ("completed", "cancelled"), ("in_progress", None), ("queued", None))  # fmt: skip
@@ -38,8 +38,12 @@ def statuses() -> list[dict[str, Any]]:
 
 
 RUNS, STATUSES = runs(), statuses()
-SMALL_RUN_SETS = [[]] + [[run] for run in RUNS] + [list(pair) for pair in itertools.combinations(RUNS[::9], 2)]
-SMALL_STATUS_SETS = [[]] + [[status] for status in STATUSES] + [list(p) for p in itertools.combinations(STATUSES, 2)]
+SMALL_RUN_SETS: list[list[Any]] = (
+    [[]] + [[run] for run in RUNS] + [list(pair) for pair in itertools.combinations(RUNS[::9], 2)]
+)
+SMALL_STATUS_SETS: list[list[Any]] = (
+    [[]] + [[status] for status in STATUSES] + [list(p) for p in itertools.combinations(STATUSES, 2)]
+)
 VERDICTS = frozenset({"agent/approval", "A38 / report (develop)", "agent/migrations"})
 
 

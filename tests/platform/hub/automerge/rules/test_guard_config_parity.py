@@ -17,8 +17,8 @@ import pytest
 from agent_cli import pr_guard_config as original
 from agent_hub.automerge.rules import guard_config as hub
 from agent_hub.pulls.github_app import GitHubAppError
-from agent_runner.github import automerge as device
 from agent_runner.github.client import GitHubError
+from tests.platform.hub.automerge.rules import device_original as device
 
 WORKFLOW = ".github/workflows/platform-pr-check.yml"
 STATIC = ".github/workflows/platform-static.yml"

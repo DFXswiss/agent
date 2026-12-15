@@ -10,11 +10,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-import re
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -29,7 +27,6 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import (
     app,
-    approval_gate,
     approval_policy,
     automerge,
     checks_rule,
@@ -44,9 +41,9 @@ from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.settings import MergeCriteria, WorkgroupSettings
 from agent_runner.orgs.db import session as store_session
-from agent_runner.reviews import store
 from agent_runner.sessions import records
 from agent_runner.store.pool import open_pool
+from tests.platform.hub.automerge.rules import device_original as original
 
 REPO = "DFXswiss/app"
 HEAD = "a" * 40
@@ -66,7 +63,7 @@ SETTINGS = WorkgroupSettings(frozenset(), (), False)
 ANSWERS = object()
 """`[ANSWERS, [a, b, ...]]` as a route: GitHub answers a, then b, ...; the last answer stays."""
 SENTINEL: Any = object()
-GUARD_SYNC = automerge.guard_sync
+GUARD_SYNC = original.guard_sync
 """The guard's readers themselves (the facts' tests replace them, `_guard_read`)."""
 REAL_LIGHT = checks_rule.refusal
 """The light-check rule of every merge itself (`_guard_read` replaces it; its tests put it back)."""
@@ -193,7 +190,6 @@ MERGER_ID = 900
 AUTHOR_ID = 3
 """The pull request's author, who also posted the counted review comments."""
 MERGER_LOGIN = "Merge-Bot"
-GUARDED = automerge.Guarded("none", "clean", MERGER_ID, frozenset({AUTHOR_ID}), MERGER_LOGIN)
 
 
 def permission(login: str, level: str = "write", role: str | None = "write") -> dict[tuple[str, str], Any]:
@@ -251,11 +247,9 @@ ORDER = automerge.Order(IDENTITY, (".github/workflows/**",), frozenset({"main", 
 
 @pytest.fixture(autouse=True)
 def _guard_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The guard's own readers (`guard_sync`) are proved on their own below; here they answer a pull request without a
-    hold and a clean Review 2, and the base declares migration series. The review rule of every merge
+    """The base declares migration series. The review rule of every merge
     (`review_rule.refusal`) is proved in `test_review_rule.py` and `test_merge_reviews.py`; here it lets the head
     merge, and `test_the_review_rule_refuses_the_attempt_before_the_merge_call` puts it back."""
-    monkeypatch.setattr(automerge, "guard_sync", lambda api, repo, number, head, config: GUARDED)
 
     async def reviewed(*args: Any, **kwargs: Any) -> None:
         return None
@@ -280,9 +274,15 @@ def facts_read(
     gate: Any = None,
     names: Any = NAMES,
 ) -> Any:
-    async def body() -> automerge.Read:
-        return await automerge.read_facts(
-            client, pool=None, settings=settings, target=TARGET, order=order, gate=gate, names=names
+    async def body() -> original.Read:
+        return await original.read_facts(
+            client,
+            pool=None,
+            settings=settings,
+            target=cast(Any, TARGET),
+            order=cast(Any, order),
+            gate=gate,
+            names=names,
         )
 
     return asyncio.run(body())
@@ -464,223 +464,11 @@ def test_without_the_exclusion_the_head_time_would_change_the_facts_key(monkeypa
 # --- the facts ------------------------------------------------------------------------------------------------------
 
 
-def test_every_fact_of_a_pull_request_whose_conditions_hold() -> None:
-    client = FakeClient(routes())
-    found = facts_read(client)
-    assert found.head_sha == HEAD
-    facts = dict(found.facts)
-    head_key, facts_key = facts.pop("head_key"), facts.pop("facts_key")
-    assert facts == PASSING
-    assert head_key == prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
-    assert facts_key == prnotice.facts_key(KEYS.facts, facts=PASSING, head_sha=HEAD, tag=TAG)
-    # the trusted file of the default branch's tip, and the head read again after every other read
-    assert ("GET", f"/repos/{REPO}/contents/.github/pr-guard.json", {"ref": "main"}) in client.calls
-    assert client.paths("GET").count(f"/repos/{REPO}/pulls/5") == 2
-    assert client.paths("PUT") == []  # reading the facts never merges
-
-
-def test_the_same_head_and_facts_read_twice_give_the_same_keys() -> None:
-    assert facts_read(FakeClient(routes())).facts == facts_read(FakeClient(routes())).facts
-
-
-@pytest.mark.parametrize(
-    ("pull", "expected"),
-    [
-        ({"state": "closed"}, {"open": False}),
-        ({"merged": True}, {"open": False}),
-        ({"draft": True}, {"draft": True}),
-        ({"mergeable": None}, {"mergeable": False}),
-        ({"mergeable": False, "mergeable_state": "dirty"}, {"mergeable": False}),
-        ({"mergeable_state": "blocked"}, {"mergeable": False}),
-        ({"mergeable_state": "unstable"}, {"mergeable": False}),
-    ],
-)
-def test_the_state_of_the_pull_request(pull: dict[str, Any], expected: dict[str, Any]) -> None:
-    facts = facts_read(FakeClient(routes(pull=pull_data(**pull)))).facts
-    assert {key: facts[key] for key in expected} == expected
-
-
-@pytest.mark.parametrize(
-    "head_repo",
-    [{"full_name": "someone/app"}, None, {"full_name": None}],
-)
-def test_a_fork_and_a_deleted_fork_are_forks(head_repo: Any) -> None:
-    pull = pull_data(head={"sha": HEAD, "ref": "feature-x", "repo": head_repo})
-    assert facts_read(FakeClient(routes(pull=pull))).facts["fork"] is True
-
-
-def test_the_same_repository_in_another_case_is_no_fork() -> None:
-    pull = pull_data(head={"sha": HEAD, "ref": "feature-x", "repo": {"full_name": REPO.lower()}})
-    assert facts_read(FakeClient(routes(pull=pull))).facts["fork"] is False
-
-
 def base(ref: str, default: str = "main") -> dict[str, Any]:
     return {"ref": ref, "repo": {"full_name": REPO, "default_branch": default}}
 
 
-@pytest.mark.parametrize(
-    ("base_part", "expected"),
-    [
-        (
-            base("main"),
-            {
-                "base_listed": False,
-                "base_release": True,
-                "base_default": True,
-                "base_excluded": True,
-                "base_release_rule": True,
-            },
-        ),
-        (base("staging"), {"base_listed": False, "base_release": True, "base_release_rule": True}),
-        (base("develop", "develop"), {"base_listed": True, "base_default": True, "base_release": False}),
-        (base("other"), {"base_listed": False, "base_release": False, "base_release_rule": False}),
-    ],
-)
-def test_the_base_facts(base_part: dict[str, Any], expected: dict[str, Any]) -> None:
-    """A release base the hub names, the default branch, a base of `a38.exclude` and of the release rule, and the bases
-    the trusted file lists."""
-    facts = facts_read(FakeClient(routes(pull=pull_data(base=base_part)))).facts
-    assert {key: facts[key] for key in expected} == expected
-
-
-@pytest.mark.parametrize(
-    ("head_part", "names", "expected"),
-    [
-        ({"sha": HEAD, "ref": "feature-x", "repo": {"full_name": REPO}}, NAMES, False),
-        ({"sha": HEAD, "ref": "staging", "repo": {"full_name": REPO}}, NAMES, True),
-        ({"sha": HEAD, "ref": "Main", "repo": {"full_name": REPO.upper()}}, NAMES, True),  # any case
-        ({"sha": HEAD, "ref": "main", "repo": {"full_name": "someone/app"}}, NAMES, False),  # a fork's main
-        ({"sha": HEAD, "ref": "main", "repo": {"name": "app"}}, NAMES, True),  # its repository does not read
-        ({"sha": HEAD, "ref": "feature-x", "repo": {"full_name": REPO}}, None, True),  # the hub names no branches
-    ],
-)
-def test_the_head_release_fact(head_part: dict[str, Any], names: Any, expected: bool) -> None:
-    """ADR-695 addendum of 2026-12-14: `head_release` is true for a head of the same repository named in the hub's
-    `limits.release_heads` (any case), and whenever it cannot be told; the hub then never orders the merge. Only an
-    order of the owner's rule (`finished`) gets it: an older hub's contract forbids the unknown fact."""
-    facts = facts_read(FakeClient(routes(pull=pull_data(head=head_part))), FINISHED, names=names).facts
-    assert facts["head_release"] is expected
-    assert "head_release" not in facts_read(FakeClient(routes(pull=pull_data(head=head_part))), names=names).facts
-
-
-def test_without_a_trusted_file_only_develop_is_listed() -> None:
-    client = FakeClient(routes())
-    del client.routes[("GET", f"/repos/{REPO}/contents/.github/pr-guard.json")]
-    facts = facts_read(client).facts
-    assert (facts["base_listed"], facts["base_excluded"]) == (True, False)
-    client = FakeClient(routes(pull=pull_data(base=base("feature-base"))))
-    del client.routes[("GET", f"/repos/{REPO}/contents/.github/pr-guard.json")]
-    assert facts_read(client).facts["base_listed"] is False
-    sections = FakeClient(routes(config={**CONFIG, "auto_merge": {}}))
-    assert facts_read(sections).facts["base_listed"] is True
-    no_section = FakeClient(routes(config={key: value for key, value in CONFIG.items() if key != "auto_merge"}))
-    facts = facts_read(no_section).facts
-    assert (facts["base_listed"], facts["base_excluded"]) == (True, False)
-    protected = FakeClient(routes(files=[{"filename": "deploy/a.yaml"}], config={**CONFIG, "auto_merge": {}}))
-    assert facts_read(protected).facts["protected"] is False  # the repository names no protected path of its own
-
-
-def test_the_default_branch_is_read_when_the_pull_request_names_none() -> None:
-    client = FakeClient(routes(pull=pull_data(base={"ref": "develop", "repo": {"full_name": REPO}})))
-    client.routes[("GET", f"/repos/{REPO}")] = {"default_branch": "develop"}
-    assert facts_read(client).facts["base_default"] is True
-    client.routes[("GET", f"/repos/{REPO}")] = {"default_branch": None}
-    with pytest.raises(GitHubError):
-        facts_read(client)
-
-
-def test_a_base_ref_out_of_form_is_no_facts() -> None:
-    with pytest.raises(GitHubError):
-        facts_read(FakeClient(routes(pull=pull_data(base={"ref": None, "repo": {"default_branch": "main"}}))))
-
-
-@pytest.mark.parametrize(
-    "config",
-    [
-        [1],
-        {**CONFIG, "auto_merge": []},
-        {**CONFIG, "auto_merge": {"bases": "develop"}},
-        {**CONFIG, "auto_merge": {"protected_paths": [1]}},
-        {**CONFIG, "auto_merge": {"bases": ["develop"], "merge": True}},
-        {**CONFIG, "a38": {**CONFIG["a38"], "exclude": "main"}},
-        {**CONFIG, "schema": "pr-guard/v2"},
-        {key: value for key, value in CONFIG.items() if key != "schema"},
-    ],
-)
-def test_a_trusted_file_out_of_form_is_no_facts(config: Any) -> None:
-    """The guard's own schema (`load_pr_guard_config`) reads the file: what the guard refuses gives no facts."""
-    with pytest.raises(automerge.Unread):
-        facts_read(FakeClient(routes(config=config)))
-
-
-@pytest.mark.parametrize("content", [{"content": "!!!"}, {"content": base64.b64encode(b"\xff").decode()}, {}, []])
-def test_a_trusted_file_that_is_no_json_file_is_no_facts(content: Any) -> None:
-    client = FakeClient(routes())
-    client.routes[("GET", f"/repos/{REPO}/contents/.github/pr-guard.json")] = content
-    with pytest.raises(automerge.Unread):
-        facts_read(client)
-
-
-def test_a_trusted_file_github_does_not_answer_is_no_facts() -> None:
-    client = FakeClient(routes())
-    client.routes[("GET", f"/repos/{REPO}/contents/.github/pr-guard.json")] = GitHubError("server_error", status=502)
-    with pytest.raises(GitHubError):
-        facts_read(client)
-
-
-def test_the_release_rule_bases_are_the_policys_bases_with_named_heads(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert automerge.release_rule_bases() == frozenset({"staging", "main"})
-
-    def broken() -> Any:
-        raise approval_policy.PolicyInvalid("gone")
-
-    monkeypatch.setattr(approval_policy, "load", broken)
-    assert automerge.release_rule_bases() is None
-    facts = facts_read(FakeClient(routes())).facts
-    assert (facts["base_release_rule"], facts["guard"]) == (True, "failure")  # unread: the failing values
-
-
-@pytest.mark.parametrize(
-    ("statuses", "expected"),
-    [
-        ([status(A38)], "success"),
-        ([status(A38, "failure")], "failure"),
-        ([status(A38, "error")], "failure"),
-        ([status(A38, "pending")], "pending"),
-        ([], "missing"),
-        ([status(A38, creator="someone")], "missing"),
-        ([status(A38, "pending"), status(A38)], "pending"),
-        ([status("A38 / report (main)")], "missing"),
-    ],
-)
-def test_the_guards_status_counts_only_from_its_accounts_and_the_newest_first(
-    statuses: list[dict[str, Any]], expected: str
-) -> None:
-    assert facts_read(FakeClient(routes(statuses=statuses))).facts["guard"] == expected
-
-
-def test_a_guard_status_github_does_not_answer_is_a_failure() -> None:
-    client = FakeClient(routes())
-    client.routes[("ITEMS", f"/repos/{REPO}/commits/{HEAD}/statuses")] = GitHubError("server_error", status=500)
-    assert facts_read(client).facts["guard"] == "failure"
-
-
-APPROVAL_RUNS = f"/repos/{REPO}/commits/{HEAD}/check-runs?check_name=agent/approval&filter=all"
-"""The head's check runs `agent/approval` as `approval_state` lists them (every run, not only the newest per App)."""
 APPROVAL_APP = 6080269
-
-
-def approval(conclusion: str | None = "success", *, ident: Any = 1, app_id: Any = APPROVAL_APP, **changes: Any) -> Any:
-    """A check run `agent/approval` on the head as GitHub lists it (`app.id` the App that created it)."""
-    found: dict[str, Any] = {
-        "id": ident,
-        "name": "agent/approval",
-        "status": "completed" if conclusion is not None else "in_progress",
-        "conclusion": conclusion,
-        "app": {"id": app_id, "slug": "dfx-agent"},
-    }
-    found.update(changes)
-    return found
 
 
 @pytest.fixture
@@ -691,111 +479,11 @@ def guard_removed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(approval_policy, "load", lambda: removed)
 
 
-@pytest.mark.parametrize(
-    ("runs", "expected"),
-    [
-        ([approval()], "success"),
-        ([approval("failure")], "failure"),
-        ([approval("cancelled")], "failure"),
-        ([approval("neutral")], "failure"),
-        ([approval(None)], "pending"),
-        ([], "missing"),
-        ([approval(app_id=15368)], "missing"),  # GitHub Actions: a workflow may name a check run anything
-        ([approval(app_id="6080269")], "missing"),
-        ([approval(app={"slug": "dfx-agent"})], "missing"),
-        ([approval(app=None)], "missing"),
-        ([approval(name="agent/approval-x")], "missing"),
-        ([approval("failure", ident=1), approval(ident=2)], "success"),  # the newest verdict decides
-        ([approval(ident=2), approval("failure", ident=1)], "success"),
-        ([approval(ident=1), approval("failure", ident=2)], "failure"),
-        ([approval(ident=3, app_id=15368), approval("failure", ident=2)], "failure"),
-        ([approval(ident=None)], "failure"),
-        ([approval(ident=True)], "failure"),
-        (["no run"], "failure"),
-    ],
-)
-def test_a_removed_guard_takes_the_gates_verdict_of_the_approval_app_only(
-    guard_removed: None, runs: list[Any], expected: str
-) -> None:
-    """ADR-871 section 7 phase 3: no guard posts `A38 / report` any more, so the fact is the gate's `agent/approval`
-    from its App; the guard's status, green or red, counts for nothing there."""
-    client = FakeClient(routes(statuses=[status(A38, "failure"), status("agent/migrations")]))
-    client.routes[("ITEMS", APPROVAL_RUNS)] = runs
-    assert facts_read(client).facts["guard"] == expected
-
-
-def test_a_removed_guard_never_takes_the_guards_status(guard_removed: None) -> None:
-    client = FakeClient(routes())  # a green `A38 / report (develop)` of the guard's account, no `agent/approval`
-    client.routes[("ITEMS", APPROVAL_RUNS)] = []
-    assert facts_read(client).facts["guard"] == "missing"
-
-
-def test_a_verdict_github_does_not_answer_is_a_failure(guard_removed: None) -> None:
-    client = FakeClient(routes())
-    client.routes[("ITEMS", APPROVAL_RUNS)] = GitHubError("server_error", status=500)
-    assert facts_read(client).facts["guard"] == "failure"
-
-
 def test_the_shipped_policy_reads_the_verdict_for_this_repository_only() -> None:
     shipped = approval_policy.load()
     assert shipped.a38_for("DFXswiss/agent") == (True, True)
     assert shipped.a38_for(REPO)[1] is False  # another adopter keeps the guard's status (`guard_of` above)
     assert shipped.check_app_id == APPROVAL_APP
-
-
-@pytest.mark.parametrize(
-    ("runs", "merge_runs", "expected"),
-    [
-        ([run("lint")], [run("test")], "success"),
-        ([run("lint", "failure")], [run("test")], "failure"),
-        ([run("lint", "cancelled")], [run("test")], "failure"),
-        ([run("lint", "timed_out")], [run("test")], "failure"),
-        ([run("lint", None, "in_progress")], [run("test")], "pending"),
-        ([run("lint", None, "queued")], [run("test")], "pending"),
-        ([run("lint")], [run("test", "failure")], "failure"),
-        ([run("lint")], [run("test", None, "in_progress")], "pending"),
-        # stricter than Ready's reading, which takes skipped and neutral as green: every check must have run and passed
-        ([run("lint", "skipped")], [], "failure"),
-        ([run("lint", "neutral")], [run("test")], "failure"),
-        ([run("lint")], [run("test", "skipped")], "failure"),
-        ([run("lint", "stale")], [run("test")], "failure"),
-        # the placeholder of a matrix job that never expanded is the one skip the guard documents
-        ([run("lint"), run("Test (${{ matrix.l }})", "skipped")], [], "success"),
-    ],
-)
-def test_the_checks_of_the_head_and_of_the_merge_commit(
-    runs: list[dict[str, Any]], merge_runs: list[dict[str, Any]], expected: str
-) -> None:
-    """Red, cancelled, skipped, neutral and running checks on either commit keep the merge away."""
-    assert facts_read(FakeClient(routes(runs=runs, merge_runs=merge_runs))).facts["checks"] == expected
-
-
-def test_no_check_at_all_is_none_and_a_red_status_fails() -> None:
-    assert facts_read(FakeClient(routes(runs=[], statuses=[], merge_runs=[]))).facts["checks"] == "none"
-    only_placeholders = routes(runs=[run("Analyze (${{ matrix.l }})", "skipped")], statuses=[], merge_runs=[])
-    assert facts_read(FakeClient(only_placeholders)).facts["checks"] == "none"  # nothing ran
-    red = facts_read(FakeClient(routes(statuses=[status(A38), status("ci", "error")]))).facts
-    assert red["checks"] == "failure"
-
-
-def test_without_a_merge_commit_only_the_heads_checks_count() -> None:
-    for merge_sha in (None, HEAD, "nonsense"):
-        client = FakeClient(routes(pull=pull_data(merge_commit_sha=merge_sha), merge_runs=[run("test", "failure")]))
-        assert facts_read(client).facts["checks"] == "success"
-        assert f"/repos/{REPO}/commits/{MERGE}/status" not in client.paths("GET")
-
-
-def test_checks_read_in_part_or_not_at_all_are_a_failure() -> None:
-    cut = FakeClient(routes())
-    cut.routes.update(commit_routes(HEAD, [run("lint")], [status(A38)], total=500))
-    facts = facts_read(cut).facts
-    assert (facts["checks"], facts["migrations"]) == ("failure", "failure")
-    gone = FakeClient(routes())
-    gone.routes[("GET", f"/repos/{REPO}/commits/{MERGE}/status")] = GitHubError("server_error", status=500)
-    facts = facts_read(gone).facts
-    assert (facts["checks"], facts["migrations"]) == ("failure", "success")
-    named = replace(ORDER, checks=("lint",))
-    assert facts_read(gone, named).facts["named_checks"] == "failure"
 
 
 CI = ".github/workflows/ci.yml"
@@ -833,290 +521,6 @@ def wf(
     return found
 
 
-AGENT_TARGETS = ("platform-pr-check", "platform-runner", "platform-static", "platform-web", "platform-web-e2e", "test")
-"""The six targets of DFXswiss/agent's `ci-cancel.yml` (ADR-957): each head carries one skipped canceller run each."""
-AGENT_VERDICTS = frozenset({"A38 / report (develop)", "agent/migrations"})
-
-
-def agent_head(*, suites: bool = True) -> list[dict[str, Any]]:
-    """The check runs of a DFXswiss/agent head as GitHub lists them on 92738b7: `static` and `check` passed (suites 1
-    and 2), and the six cancellers `cancel older runs (<target>) / nothing to run` skipped by design, the jobs of one
-    run of `ci-cancel.yml` and so of one check suite (11), which the trusted lifecycle ignores; `suites` false: GitHub
-    names no suite."""
-    found = [{**run("static"), "suite": 1}, {**run("check"), "suite": 2}]
-    for target in AGENT_TARGETS:
-        found.append({**run(f"cancel older runs ({target}) / nothing to run", "skipped"), "suite": 11})
-    return found if suites else [{**entry, "suite": None} for entry in found]
-
-
-AGENT_IGNORED = frozenset({11})
-
-
-@pytest.mark.parametrize(("ignored", "suites"), [(AGENT_IGNORED, True), (AGENT_IGNORED, False), (frozenset(), False)])
-def test_the_cancellers_of_a_dfxswiss_agent_head_are_no_result(ignored: frozenset[int], suites: bool) -> None:
-    """Review 2 of #1228 at 92738b7: every DFXswiss/agent head carries six skipped `nothing to run` cancellers (ADR-957
-    point 4, `ci-cancel-nothing.yml`); `ran_state` leaves them out - by their suite of an ignored workflow, or by the
-    canceller's job name where GitHub names no suite -, so `static` and `check` decide: `success`, not `failure`."""
-    assert automerge.ran_state(agent_head(suites=suites), [], AGENT_VERDICTS, ignored) == "success"
-    only = [entry for entry in agent_head(suites=suites) if entry["conclusion"] == "skipped"]
-    assert automerge.ran_state(only, [], AGENT_VERDICTS, ignored) == "none"  # only documented skips: nothing ran
-    red = [*agent_head(suites=suites), {**run("check", "cancelled"), "suite": 3}]
-    assert automerge.ran_state(red, [], AGENT_VERDICTS, ignored) == "failure"
-
-
-def test_a_canceller_name_in_a_suite_the_lifecycle_does_not_ignore_is_a_result() -> None:
-    """Review 1 of #1228 at 500ab08: the name rule holds only for a run without a check suite; a skipped run named
-    `nothing to run` in a suite outside the trusted lifecycle's `ignored_workflows` is a result like any other."""
-    assert automerge.ran_state(agent_head(), [], AGENT_VERDICTS, frozenset()) == "failure"
-
-
-def ignoring(runs: Any) -> FakeClient:
-    """A pull request whose trusted lifecycle requires no workflow and ignores `ci-cancel.yml`; the workflow runs of the
-    head answer `runs` (a list, or an exception GitHub raises)."""
-    lifecycle = {"enabled": True, "auto_ready": False, "required_workflows": [], "ignored_workflows": [CANCEL_YML]}
-    client = FakeClient(routes(config={**CONFIG, "lifecycle": lifecycle}, runs=AGENT_RUNS, merge_runs=[]))
-    client.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}")] = runs
-    client.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}")] = []
-    return client
-
-
-CANCEL_YML = ".github/workflows/ci-cancel.yml"
-AGENT_RUNS = [
-    {**run("check"), "check_suite": {"id": 2}},
-    {**run("cancel older runs (x)", "skipped"), "check_suite": {"id": 11}},
-]
-"""A passed check and a skipped run of `ci-cancel.yml` (suite 11) as GitHub lists the check runs of the head."""
-
-
-def test_workflow_runs_that_do_not_read_keep_the_checks_a_failure() -> None:
-    """Review 1 of #1228 at 500ab08: while the trusted lifecycle names `ignored_workflows`, the workflow runs decide
-    which check runs are no result; when they do not read (`ignored_suites` None), `checks` is `failure` (fail closed),
-    and with them the skipped run of the ignored workflow is left out."""
-    cancel = {**wf(CANCEL_YML, "skipped", ident=2), "check_suite_id": 11}
-    assert facts_read(ignoring([cancel])).facts["checks"] == "success"
-    assert facts_read(ignoring(GitHubError("server_error", status=502))).facts["checks"] == "failure"
-
-
-def test_a_skipped_run_of_an_ignored_workflow_is_left_out_by_its_suite_alone() -> None:
-    """DFXswiss/app's `cancel older run` (`light-cancel-pr-ci.yml`, ignored by its trusted lifecycle): no canceller
-    name, its suite decides; the same run outside an ignored suite stays `failure` (fail closed)."""
-    cancel = {**run("cancel older run", "skipped"), "suite": 22}
-    light = [{**run("Lint and Markdown format"), "suite": 21}, {**run("Build and test"), "suite": 21}]
-    assert automerge.ran_state([*light, cancel], [], AGENT_VERDICTS, frozenset({22})) == "success"
-    assert automerge.ran_state([cancel], [], AGENT_VERDICTS, frozenset({22})) == "none"
-    assert automerge.ran_state([*light, cancel], [], AGENT_VERDICTS, frozenset()) == "failure"
-    cancelled = [light[0], {**run("Build and test", "cancelled"), "suite": 21}, cancel]
-    assert automerge.ran_state(cancelled, [], AGENT_VERDICTS, frozenset({22})) == "failure"
-
-
-def test_the_ignored_suites_are_read_from_the_trusted_lifecycle() -> None:
-    """`ignored_suites`: the check suites of the workflow runs of the head and the merge commit whose path the trusted
-    file's `lifecycle.ignored_workflows` names; nothing is read without them; runs that do not read are None."""
-    config = {"lifecycle": {"required_workflows": [CI], "ignored_workflows": [".github/workflows/ci-cancel.yml"]}}
-    head_runs = [
-        {**wf(".github/workflows/ci-cancel.yml", "skipped", ident=2), "check_suite_id": 11},
-        {**wf(CI, ident=3), "check_suite_id": 1},
-        {**wf(".github/workflows/ci-cancel.yml", "skipped", ident=4)},  # no suite named
-    ]
-    client = FakeClient(
-        {
-            ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}"): head_runs,
-            ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}"): [
-                {**wf(".github/workflows/ci-cancel.yml", "skipped", ident=5), "check_suite_id": 12}
-            ],
-        }
-    )
-    found = asyncio.run(automerge.ignored_suites(cast(Any, client), REPO, 5, config, (HEAD, MERGE)))
-    assert found == frozenset({11, 12})
-    empty = FakeClient()
-    assert asyncio.run(automerge.ignored_suites(cast(Any, empty), REPO, 5, {"lifecycle": {}}, (HEAD,))) == frozenset()
-    assert asyncio.run(automerge.ignored_suites(cast(Any, empty), REPO, 5, {}, (HEAD,))) == frozenset()
-    assert empty.calls == []  # nothing to leave out: nothing read
-    assert asyncio.run(automerge.ignored_suites(cast(Any, empty), REPO, 5, config, (HEAD,))) is None
-
-
-def requiring(
-    runs: list[dict[str, Any]] | None = None,
-    workflows: Any = None,
-    *,
-    merge_workflows: Any = None,
-    statuses: list[dict[str, Any]] | None = None,
-    pull: dict[str, Any] | None = None,
-    config: Any = REQUIRING,
-) -> FakeClient:
-    """A pull request whose trusted file requires the workflow `CI` with its check `Test` (and `E2E` on a base
-    `release` or with the label `e2e`)."""
-    client = FakeClient(
-        routes(
-            config=config,
-            pull=pull,
-            runs=[run("lint"), run("Test")] if runs is None else runs,
-            statuses=[status(A38), status("agent/migrations"), *(statuses or [])],
-        )
-    )
-    client.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}")] = [wf()] if workflows is None else workflows
-    client.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}")] = merge_workflows or []
-    return client
-
-
-@pytest.mark.parametrize(
-    ("runs", "statuses", "expected"),
-    [
-        ([run("lint"), run("Test")], [], "success"),
-        # a required check that never ran: Ready's state alone reads success
-        ([run("lint")], [], "pending"),
-        # skipped, neutral and cancelled required checks are no success (Ready's state counts the first two green)
-        ([run("lint"), run("Test", "skipped")], [], "failure"),
-        ([run("lint"), run("Test", "neutral")], [], "failure"),
-        ([run("lint"), run("Test", "cancelled")], [], "failure"),
-        ([run("lint"), run("Test", None, "in_progress")], [], "pending"),
-        ([run("Test"), run("Test", "skipped")], [], "failure"),  # one of them is not a success
-        # a reusable workflow's job matches, another prefix does not
-        ([run("Test / unit")], [], "success"),
-        ([run("Testing")], [], "pending"),
-        ([run("Test / unit"), run("Test / e2e", "skipped")], [], "failure"),
-        # a matrix placeholder that never expanded is no result
-        ([run("Test"), run("Test / a (${{ matrix.l }})", "skipped")], [], "success"),
-        ([run("Test"), run("Test / a (${{ matrix.l }})", "neutral")], [], "success"),
-        ([run("Test"), run("Test / a (${{ matrix.l }})", "failure")], [], "failure"),
-        # a commit status of the name counts like a run
-        ([run("lint")], [status("Test")], "success"),
-        ([run("lint")], [status("Test", "pending")], "pending"),
-        ([run("lint"), run("Test")], [status("Test", "error")], "failure"),
-    ],
-)
-def test_the_required_checks_of_the_trusted_lifecycle(
-    runs: list[dict[str, Any]], statuses: list[dict[str, Any]], expected: str
-) -> None:
-    assert facts_read(requiring(runs, statuses=statuses)).facts["checks"] == expected
-
-
-def test_a_required_check_on_the_merge_commit_counts() -> None:
-    client = requiring([run("lint")])
-    client.routes.update(commit_routes(MERGE, [run("Test")], []))
-    assert facts_read(client).facts["checks"] == "success"
-    client.routes.update(commit_routes(MERGE, [run("Test", "skipped")], []))
-    assert facts_read(client).facts["checks"] == "failure"
-
-
-@pytest.mark.parametrize(
-    ("workflows", "expected"),
-    [
-        ([wf()], "success"),
-        ([], "pending"),  # the required workflow never ran
-        ([wf(E2E)], "pending"),  # another workflow does not stand in for it
-        ([wf(conclusion="skipped")], "failure"),
-        ([wf(conclusion="neutral")], "failure"),
-        ([wf(conclusion="cancelled")], "failure"),
-        ([wf(conclusion="failure")], "failure"),
-        ([wf(conclusion=None, status_word="in_progress")], "pending"),
-        ([wf(conclusion=None, status_word="queued")], "pending"),
-        # the newest run decides; a skipped one only while no older run did work
-        ([wf(conclusion="skipped", at="2026-12-11T11:00:00Z"), wf(ident=2)], "success"),
-        ([wf(conclusion="skipped", at="2026-12-11T11:00:00Z"), wf(conclusion="skipped", ident=2)], "failure"),
-        ([wf(conclusion="neutral", at="2026-12-11T11:00:00Z"), wf(ident=2)], "failure"),  # neutral decides
-        ([wf(conclusion="failure", at="2026-12-11T11:00:00Z"), wf(ident=2)], "failure"),
-        ([wf(at="2026-12-11T11:00:00Z"), wf(conclusion="failure", ident=2)], "success"),
-        ([wf(ident=1), wf(conclusion="failure", ident=2)], "failure"),  # the same time: the higher ID is newer
-        ([wf(conclusion="failure", ident=1), wf(ident=2)], "success"),
-        ([wf(conclusion="failure", ident="x"), wf(ident=2)], "success"),
-        ([wf(conclusion="failure", at=None, ident=9), wf(ident=2)], "success"),
-        # an exact tie (same time, no numeric ID): the run GitHub listed first
-        ([wf(conclusion="failure", ident="x"), wf(ident="y")], "failure"),
-        ([wf(ident="x"), wf(conclusion="failure", ident="y")], "success"),
-        # a skipped newest run: the newest run that did work decides, not an older one
-        (
-            [
-                wf(conclusion="skipped", at="2026-12-11T12:00:00Z"),
-                wf(at="2026-12-11T11:00:00Z", ident=2),
-                wf(conclusion="failure", ident=3),
-            ],
-            "success",
-        ),
-        # a run linked only to another pull request is no evidence for this one
-        ([wf(links=[{"number": 6}])], "pending"),
-        ([wf(links=[{"number": 6}, {"number": 5}])], "success"),
-        ([wf(links=[])], "success"),
-        ([wf(links=[{"number": 6}]), wf(conclusion="failure", ident=2)], "failure"),
-        # a list that does not read is a failure
-        (GitHubError("server_error", status=500), "failure"),
-        (["x"], "failure"),
-        ([wf(links=["x"])], "failure"),
-    ],
-)
-def test_the_required_workflows_of_the_trusted_lifecycle(workflows: Any, expected: str) -> None:
-    assert facts_read(requiring(workflows=workflows)).facts["checks"] == expected
-
-
-def test_the_required_workflows_are_read_on_the_head_and_the_merge_commit() -> None:
-    client = requiring(workflows=[], merge_workflows=[wf()])
-    assert facts_read(client).facts["checks"] == "success"
-    assert ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}", "workflow_runs") in client.calls
-    assert ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}", "workflow_runs") in client.calls
-    # a success on the merge commit does not hide a newer failure on the head
-    newer = requiring(workflows=[wf(conclusion="failure", at="2026-12-11T11:00:00Z")], merge_workflows=[wf()])
-    assert facts_read(newer).facts["checks"] == "failure"
-    gone = requiring(merge_workflows=[wf()])
-    gone.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}")] = GitHubError("server_error", status=500)
-    assert facts_read(gone).facts["checks"] == "failure"
-    alone = requiring(pull=pull_data(merge_commit_sha=None))
-    assert facts_read(alone).facts["checks"] == "success"
-    assert f"/repos/{REPO}/actions/runs?head_sha={MERGE}" not in alone.paths("ITEMS")
-
-
-@pytest.mark.parametrize(
-    ("pull", "expected"),
-    [
-        (pull_data(), "success"),  # neither the base nor a label selects E2E
-        (pull_data(base=base("release")), "pending"),
-        (pull_data(labels=[{"name": "e2e"}]), "pending"),
-        (pull_data(labels=[{"name": "other"}, {"name": None}]), "success"),
-        (pull_data(labels="e2e"), "success"),
-        (pull_data(labels=["e2e"]), "failure"),  # labels out of form: fail closed
-    ],
-)
-def test_a_conditional_workflow_is_required_on_its_base_or_label(pull: dict[str, Any], expected: str) -> None:
-    assert facts_read(requiring(pull=pull)).facts["checks"] == expected
-    with_e2e = requiring([run("lint"), run("Test"), run("E2E")], [wf(), wf(E2E, ident=2)], pull=pull)
-    assert facts_read(with_e2e).facts["checks"] == ("failure" if expected == "failure" else "success")
-
-
-def test_a_required_workflow_without_named_checks_needs_only_its_run() -> None:
-    lifecycle = {**LIFECYCLE, "required_checks": {}}
-    client = requiring([run("lint")], config={**CONFIG, "lifecycle": lifecycle})
-    assert facts_read(client).facts["checks"] == "success"
-
-
-def test_without_a_required_workflow_no_workflow_run_is_read() -> None:
-    lifecycle = {**LIFECYCLE, "required_workflows": [], "conditional_workflows": [], "required_checks": {}}
-    for config in (CONFIG, {**CONFIG, "lifecycle": lifecycle}):
-        client = requiring([run("lint")], config=config)
-        assert facts_read(client).facts["checks"] == "success"
-        assert not any("/actions/runs" in path for path in client.paths("ITEMS"))
-        skipped = requiring([run("lint", "skipped")], config=config)
-        assert facts_read(skipped).facts["checks"] == "failure"  # an optional skipped check is no pass either
-    disabled = requiring([run("lint")], config={**CONFIG, "lifecycle": {**LIFECYCLE, "enabled": False}})
-    assert facts_read(disabled).facts["checks"] == "pending"  # what the file requires holds also while it is off
-
-
-@pytest.mark.parametrize(
-    ("state", "required", "expected"),
-    [
-        ("none", "success", "none"),
-        ("none", "pending", "pending"),
-        ("none", "failure", "failure"),
-        ("success", "success", "success"),
-        ("success", "pending", "pending"),
-        ("pending", "success", "pending"),
-        ("success", "failure", "failure"),
-        ("failure", "success", "failure"),
-        ("pending", "failure", "failure"),
-    ],
-)
-def test_the_checks_fact_combines_readys_state_and_the_lifecycle(state: str, required: str, expected: str) -> None:
-    assert automerge.checks_with(state, required) == expected
-
-
 @pytest.mark.parametrize(
     ("name", "required", "expected"),
     [
@@ -1132,517 +536,11 @@ def test_a_required_check_matches_as_the_lifecycle_matches(name: Any, required: 
     assert automerge.check_matches(name, required) is expected
 
 
-@pytest.mark.parametrize(
-    ("statuses", "expected"),
-    [
-        ([status(A38), status("agent/migrations")], "success"),
-        ([status(A38), status("agent/migrations", "failure")], "failure"),
-        ([status(A38), status("agent/migrations", "error")], "failure"),
-        ([status(A38), status("agent/migrations", "pending")], "pending"),
-        ([status(A38)], "missing"),
-    ],
-)
-def test_the_migration_status_of_a_declaring_base(statuses: list[dict[str, Any]], expected: str) -> None:
-    assert facts_read(FakeClient(routes(statuses=statuses))).facts["migrations"] == expected
-
-
-def test_a_base_without_a_declaration_is_undeclared_and_one_out_of_form_needs_the_status(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def none(client: Any, repo: str, ref: str) -> tuple[Any, ...]:
-        return ()
-
-    monkeypatch.setattr(migration_numbers, "read_series", none)
-    assert facts_read(FakeClient(routes(statuses=[status(A38)]))).facts["migrations"] == "undeclared"
-
-    async def broken(client: Any, repo: str, ref: str) -> tuple[Any, ...]:
-        raise migration_numbers.SeriesError("/series")
-
-    monkeypatch.setattr(migration_numbers, "read_series", broken)
-    assert facts_read(FakeClient(routes(statuses=[status(A38)]))).facts["migrations"] == "missing"
-
-    async def unread(client: Any, repo: str, ref: str) -> tuple[Any, ...]:
-        raise GitHubError("server_error", status=500)
-
-    monkeypatch.setattr(migration_numbers, "read_series", unread)
-    assert facts_read(FakeClient(routes())).facts["migrations"] == "failure"
-
-
-@pytest.mark.parametrize(
-    ("names", "runs", "statuses", "expected"),
-    [
-        (("e2e",), [run("e2e")], [], "success"),
-        (("e2e",), [], [status("e2e")], "success"),
-        (("e2e",), [run("lint")], [], "missing"),
-        (("e2e",), [run("e2e", "failure")], [], "failure"),
-        (("e2e",), [run("e2e", None, "in_progress")], [], "pending"),
-        (("e2e", "deploy"), [run("e2e", None, "in_progress")], [], "missing"),
-        (("e2e", "deploy"), [run("e2e", "failure")], [], "failure"),
-        (("e2e", "deploy"), [run("e2e"), run("deploy")], [], "success"),
-        (("e2e",), [run("e2e"), run("e2e", "failure")], [], "failure"),
-        # only `success` passes: a skipped, neutral or cancelled run of a named check, or a status in error, fails
-        (("e2e",), [run("e2e", "skipped")], [], "failure"),
-        (("e2e",), [run("e2e", "neutral")], [], "failure"),
-        (("e2e",), [run("e2e", "cancelled")], [], "failure"),
-        (("e2e",), [run("e2e"), run("e2e", "skipped")], [], "failure"),
-        (("e2e",), [], [status("e2e", "error")], "failure"),
-        (("e2e",), [], [status("e2e", "failure")], "failure"),
-        (("e2e",), [], [status("e2e", "pending")], "pending"),
-        (("e2e",), [run("e2e")], [status("e2e", "pending")], "pending"),
-        (("e2e", "deploy"), [run("e2e", "neutral"), run("deploy", None, "queued")], [], "failure"),
-    ],
-)
-def test_the_named_checks(
-    names: tuple[str, ...], runs: list[dict[str, Any]], statuses: list[dict[str, Any]], expected: str
-) -> None:
-    assert automerge.named_state(names, runs, statuses) == expected
-    assert automerge.named_state((), runs, statuses) == "none"
-
-
-def test_the_named_checks_are_read_on_the_head_and_the_merge_commit() -> None:
-    order = replace(ORDER, checks=("test",))
-    assert facts_read(FakeClient(routes()), order).facts["named_checks"] == "success"  # the merge commit's run
-    assert facts_read(FakeClient(routes(merge_runs=[])), order).facts["named_checks"] == "missing"
-
-
-@pytest.mark.parametrize(
-    ("reviews", "expected"),
-    [
-        ([], False),
-        ([("a", "CHANGES_REQUESTED", HEAD)], True),
-        ([("a", "CHANGES_REQUESTED", OTHER)], True),
-        ([("a", "CHANGES_REQUESTED", HEAD), ("a", "COMMENTED", HEAD)], True),
-        ([("a", "CHANGES_REQUESTED", HEAD), ("a", "APPROVED", HEAD)], False),
-        ([("a", "CHANGES_REQUESTED", HEAD), ("a", "DISMISSED", HEAD)], False),
-        ([("a", "CHANGES_REQUESTED", HEAD), ("b", "APPROVED", HEAD)], True),
-        ([(None, "CHANGES_REQUESTED", HEAD)], True),
-        ([("a", "PENDING", HEAD)], False),
-    ],
-)
-def test_a_request_for_changes_counts_while_it_is_its_authors_newest(
-    reviews: list[tuple[str | None, str, str | None]], expected: bool
-) -> None:
-    assert automerge.changes_requested(reviews) is expected
-
-
-def test_reviews_give_the_request_for_changes_and_the_approvals_of_the_head() -> None:
-    reviews = [
-        review("a", "APPROVED", ident=1),
-        review("b", "APPROVED", OTHER, ident=2),
-        review("c", "CHANGES_REQUESTED", ident=3),
-        review("c", "COMMENTED", ident=4),
-    ]
-    client = FakeClient({**routes(reviews=reviews), **permission("a")})
-    facts = facts_read(client).facts
-    assert (facts["approvals"], facts["changes_requested"]) == (1, True)
-    many = [review(f"p{n}", "APPROVED", ident=n + 1) for n in range(120)]
-    writers = FakeClient(routes(reviews=many))
-    for n in range(120):
-        writers.routes.update(permission(f"p{n}"))
-    assert facts_read(writers).facts["approvals"] == automerge.MAX_APPROVALS
-    # at most MAX_APPROVALS permissions are read, in the order of the logins
-    asked = [path for path in writers.paths("GET") if path.endswith("/permission")]
-    assert len(asked) == automerge.MAX_APPROVALS
-    assert asked[0] == f"/repos/{REPO}/collaborators/p0/permission"
-
-
-@pytest.mark.parametrize(
-    ("answers", "expected"),
-    [
-        (permission("person"), 1),
-        (permission("person", "write", "maintain"), 1),
-        (permission("person", "read", "maintain"), 1),  # the role decides when it names one
-        (permission("person", "maintain", None), 1),
-        (permission("person", "admin", None), 1),
-        (permission("person", "write", None), 1),
-        (permission("person", "read", "triage"), 0),
-        (permission("person", "read", "read"), 0),
-        (permission("person", "none", None), 0),
-        ({("GET", f"/repos/{REPO}/collaborators/person/permission"): GitHubError("server_error", status=500)}, 0),
-        ({("GET", f"/repos/{REPO}/collaborators/person/permission"): "no object"}, 0),
-    ],
-)
-def test_an_approval_counts_only_from_an_account_that_may_write(
-    answers: dict[tuple[str, str], Any], expected: int
-) -> None:
-    """ADR-695 section 10 point 3: an approval of an account without write access does not count."""
-    client = FakeClient(routes())
-    client.routes.update(answers)
-    facts = facts_read(client, settings=replace(SETTINGS, merge_criteria=MergeCriteria(github_approvals=1))).facts
-    assert facts["approvals"] == expected
-    assert facts["criteria"] is (expected == 1)  # the workgroup's criterion reads the same approvals
-
-
-def test_the_merge_accounts_own_approval_never_counts(monkeypatch: pytest.MonkeyPatch) -> None:
-    reviews = [review("merge-bot", "APPROVED", ident=1), review("person", "APPROVED", ident=2)]
-    client = FakeClient({**routes(reviews=reviews), **permission("merge-bot", "admin", "admin")})
-    assert facts_read(client).facts["approvals"] == 1  # the merge account in another case is still itself
-    assert f"/repos/{REPO}/collaborators/merge-bot/permission" not in client.paths("GET")
-    # its own login unknown: no approval counts
-    guarded_by(monkeypatch, replace(GUARDED, merger_login=None))
-    assert facts_read(FakeClient(routes(reviews=reviews))).facts["approvals"] == 0
-
-
-def test_reviews_github_does_not_answer_request_changes_and_approve_nothing() -> None:
-    client = FakeClient(routes())
-    client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/reviews")] = GitHubError("server_error", status=500)
-    facts = facts_read(client).facts
-    assert (facts["changes_requested"], facts["approvals"]) == (True, 0)
-
-
-@pytest.mark.parametrize(
-    ("files", "changed", "order_paths", "expected"),
-    [
-        ([{"filename": "src/app.py"}], 1, (".github/workflows/**",), False),
-        ([{"filename": ".github/workflows/ci.yaml"}], 1, (".github/workflows/**",), True),
-        ([{"filename": "deploy/prod/a.yaml"}], 1, (".github/workflows/**",), True),  # the repository's own list
-        ([{"filename": "src/x.py", "previous_filename": ".github/pr-guard.json"}], 1, (".github/pr-guard.json",), True),
-        ([{"filename": "src/app.py"}, {"filename": "b"}], 3, (".github/workflows/**",), True),  # cut by GitHub
-        ([{"filename": "src/app.py"}], "many", (".github/workflows/**",), True),
-        ([{"filename": "src/app.py"}], 0, (".github/workflows/**",), False),
-    ],
-)
-def test_a_changed_protected_path_or_a_cut_list_is_protected(
-    files: list[dict[str, Any]], changed: Any, order_paths: tuple[str, ...], expected: bool
-) -> None:
-    order = replace(ORDER, protected_paths=order_paths)
-    facts = facts_read(FakeClient(routes(pull=pull_data(changed_files=changed), files=files)), order).facts
-    assert facts["protected"] is expected
-
-
-def test_a_file_list_of_githubs_bound_or_one_that_does_not_read_is_protected() -> None:
-    many = [{"filename": f"src/{n}.py"} for n in range(automerge.MAX_FILES)]
-    client = FakeClient(routes(pull=pull_data(changed_files=automerge.MAX_FILES), files=many))
-    assert facts_read(client).facts["protected"] is True
-    gone = FakeClient(routes())
-    gone.routes[("ITEMS", f"/repos/{REPO}/pulls/5/files")] = GitHubError("server_error", status=500)
-    assert facts_read(gone).facts["protected"] is True
-
-
-@pytest.mark.parametrize(
-    ("pattern", "path", "expected"),
-    [
-        (".github/workflows/**", ".github/workflows/ci.yaml", True),
-        (".github/workflows/**", ".github/workflows/sub/ci.yaml", True),
-        (".github/workflows/**", ".github/workflowsx/ci.yaml", False),
-        (".github/pr-guard.json", ".github/pr-guard.json", True),
-        (".github/pr-guard.json", "x/.github/pr-guard.json", False),
-        ("src/agent_cli/a38_*.py", "src/agent_cli/a38_guard.py", True),
-        ("src/agent_cli/a38_*.py", "src/agent_cli/sub/a38_guard.py", False),
-        ("src/*.py", "src/a/b.py", False),  # `*` stays within one path segment
-        ("docs/a?.md", "docs/ab.md", True),
-        ("docs/a?.md", "docs/a/.md", False),
-        ("*.pem", "deep/key.pem", True),
-        ("contracts", "contracts/api/x.json", True),
-        ("/contracts/", "contracts/api/x.json", True),
-        ("contracts", "contractsx", False),
-        ("**/secret.txt", "a/b/secret.txt", True),
-        ("**/secret.txt", "secret.txt", True),
-        ("src/**/automerge.py", "src/agent_runner/github/automerge.py", True),
-        ("src/**/automerge.py", "src/automerge.py", True),
-        ("/", "anything", False),
-        ("a.b", "axb", False),
-    ],
-)
-def test_the_protected_patterns_match_like_gitignore(pattern: str, path: str, expected: bool) -> None:
-    assert automerge.matches([path], [pattern]) is expected
-
-
-GATE = (
-    ".github/workflows/ci.yml",
-    ".github/pr-guard.json",
-    ".github/auto-merge.json",
-    ".github/a38.json",
-    ".agent/ci.json",
-    "src/agent_cli/a38_guard.py",
-    "src/agent_cli/a38_review.py",
-    "src/agent_cli/pr_guard_config.py",
-    "src/agent_cli/pr_lifecycle.py",
-    "src/agent_cli/readme_only.py",
-    "src/agent_hub/automerge/store.py",
-    "src/agent_hub/automerge/conditions.py",
-    "src/agent_hub/contexts/watch.py",
-    "src/agent_hub/db/migrations/20261211124936_auto_merge.sql",
-    "src/agent_hub/db/migrations/20261212055535_auto_merge_restarted.sql",
-    "src/agent_hub/db/migrations/20261214104512_auto_merge_classed.sql",
-    "src/agent_hub/db/migrations/20261214182732_auto_merge_finished.sql",
-    "src/agent_hub/operations/releases.py",
-    "src/agent_hub/operations/register.py",
-    "src/agent_runner/github/automerge.py",
-    "src/agent_runner/github/watch.py",
-    "src/agent_runner/github/approval_policy.py",
-    "src/agent_runner/github/approval-policy.json",
-    "src/agent_runner/github/approval_gate.py",
-    "src/agent_runner/github/merge.py",
-    "src/agent_runner/github/merge_release.py",
-    "src/agent_runner/github/review_rule.py",
-    "src/agent_runner/github/checks_rule.py",
-    "src/agent_runner/crypto/prnotice.py",
-    "src/agent_runner/reviews/criteria.py",
-    "src/agent_runner/store/migrations/20261211125621_auto_merge_attempt.sql",
-    "src/agent_platform/automerge.py",
-    "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
-    "docs/pull-request-lifecycle.md",
-    "contracts/changes/ADR-695.md",
-    "contracts/changes/MERGE-RELEASE-BASE.md",
-    "contracts/modes/auto_merge.json",
-    "contracts/api/workgroup-auto-merge.request.json",
-    "contracts/api/workgroup-auto-merge.response.json",
-    "contracts/api/workgroup-auto-merge-put.request.json",
-    "contracts/api/workgroup-auto-merge-put.response.json",
-    "contracts/api/workgroup-pr-link-auto-merge-put.request.json",
-    "contracts/api/workgroup-pr-link-auto-merge-put.response.json",
-    "contracts/audit/pr.auto_merge.json",
-    "contracts/audit/pr.auto_merge_setting.json",
-    "contracts/audit/workgroup.auto_merge.json",
-    "contracts/audit/read.workgroup.auto_merge.json",
-    "contracts/enums/auto-merge-reasons.json",
-)
-"""Every file of the gate (ADR-695 section 4): each must match a built-in protected path."""
-
-
-def test_the_built_in_protected_paths_cover_the_whole_gate() -> None:
-    """The hub's list (`agent_hub.automerge.store.PROTECTED_PATHS`) as the device matches it: every file of the gate is
-    protected, every pattern fits the contract (at most 64, printable, at most 200 characters) and the device's order
-    reader takes the list."""
-    from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the hub's list, read as the device gets it
-
-    root = Path(__file__).resolve().parents[4]
-    for path in GATE:
-        assert automerge.matches([path], PROTECTED_PATHS), path
-        if "/workflows/" not in path:
-            assert (root / path).is_file(), path  # a pattern that names a file that is gone protects nothing
-    assert 1 <= len(PROTECTED_PATHS) <= 64
-    assert all(re.fullmatch(r"[ -~]{1,200}", pattern) for pattern in PROTECTED_PATHS)
-    found = automerge.order_of(order_json(protected_paths=list(PROTECTED_PATHS)))
-    assert found is not None
-    assert found.protected_paths == PROTECTED_PATHS
-    assert not automerge.matches(["src/agent_hub/contexts/tasks.py", "contracts/api/workgroup.json"], PROTECTED_PATHS)
-
-
-@pytest.mark.parametrize(
-    "path", ["src/agent_runner/github/approval_gate.py", "src/agent_cli/readme_only.py", "src/app.py"]
-)
-def test_a_change_to_a_judge_of_the_gate_is_protected(path: str) -> None:
-    """The A38 judge of `agent/approval` (`approval_gate`) and the guard's reader of `markdown_only` (`readme_only`)
-    are part of the gate: a pull request that changes either is protected with the hub's list."""
-    from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the hub's list, read as the device gets it
-
-    order = replace(ORDER, protected_paths=PROTECTED_PATHS)
-    facts = facts_read(FakeClient(routes(files=[{"filename": path}])), order).facts
-    assert facts["protected"] is (path != "src/app.py")
-
-
-@pytest.mark.parametrize(
-    ("data", "expected"),
-    [
-        ({"commit": {"committer": {"date": "2026-12-11T10:00:00Z"}}}, "2026-12-11T10:00:00.000Z"),
-        ({"commit": {"committer": {"date": "2026-12-11T12:00:00.123456+02:00"}}}, "2026-12-11T10:00:00.123Z"),
-    ],
-)
-def test_the_time_of_the_head_commit(data: dict[str, Any], expected: str) -> None:
-    """A committer time after the push (set ahead by the author) counts: the newest of both."""
-    client = FakeClient(routes())
-    client.routes[("GET", f"/repos/{REPO}/commits/{HEAD}")] = data
-    assert facts_read(client).facts["head_at"] == expected
-
-
-def activity(after: str = HEAD, at: Any = "2026-12-11T10:00:00Z") -> dict[str, Any]:
-    return {"after": after, "timestamp": at, "activity_type": "push"}
-
-
-@pytest.mark.parametrize(
-    ("entries", "expected"),
-    [
-        # a backdated committer time does not shorten the quiet time: the push time counts
-        ([activity(at="2026-12-11T15:30:00Z")], "2026-12-11T15:30:00.000Z"),
-        # the newest push that set the branch to the head (pushed, reset, pushed again)
-        (
-            [
-                activity(at="2026-12-11T12:00:00Z"),
-                activity(OTHER, "2026-12-11T13:00:00Z"),
-                activity(at="2026-12-11T14:00:00Z"),
-            ],
-            "2026-12-11T14:00:00.000Z",
-        ),
-        ([activity(at="not a time"), activity(at="2026-12-11T11:00:00Z")], "2026-12-11T11:00:00.000Z"),
-        ([activity(at="2026-12-11T11:00:00"), activity(at="2026-12-11T11:30:00Z")], "2026-12-11T11:30:00.000Z"),
-        (["x", activity(at="2026-12-11T11:00:00Z")], "2026-12-11T11:00:00.000Z"),
-    ],
-)
-def test_the_head_time_is_the_push_time_github_names(entries: list[Any], expected: str) -> None:
-    client = FakeClient(routes())
-    backdated = {"commit": {"committer": {"date": "2026-01-01T00:00:00Z"}}}
-    client.routes[("GET", f"/repos/{REPO}/commits/{HEAD}")] = backdated
-    client.routes[("GET", f"/repos/{REPO}/activity")] = entries
-    assert facts_read(client).facts["head_at"] == expected
-    asked = [params for method, path, params in client.calls if path == f"/repos/{REPO}/activity"]
-    assert asked == [{"ref": "refs/heads/feature-x", "per_page": 100}]
-
-
-@pytest.mark.parametrize("answer", [{"commit": {}}, GitHubError("server_error", status=500), "x"])
-def test_a_committer_time_that_does_not_read_leaves_the_push_time(answer: Any) -> None:
-    client = FakeClient(routes())
-    client.routes[("GET", f"/repos/{REPO}/commits/{HEAD}")] = answer
-    assert facts_read(client).facts["head_at"] == "2026-12-11T10:00:00.000Z"
-
-
-def now_between(found: str, before: datetime) -> bool:
-    return before <= datetime.fromisoformat(found.replace("Z", "+00:00")) <= datetime.now(UTC)
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [
-        [],  # no push of the head listed (pushed before the branch's listed activity, or not to this repository)
-        [activity(OTHER)],
-        [activity(at=None)],
-        GitHubError("server_error", status=500),
-        {"after": HEAD},  # no list
-    ],
-)
-def test_without_a_push_time_the_head_time_is_the_time_of_the_read(answer: Any) -> None:
-    """Fail closed: a quiet time then waits a full period from now."""
-    client = FakeClient(routes())
-    client.routes[("GET", f"/repos/{REPO}/activity")] = answer
-    before = datetime.now(UTC).replace(microsecond=0)
-    assert now_between(facts_read(client).facts["head_at"], before)
-    assert f"/repos/{REPO}/commits/{HEAD}" not in client.paths("GET")  # the committer time alone is never trusted
-
-
-def test_a_head_branch_out_of_form_has_no_push_time() -> None:
-    pull = pull_data(head={"sha": HEAD, "ref": None, "repo": {"full_name": REPO}})
-    client = FakeClient(routes(pull=pull))
-    before = datetime.now(UTC).replace(microsecond=0)
-    assert now_between(facts_read(client).facts["head_at"], before)
-    assert f"/repos/{REPO}/activity" not in client.paths("GET")
-
-
-def test_the_merge_criteria_hold_for_the_merge_account(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-094 sections 5-6 with the verdicts and committers this device knows; the merger is no session."""
-    verdict = store.Verdict("v1", "reviewer", TASK, HEAD, "passed", "review", datetime.now(UTC))
-    shown: list[Any] = []
-
-    async def committers(conn: Any, wg_id: str, shas: set[str]) -> set[str]:
-        shown.append(("committers", wg_id, shas))
-        return {"reviewer"}
-
-    async def verdicts(conn: Any, wg_id: str, repo: str, number: int, task_id: Any = None, **kw: Any) -> list[Any]:
-        shown.append(("verdicts", wg_id, repo, number, kw))
-        return [verdict]
-
-    @asynccontextmanager
-    async def connected(pool: Any) -> AsyncIterator[Any]:
-        yield SimpleNamespace()
-
-    monkeypatch.setattr(store, "committers", committers)
-    monkeypatch.setattr(store, "verdicts", verdicts)
-    monkeypatch.setattr(automerge, "store_session", connected)
-    client = FakeClient(routes())
-    client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/commits")] = [{"sha": HEAD.upper()}]
-    one = replace(SETTINGS, merge_criteria=MergeCriteria(passed_verdicts=1))
-    assert facts_read(client, settings=one).facts["criteria"] is True
-    assert shown == [("committers", WG, {HEAD}), ("verdicts", WG, REPO, 5, {"kept": True})]
-    # with separate duties the verdict of a session that wrote the pull request does not count
-    assert facts_read(client, settings=replace(one, separate_duties=True)).facts["criteria"] is False
-    assert facts_read(client, settings=replace(SETTINGS, separate_duties=True)).facts["criteria"] is True
-    two = replace(SETTINGS, merge_criteria=MergeCriteria(passed_verdicts=2))
-    assert facts_read(client, settings=two).facts["criteria"] is False
-    green = replace(SETTINGS, merge_criteria=MergeCriteria(checks_green=True))
-    assert facts_read(client, settings=green).facts["criteria"] is True
-    red = FakeClient(routes(runs=[run("lint", "failure")]))
-    assert facts_read(red, settings=green).facts["criteria"] is False
-    approved = replace(SETTINGS, merge_criteria=MergeCriteria(github_approvals=1))
-    assert facts_read(client, settings=approved).facts["criteria"] is True
-    assert facts_read(FakeClient(routes(reviews=[])), settings=approved).facts["criteria"] is False
-    client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/commits")] = GitHubError("server_error", status=500)
-    assert facts_read(client, settings=one).facts["criteria"] is False
-
-
-@pytest.mark.parametrize(
-    ("patterns", "expected"),
-    [((), True), (("main", "release/*"), True), (("develop",), False), (("dev*",), False)],
-)
-def test_a_base_the_workgroup_protects_fails_the_criteria(patterns: tuple[str, ...], expected: bool) -> None:
-    """`github.merge` refuses a protected base (`branch_protected`): the facts say so as `criteria` false."""
-    settings = replace(SETTINGS, protected_branches=patterns)
-    assert facts_read(FakeClient(routes()), settings=settings).facts["criteria"] is expected
-
-
-def test_agent_cis_merge_gate_of_a_gated_repository_is_part_of_the_checks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A gated repository's merge gate (`merge._decide` with the gate alone) that holds the head is `checks` failure;
-    a repository without the gate reads nothing more."""
-    plain = FakeClient(routes())
-    assert facts_read(plain).facts["checks"] == "success"
-    # the gate holds: the CI controller named no app yet (`merge.GATE_NO_APP`), as `github.merge` refuses
-    gated = FakeClient(routes())
-    assert facts_read(gated, gate=merge.Gate(None)).facts["checks"] == "failure"
-    seen: list[Any] = []
-
-    async def passes(client: Any, **kwargs: Any) -> str:
-        seen.append(kwargs)
-        return "develop"
-
-    monkeypatch.setattr(merge, "_decide", passes)
-    strict = replace(
-        SETTINGS, protected_branches=("main",), merge_criteria=MergeCriteria(checks_green=True, github_approvals=1)
-    )
-    gate = merge.Gate("agent-ci[bot]")
-    found = facts_read(FakeClient(routes()), settings=strict, gate=gate).facts
-    assert (found["checks"], found["criteria"]) == ("success", True)
-    [called] = seen
-    # the gate alone: the workgroup's rules are the `criteria` fact's
-    assert (called["settings"].merge_criteria, called["settings"].protected_branches) == (MergeCriteria(), ())
-    assert called["settings"].separate_duties is False
-    assert (called["gate"], called["params"]) == (gate, {"repo": REPO, "number": 5, "head_sha": HEAD})
-    assert (called["session"].id, called["session"].wg_id, called["failure"]) == ("", WG, automerge.Refusal)
-
-    async def unread(client: Any, **kwargs: Any) -> str:
-        raise GitHubError("server_error", status=502)
-
-    monkeypatch.setattr(merge, "_decide", unread)
-    assert facts_read(FakeClient(routes()), gate=merge.Gate("agent-ci[bot]")).facts["checks"] == "failure"
-
-
 def test_the_merger_is_no_session_of_the_links_workgroup() -> None:
     found = automerge.merger_session(TARGET)
     assert (found.id, found.wg_id, found.task_id, found.parent_id) == ("", WG, TASK, None)
     refusal = automerge.Refusal("rights_denied", message="no")
     assert (refusal.code, str(refusal)) == ("rights_denied", "no")
-
-
-def guarded_by(monkeypatch: pytest.MonkeyPatch, guarded: automerge.Guarded) -> None:
-    monkeypatch.setattr(automerge, "guard_sync", lambda api, repo, number, head, config: guarded)
-
-
-@pytest.mark.parametrize(
-    ("guarded", "commits", "expected"),
-    [
-        (GUARDED, [commit(AUTHOR_ID), commit(None, 7)], True),
-        (GUARDED, [], True),
-        # the merge account is the pull request's author or posted a counted review comment (D4)
-        (replace(GUARDED, people=frozenset({AUTHOR_ID, MERGER_ID})), [commit(AUTHOR_ID)], False),
-        (replace(GUARDED, merger=AUTHOR_ID), [commit(7)], False),
-        # the merge account wrote or committed a commit of the pull request
-        (GUARDED, [commit(AUTHOR_ID), commit(MERGER_ID, AUTHOR_ID)], False),
-        (GUARDED, [commit(AUTHOR_ID, MERGER_ID)], False),
-        # its own user or the people of the head cannot be read
-        (replace(GUARDED, merger=None), [commit(AUTHOR_ID)], False),
-        (replace(GUARDED, people=None), [commit(AUTHOR_ID)], False),
-        # GitHub lists at most 250 commits: a list that long may hide one of the merge account's
-        (GUARDED, [commit(AUTHOR_ID)] * automerge.MAX_COMMITS, False),
-        (GUARDED, [commit(AUTHOR_ID)] * (automerge.MAX_COMMITS - 1), True),
-        (GUARDED, ["x"], False),
-    ],
-)
-def test_the_merge_account_is_none_of_the_people_of_the_head_always(
-    monkeypatch: pytest.MonkeyPatch, guarded: automerge.Guarded, commits: list[Any], expected: bool
-) -> None:
-    """Decision D4 also without separate duties: author, reviewer and merger stay apart."""
-    guarded_by(monkeypatch, guarded)
-    client = FakeClient(routes())
-    client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/commits")] = commits
-    assert facts_read(client).facts["criteria"] is expected
 
 
 @pytest.mark.parametrize(
@@ -1659,53 +557,6 @@ def test_the_merge_account_is_none_of_the_people_of_the_head_always(
 )
 def test_duties_apart_reads_author_and_committer(commits: list[dict[str, Any]], expected: bool) -> None:
     assert automerge.duties_apart(9, commits) is expected
-
-
-@pytest.mark.parametrize(
-    ("author", "comments", "expected"),
-    [
-        (3, (None, None), frozenset({3})),
-        (3, ({"user": {"id": 3}}, {"user": {"id": 21}}), frozenset({3, 21})),
-        (3, ({"user": {"id": 21}}, None), frozenset({3, 21})),
-        (3, ({"user": None},), None),
-        (3, ({"user": {"id": "21"}},), None),
-        (3, ({},), None),
-        (None, (None,), None),
-        (True, (None,), None),
-    ],
-)
-def test_the_people_of_the_head(author: Any, comments: tuple[Any, ...], expected: frozenset[int] | None) -> None:
-    assert automerge.people_of(author, comments) == expected
-
-
-def test_a_head_that_moved_while_the_facts_were_read_is_no_facts() -> None:
-    client = FakeClient(routes())
-    moved = pull_data(head={"sha": OTHER, "ref": "feature-x", "repo": {"full_name": REPO}})
-    client.routes[("GET", f"/repos/{REPO}/pulls/5")] = [ANSWERS, [pull_data(), moved]]
-    with pytest.raises(automerge.Moved):
-        facts_read(client)
-
-
-def test_the_guards_facts_come_from_its_readers_and_a_transient_failure_is_raised(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    seen: list[Any] = []
-
-    def held(api: Any, repo: str, number: int, head: str, config: Any) -> automerge.Guarded:
-        seen.append((type(api).__name__, repo, number, head, config))
-        return replace(GUARDED, draft_hold="held", review2="defects")
-
-    monkeypatch.setattr(automerge, "guard_sync", held)
-    facts = facts_read(FakeClient(routes())).facts
-    assert (facts["draft_hold"], facts["review2"], facts["criteria"]) == ("held", "defects", True)
-    assert seen == [("FactsApi", REPO, 5, HEAD, CONFIG)]
-
-    def transient(api: Any, repo: str, number: int, head: str, config: Any) -> automerge.Guarded:
-        raise Transient(GitHubError("rate_limited", retryable=True))
-
-    monkeypatch.setattr(automerge, "guard_sync", transient)
-    with pytest.raises(GitHubError):
-        facts_read(FakeClient(routes()))
 
 
 # --- the guard's readers --------------------------------------------------------------------------------------------
@@ -1735,116 +586,6 @@ def test_the_guards_interface_names_the_app_or_the_account() -> None:
 HOLD = a38_guard.DraftHold(actor_id=5, login="person", created_at="2026-12-11T10:00:00Z")
 
 
-@pytest.mark.parametrize(
-    ("status_word", "hold", "first_head", "first_at", "expected"),
-    [
-        ("unavailable", None, "", "", "unavailable"),
-        ("broken", None, "", "", "unavailable"),
-        ("ok", None, "", "", "none"),
-        ("ok", HOLD, "", "", "held"),
-        ("ok", HOLD, HEAD, "2026-12-11T11:00:00Z", "none"),
-        ("ok", HOLD, HEAD, "2026-12-11T10:00:00Z", "held"),
-        ("ok", HOLD, HEAD, "2026-12-11T09:00:00Z", "held"),
-        ("ok", HOLD, OTHER, "2026-12-11T11:00:00Z", "held"),
-        ("ok", HOLD, HEAD, "", "held"),
-        ("ok", HOLD, HEAD, "not a time", "held"),
-        ("ok", replace(HOLD, created_at="not a time"), HEAD, "2026-12-11T11:00:00Z", "held"),
-    ],
-)
-def test_the_draft_hold_as_lifecycle_reconciliation_classifies_it(
-    status_word: str, hold: Any, first_head: str, first_at: str, expected: str
-) -> None:
-    """A hold is released only by a first-run review comment on exactly the head that is newer than the hold; whether
-    the pull request is a draft changes none of that."""
-    found = {
-        automerge.hold_state(
-            status_word, hold, draft=draft, head=HEAD, first_head=first_head, first_created_at=first_at
-        )
-        for draft in (False, True)
-    }
-    assert found == {expected}
-
-
-@pytest.mark.parametrize(("draft", "expected"), [(True, "pending"), (False, "none")])
-def test_a_pending_hold_holds_only_a_draft(draft: bool, expected: str) -> None:
-    """`pending` (no person's hold, the timeline ends on a Ready) holds while the pull request is a draft, as lifecycle
-    reconciliation holds it; a ready pull request it leaves unheld (DFXswiss/agent#965 waited forever on it)."""
-    assert automerge.hold_state("pending", None, draft=draft, head=HEAD, first_head="", first_created_at="") == expected
-
-
-def second_run(defects: Any) -> dict[str, Any]:
-    block = json.dumps({"schema": "a38-review/v2", "defects": defects})
-    return {"body": f"<!-- A38-REVIEW:v1\n{block}\n-->"}
-
-
-REVIEW_BLOCKS: dict[str, dict[str, Any]] = {
-    "zero": {"defects": 0, "head": HEAD},
-    "zero-upper": {"defects": 0, "head": HEAD.upper()},
-    "two": {"defects": 2, "head": HEAD},
-    "zero-older": {"defects": 0, "head": OTHER},
-    "two-older": {"defects": 2, "head": OTHER},
-    "zero-no-head": {"defects": 0},
-    "false": {"defects": False, "head": HEAD},
-    "float": {"defects": 0.0, "head": HEAD},
-    "text": {"defects": "0", "head": HEAD},
-}
-"""The machine blocks of review comments as `parse_review_block` reads them (`broken`: one that does not parse)."""
-
-
-def parsed_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
-    def parse(body: str) -> dict[str, Any]:
-        if body == "broken":
-            raise a38_review.ReviewError("no block")
-        return REVIEW_BLOCKS[body]
-
-    monkeypatch.setattr(a38_review, "parse_review_block", parse)
-
-
-@pytest.mark.parametrize(
-    ("status_word", "comment", "expected"),
-    [
-        ("blocking", None, "defects"),
-        ("clear", "zero", "clean"),
-        ("clear", "zero-upper", "clean"),
-        ("clear", "two", "defects"),
-        ("clear", "broken", "missing"),
-        ("clear", None, "missing"),
-        # a second run the guard lets cover the head although it names an older one is no Review 2 of this head
-        ("clear", "zero-older", "missing"),
-        # a run with defects stays `defects`, whichever head it names: it never lets a head merge
-        ("clear", "two-older", "defects"),
-        ("clear", "zero-no-head", "missing"),
-        # defects that are no integer are no result: `false == 0` and `0.0 == 0` in Python
-        ("clear", "false", "missing"),
-        ("clear", "float", "missing"),
-        ("clear", "text", "defects"),  # the review rule reads a defects count that is not 0 as defects
-        ("absent", None, "missing"),
-        ("review is stale: aaaaaaa -> bbbbbbb", None, "missing"),
-        ("review ancestry unavailable", None, "missing"),
-    ],
-)
-def test_review_2_is_the_guards_newest_second_run(
-    monkeypatch: pytest.MonkeyPatch, status_word: str, comment: Any, expected: str
-) -> None:
-    """Stricter than the guard: a second run with any defect is `defects`, also when they do not block the merge, and
-    only a second run that names exactly the head is clean."""
-    parsed_blocks(monkeypatch)
-    monkeypatch.setattr(a38_review, "is_stale_review_reason", lambda reason: str(reason).startswith("review is stale"))
-    found = None if comment is None else {"body": comment}
-    assert automerge.review2_of(status_word, found, HEAD) == expected
-
-
-def test_no_opener_waives_review_2_and_another_model_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`one_review_authors` waives no Review 2 for a merge (ADR-1153): no second run is `missing` for every opener, and
-    a clean second run whose lanes do not name the model the base names is `missing` as well."""
-    parsed_blocks(monkeypatch)
-    monkeypatch.setattr(a38_review, "is_stale_review_reason", lambda reason: str(reason).startswith("review is stale"))
-    assert automerge.review2_of("absent", None, HEAD) == "missing"
-    assert automerge.review2_of("review is stale: aaaaaaa -> bbbbbbb", None, HEAD) == "missing"
-    assert automerge.review2_of("clear", {"body": "zero"}, HEAD) == "clean"
-    assert automerge.review2_of("clear", {"body": "zero"}, HEAD, "another-model") == "missing"
-
-
 class StubApi:
     def __init__(self, user: Any = (11, "merger")) -> None:
         self.user = user
@@ -1871,7 +612,6 @@ SNAP = a38_guard.PullSnapshot(
 
 REVIEWER_ID = 21
 """The poster of the counted Review 2 comment of `guard_world`."""
-PEOPLE = frozenset({3, REVIEWER_ID})
 
 
 FABLE_LANES = [
@@ -1915,20 +655,6 @@ def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
     return seen
 
 
-def test_the_guards_readers_give_the_hold_and_review_2(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen = guard_world(monkeypatch)
-    api: Any = StubApi()
-    # the first run released the hold; the merge account and the people of the head (author, Review 1 and 2 posters)
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("none", "clean", 11, PEOPLE, "merger", "clean")
-    covering = next(kwargs for name, kwargs in seen if name == "covering")
-    assert covering == {"base_sha": OTHER, "author_id": 3, "guard_user_id": 11}
-    second = next(kwargs for name, kwargs in seen if name == "second")
-    assert second["covered_at"] == {HEAD: "2026-12-11T09:00:00Z"}
-    assert (second["head"], second["guard_user_id"], second["author_id"]) == (HEAD, 11, 3)
-    hold = next(kwargs for name, kwargs in seen if name == "hold")
-    assert hold == {"guard_user_id": 11}
-
-
 def test_a_review_2_of_another_model_than_the_policy_names_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1153 (#1087): the shipped policy names the model of Review 2 for `develop`; a clean second run of another
     model does not count - `missing`, also for a one-review opener. A base it names none for takes any."""
@@ -1954,52 +680,6 @@ def test_a_one_review_opener_has_no_review_2_waived(monkeypatch: pytest.MonkeyPa
     api: Any = StubApi()
     assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "missing"
     assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "missing"
-
-
-@pytest.mark.parametrize(
-    ("answers", "expected"),
-    [
-        # the last word is `review1`: the guard's first run on the head, `missing` when the review read failed
-        ({"fetch_pull": GuardError("gone")}, ("unavailable", "missing", None, None, "missing")),
-        ({"rules_bound": None}, ("held", "missing", 11, None, "missing")),
-        ({"committed_at": None}, ("held", "missing", 11, None, "missing")),
-        ({"fetch_pull": replace(SNAP, head_sha=OTHER)}, ("held", "missing", 11, None, "missing")),
-        ({"collect_comments": GuardError("gone")}, ("held", "missing", 11, None, "missing")),
-        ({"select": (None, ["review completion comment missing"])}, ("held", "clean", 11, PEOPLE, "missing")),
-        ({"second": ("absent", None)}, ("none", "missing", 11, frozenset({3}), "clean")),
-        ({"second": ("clear", {"body": "zero"})}, ("none", "clean", 11, None, "clean")),  # a counted poster unknown
-        ({"hold": GuardError("timeline")}, ("unavailable", "clean", 11, PEOPLE, "clean")),
-        ({"hold": ("unavailable", None)}, ("unavailable", "clean", 11, PEOPLE, "clean")),
-        ({"hold": ("ok", None)}, ("none", "clean", 11, PEOPLE, "clean")),
-    ],
-)
-def test_the_guards_readers_fail_closed(
-    monkeypatch: pytest.MonkeyPatch, answers: dict[str, Any], expected: tuple[Any, ...]
-) -> None:
-    guard_world(monkeypatch, **answers)
-    api: Any = StubApi()
-    *guarded, review1 = expected
-    login = None if expected[2] is None else "merger"  # the merge account's own login with its user
-    found = replace(automerge.Guarded(*guarded), merger_login=login, review1=review1)
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == found
-
-
-def test_a_failure_after_the_selection_leaves_the_people_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The people of the head are only known when the whole review read succeeded."""
-    guard_world(monkeypatch)
-
-    def broken(record: Any, which: str, comment: Any) -> None:
-        raise RuntimeError("unexpected answer")
-
-    monkeypatch.setattr(a38_review, "_record_review_comment", broken)
-    api: Any = StubApi()
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("held", "missing", 11, None, "merger", "missing")
-
-
-def test_the_guards_readers_fail_closed_without_their_own_user(monkeypatch: pytest.MonkeyPatch) -> None:
-    guard_world(monkeypatch)
-    api: Any = StubApi(GuardError("guard identity unavailable"))
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("unavailable", "missing", None, None)
 
 
 LOAD_DRAFT_HOLD = a38_guard.load_draft_hold
@@ -3080,39 +1760,6 @@ def test_the_merge_accounts_client_is_scoped_to_the_repository(monkeypatch: pyte
     asyncio.run(body())
 
 
-def test_the_facts_are_read_with_the_merge_account_and_any_failure_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    merger = Merger()
-    merger.install(monkeypatch)
-    read = automerge.Read(dict(PASSING), HEAD, "develop")
-    answers: list[Any] = [read, automerge.Unread("x")]
-
-    async def read_facts(
-        client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any, names: Any
-    ) -> Any:
-        assert (client, pool, settings, target, order) == (merger.client, "pool", SETTINGS, TARGET, ORDER)
-        assert gate is None  # no gated repository on this device (`merge.gate_of`)
-        assert names == NAMES  # the release branches of the hub's desired state (`merge_release.release_names`)
-        found = answers.pop(0)
-        if isinstance(found, BaseException):
-            raise found
-        return found
-
-    monkeypatch.setattr(automerge, "read_facts", read_facts)
-    lines: list[str] = []
-    desired = {
-        "limits": {"api": 5, "release_bases": ["staging", "main"], "release_heads": ["develop", "staging", "main"]}
-    }
-    env: Any = SimpleNamespace(context=SimpleNamespace(pool="pool"), log=lines.append, desired=desired)
-
-    async def body() -> None:
-        assert await automerge.facts_of(env, TARGET, ORDER) == read
-        assert await automerge.facts_of(env, TARGET, ORDER) is None
-        assert merger.opened == [(ops.READ_CONTENTS, automerge.READS)] * 2
-        assert lines == [f"runner.github auto_merge unread session_id={SESSION} error=Unread"]
-
-    asyncio.run(body())
-
-
 # --- the pull request text (owner decision of 2026-12-14, ADR-702 amendment) ----------------------------------------
 
 RULES_TEXT = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")
@@ -3120,40 +1767,11 @@ RULES = {
     ("GET", f"/repos/{REPO}/contents/CONTRIBUTING.md"): {"content": base64.b64encode(RULES_TEXT.encode()).decode()}
 }
 """The repository's written rule of the pull request text on the base branch (`.github/` has none: GitHub's 404)."""
-KEPT_TEXT = {
-    "title": "01a27446 - Feature",
-    "body": (
-        "EN:\nThe feature.\n\n## Production impact\n\n- Running processes: the feature runs.\n"
-        "- Customers and partners: none - nobody sees a change.\n- Data changes: none - no row changes.\n"
-        "- Deploy concerns: none - any order works.\n- Who has to act after the merge: nobody - no manual step.\n\n"
-        "## Depends on\n\n- Companion PRs: none - it ships alone.\n"
-        "- PRs touching the same files or functions: none - no other open change.\n- Merge order: any.\n"
-    ),
-}
-"""A title and text that keep the rule: the summary and both sections of a pull request that changes code, with every
-line of the template answered."""
 PROSE_TEXT = {
     "title": "01a27446 - Feature",
     "body": "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n",
 }
 """#1184's form: both headings, prose instead of the lines of the template (ADR-702 second amendment)."""
-
-
-def test_a_pull_request_text_that_breaks_the_rule_is_criteria_false() -> None:
-    kept = FakeClient({**routes(pull=pull_data(**KEPT_TEXT)), **RULES})
-    assert facts_read(kept).facts["criteria"] is True
-    # pull request 1135: code changed, neither section shown
-    broken = FakeClient({**routes(pull=pull_data(title="Feature", body="EN:\nThe feature.")), **RULES})
-    assert facts_read(broken).facts["criteria"] is False
-    # pull request 1184: both headings, but prose instead of the lines of the template
-    prose = FakeClient({**routes(pull=pull_data(**PROSE_TEXT)), **RULES})
-    assert facts_read(prose).facts["criteria"] is False
-    # a rule that does not read fails closed
-    unread = {("GET", f"/repos/{REPO}/contents/CONTRIBUTING.md"): GitHubError("server_error", status=502)}
-    failing = FakeClient({**routes(pull=pull_data(**KEPT_TEXT)), **unread})
-    assert facts_read(failing).facts["criteria"] is False
-    # a repository that states no rule is not judged at the merge
-    assert facts_read(FakeClient(routes(pull=pull_data(title="Feature")))).facts["criteria"] is True
 
 
 def test_the_review_rule_refuses_the_attempt_before_the_merge_call(
@@ -3205,28 +1823,6 @@ SUPERSEDED = (
     [wf(conclusion="cancelled"), wf(at="2026-12-11T11:00:00Z", ident=2), wf(STATIC_WF, ident=3)],
     [crun("Test", "cancelled", 4), crun("Test", "success", 5), crun("static", "success", 6)],
 )
-
-
-@pytest.mark.parametrize(
-    ("workflows", "check_runs", "expected"),
-    [
-        ([wf(), wf(STATIC_WF, ident=2)], GREEN_TEST, "success"),
-        ([wf(), wf(STATIC_WF, "failure", ident=2)], GREEN_TEST, "failure"),  # a light check that ran and failed
-        ([wf()], GREEN_TEST, "success"),  # `static` did not run for the head's paths
-        ([wf()], [], "failure"),  # the required check has no run on the head
-        ([wf()], [crun("Test", "success", 4), crun("Test", "cancelled", 5)], "failure"),  # the newest run decides
-        (*SUPERSEDED, "success"),  # a cancelled run a newer run replaced is no result
-    ],
-)
-def test_the_light_checks_of_the_head_hold_the_facts(
-    monkeypatch: pytest.MonkeyPatch, workflows: list[dict[str, Any]], check_runs: list[dict[str, Any]], expected: str
-) -> None:
-    """ADR-1153 decision 10: the light-check rule of every merge (`checks_rule`) holds the `checks` fact as
-    `github.merge` would refuse the head, so the hub never orders such a merge."""
-    monkeypatch.setattr(checks_rule, "refusal", REAL_LIGHT)
-    client = requiring(config=LIGHT_CONFIG, workflows=workflows)
-    client.routes.update(light_routes(workflows, check_runs))
-    assert facts_read(client).facts["checks"] == expected
 
 
 @pytest.mark.parametrize(
@@ -3286,243 +1882,13 @@ def test_a_pull_request_text_that_breaks_the_rule_refuses_the_attempt(
 
 # --- the classes (ADR-695, addendum of 2026-12-14) -----------------------------------------------------------------
 
-CLASSES_FILE: dict[str, Any] = {
-    "schema": "auto-merge/v1",
-    "classes": {
-        "markdown": {"paths": ["**/*.md"], "except": ["CHANGELOG.md"]},
-        "tests": {
-            "paths": ["**/*.spec.ts", "**/__tests__/**", "test/**", "**/__snapshots__/**"],
-            "except": ["**/jest.config.*"],
-        },
-    },
-}
-CLASSES = automerge.parse_classes(json.dumps(CLASSES_FILE))
 BY_CLASS = replace(ORDER, by_class=True)
-CLASSES_ROUTE = ("GET", f"/repos/{REPO}/contents/.github/auto-merge.json")
-
-
-def file(name: str, previous: str | None = None, status_: str = "modified") -> dict[str, Any]:
-    """An entry of GitHub's file list of a pull request (a rename names its old path)."""
-    found: dict[str, Any] = {"filename": name, "status": status_}
-    if previous is not None:
-        found["previous_filename"] = previous
-    return found
-
-
-@pytest.mark.parametrize(
-    ("paths", "expected"),
-    [
-        (["README.md", "docs/guide.md"], "markdown"),
-        (["docs/guide.md", "docs/old.md"], "markdown"),  # a deletion is a change of its path
-        (["src/a.spec.ts", "src/x/__tests__/b.ts", "test/fixtures/user.json"], "tests"),
-        (["src/x/__tests__/__snapshots__/b.ts.snap"], "tests"),
-        (["test/README.md"], "markdown"),  # a head both classes take is Markdown-only
-        (["test/README.md", "test/a.spec.ts"], "tests"),
-        # a mixed pull request
-        (["README.md", "src/app.ts"], "none"),
-        (["src/a.spec.ts", "src/app.ts"], "none"),
-        (["README.md", "src/a.spec.ts"], "none"),
-        # a .md file and a workflow file
-        (["README.md", ".github/workflows/ci.yml"], "none"),
-        # a rename from a test to a source file: both paths count
-        (["src/app.ts", "src/__tests__/app.ts"], "none"),
-        # an exception of the class, a .md the markdown pattern does not take, a test's configuration
-        (["CHANGELOG.md"], "none"),
-        (["test/jest.config.js"], "none"),
-        (["README.MD"], "none"),
-        # no path at all, or a list that may be cut or does not read
-        ([], "none"),
-        (None, "none"),
-    ],
-)
-def test_the_class_of_a_head_needs_every_path_in_one_class(paths: list[str] | None, expected: str) -> None:
-    assert automerge.change_class(paths, CLASSES) == expected
-
-
-def test_a_class_the_file_does_not_name_takes_nothing() -> None:
-    only_tests = automerge.parse_classes(
-        json.dumps({"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["**"]}}})
-    )
-    assert automerge.change_class(["README.md"], only_tests) == "tests"  # the repository's own patterns decide
-    assert automerge.change_class(["README.md"], {}) == "none"
-    markdown_only = automerge.parse_classes(
-        json.dumps({"schema": "auto-merge/v1", "classes": {"markdown": {"paths": ["**"]}}})
-    )
-    assert automerge.change_class(["README.md"], markdown_only) == "markdown"
-    assert automerge.change_class(["src/a.spec.ts"], markdown_only) == "none"  # markdown takes only .md files
-
-
-@pytest.mark.parametrize(
-    "data",
-    [
-        [],
-        {},
-        {"schema": "auto-merge/v2", "classes": {}},
-        {"schema": "auto-merge/v1", "classes": {"docs": {"paths": ["**/*.md"]}}},
-        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": []}}},
-        {"schema": "auto-merge/v1", "classes": {"tests": {}}},
-        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["a", "a"]}}},
-        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": [""]}}},
-        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["a\n"]}}},
-        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["x"] * 65}}},
-        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["a"], "only": ["b"]}}},
-        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["a"], "except": "b"}}},
-        {"schema": "auto-merge/v1", "classes": [], "extra": True},
-        {"schema": "auto-merge/v1", "classes": {"tests": ["a"]}},
-    ],
-)
-def test_a_classes_file_out_of_form_has_no_class(data: Any) -> None:
-    with pytest.raises(ValueError, match=r"\w"):
-        automerge.parse_classes(json.dumps(data))
-    client: Any = FakeClient({CLASSES_ROUTE: contents(data)})
-    assert asyncio.run(automerge.classes_of(client, REPO, "develop")) == {}
-
-
-@pytest.mark.parametrize("answer", [GitHubError("server_error", status=500), {"content": 5}, {"content": "!!"}, []])
-def test_a_classes_file_that_does_not_read_has_no_class(answer: Any) -> None:
-    answering: Any = FakeClient({CLASSES_ROUTE: answer})
-    missing_file: Any = FakeClient()
-    assert asyncio.run(automerge.classes_of(answering, REPO, "develop")) == {}
-    assert asyncio.run(automerge.classes_of(missing_file, REPO, "develop")) == {}  # no file
-
-
-def test_this_repositorys_own_classes_file_is_in_form() -> None:
-    """The trusted `.github/auto-merge.json` of this repository: both classes, and its gate stays out of them."""
-    root = Path(__file__).resolve().parents[4]
-    own = automerge.parse_classes((root / ".github/auto-merge.json").read_text(encoding="utf-8"))
-    assert set(own) == {"markdown", "tests"}
-    # Markdown only in the listed descriptive folders: any other document - a new one too - stays with a person
-    described = ["docs/platform/acceptance/M0.md", "docs/platform/measurements/M0.md"]
-    assert automerge.change_class(described, own) == "markdown"
-    for path in (
-        "docs/platform/runbooks/auto-merge.md",
-        "docs/platform/key-model.md",
-        "docs/platform/CUTOVER.md",
-        "docs/platform/security/threats.md",
-        "docs/platform/new-document.md",
-        "web/README.md",
-    ):
-        assert automerge.change_class([path], own) == "none", path
-    both = ["tests/platform/hub/tasks/test_prompts.py", "web/tests/a.test.ts", "tests/platform/runner/x/y.json"]
-    assert automerge.change_class(both, own) == "tests"
-    gate = (
-        "CONTRIBUTING.md",
-        "README.md",
-        "DESIGN.md",
-        "PROTOCOL.md",
-        "docs/platform/KONZEPT.md",
-        "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
-        "docs/platform/decisions/KOR-72.md",
-        "docs/platform/spec/02-data-model.md",
-        "docs/a38.md",
-        "docs/a38-job-adapters.md",
-        "docs/conflict-mandate.md",
-        "docs/device-protocol.md",
-        "examples/a38-review-comments.md",
-        "contracts/changes/ADR-901.md",
-        "src/agent_platform/guide.md",
-        "images/harness/RULES.md",
-        "tests/platform/pytest.ini",
-        "tests/platform/hub/conftest.py",
-        "tests/platform/hub/test_schema.py",
-        "tests/platform/contracts/test_ctr02.py",
-        "tests/test_a38_guard.py",
-        "tests/test_prd_publish.py",
-        "tests/platform/hub/automerge/test_decision.py",
-        "tests/platform/runner/github/test_automerge.py",
-        "tests/platform/runner/github/test_label_ci.py",
-        "tests/platform/runner/ci/test_controller.py",
-        "web/tests/scripts/list-markup.test.ts",
-        "tests/platform/migrations/test_released.py",
-        "web/tests/core/crypto/imports.test.ts",
-        "web/tests/ui/setup.ts",
-        "tests/platform/runner/crypto/copy_tool.py",
-        "tests/platform/runner_decisions/allowed.json",
-        "tests/platform/fixed_limits.json",
-        "tests/platform/shard_seconds.json",
-        "tests/platform/test_fixed_limits.py",
-        "tests/platform/test_runner_decisions.py",
-        "docs/platform/runner-logic-inventory.md",
-    )
-    for path in gate:
-        assert automerge.change_class([path], own) == "none", path
-    assert automerge.change_class(["src/agent_hub/automerge/store.py", "tests/platform/x.py"], own) == "none"
-
-
-def test_the_classes_are_read_on_the_default_branchs_tip() -> None:
-    client: Any = FakeClient({CLASSES_ROUTE: contents(CLASSES_FILE)})
-    assert asyncio.run(automerge.classes_of(client, REPO, "main")) == CLASSES
-    assert client.calls == [("GET", f"/repos/{REPO}/contents/.github/auto-merge.json", {"ref": "main"})]
 
 
 def test_an_order_of_the_classes_is_read_and_only_true_is_its_form() -> None:
     assert automerge.order_of(order_json(by_class=True)) == BY_CLASS
     for value in (False, None, 1, "true"):
         assert automerge.order_of(order_json(by_class=value)) is None, value
-
-
-def class_routes(files: list[dict[str, Any]], classes: Any = CLASSES_FILE) -> dict[tuple[str, str], Any]:
-    found = routes(pull=pull_data(changed_files=len(files)), files=files)
-    if classes is not None:
-        found[CLASSES_ROUTE] = contents(classes)
-    return found
-
-
-@pytest.mark.parametrize("change", ["markdown", "tests"])
-def test_a_head_in_a_class_carries_its_class_with_every_fact(change: str) -> None:
-    files = [file("docs/guide.md"), file("README.md")] if change == "markdown" else [file("test/a.spec.ts")]
-    client = FakeClient(class_routes(files))
-    found = facts_read(client, BY_CLASS)
-    facts = dict(found.facts)
-    head_key, facts_key = facts.pop("head_key"), facts.pop("facts_key")
-    assert facts == {**PASSING, "change_class": change}
-    assert facts_key == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
-    assert head_key == prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
-    # the class file of the default branch's tip, and the file list read once for the class and the protected paths
-    assert ("GET", f"/repos/{REPO}/contents/.github/auto-merge.json", {"ref": "main"}) in client.calls
-    assert client.paths("ITEMS").count(f"/repos/{REPO}/pulls/5/files") == 1
-    # the same head of a link the mode wants: no class is read or reported
-    plain = FakeClient(class_routes(files))
-    assert "change_class" not in facts_read(plain).facts
-    assert CLASSES_ROUTE[1] not in plain.paths("GET")
-
-
-def test_a_class_lifts_no_protected_path() -> None:
-    """A `.md` file under a protected path is Markdown-only and still protected: the hub holds it (`protected_path`)."""
-    order = replace(BY_CLASS, protected_paths=("docs/platform/adr/695-*.md",))
-    found = facts_read(FakeClient(class_routes([file("docs/platform/adr/695-x.md")])), order).facts
-    assert (found["change_class"], found["protected"]) == ("markdown", True)
-
-
-@pytest.mark.parametrize(
-    ("files", "classes"),
-    [
-        ([file("README.md"), file(".github/workflows/ci.yml")], CLASSES_FILE),  # a .md file and a workflow
-        ([file("src/app.ts", previous="src/__tests__/app.ts", status_="renamed")], CLASSES_FILE),  # test -> source
-        ([file("README.md")], None),  # no classes file: no class
-        ([file("README.md")], {"schema": "auto-merge/v1", "classes": {"docs": {"paths": ["**"]}}}),  # out of form
-        ([], CLASSES_FILE),  # an empty list
-    ],
-)
-def test_a_head_in_no_class_has_every_fact(files: list[dict[str, Any]], classes: Any) -> None:
-    """Owner decision of 2026-12-14: a link nobody set is a candidate on every head, so a head in no class is read like
-    any other - every fact, and the class `none` for the audit. Red on the old state: such a head was reported with
-    every fact at its failing value and never merged."""
-    client = FakeClient(class_routes(files, classes))
-    found = facts_read(client, BY_CLASS)
-    facts = {name: value for name, value in found.facts.items() if name not in ("head_key", "facts_key")}
-    assert found.facts["facts_key"] == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
-    assert facts["change_class"] == "none"
-    assert (facts["open"], facts["guard"], facts["review2"], facts["checks"]) == (True, "success", "clean", "success")
-    read = client.paths("GET") + client.paths("ITEMS")
-    assert f"/repos/{REPO}/contents/.github/pr-guard.json" in read
-    assert client.paths("ITEMS").count(f"/repos/{REPO}/pulls/5/files") == 1
-
-
-def test_named_checks_of_a_head_in_no_class_are_read() -> None:
-    order = replace(BY_CLASS, checks=("lint",))
-    found = facts_read(FakeClient(class_routes([file("src/app.ts")])), order).facts
-    assert (found["change_class"], found["named_checks"]) == ("none", "success")
 
 
 def test_a_merge_without_a_class_in_its_order_posts_no_comment(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3541,21 +1907,6 @@ def test_a_merge_without_a_class_in_its_order_posts_no_comment(store_dsn: str, m
         assert merger.opened == [READING, MERGING]
 
     with_env(store_dsn, body)
-
-
-def test_a_head_of_a_class_that_moved_while_the_facts_were_read_is_no_facts() -> None:
-    """The head changed after the reviews: a head read anew is classed anew, and one that moves during the read is no
-    facts at all."""
-    client = FakeClient(class_routes([file("README.md")]))
-    moved = pull_data(head={"sha": OTHER, "ref": "feature-x", "repo": {"full_name": REPO}}, changed_files=1)
-    client.routes[("GET", f"/repos/{REPO}/pulls/5")] = [ANSWERS, [pull_data(changed_files=1), moved]]
-    with pytest.raises(automerge.Moved):
-        facts_read(client, BY_CLASS)
-    # the new head adds a source file: no class, nothing else is read
-    client = FakeClient(class_routes([file("README.md"), file("src/app.ts")]))
-    client.routes[("GET", f"/repos/{REPO}/pulls/5")] = moved
-    found = facts_read(client, BY_CLASS)
-    assert (found.head_sha, found.facts["change_class"]) == (OTHER, "none")
 
 
 COMMENTING = ("github.comment", ())
@@ -3613,20 +1964,8 @@ def test_a_comment_that_fails_leaves_the_merge_as_it_is(store_dsn: str, monkeypa
 FINISHED = replace(ORDER, finished=True)
 RULES_ROUTE = ("GET", f"/repos/{REPO}/rules/branches/develop")
 REPO_ROUTE = ("GET", f"/repos/{REPO}")
-SQUASH_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}}]
-MERGE_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["merge"]}}]
 EVERY_SETTING = {"allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": True}
 HUB_SERIES = (migration_numbers.Series("hub", "src/agent_hub/db/migrations", True),)
-A_MIGRATION = "src/agent_hub/db/migrations/20261214182732_auto_merge_finished.sql"
-
-
-def finished_client(**changes: Any) -> FakeClient:
-    """`requiring` of a head whose light workflows never ran, with the reads of the owner's rule: DFXswiss/agent's
-    ruleset that allows only a squash."""
-    client = requiring(**changes)
-    client.routes[REPO_ROUTE] = {"default_branch": "main", **EVERY_SETTING}
-    client.routes[RULES_ROUTE] = SQUASH_ONLY
-    return client
 
 
 def test_an_order_of_the_owners_rule_is_read_and_only_true_is_its_form() -> None:
@@ -3651,192 +1990,6 @@ def test_an_attempt_without_a_method_of_the_hub_is_out_of_form(method: Any) -> N
     assert automerge.order_of(order_json(attempt=raw)) is None
 
 
-def test_the_facts_of_a_finished_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The case of #1196 in DFXswiss/agent: a clean Review 1 on the head, the gate's check run absent where the guard is
-    removed (`approval`), no migration file in the head, a valid text, a ruleset that allows only a squash and light
-    workflows that never ran. Red on the old state: none of these facts was reported."""
-    monkeypatch.setattr(
-        automerge, "guard_sync", lambda api, repo, number, head, config: replace(GUARDED, review1="clean")
-    )
-
-    async def removed(client: Any, repo: str, head: str, base_ref: str) -> tuple[str, str]:
-        return "missing", "approval"
-
-    async def series(client: Any, repo: str, ref: str) -> Any:
-        return HUB_SERIES
-
-    monkeypatch.setattr(automerge, "guard_of", removed)
-    monkeypatch.setattr(migration_numbers, "read_series", series)
-    client = finished_client(workflows=[])
-    facts = dict(facts_read(client, FINISHED).facts)
-    assert (facts["guard"], facts["guard_source"], facts["review1"]) == ("missing", "approval", "clean")
-    assert (facts["migration_files"], facts["wording"]) == (False, True)
-    assert (facts["merge_methods"], facts["light_missing"], facts["checks"]) == (["squash"], True, "pending")
-    assert (facts["red_checks"], facts["head_release"]) == (False, False)
-    # the key of the facts covers the new ones: another method is other facts
-    head_key, facts_key = facts.pop("head_key"), facts.pop("facts_key")
-    assert facts_key == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
-    other = {**facts, "merge_methods": ["merge", "squash"]}
-    assert prnotice.facts_key(KEYS.facts, facts=other, head_sha=HEAD, tag=TAG) != facts_key
-    assert head_key == prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
-    # an order of an older hub (without `finished`) reads and reports none of them
-    plain = finished_client(workflows=[])
-    found = facts_read(plain).facts
-    news = {"head_release", "review1", "guard_source", "migration_files", "wording", "merge_methods", "light_missing"}
-    assert not (news | {"red_checks"}) & set(found)
-    assert RULES_ROUTE[1] not in plain.paths("GET")
-
-
-def test_red_checks_leave_out_the_verdicts_on_a38(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review 1 finding 5 at b3b8a13: the gate's check run `agent/approval` and the guard's status stay red while the
-    light checks are missing, so `red_checks` leaves them out (`own_verdicts`); every other red check counts, and
-    without the shipped policy the gate's run counts too (fail closed)."""
-    guard = {"context": "A38 / report (develop)", "state": "failure"}
-    verdicts = ([run("agent/approval", "failure")], [guard])
-    assert automerge.own_verdicts("develop") == frozenset({"A38 / report (develop)", "agent/approval"})
-    assert automerge.red_checks(verdicts, "develop") is False
-    assert automerge.red_checks(([], []), "develop") is False
-    running = run("lint", None, "in_progress")
-    assert automerge.red_checks(([*verdicts[0], running], verdicts[1]), "develop") is False
-    assert automerge.red_checks(([*verdicts[0], run("lint", "failure")], verdicts[1]), "develop") is True
-    other = {"context": "agent/migrations", "state": "error"}
-    assert automerge.red_checks((verdicts[0], [guard, other]), "develop") is True
-    # the guard's status of another base is no verdict on this pull request
-    assert automerge.red_checks(verdicts, "main") is True
-
-    def invalid() -> Any:
-        raise approval_policy.PolicyInvalid("out of form")
-
-    monkeypatch.setattr(approval_policy, "load", invalid)
-    assert automerge.own_verdicts("develop") == frozenset({"A38 / report (develop)"})
-    assert automerge.red_checks(verdicts, "develop") is True
-
-
-def test_the_finished_facts_report_red_checks_besides_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The facts of a head whose light checks never ran in a repository whose guard is removed: the gate's check run
-    `agent/approval` is red on the head, so `checks` is `failure`, but `red_checks` is false - the hub starts the light
-    checks. A list that does not read is a red check."""
-    monkeypatch.setattr(
-        automerge, "guard_sync", lambda api, repo, number, head, config: replace(GUARDED, review1="clean")
-    )
-    client = finished_client(runs=[run("lint"), run("agent/approval", "failure")], workflows=[])
-    facts = facts_read(client, FINISHED).facts
-    assert (facts["checks"], facts["red_checks"], facts["light_missing"]) == ("failure", False, True)
-    # another red check is one
-    client = finished_client(runs=[run("lint", "failure"), run("agent/approval", "failure")], workflows=[])
-    assert facts_read(client, FINISHED).facts["red_checks"] is True
-    # check runs that do not read are a red check
-    unread = finished_client(workflows=[])
-    del unread.routes[("ITEMS", f"/repos/{REPO}/commits/{HEAD}/check-runs")]
-    assert facts_read(unread, FINISHED).facts["red_checks"] is True
-
-
-@pytest.mark.parametrize(
-    ("runs", "expected"),
-    [
-        ([], ("pending", True)),
-        ([wf(conclusion=None, status_word="in_progress")], ("pending", False)),
-        ([wf()], ("success", False)),
-        ([wf(conclusion="failure")], ("failure", False)),
-    ],
-)
-def test_light_checks_that_never_ran_are_missing(runs: list[dict[str, Any]], expected: tuple[str, bool]) -> None:
-    """`light_missing`: a workflow the lifecycle requires has no run at all on the head or the merge commit; a running
-    or finished one is no missing check."""
-    client: Any = FakeClient({("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}"): runs})
-    config = {"lifecycle": {**LIFECYCLE, "conditional_workflows": [], "required_checks": {}}}
-
-    async def body() -> tuple[str, bool]:
-        return await automerge.lifecycle_of(
-            client, REPO, 5, pull_data(), config, shas=(HEAD,), base_ref="develop", lists=([], [])
-        )
-
-    assert asyncio.run(body()) == expected
-
-
-@pytest.mark.parametrize(("config", "expected"), [({}, ("success", False)), (REQUIRING, ("failure", False))])
-def test_light_checks_are_not_missing_without_a_lifecycle_or_when_the_runs_do_not_read(
-    config: dict[str, Any], expected: tuple[str, bool]
-) -> None:
-    client: Any = FakeClient()
-
-    async def body() -> tuple[str, bool]:
-        return await automerge.lifecycle_of(
-            client, REPO, 5, pull_data(), config, shas=(HEAD,), base_ref="develop", lists=([], [])
-        )
-
-    assert asyncio.run(body()) == expected
-
-
-@pytest.mark.parametrize(
-    ("settings", "rules", "expected"),
-    [
-        (EVERY_SETTING, SQUASH_ONLY, ["squash"]),  # DFXswiss/agent: its ruleset allows only a squash
-        (EVERY_SETTING, [], ["merge", "squash", "rebase"]),
-        ({**EVERY_SETTING, "allow_merge_commit": False}, [], ["squash", "rebase"]),
-        ({}, SQUASH_ONLY, ["squash"]),  # settings the account cannot see restrict nothing
-        ({}, [], []),  # nothing names the methods: none (fail closed)
-        ({}, [{"type": "pull_request", "parameters": {}}], []),
-        ({}, [{"type": "deletion", "parameters": None}], []),
-        (EVERY_SETTING, [*SQUASH_ONLY, *MERGE_ONLY], []),  # two rulesets that allow no common method
-        (EVERY_SETTING, [{"type": "pull_request", "parameters": {"allowed_merge_methods": "squash"}}], []),
-        (EVERY_SETTING, ["not a rule"], []),
-        (EVERY_SETTING, {"rules": []}, []),
-        ([], SQUASH_ONLY, []),
-        (GitHubError("server_error", status=500), SQUASH_ONLY, []),
-        (EVERY_SETTING, GitHubError("forbidden", status=403), []),
-    ],
-)
-def test_the_merge_methods_github_allows_on_the_base(settings: Any, rules: Any, expected: list[str]) -> None:
-    client: Any = FakeClient({REPO_ROUTE: settings, RULES_ROUTE: rules})
-    assert asyncio.run(automerge.merge_methods(client, REPO, "develop")) == expected
-
-
-@pytest.mark.parametrize(
-    ("series", "paths", "expected"),
-    [
-        (HUB_SERIES, ["src/app.py"], False),
-        (HUB_SERIES, [A_MIGRATION], True),
-        (HUB_SERIES, ["src/app.py", A_MIGRATION], True),
-        ((), [A_MIGRATION], False),  # the base declares no series
-        (HUB_SERIES, None, True),  # a list that may be cut
-        (migration_numbers.SeriesError("/series"), ["src/app.py"], True),
-        (GitHubError("server_error", status=500), ["src/app.py"], True),
-    ],
-)
-def test_a_head_that_changes_a_migration_file(
-    monkeypatch: pytest.MonkeyPatch, series: Any, paths: list[str] | None, expected: bool
-) -> None:
-    async def read_series(client: Any, repo: str, ref: str) -> Any:
-        if isinstance(series, BaseException):
-            raise series
-        return series
-
-    monkeypatch.setattr(migration_numbers, "read_series", read_series)
-    client: Any = FakeClient()
-    assert asyncio.run(automerge.migration_files(client, REPO, "develop", paths)) is expected
-
-
-@pytest.mark.parametrize(
-    ("first", "expected"),
-    [
-        (None, "missing"),
-        ({"body": "broken"}, "missing"),
-        ({"body": "zero"}, "clean"),
-        ({"body": "two"}, "defects"),
-        ({"body": "zero-older"}, "missing"),
-        ({"body": "zero-no-head"}, "missing"),
-        ({"body": "false"}, "missing"),
-    ],
-)
-def test_review_1_is_the_guards_first_run_judged_by_its_defects(
-    monkeypatch: pytest.MonkeyPatch, first: Any, expected: str
-) -> None:
-    """Only a first run that names exactly the head is judged; its defects must be an integer."""
-    parsed_blocks(monkeypatch)
-    assert automerge.review1_of(first, HEAD) == expected
-
-
 def test_the_guard_reader_reports_review_1(monkeypatch: pytest.MonkeyPatch) -> None:
     """`guard_sync` reports the first run it chose (`review1`), `missing` when the review's facts fail."""
     guard_world(monkeypatch)
@@ -3846,45 +1999,6 @@ def test_the_guard_reader_reports_review_1(monkeypatch: pytest.MonkeyPatch) -> N
     assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review1 == "missing"
     guard_world(monkeypatch, hold=RuntimeError("boom"))
     assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review1 == "clean"  # a hold that does not read keeps the review
-
-
-@pytest.mark.parametrize(
-    ("removed", "answer", "expected"),
-    [
-        (False, {approval_policy.GUARD_CHECK.replace("{base}", "develop"): "success"}, ("success", "status")),
-        (False, {}, ("missing", "status")),
-        (False, GitHubError("server_error", status=500), ("failure", "status")),
-        (True, "missing", ("missing", "approval")),
-        (True, "failure", ("failure", "approval")),
-        (True, GitHubError("server_error", status=500), ("failure", "approval")),
-    ],
-)
-def test_the_guard_and_where_it_comes_from(
-    monkeypatch: pytest.MonkeyPatch, removed: bool, answer: Any, expected: tuple[str, str]
-) -> None:
-    """`guard_of`: the gate's check run where the shipped policy removed the guard (`approval`), else the guard's
-    status (`status`); a read that fails is `failure` of its source."""
-    policy = replace(approval_policy.load(), a38_guard_removed=(REPO,) if removed else ())
-    monkeypatch.setattr(approval_policy, "load", lambda: policy)
-
-    async def found(*_args: Any) -> Any:
-        if isinstance(answer, BaseException):
-            raise answer
-        return answer
-
-    monkeypatch.setattr(automerge, "approval_state", found)
-    monkeypatch.setattr(approval_gate, "trusted_states", found)
-    client: Any = FakeClient()
-    assert asyncio.run(automerge.guard_of(client, REPO, HEAD, "develop")) == expected
-
-
-def test_a_policy_that_does_not_load_is_a_failed_guard_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken() -> Any:
-        raise approval_policy.PolicyInvalid("x")
-
-    monkeypatch.setattr(approval_policy, "load", broken)
-    client: Any = FakeClient()
-    assert asyncio.run(automerge.guard_of(client, REPO, HEAD, "develop")) == ("failure", "status")
 
 
 def test_a_squash_the_hub_ordered_is_called_as_a_squash(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:

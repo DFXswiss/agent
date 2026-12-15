@@ -117,8 +117,8 @@ def attempt_of(head: str = HEAD, **changes: Any) -> dict[str, Any]:
 
 @dataclass
 class World:
-    """The merge account's client, replaced and recorded; the device reads no facts any more (ADR-1316 P5), so `reads`
-    stays empty unless a read slips back in."""
+    """The merge account's client, replaced and recorded; the device reads no facts any more (ADR-1316 P5: there is no
+    reader of them left to call), so `reads` stays empty."""
 
     head: str = HEAD
     unread: bool = False
@@ -129,9 +129,6 @@ class World:
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         world = self
-
-        async def facts_of(env: Any, target: automerge.Target, ordered: automerge.Order) -> None:
-            world.reads.append((target.repo, target.number, ordered.identity_id))
 
         class Client:
             """The merge account's client: the pull request as `github.merge`'s checks read it, the merger's own user
@@ -178,7 +175,6 @@ class World:
             self.opened.append((op_type, ordered.identity_id))
             yield Client(), SETTINGS
 
-        monkeypatch.setattr(automerge, "facts_of", facts_of)
         monkeypatch.setattr(automerge, "merger_client", merger_client)
         monkeypatch.setattr(merge, "migration_refusal", migration_refusal)
 

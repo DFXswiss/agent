@@ -13,9 +13,9 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge.rules import migrations
-from agent_runner.github import automerge as device_automerge
 from agent_runner.github import migration_numbers as device
 from agent_runner.github.client import GitHubError
+from tests.platform.hub.automerge.rules import device_original as device_automerge
 
 from .fake_github import FakeGitHub, contents
 

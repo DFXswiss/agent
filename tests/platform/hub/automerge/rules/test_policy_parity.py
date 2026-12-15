@@ -21,9 +21,9 @@ from agent_hub.automerge.rules import policy as hub
 from agent_hub.automerge.rules.read import HOLDING
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_runner.github import approval_policy as original
-from agent_runner.github import automerge as device
 from agent_runner.github import review_rule
 from agent_runner.github.client import GitHubError
+from tests.platform.hub.automerge.rules import device_original as device
 
 OWN_SWITCHES = {"dev": False, "stg": False, "prd": False}
 """Switches of the test's own, handed to the device's parser, which requires them; never the shipped ones."""

@@ -25,9 +25,9 @@ from agent_hub.automerge import hubfacts
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubAppError
-from agent_runner.github import automerge
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.settings import WorkgroupSettings
+from tests.platform.hub.automerge.rules import device_original as automerge
 
 REPO = "DFXswiss/app"
 NUMBER = 5

@@ -15,7 +15,7 @@ from agent_cli import a38_guard as guard
 from agent_cli.a38_errors import GuardError, RateLimitError
 from agent_hub.automerge.rules import draft_hold as hub
 from agent_hub.automerge.rules.guard_reviews import RateLimited
-from agent_runner.github import automerge as device
+from tests.platform.hub.automerge.rules import device_original as device
 
 GUARD = 99
 HEAD = "a" * 40

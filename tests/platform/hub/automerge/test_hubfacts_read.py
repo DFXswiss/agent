@@ -162,6 +162,7 @@ def test_the_read_of_the_rule_modules(app: GitHubApp, github: GitHub) -> None:
     assert run(read.file("o/r", ".github/pr-guard.json", "develop")) is None
     # GitHub wraps the base64 in lines, so it is decoded as the device decodes it (not strictly); a padding error,
     # text that is no UTF-8, a content that is no text and an answer that is no object do not read
+    broken: Any
     for broken in ({"content": 5}, {"content": "a"}, {"content": base64.b64encode(b"\xff").decode()}, []):
         github.queue(contents, answer(broken, etag=None))
         with pytest.raises(GitHubAppError, match="invalid_answer"):

@@ -22,8 +22,8 @@ from agent_cli import readme_only
 from agent_cli.a38_errors import RateLimitError
 from agent_hub.automerge.rules import guard_copy as copy
 from agent_hub.automerge.rules import guard_reviews as hub
-from agent_runner.github import automerge as device
 from agent_runner.github import review_rule as device_review_rule
+from tests.platform.hub.automerge.rules import device_original as device
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "a38_review_comments"
 BODIES = [path.read_text(encoding="utf-8") for path in sorted(FIXTURES.glob("*.txt"))]

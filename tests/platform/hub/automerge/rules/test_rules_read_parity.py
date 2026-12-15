@@ -19,10 +19,10 @@ import pytest
 from agent_cli import a38_errors
 from agent_hub.automerge.rules import gate, guard, migrations, policy
 from agent_hub.pulls.github_app import GitHubAppError
-from agent_runner.github import automerge as device
 from agent_runner.github import merge as device_merge
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
+from tests.platform.hub.automerge.rules import device_original as device
 
 from . import test_gate_parity as gate_cases
 from . import test_guard_reviews_parity as guard_cases

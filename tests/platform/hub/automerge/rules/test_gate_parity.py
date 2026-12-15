@@ -18,9 +18,9 @@ import pytest
 from agent_hub.automerge.rules import gate
 from agent_runner import vm_size as device_vm_size
 from agent_runner.ci import definition as device_definition
-from agent_runner.github import automerge as device_automerge
 from agent_runner.github import merge as device_merge
 from agent_runner.operations import settings as workgroup_settings
+from tests.platform.hub.automerge.rules import device_original as device_automerge
 
 from .fake_github import FakeGitHub, contents
 

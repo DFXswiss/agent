@@ -2,7 +2,8 @@
 hub merged DFXswiss/app#1983 and #2026 with only a Review 1 comment on the head, with no check but a skipped
 `cancel older run` (its opener is not in `one_review_authors`), and no `pr.auto_merge` row `merged` was written.
 
-Each test reads the facts of such a pull request with the device's own reader (`agent_runner.github.automerge`:
+Each test reads the facts of such a pull request with the device's reader as it was (`rules.device_original`, a frozen
+copy of `agent_runner.github.automerge` before ADR-1316 P5 removed the read from the device:
 `read_facts` and the guard's readers of `guard_sync`) from GitHub's answers in their shapes (the recorded fake of
 `tests/platform/runner/github/test_automerge.py`), reports them to the hub on a real PostgreSQL and checks the hub's
 decision and its audit rows.
@@ -22,8 +23,9 @@ import pytest
 
 from agent_cli import a38_review
 from agent_hub.automerge import store
-from agent_runner.github import automerge, migration_numbers
+from agent_runner.github import migration_numbers
 from tests.platform.hub.automerge import test_decision
+from tests.platform.hub.automerge.rules import device_original as automerge
 from tests.platform.hub.automerge.test_decision import decided, events, full, merge_item, outcome, ready
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.tasks.support import audit_rows

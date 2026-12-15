@@ -16,8 +16,8 @@ import pytest
 
 from agent_hub.automerge.rules import text, text_read
 from agent_hub.pulls.github_app import GitHubAppError
-from agent_runner.github import automerge as device
 from agent_runner.github.client import GitHubError
+from tests.platform.hub.automerge.rules import device_original as device
 
 from .fake_github import FakeGitHub
 from .test_text_parity import CONTRIBUTING_TEXTS, GOOD, PULLS, TITLE, entry
