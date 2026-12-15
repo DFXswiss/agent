@@ -218,7 +218,10 @@ describe('the figures and the store', () => {
     const t = await taskWorld();
     const key = listKey(t.wg, null);
     const own = link('a', { wg: t.wg, personId: TASK });
-    listPage(t.store, key, [own], null, true, { counts: { open: 1, conflict: 0, untold: 0, waiting: 0, stale: 1 }, stalePeople: [{ person: TASK, count: 1 }] });
+    listPage(t.store, key, [own], null, true, {
+      counts: { open: 1, conflict: 0, untold: 0, waiting: 0, stale: 1 },
+      stalePeople: [{ person: TASK, count: 1 }],
+    });
     let put: unknown = { assignee_id: P1, person_id: P1 };
     t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/a/assignee`, () => put);
     const people = [{ person_id: P1, count: 1 }];

@@ -1919,11 +1919,9 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     }));
     answer = { items, next_cursor: null, counts: { ...counts, open: 1000, stale: 465 }, stale_people: many };
     await act(() => router.navigate(`/o/${t.org}/pulls`));
-    await waitFor(() =>
-      expect(
-        within(screen.getByTestId('pulls.stale.people')).getAllByTestId('pulls.stale.people.table.row'),
-      ).toHaveLength(10),
-    );
+    const tableRows = () =>
+      within(screen.getByTestId('pulls.stale.people')).getAllByTestId('pulls.stale.people.table.row');
+    await waitFor(() => expect(tableRows()).toHaveLength(10));
     const more = screen.getByTestId('pulls.stale.people.more');
     expect(more).toHaveTextContent('13 more persons');
     fireEvent.click(within(more).getByTestId('pulls.stale.people.more.toggle'));
