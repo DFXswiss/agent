@@ -904,7 +904,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: monitoring-capacity
   - Screen: screens/monitoring, the two charts of the device capacity (feature `device_capacity_charts`, 08-monitoring.md section 6.3, #1234): the free device capacity over 1, 5 or 24 hours, 7, 30 or 90 days (`GET /v1/monitoring/capacity`)
-    and "Who used how much" of the runner capacity per person with its full list `/o/:org/monitoring/runner-usage` (`GET /v1/monitoring/runner-usage`); every figure the hub's
+    and "Who used how much" of the runner capacity per person with its full list `/o/:org/monitoring/runner-usage` (`GET /v1/monitoring/runner-usage`)
   - Command: `monitoring --org --capacity --range`, `monitoring --org --runner-usage --range`
   - State: done
 - Action: job-timeline

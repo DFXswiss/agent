@@ -18,6 +18,9 @@
   "src/agent_hub/pulls/a38_reviews.py": {
    "DEFECTS_MAX": "integer"
   },
+  "src/agent_hub/operations/reviews.py": {
+   "POSTED_MAX": "answer"
+  },
   "src/agent_hub/pulls/core_repos.py": {
    "MAX_FILE_BYTES": "size",
    "MAX_SUITE_CHARS": "size"
@@ -2318,11 +2321,17 @@
   },
   "src/agent_hub/vm_size.py": {
    "str(value)[:32]": "size"
+  },
+  "src/agent_runner/github/label_ci.py": {
+   "text[:1021]": "size"
   }
  },
  "sql": {
   "src/agent_hub/macbooking/store.py": {
    "LIMIT 200": "answer"
+  },
+  "src/agent_hub/pulls/tasks.py": {
+   "LIMIT 2": "integer"
   },
   "src/agent_hub/glance/check.py": {
    "LIMIT 100": "page",
@@ -2441,7 +2450,17 @@
    "/properties/mailboxes/maxItems": "answer"
   },
   "contracts/api/device-operations.request.json": {
-   "/oneOf/0/properties/mac_booking/properties/duration_minutes/maximum": "setting"
+   "/oneOf/0/properties/mac_booking/properties/duration_minutes/maximum": "setting",
+   "/oneOf/0/properties/review_once/properties/defects/anyOf/0/maximum": "integer",
+   "/oneOf/0/properties/review_once/properties/posted/anyOf/0/items/properties/comment_id/maximum": "integer",
+   "/oneOf/0/properties/review_once/properties/posted/anyOf/0/items/properties/defects/anyOf/0/maximum": "integer",
+   "/oneOf/0/properties/review_once/properties/posted/anyOf/0/maxItems": "answer"
+  },
+  "contracts/api/device-core-repos.response.json": {
+   "/properties/repositories/maxItems": "answer"
+  },
+  "contracts/api/device-pr-involvement-post.request.json": {
+   "/$defs/pull/properties/number/maximum": "integer"
   },
   "contracts/api/device-operations.response.json": {
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",
