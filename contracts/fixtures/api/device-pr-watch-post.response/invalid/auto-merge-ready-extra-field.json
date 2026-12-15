@@ -12,13 +12,15 @@
         "dispatch": null,
         "ready": {
           "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
-          "workflow": "ci-after-review-1.yml"
+          "workflow": "ci-after-review-1.yml",
+          "head_sha": null
         },
         "tell": {
           "event": "readied",
           "reason": "draft",
           "code": null,
-          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA"
+          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
+          "head_sha": null
         }
       }
     }

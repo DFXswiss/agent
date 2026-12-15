@@ -29,7 +29,8 @@
           "id": "0193002d-0000-7000-8000-000000000070",
           "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
           "facts_key": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFQ",
-          "merge_method": "merge"
+          "merge_method": "merge",
+          "head_sha": null
         },
         "finished": true
       }

@@ -44,7 +44,7 @@ def sha_of(head_key: str) -> str:
     return hashlib.sha256(head_key.encode()).hexdigest()[:40]
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def hub_keys() -> Iterator[None]:
     """A fresh translation of the hub's keys into the test's keys for each test (`KEYS`)."""
     KEYS.clear()
@@ -54,7 +54,7 @@ def hub_keys() -> Iterator[None]:
 
 def hub_key(test_key: str) -> str:
     """The key the hub keeps for a test's head or facts key (`KEYS`), for the tests that read the stored state."""
-    return next(found for found, named in KEYS.items() if named == test_key)
+    return [found for found, named in KEYS.items() if named == test_key][-1]
 
 
 def translate(found: dict[str, Any]) -> dict[str, Any]:
@@ -68,9 +68,10 @@ def translate(found: dict[str, Any]) -> dict[str, Any]:
 def core(
     checkpoints: Checkpoints,
     task: str,
-    session: str,
+    session: str | None,
     *,
     tag: str,
+    linked_by: str | None = None,
     read: bool = True,
     reader: tuple[str, int | None, datetime | None] = ("ok", 60, None),
 ) -> pulls.Repo:
@@ -87,19 +88,23 @@ def core(
         *reader,
     )
     involvement = uuid7()
+    # a session's row `pushed`; a person's link (no session) is the row `asked` of its person
+    role, user = ("pushed", None) if session is not None else ("asked", linked_by)
     desk.execute(
-        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
-        " VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, now(), now())",
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, user_id, role, sealed, at,"
+        " created_at) VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, now(), now())",
         involvement,
         desk.wg,
         tag,
         task,
         session,
+        user,
+        role,
         SEALED,
     )
     desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
-        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now())",
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'operation', now())",
         involvement,
         desk.org,
         repo,
@@ -107,6 +112,7 @@ def core(
         task,
         session,
         involvement,
+        role,
     )
     if read:
         desk.execute(
@@ -136,12 +142,12 @@ def _mapped(checkpoints: Checkpoints, tag: str) -> str:
     )
     if rows:
         return str(rows[0][0])
-    [(task, session)] = desk.rows(
-        "SELECT task_id::text, COALESCE(session_id::text, '') FROM hub.pr_link WHERE wg_id = %s AND tag = %s",
+    [(task, session, linked_by)] = desk.rows(
+        "SELECT task_id::text, session_id::text, linked_by::text FROM hub.pr_link WHERE wg_id = %s AND tag = %s",
         desk.wg,
         tag,
     )
-    return str(core(checkpoints, task, session or None, tag=tag).id)  # type: ignore[arg-type]
+    return str(core(checkpoints, task, session, tag=tag, linked_by=linked_by).id)
 
 
 def kept_facts(checkpoints: Checkpoints, tag: str, found: dict[str, Any] | None) -> None:

@@ -11,7 +11,8 @@
         "attempt": null,
         "dispatch": {
           "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
-          "workflow": "../ci.yml"
+          "workflow": "../ci.yml",
+          "head_sha": null
         },
         "tell": null
       }

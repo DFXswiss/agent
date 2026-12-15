@@ -20,6 +20,7 @@ import pytest
 from agent_hub.automerge import reads, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls import store as pulls
+from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_decision import (
     HEAD,
     decided,
@@ -34,12 +35,9 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.tasks.support import audit_rows
 
-pytestmark = pytest.mark.usefixtures("hub_keys")  # the hub's own facts with the tests' keys (`support`)
-
 RESET = datetime(2026, 12, 15, 19, 13, 1, tzinfo=UTC)
 FAILED_AT = datetime(2026, 12, 15, 18, 30, 30, tzinfo=UTC)
 MESSAGE = "API rate limit exceeded for installation ID 1."
-SEALED = "A" * 378 + "A"
 
 
 def core(
@@ -50,52 +48,8 @@ def core(
     read: bool = True,
     reader: tuple[str, int | None, datetime | None] = ("ok", 60, None),
 ) -> pulls.Repo:
-    """The link's pull request in a listed core repository: an involvement row of the link with its task link of
-    `hub.core_pull_task` under the same ID (as `contexts.involvement.register` writes them), the repository with the
-    reader's state, and - `read` - the pull request as the reader stored it."""
-    desk = checkpoints.outbox.desk
-    repo = uuid7()
-    desk.execute(
-        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, reader_reset_at)"
-        " VALUES (%s, %s, 'invented-org/invented-core', now(), %s, %s, %s)",
-        repo,
-        desk.org,
-        *reader,
-    )
-    involvement = uuid7()
-    desk.execute(
-        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
-        " VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, now(), now())",
-        involvement,
-        desk.wg,
-        TAG,
-        task,
-        session,
-        SEALED,
-    )
-    desk.execute(
-        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
-        " at) VALUES (%s, %s, %s, 7, %s, %s, %s, 'pushed', 'operation', now())",
-        involvement,
-        desk.org,
-        repo,
-        task,
-        session,
-        involvement,
-    )
-    if read:
-        desk.execute(
-            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7,"
-            " 'Invented change', 'dev-one', false, 'open', 'develop', 'feature', %s, now(), now(), 'waiting', true,"
-            " false, false, now(), 'reconcile')",
-            uuid7(),
-            desk.org,
-            repo,
-            "a" * 40,
-        )
-    [row] = [found for found in list_repos(checkpoints) if str(found.id) == repo]
-    return row
+    """The link `TAG` in a listed core repository (`support.core`)."""
+    return support.core(checkpoints, task, session, tag=TAG, read=read, reader=reader)
 
 
 def list_repos(checkpoints: Checkpoints) -> list[pulls.Repo]:
@@ -243,20 +197,28 @@ def test_a_pull_request_the_reader_has_not_read_yet_is_not_read_yet(checkpoints:
         uuid7(),
         "b" * 40,
     )
-    [device] = full(checkpoints, merge_item(None))
-    assert (device["reason"], device["tell"]["reason"]) == ("read_failed", "read_failed")
-    assert shown(checkpoints)["detail"] == {"source": "device"}
-    assert [row["reason"] for row in read_rows(checkpoints)] == ["not_read_yet", "read_failed"]
+    # read, but no facts of its head built yet: still not read, without detail (the reader builds them next)
+    [unbuilt] = full(checkpoints, merge_item(None))
+    assert (unbuilt["reason"], unbuilt["tell"]) == ("not_read_yet", None)
+    assert shown(checkpoints)["detail"] == {}
+    # the hub's build of the facts failed: `read_failed` with the build's code (`hubfacts.keep`)
+    desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, failure, built_at, pull_read_at)"
+        " SELECT id, 7, org_id, 'config_invalid', now(), now() FROM hub.core_repo"
+    )
+    [failed] = full(checkpoints, merge_item(None))
+    assert (failed["reason"], failed["tell"]["detail"]) == ("read_failed", {"source": "hub", "code": "config_invalid"})
+    assert [row["reason"] for row in read_rows(checkpoints)] == ["not_read_yet", "not_read_yet", "read_failed"]
 
 
 def test_a_rate_limit_whose_hold_passed_is_no_failure_any_more(checkpoints: Checkpoints) -> None:
     """A recorded `rate_limited` while the reader is no longer throttled: its hold passed, the reader reads again, so
-    it names the next step - here the device's own read, the hub holds the pull request."""
+    it names the next step - here the facts of the head the hub has not built yet."""
     task, session, _identity = ready(checkpoints)
     repo = core(checkpoints, task, session)
     fail(checkpoints, repo, pulls.Failure("rate_limited", 429, None, None, None))
-    assert decided(checkpoints, merge_item(None)) == waiting("read_failed")
-    assert shown(checkpoints)["detail"] == {"source": "device"}
+    assert decided(checkpoints, merge_item(None)) == waiting("not_read_yet")
+    assert shown(checkpoints)["detail"] == {}
 
 
 def test_a_link_of_an_unlisted_repository_is_not_core(checkpoints: Checkpoints) -> None:
@@ -299,14 +261,19 @@ def test_reads_of_no_link_read_nothing(checkpoints: Checkpoints) -> None:
             "not_read_yet",
             {"reconcile_seconds": 300},
         ),
-        (reads.Read(mapped=True, listed=True, reader="ok", pull_read=True), "read_failed", {"source": "device"}),
+        (reads.Read(mapped=True, listed=True, reader="ok", pull_read=True), "not_read_yet", {}),
+        (
+            reads.Read(mapped=True, listed=True, reader="ok", pull_read=True, build_failure="moved"),
+            "read_failed",
+            {"source": "hub", "code": "moved"},
+        ),
         (
             reads.Read(mapped=True, listed=True, reader="ok", failure="timeout", failure_at=FAILED_AT, pull_read=True),
             "read_failed",
             {"source": "hub", "code": "timeout", "at": "2026-12-15T18:30:30.000Z"},
         ),
     ],
-    ids=["unmapped", "unlisted", "no-app", "read-error", "held", "unread-pull", "device", "timeout"],
+    ids=["unmapped", "unlisted", "no-app", "read-error", "held", "unread-pull", "unbuilt", "build-failed", "timeout"],
 )
 def test_the_first_rule_that_applies_names_the_reason(read: reads.Read, reason: str, detail: dict[str, Any]) -> None:
     """`reads.reason_of`, every rule of its module docstring in its order."""
@@ -316,7 +283,7 @@ def test_the_first_rule_that_applies_names_the_reason(read: reads.Read, reason: 
 def test_the_head_of_a_told_reason_is_the_last_head_the_hub_had_facts_of(checkpoints: Checkpoints) -> None:
     """A link the hub had facts of: a later report without facts is told with that head's key."""
     task, session, _identity = ready(checkpoints)
-    core(checkpoints, task, session, read=False)
+    core(checkpoints, task, session)
     assert decided(checkpoints, merge_item(facts(guard="pending"))) == waiting("guard")
     [answer] = full(checkpoints, merge_item(None))
     assert (answer["tell"]["reason"], answer["tell"]["head_key"]) == ("not_read_yet", HEAD)

@@ -118,6 +118,11 @@ def reason_of(read: Read) -> tuple[str, Detail]:
         return "read_failed", _kept({"source": "hub", **_failure(read)})
     if not read.pull_read:
         return "not_read_yet", _kept({"reconcile_seconds": read.reconcile_seconds})
+    return _built(read)
+
+
+def _built(read: Read) -> tuple[str, Detail]:
+    """The pull request is read: its build of the facts failed (7), or none of its head was built yet (8)."""
     if read.build_failure is not None:
         return "read_failed", {"source": "hub", "code": read.build_failure}
     return "not_read_yet", {}

@@ -12,7 +12,8 @@
           "id": "0193002d-0000-7000-8000-000000000070",
           "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
           "facts_key": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFQ",
-          "merge_method": "squash"
+          "merge_method": "squash",
+          "head_sha": null
         }
       }
     },
@@ -27,7 +28,8 @@
         "attempt": null,
         "dispatch": {
           "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
-          "workflow": "ci-after-review-1.yml"
+          "workflow": "ci-after-review-1.yml",
+          "head_sha": null
         },
         "tell": null
       }
@@ -46,7 +48,8 @@
           "event": "stopped",
           "reason": "stopped",
           "code": "rights_denied",
-          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA"
+          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
+          "head_sha": null
         }
       }
     }

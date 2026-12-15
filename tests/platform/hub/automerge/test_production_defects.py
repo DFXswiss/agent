@@ -29,8 +29,6 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.runner.github import test_automerge as device
 
-pytestmark = pytest.mark.usefixtures("hub_keys")  # the hub's own facts with the tests' keys (`support`)
-
 PARSE = a38_review.parse_review_block
 """The guard's own parser of a review block (`device.guard_world` replaces it; these tests put it back)."""
 OPENER = "app-author"
@@ -319,12 +317,18 @@ def test_a_head_without_a_clean_review_2_is_never_told_finished(checkpoints: Che
 
 def test_a_merge_of_a_link_without_a_state_row_changes_nothing_and_tells_nothing(checkpoints: Checkpoints) -> None:
     """A `merged` outcome of a link the hub holds no state row of: the hub never ordered an attempt for it (`_merged`),
-    so nothing is merged, audited or told - the link is decided on the report's facts as any candidate (here none:
-    `not_core`, the link names no core pull request), and the answer's `tell` names only that reason, no merge."""
+    so nothing is merged, audited or told - the link is decided on the hub's facts as any candidate (here none of its
+    head yet: `not_read_yet`), and the answer's `tell` names only that reason, no merge."""
     ready(checkpoints)
     stranger = {"id": "01930005-0000-7000-8000-0000000000aa"}
     [answer] = full(checkpoints, merge_item(None, outcome(stranger, "merged")))
-    assert (answer["state"], answer["reason"], answer["attempt"]) == ("waiting", "not_core", None)
-    assert answer["tell"] == {"event": "waiting", "reason": "not_core", "code": None, "head_key": None, "detail": {}}
+    assert (answer["state"], answer["reason"], answer["attempt"]) == ("waiting", "not_read_yet", None)
+    assert answer["tell"] == {
+        "event": "waiting",
+        "reason": "not_read_yet",
+        "code": None,
+        "head_key": None,
+        "detail": {},
+    }
     assert merged_rows(checkpoints) == []
     assert [event for event, _reason, _code in events(checkpoints)] == ["waiting"]

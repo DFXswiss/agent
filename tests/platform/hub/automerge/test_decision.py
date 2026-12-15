@@ -156,8 +156,7 @@ def full(checkpoints: Checkpoints, *items: Any) -> list[Any]:
         if isinstance(merge, dict) and "facts" in merge:
             merge = dict(merge)
             kept_facts(checkpoints, entry["tag"], merge.pop("facts"))
-            entry = {**entry, "auto_merge": merge}
-        sent.append(entry)
+        sent.append({**entry, "auto_merge": merge} if merge is not None else entry)
     status, body = report(checkpoints, *sent)
     assert status == 200, body
     for entry in body["items"]:
@@ -1445,9 +1444,8 @@ def test_a_report_the_hub_does_not_take_carries_no_auto_merge(checkpoints: Check
 def test_a_conflict_and_auto_merge_in_one_report(checkpoints: Checkpoints) -> None:
     """The conflict watch keeps working next to auto-merge: one report audits both."""
     ready(checkpoints)
-    status, body = report(checkpoints, item(auto_merge={"facts": facts(mergeable=False), "attempt": None}))
-    assert status == 200
-    assert plain(body["items"][0]["auto_merge"]) == {"state": "waiting", "reason": "not_mergeable", "attempt": None}
+    [found] = full(checkpoints, item(auto_merge={"facts": facts(mergeable=False), "attempt": None}))
+    assert plain(found) == {"state": "waiting", "reason": "not_mergeable", "attempt": None}
     assert [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, "pr.conflict")] == ["detected"]
 
 
@@ -1676,9 +1674,11 @@ def test_a_finished_pull_request_is_merged_by_the_hub_without_any_opt_in(checkpo
     assert state_rows(checkpoints) == [("merged", None, True, None, None)]
     assert watched(checkpoints)["items"] == []
     rows = audit_rows(desk, store.AUDIT)
-    assert [(row[3]["event"], row[3]["merge_method"], row[3]["review1"]) for row in rows] == [
+    # the order carries the facts it was decided on; the merge is an outcome, decided on no facts (ADR-1316 P5: the
+    # device reports none, and the hub decides nothing new on a link its merge ended)
+    assert [(row[3]["event"], row[3].get("merge_method"), row[3].get("review1")) for row in rows] == [
         ("ordered", "squash", "clean"),
-        ("merged", "squash", "clean"),
+        ("merged", None, None),
     ]
     assert {row[0] for row in desk.rows("SELECT task_id::text FROM hub.audit WHERE action = %s", store.AUDIT)} == {task}
 
@@ -1850,7 +1850,7 @@ def test_missing_light_checks_are_started_once_per_head_and_the_head_merges_once
     [first] = full(checkpoints, merge_item(waiting))
     assert (first["state"], first["reason"]) == ("waiting", "checks")
     assert first["dispatch"] == {"head_key": HEAD, "workflow": "ci-after-review-1.yml"}
-    assert state_rows(checkpoints) == [("waiting", "checks", True, HEAD, None)]
+    assert state_rows(checkpoints) == [("waiting", "checks", True, hub_key(HEAD), None)]
     # the same head again: never a second order
     [again] = full(checkpoints, merge_item(waiting))
     assert again["dispatch"] is None
