@@ -285,9 +285,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # full lists of the pull requests of the default and of a workgroup (calm pages WP-6); and the page "Monitors" and
     # its full list (ADR-940, 06-web.md section 5.1d); the AI value overview (ADR-1164 section 7): its six routes;
     # the refusals and limits of one own subscription (SUB-LIMITS);
-    # the full list of the runner usage of the monitoring page (08-monitoring.md section 6.3); and the public page of
-    # the offers and prices (06-web.md section 2.4b, KONZEPT E-84 point 8); the merged pull requests with reviews or
-    # fixes pending of the default and of a workgroup (ADR-1153 decision 8)
+    # the full list of the runner usage of the monitoring page (08-monitoring.md section 6.3); the public page of the
+    # offers and prices (06-web.md section 2.4b, KONZEPT E-84 point 8); the merged pull requests with reviews or fixes
+    # pending of the default and of a workgroup (ADR-1153 decision 8); and the task's pull requests on their own
+    # sub-page of the task at a glance (#1245: a deep link was answered 404)
     assert len(SPA_ROUTES) == 93
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)

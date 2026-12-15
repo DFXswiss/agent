@@ -245,6 +245,14 @@ describe('chat item workvm.run', () => {
     expect(line.className).toContain(colour);
   });
 
+  it('names the cores of a job on a VM of the packages, which has no size name', () => {
+    const given = { declared: null, cpus: 2, memory_mib: 4096, disk_gib: 30, reason: 'not_declared', message: 'x' };
+    renderItem(runItem, job({ resources: given }));
+    const line = screen.getByTestId('chat.workvm.resources');
+    expect(line.textContent).toBe('No resource declaration – 2 × package');
+    expect(line).toHaveAttribute('data-size', '2');
+  });
+
   it('shows no size line for a job without resources and a neutral row for invalid ones', () => {
     const { unmount } = renderItem(runItem, job());
     expect(screen.queryByTestId('chat.workvm.resources')).toBeNull();

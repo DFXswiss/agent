@@ -911,11 +911,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `monitoring --org --entity-kind --entity-id --metric --range`
   - State: done
 - Action: device-capacity
-  - Screen: screens/monitoring (the chart of the free device capacity over time, in total and per device; feature `device_capacity_charts`)
+  - Screen: screens/monitoring (the chart of the free device capacity over time, in total and per device, over 1, 5 or 24 hours, 7, 30 or 90 days; feature `device_capacity_charts`, 08-monitoring.md section 6.3)
   - Command: `monitoring --org --capacity --range`
   - State: done
 - Action: runner-usage
-  - Screen: screens/monitoring (who used how much runner capacity, core-seconds per person with the total; feature `device_capacity_charts`)
+  - Screen: screens/monitoring (who used how much runner capacity, core-seconds per person with the total, and its full list `/o/:org/monitoring/runner-usage`; feature `device_capacity_charts`)
   - Command: `monitoring --org --runner-usage --range`
   - State: done
 - Action: job-timeline
