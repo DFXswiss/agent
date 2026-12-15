@@ -867,7 +867,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: pr-assignee
   - Screen: screens/pulls (the responsible person of a linked pull request, set by hand: a member of the organization, or "As the task", contracts/changes/PR-AGE-RESPONSIBLE.md)
-  - Command: `api PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee --body -` (the generic call; the tool has no command of its own for it)
+  - Command: `pr assignee --task --pr --member|--as-task`
   - State: done
 - Action: wg-auto-merge
   - Screen: screens/wg-settings (the workgroup's auto-merge switch and merge account, set by the admins of the organization, ADR-695 §10)

@@ -311,7 +311,8 @@ def install_auto_merge(
     """The routes of ADR-695 (contracts/changes/ADR-695.md): `PUT .../pr-links/{epoch}/{tag}/auto-merge` (`wg:write`;
     `{setting, conditions?}`, answer the link's `auto_merge`: in effect for `on` while the workgroup's switch is on with
     a merge account, else waiting for `workgroup_off`/`no_merge_account`), `GET`/`PUT /v1/workgroups/{wg}/auto-merge`
-    (`wg:read`; the `PUT` an admin of the organization, `403 forbidden` otherwise)."""
+    (`wg:read`; the `PUT` an admin of the organization, `403 forbidden` otherwise); and the route of PR-AGE-RESPONSIBLE,
+    `PUT .../pr-links/{epoch}/{tag}/assignee {assignee_id}` (`400` at `/assignee_id` for anyone but a member)."""
     found = index(hub)
 
     def setting(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
@@ -353,11 +354,25 @@ def install_auto_merge(
         found.releases[wg] = {**body, "set_by": request.user, "set_at": now_ms_text()}
         return 200, found.releases[wg]
 
-    hub.add_route(
-        "PUT",
-        r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)/auto-merge",
-        setting,
-    )
+    def assignee(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
+        """PR-AGE-RESPONSIBLE: `{assignee_id}` (a user member of the organization or null) on the link."""
+        refused = place(request, wg, True)
+        if refused is not None:
+            return refused
+        known = find(wg, epoch, tag)
+        if known is None:
+            return 404, {"error": "not_found"}
+        person = body.get("assignee_id") if set(body) == {"assignee_id"} else ""
+        org = cast(str, hub.org_of_wg(wg))
+        member = None if person is None else hub.orgs[org].log.state.member(cast(str, person))
+        if person is not None and member is None:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/assignee_id"]}}
+        known["assignee_id"] = person
+        return 200, {"assignee_id": person}
+
+    links = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)"
+    hub.add_route("PUT", links + "/auto-merge", setting)
+    hub.add_route("PUT", links + "/assignee", assignee)
     hub.add_route("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/auto-merge", release_get)
     hub.add_route("PUT", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/auto-merge", release_put)
 
