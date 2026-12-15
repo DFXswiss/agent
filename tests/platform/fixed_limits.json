@@ -612,6 +612,10 @@
    "ANON_LIMITS": "rate",
    "max_body": "size"
   },
+  "src/agent_hub/http/timing.py": {
+   "MAX_SHAPES": "answer",
+   "MAX_STATEMENT_KEYS": "answer"
+  },
   "src/agent_hub/invites/orgs.py": {
    "MAX_LISTED": "page"
   },

@@ -412,6 +412,45 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
 Device-level host metrics (CPU, RAM, disk, network, boot time) are **not** duplicated: they come from the
 existing node_exporter + `macos-memory-free.sh` series under the same `server` label.
 
+### 3.1 Durations of hub requests and statements
+
+Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
+The hub measures it itself (`agent_hub.http.timing`); how an operator reads it is in [hub-operation.md §7](../runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule).
+
+- **Request duration.**
+  A `plain` request and a `long_poll` are timed to the last body message of their response, a `stream` to the response start, a `websocket` to its accept or close; a request that sends none of these is timed to its end.
+  The figures of a `stream` and a `websocket` therefore end at the response start, accept or close: they are narrower than the measure of ADR-1191 section 2 (to the last byte of the answer) and say nothing about how long such a call stays open after it.
+  The histogram `agent_hub_pulls_read_seconds` (ADR-1137 §7) is a different measure: it times only the read of a core pull request route, while `agent_hub_request_duration_seconds` times the whole request as above, so a call of such a route counts in both.
+- **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over 100 ms.
+  - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=`
+  - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
+- **Statements in pipeline mode.**
+  psycopg gives no duration per statement in a pipeline: a statement queued there counts its send under its own shape, and the server's time counts under the fixed shape `PIPELINE WAIT` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
+
+The fields, statuses, owners and what is and is not timed are defined in `agent_hub.http.timing` (module docstring) and pinned by `tests/platform/hub/core/test_timing.py`.
+
+- Metric: `agent_hub_request_duration_seconds` (`_bucket`, `_sum`, `_count`; server-side duration of hub requests by route)
+  - Type: histogram
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_requests_over_budget_total` (hub requests by route that took longer than 100 ms)
+  - Type: counter
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_request_duration_seconds_max` (longest hub request by route since the copy of the file before)
+  - Type: gauge
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_statements_total` (database statements and transaction commands of the hub by owner and shape) / `agent_hub_statement_seconds_total` (time of those statements) / `agent_hub_statements_over_budget_total` (those statements that took longer than 100 ms)
+  - Type: counter
+  - Labels: `owner`, `statement`
+- Metric: `agent_hub_statement_duration_seconds_max` (longest such statement since the copy of the file before)
+  - Type: gauge
+  - Labels: `owner`, `statement`
+- Metric: `agent_hub_statement_info` (the start of a statement shape's text)
+  - Type: gauge
+  - Labels: `statement`, `sql`
+- Metric: `agent_hub_timing_failures_total` (failures of the hub's duration measurement; the work went on)
+  - Type: counter
+  - Labels: –
+
 ## 4. Sink B – hub (web display and user-owned devices)
 
 - Outbox item `metrics` (`03-api.md` §6.1) with samples of the device, its VMs and sessions → `metric_sample`
