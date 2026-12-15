@@ -572,15 +572,18 @@ def _counts(parts: list[tuple[str, str, str]], rolled: bool) -> str:
     if not rolled:
         return "SELECT NULL::uuid AS owner_id, NULL::text AS entity_kind, 0 AS entities WHERE false"
     wgs = "u.wg_id = ANY(%(wgs)s::uuid[])"
+    # each read of the entities is fenced on its one narrow range of an index (`runner_usage_entity_window` or
+    # `_first`): the newest times lie past the statistics, and a plan that combined the ranges read the first times
+    # of every entity (200 000 index rows per request at 150 000 sessions, measured)
     return (
         "SELECT u.owner_id, u.entity_kind, u.entities FROM hub.runner_usage_last u"
         f" WHERE {wgs} AND u.day > %(start_day)s"
-        f" UNION ALL SELECT u.owner_id, u.entity_kind, 1 FROM hub.runner_usage_entity u WHERE {wgs}"
-        " AND u.last_at >= %(start)s AND u.last_at < %(next_day)s"
-        f" UNION ALL SELECT u.owner_id, u.entity_kind, -1 FROM hub.runner_usage_entity u WHERE {wgs}"
-        " AND u.first_at >= %(edge)s"
-        f" UNION ALL SELECT u.owner_id, u.entity_kind, -1 FROM hub.runner_usage_entity u WHERE {wgs}"
-        f" AND u.last_at >= %(edge)s AND u.first_at < %(start)s AND NOT ({_inside(parts)})"
+        " UNION ALL SELECT u.owner_id, u.entity_kind, 1 FROM (SELECT * FROM hub.runner_usage_entity u"
+        f" WHERE {wgs} AND u.last_at >= %(start)s AND u.last_at < %(next_day)s OFFSET 0) u"
+        " UNION ALL SELECT u.owner_id, u.entity_kind, -1 FROM (SELECT * FROM hub.runner_usage_entity u"
+        f" WHERE {wgs} AND u.first_at >= %(edge)s OFFSET 0) u"
+        " UNION ALL SELECT u.owner_id, u.entity_kind, -1 FROM (SELECT * FROM hub.runner_usage_entity u"
+        f" WHERE {wgs} AND u.last_at >= %(edge)s OFFSET 0) u WHERE u.first_at < %(start)s AND NOT ({_inside(parts)})"
     )
 
 
@@ -636,8 +639,9 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
         " LIMIT 1), (SELECT k.session_id FROM hub.metric_total k WHERE k.entity_kind = 'workvm'"
         f" AND k.entity_id = x.entity_id)) WHEN x.entity_id ~ '{_UUID_TEXT}' THEN x.entity_id::uuid END AS session_id"
         " FROM x WHERE x.core IS NOT NULL),"
-        " tail AS (SELECT g.owner_id, x.entity_kind, x.core, x.secs, EXISTS (SELECT 1 FROM hub.runner_usage_entity u"
-        f" WHERE u.entity_kind = x.entity_kind AND u.entity_id = x.entity_id AND {counted}) AS before FROM o x"
+        " tail AS (SELECT g.owner_id, x.entity_kind, x.core, x.secs, EXISTS (SELECT 1 FROM (SELECT *"
+        " FROM hub.runner_usage_entity u WHERE u.entity_kind = x.entity_kind AND u.entity_id = x.entity_id OFFSET 0) u"
+        f" WHERE {counted}) AS before FROM o x"
         " CROSS JOIN LATERAL (SELECT g.owner_id, g.created_at, g.ended_at FROM hub.session g WHERE g.id = x.session_id"
         " AND g.org_id = %(org)s AND g.wg_id = ANY(%(wgs)s::uuid[])) g"
         " WHERE (x.entity_kind = 'workvm' OR (g.created_at < %(end)s"
