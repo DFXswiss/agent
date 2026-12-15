@@ -3603,7 +3603,12 @@ It holds the items of a registration or a pre-check request for the executor (`p
 Each value is at most the bound of an event ciphertext (256 KiB, E8) per recipient, is taken once and leaves the relay at the latest 30 minutes after it came, above the 29 minutes after which an accepted operation is no longer executed (ADR-798 §5).
 A restart of the hub loses what it held: the executor fails the operation `params_lost`, and the session's device fails the pre-check `check_lost` or the operation `result_lost`, each retryable.
 Every route of the protocol answers at once (ADR-1191); a party learns of a new value through the hint `reconcile` and its desired state and then takes it.
-The section `central` of `GET /v1/device/state` (§6.1) adds for a central executor `checks` (the open pre-check requests routed to it: `{operation_id, session_id, device_id, type}`), `pr_links` (the stored `pr_link` items sealed to it, with their task) and `keeper` (the rounds of the branch keeper the hub ordered: `{session_id, device_id, task_id, due}`), and names with every entry of `operations` the registration's `handover` and `boot_key`.
+The section `central` of `GET /v1/device/state` (§6.1) names with every entry of `operations` the registration's `handover` and `boot_key`, and adds for a central executor:
+
+- `checks`: the open pre-check requests routed to it, `{operation_id, session_id, device_id, type}`;
+- `pr_links`: the stored `pr_link` items sealed to it, with their task;
+- `keeper`: the rounds of the branch keeper the hub ordered, `{session_id, device_id, task_id, due}`.
+
 The hub times the keeper's round (ADR-538 §4b point 7, ADR-820); the orders of its export and import follow the transport of large archives, open decision D-538-6 (ADR-538 §9), as every archive of an operation does.
 
 ### 4.17 GitHub webhooks **(new, ADR-798 addendum 1)**
