@@ -1330,7 +1330,9 @@ The same section defines the pre-check answer for the session's runner and the c
 - **Body.**
   Body JSON (§1) `{"result", "type"}`: the operation's type and its whole result as the guest answers the session (03-api.md §9), with every field the stored form leaves out (03-api.md §10).
   A result with a large archive names it as `{"archive": {"bytes", "parts", "sha256"}}` in place of the content and sends the archive in the chunked form below.
-  A sealed result above 256 KiB, the bound of the transfer relay, that carries no archive (for example `github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies) is sent whole in the chunked form below with `kind` `result`; the relay then carries only `{"large": {"bytes", "parts", "sha256"}}` with the key item of `K`; a result is at most 64 MiB.
+  A sealed result above 256 KiB, the bound of the transfer relay, that carries no archive (for example `github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies) is sent whole in the chunked form below with `kind` `result`; a result is at most 64 MiB.
+  Its descriptor travels inside this seal to the boot key, as an archive is named: the body is `{"result": {"large": {"bytes", "parts", "sha256"}}, "type"}`, and next to the seal the relay holds only the key item of `K` (ciphertext as well).
+  So nothing the relay or the hub holds names the size or the `sha256` of the plaintext, and the hub cannot confirm a guess of the content.
 - **The boot key, signed by the session's runner.**
   The registration (03-api.md §8.3) and every request for re-delivery (03-api.md §4.16a) name the boot key with `boot_sig = Ed25519_device(P‖"handover-boot\0"‖canonical({"boot_key", "operation_id", "session_id"}))`, signed by the device the session runs on at that time.
   For a re-delivery after a move of the session that is the new device, which the hub names as `device_id` of the `central.redeliveries` entry.

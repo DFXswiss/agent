@@ -759,6 +759,7 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - A large archive takes the chunked form of 04-crypto.md §4.15f: one random data key per transfer, sealed once to each recipient, and parts bound to the operation, the session and their number.
 - Large archives downwards are the trees of `github.checkout` and `github.merge_base` and the bundle of `github.bundle`; upwards the commit snapshot of `github.commit` and the workspace listing of `github.merge_base` (point 5).
 - A sealed result above the relay's bound of 256 KiB that carries no archive (for example `github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies) takes the same chunked form with the kind `result`, at most 64 MiB, over the same channel; so every result type has a path.
+- Its descriptor (size, parts, `sha256`) travels only inside the seal to the boot key, as an archive is named, so nothing the relay holds lets the hub confirm a guess of the content.
 - The archives of the branch keeper (`keeper_export`, `keeper_import`) are defined in the same form; whether they are used depends on ADR-1316 D-4 (point 7).
 - **The transport of such an archive is decided (D-538-6, section 9, owner decision of 2026-12-15): directly between the session's runner and the central executor through the executor's TLS front, as the gateway reaches the relay (section 3a).**
 - The runner carries only ciphertext and the hub sees only metadata (the operation, the kind, the size); small results stay on the transfer relay.

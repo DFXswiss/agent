@@ -3544,7 +3544,8 @@ judges only the newest of each device, the one with the highest `seq`.
 - Method and path: `POST /v1/device/central-transfers/answer` **(Target of ADR-538 §4b, step P4, not built)**
   - Auth, right: device (the central executor the pre-check request or the operation is routed to, else `404 not_found`)
   - Answer: body `{operation_id, kind, sealed?}` (at most 256 KiB) with `kind` `check` (the pre-check answer of 04-crypto.md §4.15f, sealed to the session device's key), `result` (the result sealed to the boot key, §4.15f, also a re-delivered one) or `result_gone` (no `sealed`: the answer to a re-delivery whose own copy the executor no longer holds) → `{}`.
-    A sealed result above 256 KiB is no such value: its `result` names only the chunked form (`{"large": {"bytes", "parts", "sha256"}}` with its key sealed to the boot key, 04-crypto.md §4.15f kind `result`), and its parts travel over the archive channel (below).
+    A sealed result above 256 KiB is no such value: its `result` is the seal to the boot key whose body names only the chunked form (`{"result": {"large": {"bytes", "parts", "sha256"}}, "type"}`, 04-crypto.md §4.15f kind `result`), next to the key item of its data key, and its parts travel over the archive channel (below).
+    Both are ciphertext: nothing the relay holds names the size or the `sha256` of the result.
     A result is at most 64 MiB, so every result type has a path (`github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies).
     The hub records that the value came (metadata only), keeps it in the transfer relay for the session's device, names it in that device's `central.transfers` and hints `reconcile` to it.
     The executor posts a `result` before it reports the operation's result event and steps, so a result event the session's device sees has its result in the relay unless the hub lost it.
