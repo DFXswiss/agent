@@ -186,7 +186,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: anon
 - Route: `/o/:org`
   - Screen: home: the summary of all tasks, "New task" (the first-task composer, §4) and the first ten tasks of the shown situation (§4.0, ADR-796)
-  - Screen while the feature `start_net_free` is on: the start page of net free: the figure "Net free (DFX Workspace)", the chart "Net free over time" and the overview of the tasks as the hub's numbers per situation, without a single task (`home.netfree.tasks`; §4.0 "Start page of net free", ADR-1189)
+  - Screen while the feature `start_net_free` is on: the start page of net free: the figure "Net free (DFX Workspace)" and the chart "Net free over time" (§4.0 "Start page of net free", ADR-1189)
+  - Also on that start page: the overview of the tasks as the hub's numbers per situation, without a single task (`home.netfree.tasks`, §4.0)
   - Right: org:member
 - Route: `/o/:org/situation`
   - Screen: its full list: every task of one situation (`?show=`) with search and order (§4.0, ADR-796)
@@ -1327,17 +1328,20 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
 - **Start page of net free** ([ADR-1189](../adr/1189-start-page-net-free.md); the owner, 2026-12-14: „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“).
   While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` instead of the situation view above.
   Of the situation view only its summary stands there, as numbers without a single task (item 4).
-  The page shows, in this order, and nothing else (the owner's tidy-up of 2026-12-15: no visible heading, no link to "My subscriptions", no milestones "When free again", the overview of the tasks back):
+  The page shows, in this order, and nothing else:
   1. the heading "Home" for screen readers only (`sr-only`), the page's one heading of level 1;
-  2. one compact row (`home.netfree.chart.head`, wrapping where the width ends): the summary `home.netfree.overview` in its inline form with one figure, "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`), beside the range and "Preview" of the chart, whose controls keep their 44 px;
-  3. the chart "Net free over time" (`home.netfree.chart`) with the legend, the (i) and the data table, as on "My subscriptions", in the general variant (no switch "Fable", no chart "Token use per hour") and in its compact form: no milestones "When free again – without further use", and the control "Data table" out of sight (`sr-only`) until it has the keyboard focus or the table is open;
+  2. the summary `home.netfree.overview` with one figure, "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`): the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %"), "–" while the hub names none;
+  3. the chart "Net free over time" (`home.netfree.chart`) with the row of the range and "Preview", the legend, the (i) and the data table, as on "My subscriptions", in the general variant: no switch "Fable" and no chart "Token use per hour".
   4. the overview of the tasks (`home.netfree.tasks`): the heading "All tasks" with the hub's open total in its line, the first five situations that need a person as figures, "Result ready" first and the others with "Finished today" behind "More situations", each number a link to `/o/:org/situation?show=<tile>`; no task and no list.
 
+  No visible heading, no link to "My subscriptions" and no milestones "When free again" stand on the page.
+  The summary stands in its inline form in one compact row with the range and "Preview" of the chart (`home.netfree.chart.head`, wrapping where the width ends), whose controls keep their 44 px.
+  The chart stands in its compact form: no milestones "When free again – without further use", and the control "Data table" out of sight (`sr-only`) until it has the keyboard focus or the table is open.
   So the page opens with six figures (C14): the figure of net free and five situations; the open total is the sentence beside the heading, as on the situation view, not a figure of the summary.
 
-  The figure is the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %"), "–" while the hub names none.
   The page reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range), and the counters of the situation view (`GET /v1/me/attention/summary`), and nothing more.
-  The components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", the numbers of the tasks those of the tiles (`useAcross`, `tileCount`), and nothing is computed in the browser.
+  The components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
+  The numbers of the tasks are those of the tiles of the situation view (`useAcross`, `tileCount`).
   "My subscriptions" keeps the full form of the chart: the milestones and the control "Data table" in sight.
   Until the list and its figures are there it says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.netfree.empty`), and no figure and no chart; a locked session signs in again.
   The overview of the tasks stands in each of these states but the sign-in, with "–" for each number while the counters are not there.
@@ -1648,8 +1652,8 @@ older links keep working.
 **While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page lists no task, the landing page also holds what only the start page offered:
 
 - the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar, and none on "Home";
-- below the list, `tasks.start-views`: the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
-- no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
+- below the list, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
+- the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with one sentence of what it is and "Optimize processes" of scope `org` (§4.0b);
 - for a user who may write no workgroup, in its place the note of the situation view (`home.read-only`);
 - in the empty state of the list, instead of the way to the start page, the sentence that a task is created with "New task" on the page of a workgroup and the link "Create a task in <workgroup>" (`tasks.overview.create`) to `/o/:org/w/<wg>?new=1`, which opens "New task" there (§5.1);

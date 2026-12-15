@@ -7,7 +7,8 @@ It also amends [ADR-097](097-process-analysis.md) §6 ("Optimize processes" on t
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
-- Summary: While the switch `start_net_free` is on, the start page `/o/:org` shows only the figure "Net free (DFX Workspace)" beside the controls of the chart "Net free over time", that chart, from the same reads and the same components as "My subscriptions", and the overview of the tasks as numbers without a single task.
+- Summary: While the switch `start_net_free` is on, the start page `/o/:org` shows the figure "Net free (DFX Workspace)" beside the controls of the chart "Net free over time" and that chart, from the same reads and the same components as "My subscriptions".
+  It also shows the overview of the tasks as the hub's numbers per situation, without a single task.
   Everything else the situation view offered on the start page stays reachable from its natural place: the lists by situation through the numbers of the start page, the badge of the decisions and the list by person on "Tasks", "New task" on the workgroup page, the subscription requests on "My subscriptions", the milestones on their navigation entry.
   While the switch is off the start page is the situation view as before.
 
@@ -32,9 +33,12 @@ What exists and is built on:
 - Existing: the feature switches of the hub
   - Where: `agent_hub.features`, `src/agent_hub/features.json`, published in `features` of `GET /v1/config`
   - What the start page takes from it: the switch `start_net_free`
-- Added: the start page of net free with its overview of the tasks, the places of the situation view's other parts on "Tasks" and on the workgroup page, the badge on "Tasks"
-  - Where: `web/src/ui/screens/home/NetFreeScreen.tsx`, `home/NetFreeTasks.tsx`, `home/routes.tsx`, `home/Badge.tsx`, `home/hooks.ts`, `tasks/TasksLandingScreen.tsx`, `tasks/TaskListScreen.tsx`, `tasks/nav.ts`
+- Added: the start page of net free, the places of the situation view's parts on "Tasks" and on the workgroup page, the badge on "Tasks"
+  - Where: `web/src/ui/screens/home/NetFreeScreen.tsx`, `home/routes.tsx`, `home/Badge.tsx`, `home/hooks.ts`, `tasks/TasksLandingScreen.tsx`, `tasks/TaskListScreen.tsx`, `tasks/nav.ts`
   - Why nothing existing does the job: no page outside "My subscriptions" showed the figure, and no page but the start page held the situation view's parts
+- Added: the overview of the tasks on the start page of net free (section 9)
+  - Where: `web/src/ui/screens/home/NetFreeTasks.tsx`
+  - Why nothing existing does the job: the overview of the situation view makes each number the switch of a list on its own page, and the start page of net free shows no list
 
 ## Decision
 
@@ -43,12 +47,14 @@ What exists and is built on:
 While the switch is on, the route `/o/:org` (right `org:member`) shows the page `home.netfree`, in this order:
 
 1. the heading "Home" for screen readers only (`sr-only`), the one heading of level 1 of the page; nothing of it is seen;
-2. one compact row (`home.netfree.chart.head`) that wraps where the width ends: the figure "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`, the one figure of the summary `home.netfree.overview` in its inline form) beside the range and the switch "Preview" of the chart;
-3. the chart "Net free over time" (`home.netfree.chart`) with the legend, the sentences behind the (i) and the data table, as on "My subscriptions" (ADR-091 §3c and §3d, ADR-796 section 8 point 6), in its compact form (section 10);
+2. the figure "Net free (DFX Workspace)" as the one figure of a summary (`home.netfree.overview`, the figure `home.netfree.overview.figure.free`): the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %" in German), "–" while the hub names none;
+3. the chart "Net free over time" (`home.netfree.chart`) with its controls: the range, the switch "Preview", the legend, the sentences behind the (i) and the data table, as on "My subscriptions" (ADR-091 §3c and §3d, ADR-796 section 8 point 6).
 4. the overview of the tasks (`home.netfree.tasks`, section 9).
 
-The figure is the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %" in German), "–" while the hub names none.
-Nothing else stands on the page: no visible heading, no link to "My subscriptions" and no milestones "When free again".
+The figure stands in one compact row (`home.netfree.chart.head`) that wraps where the width ends, beside the range and the switch "Preview" of the chart, in the inline form of its summary (section 10).
+The chart stands in its compact form (section 10).
+Nothing else stands on the page.
+No visible heading, no link to "My subscriptions" and no milestones "When free again" stand on it.
 The chart is the general variant: the switch "Fable" (ADR-091 §3a) and the chart "Token use per hour" stay on "My subscriptions" only.
 The page is a calm page (rule E-70): the figure of net free and the summary of the tasks, no list, the chart open as on "My subscriptions" (the exception of ADR-796 section 8 point 1 to C6 holds for this chart here as well).
 
@@ -79,7 +85,8 @@ The overview of the tasks stands in each of these states except the sign-in; it 
 ### 4. The switch
 
 The switch is `start_net_free` in `src/agent_hub/features.json` (one line per environment, ADR-906 §11), published in `features` of `GET /v1/config` (contracts/changes/START-NET-FREE.md).
-No route, request field or answer field of the hub is behind it: the page reads the routes of "My subscriptions" and the counters of the situation view (`GET /v1/me/attention/summary`), which answer whatever the switch.
+No route, request field or answer field of the hub is behind it: the page reads the routes of "My subscriptions", which answer whatever the switch.
+The page also reads the counters of the situation view (`GET /v1/me/attention/summary`), which answer whatever the switch as well.
 A hub that sends no `start_net_free` is read as off.
 The web client loads only the code of the page the switch names.
 
@@ -149,7 +156,8 @@ Reason: the start page lists no task, and the landing page of "Tasks" lists thes
 Rule E-61 allows one presentation of a view.
 The owner's order of 2026-12-14 is the owner's written exception for exactly this second place, recorded at [KONZEPT E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)") and mirrored at [E-30](../KONZEPT.md#e-30).
 Its scope: while the switch is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" stand on the start page as well, from the same hub answer and the same components (section 2), with no second computation.
-Everything else of the subscriptions stays at its one place, "My subscriptions", the milestones "When free again" included.
+Everything else of the subscriptions stays at its one place, "My subscriptions".
+The milestones "When free again" stay there as well.
 `web/tests/ui/one-place.test.tsx` names the two modules that render `NetFreeChart` with this order as the reason.
 The numbers of the situations have their one place on the start page (section 9), the summary it had before this ADR, back by the owner's order of 2026-12-15; "Tasks" shows no second form of them and links no situation.
 `web/tests/ui/one-place.test.tsx` names `NetFreeTasks` as a view of `NetFreeScreen.tsx` only and lists every module that links `/o/:org/situation`, so a second form on "Tasks" fails it.
@@ -191,7 +199,8 @@ The start page sets the compact form of `NetFreeChart` (`compact`, `lead`), whic
 ## Consequences
 
 - The start page answers two questions: how much of DFX Workspace is free and how that went over time, and how many tasks are in which situation.
-- A person who looks for the tasks themselves opens a number of the overview, or "Tasks", where the badge now stands.
+- A person who looks for the tasks opens "Tasks", where the badge now stands.
+- A number of the overview of the tasks leads to the tasks of its situation.
 - The situation view's code stays and serves the start page while the switch is off; its sub-pages serve both states.
 - The volume suite also measures `/o/:org` with the switch on (`web/e2e/volume/home.spec.ts`).
 - The browser specs of `web/e2e` and the system end-to-end suite `e2e/platform` run with the switch off unless a spec sets it (`startNetFree` of `web/e2e/fixtures/test.ts`), in every browser context they open (`web/e2e/fixtures/switch.ts`).

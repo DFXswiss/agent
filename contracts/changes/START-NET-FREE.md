@@ -12,4 +12,5 @@ An older hub sends no `start_net_free`, which every client reads as off: the swi
 
 - `api/config.response.json`: optional `features.start_net_free` (boolean), from `src/agent_hub/features.json` (its line per environment is the switch's only place).
 - Fixtures: `valid/features-start-net-free.json`, `invalid/features-start-net-free-not-boolean.json`.
-- No route, request field, answer field or sealed event kind of the hub is behind it: the page reads the routes of "My subscriptions" and the counters of the situation view (`GET /v1/me/attention/summary`), which answer whatever the switch.
+- No route, request field, answer field or sealed event kind of the hub is behind it: the page reads the routes of "My subscriptions", which answer whatever the switch.
+- The page also reads the counters of the situation view (`GET /v1/me/attention/summary`), which answer whatever the switch as well.
