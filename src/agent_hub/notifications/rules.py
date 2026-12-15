@@ -521,6 +521,17 @@ def host_waiting_rule(
     return _write(connection, owner, HOST_WAITING, now, org_id=org, wg_id=wg, task_id=task, ref=str(operation))
 
 
+WRITTEN = "notification.written"
+"""The signal of a row a transaction wrote whose caller has no list of rows to publish (`notification_id`): the
+notification worker publishes it after the commit (`agent_hub.notifications.signals.on_written`)."""
+
+
+def written_row(connection: Connection, notification_id: UUID) -> list[Notification]:
+    """The row `notification_id` as written (none when it is not there)."""
+    found = connection.execute(f"SELECT {COLUMNS} FROM hub.notification WHERE id = %s", (notification_id,)).fetchone()
+    return [] if found is None else [row(found)]
+
+
 MODEL_ACCESS_NONE = "model.access_none"
 _ADMINS = (
     "SELECT principal_id FROM hub.org_member WHERE org_id = %s AND kind = 'user' AND role = 'admin'"

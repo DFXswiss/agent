@@ -347,10 +347,11 @@ class Step:
     until: datetime | None = None
     offered: bool = False
     lasting: bool = False
-    """A `refused` own subscription is, besides the refusal, used up for a time nobody knows (no `until`)."""
+    """A `refused` own subscription is, besides the refusal, used up for a time nobody knows (`until` the time of its
+    next try, `probe`)."""
     probe: bool = False
-    """A `used_up` access whose release nobody knows: `until` is the time of the next try (`recheck`), no release -
-    nothing names it as the time the access is free again (`Reader.former`)."""
+    """A `used_up` (or `refused` and `lasting`) access whose release nobody knows: `until` is the time of the next try
+    (`recheck`), no release - nothing names it as the time the access is free again (`Reader.former`)."""
 
 
 @dataclass
@@ -390,7 +391,8 @@ def _unblocked(found: Step) -> Step:
         return found
     if found.until is None and not found.lasting:
         return Step(FREE)
-    return Step(USED_UP, until=found.until)
+    # used up besides: until its release, or - for a time nobody knows (`lasting`) - the time of its next try
+    return Step(USED_UP, until=found.until, probe=found.probe)
 
 
 def walk(
@@ -483,6 +485,18 @@ def offset(session: UUID | str) -> timedelta:
     decision for the session gives the same one and the order stays as it is (`spread`)."""
     digest = hashlib.sha256(str(session).encode("ascii")).digest()
     return timedelta(milliseconds=int.from_bytes(digest[:8], "big") % (SPREAD // timedelta(milliseconds=1) + 1))
+
+
+def _spreading(facts: Facts) -> datetime | None:
+    """The time the session's current order waits until while the time it waits for (`Facts.waiting`, without the
+    offset) has passed and its own offset has not, else None: a decision made now that finds an access free keeps
+    the waiting order, so the sessions of one release are freed one after the other at their own times (`spread`;
+    the periodic job looks at every session on a subscription of the organization in each pass,
+    `agent_hub.models.occasions`) - not all in the first pass after the release."""
+    if facts.waiting is None:
+        return None
+    until = facts.waiting + offset(facts.session)
+    return until if facts.waiting <= facts.now < until else None
 
 
 def spread(session: UUID | str, order: Order) -> Order:
@@ -1139,13 +1153,14 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
     # known end): the subscription is used up and no time is named, as `candidates` and the model picker
     # (`choice._release`) read it - never a wait until a time that has passed already
     until = latest if latest is not None and latest > facts.now else None
+    # used up - for a time nobody knows: tried again after `limits.PROBE`, a wait and never an order without one
+    probe = latest is not None and until is None
+    retry = recheck(facts.now, limits.PROBE, facts.waiting) if probe else until
     if any(limit.kind == limits.BLOCKED for limit in held):
         # its provider refused the record (`401`/`403`): no access, and no release time, until the record changes -
-        # for the session that got the refusal; a start is tried on it (`_unblocked`)
-        return Step(REFUSED, until=until, lasting=latest is not None and until is None)
-    # used up - for a time nobody knows: tried again after `limits.PROBE`, a wait and never an order without one
-    probe = until is None
-    retry = recheck(facts.now, limits.PROBE, facts.waiting) if probe else until
+        # for the session that got the refusal; a start is tried on it (`_unblocked`), with the time of the next try
+        # when it is used up besides for a time nobody knows
+        return Step(REFUSED, until=retry, lasting=probe, probe=probe)
     return Step(FREE) if latest is None else Step(USED_UP, until=retry, probe=probe)
 
 
@@ -1479,6 +1494,11 @@ def decide(
         found += _outage(connection, facts, order, reader, verified or (lambda held: platform_state(held, root_key)))
         if notices is not None:
             notices.extend(found)
+        elif effects is not None:
+            # a caller without a list of its own (a placement, a child, a runner that starts to obey): the rows go out
+            # after its commit through the notification worker (`agent_hub.notifications.signals.on_written`)
+            for written in found:
+                effects.signal(rules.WRITTEN, notification_id=written.id)
         if again and effects is not None:
             effects.hint(facts.device, RECONCILE_HINT, {})
     return order
@@ -1591,6 +1611,10 @@ def _judge(
     )
     if current is not None and _holds(current, order, reader):
         return Judged(order, reader, since, holds=True, changed=False)
+    waits = _spreading(facts)
+    if current is not None and order.wait_until is None and waits is not None:
+        # the release has passed, the session's own offset has not: it waits on as ordered (`spread`)
+        order = Order(current[0], current[1], current[2], waits, current[3]["dfx_choice"])
     decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
     return Judged(order, reader, since, holds=False, changed=current is None or tuple(current) != decided)
 
@@ -1872,14 +1896,19 @@ CURRENT = "SELECT kind, source, key, wait, applied FROM hub.session_access WHERE
 """The current order of a session as far as a new decision is compared with it."""
 
 
-def decide_placed(connection: Connection, session_id: UUID | str, now: datetime, *, trigger: str) -> Order | None:
+def decide_placed(
+    connection: Connection, session_id: UUID | str, now: datetime, *, trigger: str, effects: Effects | None = None
+) -> Order | None:
     """`decide` for the callers that get no configuration, with what `agent_hub.scheduler.settings` bound; before
-    the first binding no decision is made and the log line `access.undecided` says so."""
+    the first binding no decision is made and the log line `access.undecided` says so. The notification rows of the
+    decision go out after the caller's commit with its `effects`."""
     known = bound.access()
     if known is None:
         LOG.warning("access.undecided session=%s trigger=%s reason=unbound", session_id, trigger)
         return None
-    return decide(connection, session_id, now, trigger=trigger, catalog=known.catalog, root_key=known.root_key)
+    return decide(
+        connection, session_id, now, trigger=trigger, catalog=known.catalog, root_key=known.root_key, effects=effects
+    )
 
 
 TASKS = "SELECT DISTINCT task_id FROM hub.session WHERE id = ANY(%s) ORDER BY task_id"

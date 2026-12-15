@@ -5,17 +5,23 @@ the organization is used up as a whole (`access.org_outage`) - tells the organiz
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import access, limits, quotas
+from agent_hub.models import access, limits, occasions, quotas
 from agent_hub.models.access import FILE, Order, Outage
+from agent_hub.notifications import rules
+from agent_hub.notifications import signals as notification_signals
+from agent_hub.notifications.rules import Notification
 from agent_hub.orgs.logs import platform_state
+from agent_hub.push import sender
 from agent_hub.scheduler import settings
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     FABLE,
@@ -330,6 +336,100 @@ def test_a_further_subscription_used_up_without_a_known_reset_is_one_state_every
             assert order.wait_until is not None  # never an order without a wait on it
             assert order.key == key
     assert _notices(keys) == [(admin, keys.org, None) for admin in _admins(keys)]
+
+
+def test_the_periodic_job_frees_the_sessions_of_one_release_at_their_own_times(keys: Keys) -> None:
+    """Review 2 at 1429e0b: the periodic job looks at every session on a subscription of the organization and every
+    session without an access in each pass; right after the release it found the subscription free for all of them
+    at once. A session whose own offset has not passed keeps its waiting order, so the job frees each at its own
+    time, in the order of their offsets."""
+    _platform(keys)
+    now = keys.hub.clock()
+    release = now + timedelta(hours=1)
+    _used_up(keys, release)
+    parent = _session(keys, keys.device)
+    mains = [_session(keys, keys.device) for _ in range(3)]
+    for session in mains:
+        assert _decide(keys, session, now, applied=True) is not None
+    children = [_child(keys, parent, keys.device) for _ in range(3)]
+    for child in children:
+        assert _decide(keys, child, now, applied=True, trigger=access.CHILD) is not None
+    sessions = [*mains, *children]
+    keys.hub.clock.advance((release - now).total_seconds())
+    freed: list[str] = []
+    for _ in range(0, int(SPREAD.total_seconds()) + 10, 5):
+        occasions.review(keys.hub)
+        elapsed = keys.hub.clock() - release
+        free = [session for session in sessions if _current(keys, session)[4] is None]
+        assert sorted(free) == sorted(session for session in sessions if access.offset(session) <= elapsed)
+        freed += [session for session in free if session not in freed]
+        keys.hub.clock.advance(5)
+    assert freed == sorted(sessions, key=access.offset)
+
+
+def test_the_notice_of_a_placement_and_of_a_new_child_is_published(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 at 1429e0b: the decision of a placement (`START`) and of a new child (`CHILD`) gets no list of rows;
+    its notice goes out after the commit as a `notification` frame and a push all the same."""
+    published: list[Notification] = []
+    pushed: list[Notification] = []
+    original = rules.publish_rows
+
+    def publish_rows(rows: Iterable[Notification], pool: Any) -> None:
+        found = list(rows)
+        published.extend(found)
+        original(found, pool)
+
+    monkeypatch.setattr(rules, "publish_rows", publish_rows)
+    monkeypatch.setattr(sender, "deliver", pushed.extend)
+    monkeypatch.setitem(notification_signals._context, "hub", keys.hub)
+    _platform(keys)
+    _used_up(keys, LATER)
+    parent = _session(keys, keys.device)
+    admins = _admins(keys)
+    for session, trigger in ((parent, access.START), (_child(keys, parent, keys.device), access.CHILD)):
+        keys.execute("DELETE FROM hub.notification WHERE kind = 'model.access_none'")
+        published.clear()
+        pushed.clear()
+        effects = Effects()
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            access.decide_placed(connection, session, T0, trigger=trigger, effects=effects)
+        assert published == []  # nothing before the commit
+        effects.flush()
+        notification_signals.wait()
+        assert sorted(str(row.recipient_id) for row in published) == admins, trigger
+        assert [row.kind for row in pushed] == [rules.MODEL_ACCESS_NONE] * len(admins)
+        assert published[0].frame()["detail"] == {"until": format_time(LATER)}
+
+
+def test_an_own_subscription_used_up_for_an_unknown_time_and_blocked_is_a_wait(keys: Keys) -> None:
+    """Review 2 at 1429e0b: the owner's own subscription, used up for a time nobody knows and refused by its provider
+    besides, is used up until the time of its next try for every session that does not run on it - a new main
+    session waits on it, a new child and a waiting child wait - never an order without a wait."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "claude_subscription")
+    _settings(keys, "subscription")
+    keys.execute(
+        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
+        " VALUES (%s, %s, NULL, true, %s, %s)",
+        writer,
+        T0,
+        keys.device.id,
+        T0,
+    )
+    parent = _session(keys)
+    _limit(keys, limits.own_key(writer), "blocked", parent)
+    retry = T0 + limits.PROBE
+    main = _decide(keys, parent, T0)
+    assert main == Order("subscription", "own", None, retry + access.offset(parent))
+    child = _child(keys, parent)
+    order = _decide(keys, child, T0, trigger=access.CHILD)
+    assert order == Order(wait_until=retry + access.offset(child), reason=access.QUOTA)
+    # the child that waits is decided again: it still waits
+    later = T0 + limits.PROBE + timedelta(minutes=5)
+    again = _decide(keys, child, later, again=True)
+    assert again is not None
+    assert again.wait_until is not None
+    assert again.kind is None
 
 
 def test_an_organization_without_subscriptions_for_the_session_has_no_outage(keys: Keys) -> None:

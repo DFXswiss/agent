@@ -119,13 +119,13 @@ def test_an_own_subscription_used_up_without_a_known_end_names_no_release(keys: 
     keys.execute("UPDATE hub.quota_limit SET until = %s WHERE owner_id = %s", LATER, writer)
     assert step() == Step(USED_UP, until=LATER)
     # refused by its provider besides: the session on it has no access; for every other one it stays used up - with
-    # its release, and without one when nobody knows it
+    # its release, and when nobody knows it the time of its next try (Review 2 at 1429e0b: never no wait)
     _limit(keys, limits.own_key(writer), "blocked", session)
     assert step() == Step(access.REFUSED, until=LATER)
     assert access._unblocked(step()) == Step(USED_UP, until=LATER)
     keys.execute("UPDATE hub.quota_limit SET until = NULL WHERE owner_id = %s", writer)
-    assert step() == Step(access.REFUSED, lasting=True)
-    assert access._unblocked(step()) == Step(USED_UP)
+    assert step() == Step(access.REFUSED, until=retry, lasting=True, probe=True)
+    assert access._unblocked(step()) == Step(USED_UP, until=retry, probe=True)
     keys.execute("DELETE FROM hub.quota_limit WHERE owner_id = %s", writer)
     assert step() == Step(access.REFUSED)
     assert access._unblocked(step()) == Step(FREE)

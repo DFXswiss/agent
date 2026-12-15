@@ -371,6 +371,12 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   The session gets the current token by the existing path: the write notifies every eligible device (`credentials_changed`, the hint `credentials {owner_id}`), the device reads the record again and its renewal provisions every session bound to it.
   A record removed meanwhile and a token file have no version to compare and are judged as before; an observation without a version (a runner before the amendment) keeps the time guard of 60 s around the hub's write.
   The version is the device's word: one that names an older version only keeps its own observation from blocking, which a device can do already by not reporting, and a newer or out-of-range version blocks nothing or is refused with the item (1 to 2^31 - 1, the record's column).
+- **Amendment 2026-12-15: a held subscription is a wait, waits are spread, and the admins learn of an outage** (pull request #1239, contract note `contracts/changes/ADR-818-outage.md`).
+  A window of the whole subscription at 100 % or more without a known reset makes a subscription used up for a time nobody knows, for the decision, "My subscriptions" and a token file's state alike (`agent_hub.models.quotas.subscription_state`).
+  A subscription that serves a session but is used up, blocked or refused by the runner for a time nobody knows has the time of its next try (`limits.PROBE`, 15 minutes) as its release for the rule of a wait (`agent_hub.models.access.HELD`), so a session with nothing else gets a wait instead of an order without one.
+  The `wait.until` of every order is the release plus an offset of the session's own of up to 120 s (`agent_hub.models.access.SPREAD`), derived from its ID, so the sessions of one release resume one after the other; a decision made after the release and before the session's offset keeps its waiting order.
+  The release the order names for the access it leaves (`cause.former`) stays the true one.
+  When a session waits while every subscription of its organization is used up as a whole or exhausted or blocked by a limit the hub keeps, every admin of the organization gets the notification `model.access_none` once per outage, with the earliest true release or none (`agent_hub.models.access.org_outage`, `agent_hub.notifications.rules.no_access_rule`).
 - **When the hub decides again.**
   On a new reading, on an observation or a refusal of the runner, when a release
   changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times
@@ -411,6 +417,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   With nothing free on its upstream it gets an order without an access and with a
   `wait` until the earliest release there, and its runner aligns its continuation with that wait; it gets no access
   at all (`model_access_unavailable`) only when nothing on its upstream has a release either.
+  Amended 2026-12-15 (section 6, "Amendment 2026-12-15"): a subscription held for a time nobody knows has the time of its next try as its release, so such a running child waits until then and gets no access only when nothing on its upstream serves it at all.
   A child that has not
   started is ordered onto any kind, as before.
   *Runner:* an order for another kind of the same upstream is
