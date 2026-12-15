@@ -10,9 +10,16 @@ page, so a `task=none` that looked at every open pull request would read all 50,
 claimed (`hub.core_pull.claimed`). 303,150 links in all.
 
 The statements use `%(org)s` and `%(now)s` and run after the pull requests are written.
+
+`job_summary` writes the figures of the two timing tests (`test_pulls_read_timing.py` and
+`routes/test_pulls_read_timing.py`) to the job summary of a GitHub Actions run, where a passing test's output is never
+shown.
 """
 
 from __future__ import annotations
+
+import os
+from pathlib import Path
 
 TASKS = 2000
 NO_TASK_EVERY = 50
@@ -51,3 +58,14 @@ SELECT {V7}, %(org)s, p.repo_id, p.number, {_task("1 + p.number %% " + str(TASKS
 FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number %% 17 = 1 AND p.number %% {NO_TASK_EVERY} <> 0;
 """
 """The tasks and links (module docstring); `NO_TASK_EVERY` makes the pull requests without a responsible task."""
+
+
+def job_summary(line: str) -> None:
+    """Append `line` to the job summary of the GitHub Actions step that runs the test (the file `GITHUB_STEP_SUMMARY`
+    names), nothing outside such a step: the heavy suite runs pytest without `-rP`, so the printed figures of a passing
+    test never reach its log, while the job summary of the run shows them (ADR-1191 section 2: the time of each
+    request)."""
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    if target:
+        with Path(target).open("a", encoding="utf-8") as summary:
+            summary.write(line + "\n")

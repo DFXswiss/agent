@@ -17,7 +17,7 @@ import pytest
 
 from agent_hub.pulls import read, tasks
 from tests.platform.hub.conftest import FIXED_NOW
-from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY
+from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY, job_summary
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 CHANGES, IGNORED = 10, 10
@@ -64,13 +64,20 @@ ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_
 """
 
 
-def p95(connection: psycopg.Connection[Any], read_once: Callable[[psycopg.Connection[Any]], object]) -> float:
+def p95(
+    connection: psycopg.Connection[Any],
+    read_once: Callable[[psycopg.Connection[Any]], object],
+    kept: list[float] | None = None,
+) -> float:
+    """The 95th percentile in seconds of `CALLS` reads; with `kept` the time of each read added to it."""
     durations = []
     for _ in range(CALLS):
         started = time.perf_counter()
         with connection.transaction():
             read_once(connection)
         durations.append(time.perf_counter() - started)
+    if kept is not None:
+        kept.extend(durations)
     return statistics.quantiles(durations, n=100)[94]
 
 
@@ -119,6 +126,11 @@ def test_every_read_stays_below_100_ms_at_the_95th_percentile(owner: psycopg.Con
     assert read.changes(owner, ORG, USER, since=late)["changes"] == []
     assert len(read.changes(owner, ORG, USER)["changes"]) == read.CHANGES_MAX
     assert len(read.pull(owner, ORG, USER, "dfxswiss/repo-25", 500)["checks"]) == 20
-    measured = {name: p95(owner, read_once) for name, read_once in reads.items()}
+    durations: dict[str, list[float]] = {name: [] for name in reads}
+    measured = {name: p95(owner, read_once, durations[name]) for name, read_once in reads.items()}
     print("p95 seconds:", {name: round(value, 4) for name, value in measured.items()})
+    # the measure of ADR-1191 section 2 is each read: its maximum per read, also in the job summary of the run
+    maxima = {name: round(max(values) * 1000, 1) for name, values in durations.items()}
+    print("per read, the maximum in ms:", maxima)
+    job_summary(f"`test_pulls_read_timing.py` (read functions), per read the maximum in ms: {maxima}")
     assert all(value < P95_SECONDS for value in measured.values()), measured
