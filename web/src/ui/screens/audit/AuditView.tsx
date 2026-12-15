@@ -6,10 +6,12 @@
 // <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" (section 4.0a; the name when
 // the task's name is in the store, else the handle) –, action, result, the decrypted names of target, workgroup, task and device where the client has them,
 // and a link to the referenced event. "Load more" pages with the hub's cursor. Admins verify the chain
-// (`GET /v1/orgs/{org}/audit/verify`) and see the result: head, newest checkpoint, ok or not.
+// (`GET /v1/orgs/{org}/audit/verify`) and see the result as the hub stored it (ADR-1191): intact, broken (at the row
+// the hub names), or not every row verified yet; the last verified row with its time, the rows not verified yet, the
+// newest re-check from row 1, the head and the newest checkpoint.
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import { loadAgents } from '../../../core/agents/list';
 import { type AgentActor, agentActor } from '../../../core/monitoring/actors';
 import type { ListPaging } from '../../../core/lists/window';
@@ -31,6 +33,8 @@ import {
   NO_FILTERS,
   parseFilters,
   targetName,
+  verifyVerdict,
+  type VerifyVerdict,
 } from '../../../core/monitoring/audit';
 import { DEVICE, USER } from '../../../core/log/state';
 import { DEVICE_PROFILE, selectDeviceLabels } from '../../../core/org/devices';
@@ -255,11 +259,31 @@ function Filters(props: {
   );
 }
 
+/** The colour of each statement about the chain: green only for an intact chain, red for a broken one, neutral while
+ * the hub has not verified every row yet. */
+const VERDICT_CLASS: Readonly<Record<VerifyVerdict, string>> = {
+  intact: 'font-medium text-green-800',
+  pending: 'font-medium text-gray-800',
+  broken: 'font-medium text-red-800',
+  'broken-row': 'font-medium text-red-800',
+};
+
+/** The catalog text of each statement; `broken-row` names the row (`audit.verify.broken-row`). */
+const VERDICT_KEY: Readonly<Record<VerifyVerdict, string>> = {
+  intact: 'audit.verify.ok',
+  pending: 'audit.verify.pending',
+  broken: 'audit.verify.broken',
+  'broken-row': 'audit.verify.broken-row',
+};
+
 function Verify({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const verify = useStore((state) => verifyState(state.audit, org), app.store);
   const result = verify.result;
+  const number = (value: number) => formatNumber(value, locale);
+  const time = (text: string) =>
+    formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now: verify.at! });
   return (
     <div className="flex flex-col gap-2 rounded border border-gray-200 p-3" data-testid="audit.verify">
       <div className="flex flex-wrap items-center gap-2">
@@ -284,10 +308,40 @@ function Verify({ org }: { readonly org: string }) {
           className="flex flex-col gap-1 text-sm"
           data-testid="audit.verify.result"
           data-ok={String(result.ok)}
+          data-state={verifyVerdict(result)}
         >
-          <span className={result.ok ? 'font-medium text-green-800' : 'font-medium text-red-800'}>
-            {t(result.ok ? 'audit.verify.ok' : 'audit.verify.broken')}
+          <span className={VERDICT_CLASS[verifyVerdict(result)]} data-testid="audit.verify.verdict">
+            {result.stored?.brokenSeq != null
+              ? t('audit.verify.broken-row', { seq: number(result.stored.brokenSeq) })
+              : t(VERDICT_KEY[verifyVerdict(result)])}
           </span>
+          {result.stored !== null && (
+            <>
+              <span data-testid="audit.verify.verified">
+                {result.stored.verified.at === null
+                  ? t('audit.verify.verified.none')
+                  : t('audit.verify.verified', {
+                      seq: number(result.stored.verified.seq),
+                      time: time(result.stored.verified.at),
+                    })}
+              </span>
+              <span data-testid="audit.verify.unverified">
+                {result.stored.unverified === 0
+                  ? t('audit.verify.unverified.none')
+                  : result.stored.unverified === 1
+                    ? t('audit.verify.unverified.one')
+                    : t('audit.verify.unverified', { count: number(result.stored.unverified) })}
+              </span>
+              <span data-testid="audit.verify.swept">
+                {result.stored.swept === null
+                  ? t('audit.verify.swept.none')
+                  : t('audit.verify.swept', {
+                      seq: number(result.stored.swept.seq),
+                      time: time(result.stored.swept.startedAt),
+                    })}
+              </span>
+            </>
+          )}
           <span data-testid="audit.verify.head">
             {t('audit.verify.head', { seq: result.head.seq, hash: result.head.hash.slice(0, 16) })}
           </span>

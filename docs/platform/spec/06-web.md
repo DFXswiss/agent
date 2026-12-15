@@ -4348,6 +4348,11 @@ the client shows nothing of this section and sends no `handling`.
   name, action, result, target names (decrypted where available), link to the referenced event.
   Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.
+  The result shows what the hub's job `audit.verify` stored (ADR-1191), from the answer's fields only.
+  It says "intact" only when `ok` is true, `unverified` is 0 and `broken_seq` is null.
+  With a `broken_seq` it names that row as broken; with `ok` false and no such row it says the chain is broken (the checkpoint).
+  Otherwise it says that no broken row was found so far and that the hub has not verified every row yet.
+  Below that it shows the last verified row with the time of `verified.at`, the number of rows not verified yet, and the newest complete re-check from row 1 (`swept`) or that there was none yet.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the

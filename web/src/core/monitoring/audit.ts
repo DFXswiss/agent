@@ -682,10 +682,24 @@ export interface Checkpoint {
   readonly published_at: string;
 }
 
+/**
+ * What the hub's job `audit.verify` verified and stored (ADR-1191): the last verified row and the time of the job's
+ * newest step (`at` null before its first step), the rows of the head not verified yet, the first row found that does
+ * not verify, and the newest complete re-check from row 1 (`swept`).
+ */
+export interface StoredVerification {
+  readonly verified: { readonly seq: number; readonly hash: string; readonly at: string | null };
+  readonly unverified: number;
+  readonly brokenSeq: number | null;
+  readonly swept: { readonly startedAt: string; readonly seq: number } | null;
+}
+
 export interface VerifyResult {
   readonly ok: boolean;
   readonly head: { readonly seq: number; readonly hash: string };
   readonly checkpoint: Checkpoint | null;
+  /** Null when the hub sent no stored verification (a hub before ADR-1191). */
+  readonly stored: StoredVerification | null;
 }
 
 const isPosition = (value: unknown): value is { seq: number; hash: string } =>
@@ -695,6 +709,30 @@ const isCheckpoint = (value: unknown): value is Checkpoint =>
   isPosition(value) &&
   typeof (value as Record<string, unknown>).hub_key_id === 'string' &&
   typeof (value as Record<string, unknown>).published_at === 'string';
+
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** The stored verification of the answer; null without one, `unavailable` when it is malformed. */
+function parseStored(body: Record<string, unknown>): StoredVerification | null {
+  if (body.verified === undefined) return null;
+  const { verified, swept } = body;
+  if (
+    !isPosition(verified) ||
+    ((verified as Record<string, unknown>).at !== null &&
+      typeof (verified as Record<string, unknown>).at !== 'string') ||
+    !isCount(body.unverified) ||
+    (body.broken_seq !== null && !isCount(body.broken_seq)) ||
+    (swept !== null && !(isRecord(swept) && typeof swept.started_at === 'string' && isCount(swept.seq)))
+  ) {
+    throw new HubError('unavailable', 200);
+  }
+  return {
+    verified: { seq: verified.seq, hash: verified.hash, at: (verified as Record<string, unknown>).at as string | null },
+    unverified: body.unverified,
+    brokenSeq: body.broken_seq as number | null,
+    swept: swept === null ? null : { startedAt: swept.started_at as string, seq: swept.seq as number },
+  };
+}
 
 /** The body of `GET /v1/orgs/{org}/audit/verify`; a malformed one is `unavailable`. */
 export function parseVerify(body: unknown): VerifyResult {
@@ -707,7 +745,21 @@ export function parseVerify(body: unknown): VerifyResult {
     point === null
       ? null
       : { hub_key_id: point.hub_key_id, seq: point.seq, hash: point.hash, published_at: point.published_at };
-  return { ok: body.ok, head: { seq: body.head.seq, hash: body.head.hash }, checkpoint };
+  return { ok: body.ok, head: { seq: body.head.seq, hash: body.head.hash }, checkpoint, stored: parseStored(body) };
+}
+
+/**
+ * Which statement the page makes about the hub's answer, from its fields only: `broken-row` when the hub found a row
+ * that does not verify, `broken` when `ok` is false otherwise (the checkpoint), `pending` while rows of the head are not
+ * verified yet, `intact` only when `ok` is true, no row was found broken and no row is left unverified.
+ */
+export type VerifyVerdict = 'intact' | 'pending' | 'broken' | 'broken-row';
+
+export function verifyVerdict(result: VerifyResult): VerifyVerdict {
+  if (result.stored !== null && result.stored.brokenSeq !== null) return 'broken-row';
+  if (!result.ok) return 'broken';
+  if (result.stored !== null && result.stored.unverified > 0) return 'pending';
+  return 'intact';
 }
 
 /** Where the referenced event of a row is shown: the session detail, else the task page; null without one. */

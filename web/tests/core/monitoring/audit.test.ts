@@ -18,6 +18,7 @@ import {
   parseAuditPage,
   parseFilters,
   parseVerify,
+  verifyVerdict,
 } from '../../../src/core/monitoring/audit';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { auditRow, DEV, iso, ORG, S1, T0, TASK, WG } from './fixtures';
@@ -131,8 +132,33 @@ describe('rows and pages', () => {
       ok: true,
       head,
       checkpoint: { hub_key_id: 'hub-1', seq: 8, hash: 'b'.repeat(64), published_at: iso(T0) },
+      stored: null,
     });
-    expect(parseVerify({ ok: false, head, checkpoint: null })).toEqual({ ok: false, head, checkpoint: null });
+    expect(parseVerify({ ok: false, head, checkpoint: null })).toEqual({
+      ok: false,
+      head,
+      checkpoint: null,
+      stored: null,
+    });
+    const stored = {
+      verified: { seq: 7, hash: 'c'.repeat(64), at: iso(T0) },
+      unverified: 2,
+      broken_seq: null,
+      swept: { started_at: iso(T0), seq: 5 },
+    };
+    expect(parseVerify({ ok: true, head, checkpoint: null, ...stored }).stored).toEqual({
+      verified: { seq: 7, hash: 'c'.repeat(64), at: iso(T0) },
+      unverified: 2,
+      brokenSeq: null,
+      swept: { startedAt: iso(T0), seq: 5 },
+    });
+    const first = { verified: { seq: 0, hash: '0'.repeat(64), at: null }, unverified: 9, broken_seq: 3, swept: null };
+    expect(parseVerify({ ok: false, head, checkpoint: null, ...first }).stored).toEqual({
+      verified: { seq: 0, hash: '0'.repeat(64), at: null },
+      unverified: 9,
+      brokenSeq: 3,
+      swept: null,
+    });
     for (const bad of [
       null,
       { ok: 'yes', head, checkpoint: null },
@@ -140,9 +166,34 @@ describe('rows and pages', () => {
       { ok: true, head, checkpoint: { ...checkpoint, hub_key_id: 1 } },
       { ok: true, head, checkpoint: { ...checkpoint, published_at: null } },
       { ok: true, head, checkpoint: 'x' },
+      { ok: true, head, checkpoint: null, ...stored, verified: { seq: 7 } },
+      { ok: true, head, checkpoint: null, ...stored, verified: { ...stored.verified, at: 5 } },
+      { ok: true, head, checkpoint: null, ...stored, unverified: -1 },
+      { ok: true, head, checkpoint: null, ...stored, unverified: undefined },
+      { ok: true, head, checkpoint: null, ...stored, broken_seq: 'x' },
+      { ok: true, head, checkpoint: null, ...stored, swept: 'x' },
+      { ok: true, head, checkpoint: null, ...stored, swept: { started_at: 1, seq: 5 } },
+      { ok: true, head, checkpoint: null, ...stored, swept: { started_at: iso(T0), seq: -1 } },
     ]) {
       expect(() => parseVerify(bad)).toThrow(HubError);
     }
+  });
+
+  it('says intact only when the hub found no broken row and verified every row', () => {
+    const head = { seq: 9, hash: 'a'.repeat(64) };
+    const base = {
+      verified: { seq: 9, hash: 'a'.repeat(64), at: iso(T0) },
+      unverified: 0,
+      broken_seq: null,
+      swept: null,
+    };
+    const verdict = (body: Record<string, unknown>) => verifyVerdict(parseVerify({ head, checkpoint: null, ...body }));
+    expect(verdict({ ok: true })).toBe('intact'); // a hub before ADR-1191 sends no stored verification
+    expect(verdict({ ok: false })).toBe('broken');
+    expect(verdict({ ok: true, ...base })).toBe('intact');
+    expect(verdict({ ok: true, ...base, unverified: 1 })).toBe('pending');
+    expect(verdict({ ok: false, ...base, unverified: 1 })).toBe('broken');
+    expect(verdict({ ok: false, ...base, broken_seq: 4 })).toBe('broken-row');
   });
 
   it('links the referenced event to its session or task', () => {

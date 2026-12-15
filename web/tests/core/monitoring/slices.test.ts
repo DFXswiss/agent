@@ -547,8 +547,23 @@ describe('audit slice', () => {
     expect(verifyState(t.store.getState().audit, ORG)).toEqual({
       status: 'ready',
       code: null,
-      result: { ok: true, head, checkpoint: null },
+      result: { ok: true, head, checkpoint: null, stored: null },
       at: T0,
+    });
+    // the stored verification of the hub's job (ADR-1191), as the hub sent it
+    const stored = {
+      verified: { seq: 3, hash: 'b'.repeat(64), at: '2026-11-21T12:00:00.000Z' },
+      unverified: 1,
+      broken_seq: null,
+      swept: { started_at: '2026-11-21T11:00:00.000Z', seq: 2 },
+    };
+    t.client.on(`GET /v1/orgs/${ORG}/audit/verify`, () => ({ ok: true, head, checkpoint: null, ...stored }));
+    await verifyAudit(t.context, ORG);
+    expect(verifyState(t.store.getState().audit, ORG).result?.stored).toEqual({
+      verified: stored.verified,
+      unverified: 1,
+      brokenSeq: null,
+      swept: { startedAt: '2026-11-21T11:00:00.000Z', seq: 2 },
     });
     t.client.on(`GET /v1/orgs/${ORG}/audit/verify`, () => {
       throw new HubError('forbidden', 403);

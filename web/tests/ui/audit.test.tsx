@@ -368,6 +368,53 @@ describe('audit view', () => {
     expect(await screen.findByTestId('audit.verify.error')).toHaveTextContent('(forbidden)');
   });
 
+  it('shows the stored verification of the hub: not every row yet, intact, broken at a row', async () => {
+    const { w } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: [], next_before: null }));
+    const head = { seq: 12, hash: 'ab'.repeat(32) };
+    const none = { verified: { seq: 0, hash: '0'.repeat(64), at: null }, broken_seq: null, swept: null };
+    let answer: () => unknown = () => ({ ok: true, head, checkpoint: null, ...none, unverified: 1200 });
+    w.client.on(`GET /v1/orgs/${w.org}/audit/verify`, () => answer());
+    mountScreen(w);
+    const run = async (state: string) => {
+      act(() => w.store.update('audit', (s) => ({ ...s, verify: {} })));
+      fireEvent.click(await screen.findByTestId('audit.verify.run'));
+      await waitFor(() => expect(screen.getByTestId('audit.verify.result')).toHaveAttribute('data-state', state));
+    };
+    // before the job's first step: no broken row found, nothing verified yet
+    await run('pending');
+    expect(screen.getByTestId('audit.verify.result')).toHaveAttribute('data-ok', 'true');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveTextContent(
+      'No broken row found so far; the hub has not verified every row yet.',
+    );
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-gray-800');
+    expect(screen.getByTestId('audit.verify.verified')).toHaveTextContent('The hub has not verified any row yet.');
+    expect(screen.getByTestId('audit.verify.unverified')).toHaveTextContent('1,200 rows not verified yet.');
+    expect(screen.getByTestId('audit.verify.swept')).toHaveTextContent('No full re-check from row 1 yet.');
+    // one row left
+    const verified = { seq: 11, hash: 'cd'.repeat(32), at: iso(T0) };
+    answer = () => ({ ok: true, head, checkpoint: null, ...none, verified, unverified: 1 });
+    await run('pending');
+    expect(screen.getByTestId('audit.verify.verified')).toHaveTextContent(/^Verified up to row 11 \(.+\)\.$/);
+    expect(screen.getByTestId('audit.verify.unverified')).toHaveTextContent('1 row not verified yet.');
+    // every row verified and a complete re-check: intact
+    const swept = { started_at: iso(T0), seq: 11 };
+    answer = () => ({ ok: true, head, checkpoint: null, ...none, verified, unverified: 0, swept });
+    await run('intact');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveTextContent('The audit chain is intact.');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-green-800');
+    expect(screen.getByTestId('audit.verify.unverified')).toHaveTextContent('Every row is verified.');
+    expect(screen.getByTestId('audit.verify.swept')).toHaveTextContent(
+      /^Last full re-check from row 1 up to row 11, started .+\.$/,
+    );
+    // a broken row: named, red, never intact
+    answer = () => ({ ok: false, head, checkpoint: null, ...none, verified, unverified: 1, broken_seq: 12, swept });
+    await run('broken-row');
+    expect(screen.getByTestId('audit.verify.result')).toHaveAttribute('data-ok', 'false');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveTextContent('The audit chain is broken at row 12');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-red-800');
+  });
+
   it('shows no verification to members and works before the log is verified', async () => {
     const { w } = await world('bob');
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: [], next_before: null }));
