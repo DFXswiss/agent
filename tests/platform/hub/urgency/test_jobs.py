@@ -1,11 +1,12 @@
 """U-HUB-urgency (ADR-1148 section 6 point 3): the job `urgency.sweep` is registered (every 60 s) and ends the holds of
-sessions that ended in one transaction of its pass."""
+sessions that ended, one task per short transaction of its own."""
 
 from __future__ import annotations
 
 import dataclasses
 import logging
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -15,12 +16,14 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.features import Switches
 from agent_hub.jobs import Job
 from agent_hub.jobs.runner import check_jobs
+from agent_hub.models import access
 from agent_hub.registry import JOBS, concat_sequences, discover
+from agent_hub.sessions.taskstate import lock_task
 from agent_hub.subscriptions.summary import OrgFigure
 from agent_hub.urgency import jobs, rule, store
 from tests.platform.hub.conftest import HubDatabase, hub_environ, switched_off
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.urgency.support import figure_at, holds, recorded, started, subject
+from tests.platform.hub.urgency.support import audits, figure_at, holds, recorded, started, subject
 
 
 @pytest.fixture
@@ -122,3 +125,34 @@ def test_switched_off_a_pass_computes_no_figure(keys: Keys, monkeypatch: pytest.
     assert jobs.sweep(keys.hub) == 1
     assert jobs.figures(keys.hub) == 0
     assert keys.rows("SELECT variant, computed_at FROM hub.urgency_figure") == held
+
+
+@switched_off
+def test_switched_off_a_hold_released_after_the_jobs_read_is_not_ended_twice(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1148 section 9 point 2: with the switch off the job reads the open holds of live sessions without a lock and
+    locks each task afterwards. A decision that releases the hold in that gap (cause `figure`, committed) leaves the
+    job nothing to end: it counts 0, decides nothing again and writes no second release audit row."""
+    task, session = started(keys)
+    assert recorded(keys, subject(keys, session, task), 5.0).hold
+    keys.hub.clock.advance(rule.HOLD_MIN.total_seconds())
+    released = dataclasses.replace(subject(keys, session, task), now=keys.hub.clock())
+
+    def lock_after_the_release(connection: Any, task_id: Any) -> Any:
+        # the decision's own transaction, between the job's read and its lock of the task
+        assert recorded(keys, released, 50.0).cause == "figure"
+        return lock_task(connection, task_id)
+
+    decided: list[Any] = []
+
+    def deciding(*args: Any, **kwargs: Any) -> list[Any]:
+        decided.append((args, kwargs))
+        return []
+
+    monkeypatch.setattr(store, "lock_task", lock_after_the_release)
+    monkeypatch.setattr(access, "decide_again", deciding)
+    assert jobs.sweep(keys.hub) == 0
+    assert decided == []
+    assert [row[6] for row in holds(keys, session)] == ["figure"]
+    assert [action for action, *_rest in audits(keys, session)] == ["session.urgency_held", "session.urgency_released"]
