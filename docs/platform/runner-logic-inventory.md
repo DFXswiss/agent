@@ -5042,7 +5042,8 @@ covers that.
 - Module: `src/agent_runner/crypto/bundle.py`
   - Items: none - format only
 - Module: `src/agent_runner/crypto/central.py`
-  - Items: none - crypto: byte copy of the hub's central-certificate check and of the seals of a handed-over renewal and a handed-over minted token (ADR-538 P1, P2 and P4; 04-crypto.md sections 4.15a, 4.15c and 4.15f), called by central/role.py, central/renewals.py and central/minted.py
+  - Items: none - crypto: byte copy of the hub's central-certificate check and of the seal of a handed-over renewal (ADR-538 P1 and P2; 04-crypto.md sections 4.15a and 4.15c), called by central/role.py and central/renewals.py
+  - Step P4: also the seal of a handed-over minted token (ADR-538 P4; 04-crypto.md section 4.15f), called by central/minted.py
 - Module: `src/agent_runner/crypto/central_credential.py`
   - Items: none - crypto: byte copy of the hub's form of the model-access records sealed to the central executor (ADR-1027), opened only by `central_models`
 - Module: `src/agent_runner/crypto/centralsecrets/__init__.py`

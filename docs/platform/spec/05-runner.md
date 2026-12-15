@@ -3592,9 +3592,10 @@ heartbeat's `capacity` is all zeros (`vm.heartbeat.NO_CAPACITY`) and the warm po
 pool VMs are deleted), so no session is placed on it; the work VMs of scope `login` stay (the login VMs of its own
 logins, `LOGIN_SANDBOX=vm`); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
 device state and the stored platform log.
-Every runner of this release announces the features `central.requests`,
-`central.measurement` and `central.revocation` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
+Every runner of this release announces the features `central.requests` and
+`central.measurement` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
 `RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
+Since step P4 `sync.ws.CENTRAL_FEATURES` also holds `central.revocation`, under the same rule.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
 `quota_poll_owners` names, with the code of §10.6.
 
@@ -3648,6 +3649,7 @@ Until the row is deleted the device still revokes the token itself on a disconne
 
 **A central executor keeps them** (`central.minted.take`, only while a valid certificate names the installation): for each entry of `central.minted` it checks the sender's signature with the sender's key from its own verified platform log, opens the seal with its device key and checks that the hash yields the entry's `ref`.
 It then notes the hash in its own `runner.github_minted` (`github.revoke.keep_digest`), reads the owner's GitHub records into its credential cache (`credentials.identities.refresh`) and confirms its copy `kept` (`POST /v1/device/minted-handovers/confirm`).
+It confirms only once a `github` record of the owner (the legacy kind or an identity record) is cached, or the hub answered that there is none (`404` for a user's legacy kind and an empty list of identity records); a read that failed leaves the copy open (`minted_take_waiting … reason=record_unread`) and is tried again with the next reconcile.
 A disconnect of the owner then revokes the token there exactly as `github.revoke` does on the minting device.
 An entry that does not open, names another hash or fields it cannot bind is confirmed `refused`; the platform log decides a wait (`sender_unknown`, `log_behind`) as for a renewal.
 Log: `runner.central minted_taken`, `minted_confirmed`, `minted_take_refused`, `minted_take_waiting`, `minted_confirm_failed`.

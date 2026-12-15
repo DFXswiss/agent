@@ -55,8 +55,9 @@ The login VMs are the host's work VMs of the scope
 `login`; they need no setting of their own.
 
 Every runner of this release announces the central functions it can take (`central.requests`,
-`central.measurement`, `central.revocation`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
+`central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
 alone changes nothing.
+Since step P4 every runner also announces `central.revocation`, under the same rule.
 
 Never name a host that provides VMs for sessions in a central certificate (step 4).
 
@@ -129,7 +130,10 @@ From this moment, once the executor's runner is connected:
   - Expected: every row of `runner.github_minted` on a runner device is gone within a few minutes
 - What: Nothing left
   - Where: `agent-runner doctor` on each runner device (`hardware_only`)
-  - Expected: no `store:subscription_renewal` and no `store:github_minted`
+  - Expected: no `store:subscription_renewal`
+- What: No minted tokens left
+  - Where: `agent-runner doctor` on each runner device (`hardware_only`)
+  - Expected: no `store:github_minted`
 - What: Logins
   - Where: start a login of a further subscription in the web
   - Expected: the request goes to the executor (its log shows the login), the login VM starts on its host
@@ -154,6 +158,8 @@ of every executor is refused does the sender drop its row
 **A minted token that waits.**
 `runner.central minted_waiting … reason=no_executor` or `minted_failed` on a runner device: as for a renewal above; the row stays, and the device still revokes the token itself on a disconnect.
 `minted_take_waiting` on the executor resolves with its next reconcile; `minted_take_refused` closes only that executor's copy, and the runner device drops its row only once one executor kept it.
+`minted_take_waiting … reason=record_unread` on the executor: it could not read the owner's GitHub record into its cache (a refusal or transport error of the hub, a record that does not verify); it keeps the copy open, so the runner device keeps its row, and tries again with each reconcile.
+If it stays, check the executor's `runner.credentials` lines (`refresh_failed`, `identity_list_failed`, `identity_refresh_failed`).
 `runner.central minted_refused` on a runner device: the newest copy of every executor was refused; the device keeps the row and revokes the token itself, and `hardware_only` keeps naming `store:github_minted`, so the strip waits - report such a case, it is not expected.
 
 **A runner device of an older release.**

@@ -17,7 +17,7 @@ import pytest
 
 from agent_runner.central import minted as handed
 from agent_runner.central.reconcile import STEPS
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, identities
 from agent_runner.crypto import central as crypto
 from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import P, b64u_encode, canonical
@@ -27,6 +27,7 @@ from agent_runner.github import revoke
 from agent_runner.github.client import GitHubOptions
 from agent_runner.orgs.book import book_for
 
+from ..credentials.identity_kit import ORG_A, IdentityHub, identity_body
 from ..credentials.kit import github_body, kit_env, make_record
 from .kit import ALICE, DESIRED, DEVICE, OTHER, Env, MintedHub, central, head, pid, reverify, world_with_other
 
@@ -52,6 +53,7 @@ class Rig:
     def __init__(self, env: Env, github: GitHub) -> None:
         self.env = env
         self.hub = MintedHub(env.hub).install()
+        self.identities = IdentityHub(env.hub).install()
         self.github = github
 
     async def rows(self) -> list[tuple[Any, ...]]:
@@ -295,6 +297,91 @@ def test_a_central_executor_keeps_a_handed_token_and_revokes_it_on_a_disconnect(
         assert await rig.rows() == []
         for secret in (TOKEN, DIGEST):
             assert secret not in env.log()
+
+    run(store_dsn, body)
+
+
+UNAVAILABLE = (503, {"error": "unavailable"})
+
+
+def test_a_hand_over_whose_owner_record_was_not_read_is_not_confirmed(store_dsn: str) -> None:
+    """Review 2 of #1321: `kept` only once the owner's GitHub record is in the cache, or the hub said there is none -
+    else a later disconnect would revoke nothing here while the sender already dropped its row."""
+
+    async def body(rig: Rig) -> None:
+        env, context = rig.env, rig.env.context
+        await env.add_ck()
+        item = entry()
+        desired = revocation(env, DEVICE, minted=[item])
+        waiting = f"runner.central minted_take_waiting handover={item['handover_id']} reason=record_unread"
+        # the legacy record cannot be read (503 on every read)
+        env.hub.records[(ALICE, "github")] = make_record(github_body(token=TOKEN))
+        env.hub.get_refusals = [UNAVAILABLE] * 50
+        await handed.take(context, desired)
+        assert (rig.hub.confirms, rig.lines()[-1]) == ([], waiting)
+        assert handed.memory_for(context).done == set()
+        # the legacy kind answers 404, but the list of identity records cannot be read
+        env.hub.get_refusals = []
+        del env.hub.records[(ALICE, "github")]
+        rig.identities.list_refusals[ALICE] = UNAVAILABLE
+        await handed.take(context, desired)
+        assert (rig.hub.confirms, rig.lines()[-1]) == ([], waiting)
+        # the list names an identity record that cannot be fetched
+        del rig.identities.list_refusals[ALICE]
+        record = rig.identities.add(identity_body(token=TOKEN), owner=ALICE)
+        rig.identities.refusals[record] = UNAVAILABLE
+        await handed.take(context, desired)
+        assert (rig.hub.confirms, rig.lines()[-1]) == ([], waiting)
+        # read on a later reconcile: kept, and a disconnect revokes the token here
+        del rig.identities.refusals[record]
+        revoke.subscribe(context)
+        await handed.take(context, desired)
+        assert rig.hub.confirms == [{"handover_id": item["handover_id"], "outcome": "kept"}]
+        assert await rig.rows() == [(ALICE, DIGEST)]
+        del rig.identities.served[record]
+        assert await identities.sync_owner(context, ALICE) is True
+        assert [json.loads(request.content) for request in rig.github.requests] == [{"credentials": [TOKEN]}]
+
+    run(store_dsn, body)
+
+
+def test_a_legacy_record_the_refresh_did_not_cache_is_read_once_more(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The legacy record arrived after the refresh (here: a refresh that read nothing): the check's own read caches it,
+    and the copy is kept."""
+
+    async def nothing(_context: Any, _owner: str) -> None:
+        return None
+
+    async def body(rig: Rig) -> None:
+        env, context = rig.env, rig.env.context
+        await env.add_ck()
+        env.hub.records[(ALICE, "github")] = make_record(github_body(token=TOKEN))
+        monkeypatch.setattr(identities, "refresh", nothing)
+        item = entry()
+        await handed.take(context, revocation(env, DEVICE, minted=[item]))
+        assert rig.hub.confirms == [{"handover_id": item["handover_id"], "outcome": "kept"}]
+        assert rig.identities.listed == []  # the cached legacy record answered it
+
+    run(store_dsn, body)
+
+
+def test_an_owner_without_any_github_record_is_kept_on_the_hubs_answer(store_dsn: str) -> None:
+    """The hub answered `404` for the user's legacy kind and an empty list: nothing to cache, the copy is kept; for an
+    organization of this device only the list counts (it has no legacy records)."""
+
+    async def body(rig: Rig) -> None:
+        context = rig.env.context
+        user = entry()
+        org = entry(owner=ORG_A, handover="01930000-0000-7000-8000-0000000000a2")
+        await handed.take(context, revocation(rig.env, DEVICE, minted=[user, org]))
+        assert rig.hub.confirms == [
+            {"handover_id": user["handover_id"], "outcome": "kept"},
+            {"handover_id": org["handover_id"], "outcome": "kept"},
+        ]
+        assert ORG_A in rig.identities.listed
+        assert await rig.rows() == sorted([(ALICE, DIGEST), (ORG_A, DIGEST)])
 
     run(store_dsn, body)
 

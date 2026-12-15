@@ -279,14 +279,22 @@ def _listed(owner: str, answer: Mapping[str, object]) -> dict[str, int]:
     return found
 
 
+async def listing(context: Any, owner: str) -> dict[str, int] | None:
+    """The owner's list (`GET /v1/device/github-identities?owner_id=`) as record ID -> version; None without a list
+    (module docstring, logged)."""
+    try:
+        answer = await cache._sync(context).client.request("GET", f"{LIST_TARGET}?owner_id={owner}")
+        return _listed(owner, answer)
+    except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
+        cache._line(context, f"identity_list_failed owner={owner} error={type(exc).__name__}")
+        return None
+
+
 async def sync_owner(context: Any, owner: str) -> bool:
     """Fetch what the owner's list names anew, purge what it no longer names (module docstring); False without a
     list."""
-    try:
-        answer = await cache._sync(context).client.request("GET", f"{LIST_TARGET}?owner_id={owner}")
-        listed = _listed(owner, answer)
-    except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
-        cache._line(context, f"identity_list_failed owner={owner} error={type(exc).__name__}")
+    listed = await listing(context, owner)
+    if listed is None:
         return False
     async with session(context.pool) as conn:
         held = {found.id: found.version for found in await cached_of(conn, owner)}

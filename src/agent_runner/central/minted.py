@@ -30,11 +30,15 @@ for every hand-over the desired state lists (`central.minted`) it checks the sen
 from its own verified platform log, opens the seal with its device key and checks that the hash yields the named
 reference. It then notes the hash as a token of its own (`github.revoke.keep_digest`), reads the owner's GitHub records
 into its credential cache (`credentials.identities.refresh`) - the revocation gets the token from the cached record
-before it is purged -, and confirms its copy `kept`. A disconnect of the owner then revokes the token here exactly as
-`github.revoke` does on the device that minted it. A hand-over that does not verify, does not open or names another
-hash is confirmed `refused`. It waits for the log instead while this device's platform log does not know the sender
-yet (`sender_unknown`) or is behind the hub's head when the sender's certification it knows does not confirm the
-hand-over (`log_behind`), as `central.renewals` does.
+before it is purged -, and confirms its copy `kept` only once the owner's GitHub record is read (`_record_read`): a
+`github` record of the owner is cached (the legacy kind or an identity record), or the hub answered that the owner has
+none (`404` for the legacy kind of a user and an empty list of identity records). A read that failed (a refusal, a
+transport error, a record that does not verify) leaves the copy open (`minted_take_waiting ... reason=record_unread`)
+and is tried again with the next reconcile, so the sender keeps its row meanwhile. A disconnect of the owner then
+revokes the token here exactly as `github.revoke` does on the device that minted it. A hand-over that does not
+verify, does not open or names another hash is confirmed `refused`. It waits for the log instead while this device's
+platform log does not know the sender yet (`sender_unknown`) or is behind the hub's head when the sender's
+certification it knows does not confirm the hand-over (`log_behind`), as `central.renewals` does.
 
 Only IDs, references and codes are logged, never a hash or a token.
 """
@@ -54,6 +58,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.platform import DECERTIFIED
 from agent_runner.github import revoke
 from agent_runner.orgs.book import book_for
+from agent_runner.orgs.db import session
 from agent_runner.reconcile import wire
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -62,6 +67,8 @@ CONFIRM = f"{TARGET}/confirm"
 COPIES = 8
 """Central executors one request names (the hub's bound of `items`, `agent_hub.central.minted`)."""
 ATTRIBUTE = "central_minted"
+RECORD_UNREAD = "record_unread"
+"""Why a taken hand-over waits: the owner's GitHub record could not be read into the cache yet (`_record_read`)."""
 KEPT = "kept"
 
 
@@ -233,6 +240,30 @@ async def _confirm(context: Any, found: Handed, outcome: str) -> bool:
     return True
 
 
+async def _github_cached(context: Any, owner: str) -> bool:
+    """A `github` record of the owner is in this device's cache: the legacy kind or an identity record."""
+    async with session(context.pool) as conn:
+        legacy = await cache.cached(conn, owner, identities.KIND)
+        return legacy is not None or bool(await identities.cached_of(conn, owner))
+
+
+async def _record_read(context: Any, owner: str) -> bool:
+    """The owner's GitHub records are read into the cache (module docstring): the revocation opens the token from the
+    cached record before it is purged. True when a `github` record of the owner is cached after the refresh, or the
+    hub answered that the owner has none (`404` for a user's legacy kind - an organization of this device has none -
+    and an empty list of identity records); False when a read failed, so the copy is not confirmed yet."""
+    await identities.refresh(context, owner)  # every kind of the owner, as on a credential change
+    if await _github_cached(context, owner):
+        return True
+    if owner not in book_for(context).acting_orgs():
+        try:
+            if await cache.fetch(context, owner, identities.KIND) is not None:
+                return True
+        except Exception:  # a refusal, a transport error or a record that does not verify: not read
+            return False
+    return await identities.listing(context, owner) == {}
+
+
 async def _take_one(context: Any, memory: Memory, found: Handed, late: bool) -> None:
     if found.handover in memory.done:
         return
@@ -245,7 +276,9 @@ async def _take_one(context: Any, memory: Memory, found: Handed, late: bool) -> 
         outcome = REFUSED
     else:
         await revoke.keep_digest(context, found.owner, row)
-        await identities.refresh(context, found.owner)  # the record the revocation opens before it is purged
+        if not await _record_read(context, found.owner):
+            _line(context, f"minted_take_waiting handover={found.handover} reason={RECORD_UNREAD}")
+            return
         _line(context, f"minted_taken handover={found.handover} owner={found.owner} ref={found.ref}")
         outcome = KEPT
     if await _confirm(context, found, outcome):
