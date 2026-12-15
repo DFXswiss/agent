@@ -20,7 +20,8 @@ per golden version named by a golden row or by a VM that is not `deleted` - its 
 whether its guest is supported, and the space its instance takes on disk (`allocated_bytes`: the allocated blocks of
 the instance directory, so the sparse disk images count with what they really use; None when the directory cannot be
 read). `unused` are the goldens the clean-up removes (`vm.golden_cleanup`): neither the current nor the previous one,
-not `building` and named by no VM.
+not `building` and named by no VM. `allocated_bytes` lives in `vm.capacity`, which stays free of the store's driver, so
+the agent tool's imports never reach `psycopg` (#1283).
 """
 
 from __future__ import annotations
@@ -31,7 +32,6 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner.subagents import guest_features
-# `allocated_bytes` lives in `vm.capacity`, which stays free of the store's driver (the agent tool's imports, #1283)
 from agent_runner.vm.capacity import allocated_bytes
 from agent_runner.vm.lima import SHARED_PREFIX
 
