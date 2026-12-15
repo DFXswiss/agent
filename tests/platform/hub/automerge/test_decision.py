@@ -59,8 +59,10 @@ PINNED_PROTECTED_PATHS = (
     "src/agent_runner/store/migrations/*_auto_merge*.sql",
     "src/agent_platform/automerge.py",
     "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
+    "docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md",
     "docs/pull-request-lifecycle.md",
     "contracts/changes/ADR-695.md",
+    "contracts/changes/ADR-1276.md",
     "contracts/modes/auto_merge.json",
     "contracts/api/workgroup-*auto-merge*.json",
     "contracts/audit/*auto_merge*.json",
@@ -103,7 +105,11 @@ PASSING: dict[str, Any] = {
     "approvals": 0,
     "named_checks": "none",
     "head_at": "2026-11-21T10:00:00.000Z",
+    "change_class": "tests",
 }
+"""Every condition holds, in a class (ADR-1276: only a head in a class merges, whatever wants the link)."""
+UNCLASSED: dict[str, Any] = {name: value for name, value in PASSING.items() if name != "change_class"}
+"""The facts of a runner before the classes: no `change_class`, so in no class."""
 FLAGS = {name: value for name, value in PASSING.items() if name not in ("head_key", "facts_key", "head_at")}
 
 
@@ -223,6 +229,7 @@ def pending(identity: str | None, attempt: dict[str, Any] | None = None) -> dict
     }
     if attempt is not None:
         found["pending_attempt"] = {"id": attempt["id"]}
+    found["by_class"] = True  # ADR-1276: every candidate reports its head's class
     return found
 
 
@@ -475,6 +482,65 @@ def test_a_merge_is_ordered_once_every_condition_holds(
         ("waiting", "guard"),
         ("merging", None),
     ]
+
+
+def test_a_link_set_on_merges_only_a_head_in_a_class(checkpoints: Checkpoints) -> None:
+    """ADR-1276: the setting `on` is necessary, never sufficient. A head in no class waits `not_eligible` with the
+    device's reason - shown on the link, audited on the task, told again when the reason changes - and only a head in a
+    class is ordered; `unconfirmed` waits behind the reviews, a runner before the classes is `unread`."""
+    desk = checkpoints.outbox.desk
+    ready(checkpoints)
+    assert assignment(checkpoints)["by_class"] is True  # the device reports the class of a wanted link too
+    reports: list[tuple[dict[str, Any], str, str | None]] = [
+        (facts(change_class="none", class_reason="paths"), "not_eligible", "paths"),
+        (facts(change_class="none", class_reason="paths", guard="pending"), "not_eligible", "paths"),
+        (facts(change_class="none", class_reason="flag_on"), "not_eligible", "flag_on"),
+        (UNCLASSED, "not_eligible", "unread"),
+        (facts(change_class="none", class_reason="unconfirmed", review2="missing"), "review2", None),
+        (facts(change_class="none", class_reason="unconfirmed"), "not_eligible", "unconfirmed"),
+    ]
+    for found, reason, why in reports:
+        assert decided(checkpoints, merge_item(found)) == [{"state": "waiting", "reason": reason, "attempt": None}]
+        view = shown(checkpoints)
+        assert (view["effective"], view["state"], view["reason"], view["class_reason"]) == (
+            True,
+            "waiting",
+            reason,
+            why,
+        )
+    rows = audit_rows(desk, store.AUDIT)
+    assert [(row[3]["reason"], row[3].get("class_reason"), row[3].get("change_class")) for row in rows] == [
+        ("not_eligible", "paths", "none"),
+        ("not_eligible", "flag_on", "none"),
+        ("not_eligible", "unread", None),
+        ("review2", None, "none"),
+        ("not_eligible", "unconfirmed", "none"),
+    ]
+    assert desk.rows("SELECT class_reason FROM hub.auto_merge_state") == [("unconfirmed",)]
+    # confirmed by both reviews: the class holds and the merge is ordered, the reason is gone
+    for change in ("feature_off", "bugfix"):
+        [found] = decided(checkpoints, merge_item(facts(change_class=change, facts_key=OTHER_FACTS, guard="pending")))
+        assert (found["reason"], shown(checkpoints)["class_reason"]) == ("guard", None)
+    attempt = ordered(checkpoints, facts_key=THIRD_FACTS)
+    assert desk.rows("SELECT state, class_reason FROM hub.auto_merge_state") == [("merging", None)]
+    assert [row[3].get("change_class") for row in audit_rows(desk, store.AUDIT)[-2:]] == ["feature_off", "tests"]
+    assert assignment(checkpoints)["attempt"] == attempt
+
+
+def test_off_on_the_pull_request_wins_over_the_mode_and_the_class(checkpoints: Checkpoints) -> None:
+    """ADR-1276 section 1: a link set `off` is no candidate, whatever its task's mode or its class say."""
+    task, _session = scene(checkpoints)
+    identity = company(checkpoints)
+    assert switch(checkpoints, identity=identity)[0] == 200
+    mode(checkpoints, task)
+    assert assignment(checkpoints) == pending(identity)
+    assert setting(checkpoints, "off")[0] == 200
+    assert "auto_merge" not in watched(checkpoints)["items"][0]
+    assert decided(checkpoints, merge_item(facts(change_class="bugfix"))) == [
+        {"state": "waiting", "reason": None, "attempt": None}
+    ]
+    assert shown(checkpoints) == {**NO_AUTO_MERGE, "setting": "off"}
+    assert events(checkpoints) == []
 
 
 @pytest.mark.parametrize(
@@ -1556,7 +1622,7 @@ def test_a_head_in_no_class_is_neither_decided_nor_told_nor_shown(checkpoints: C
     assert shown(checkpoints) == NO_AUTO_MERGE
     # every condition holds, but the head is in no class: a mixed pull request, an empty one, a device that reports
     # no class (an older runner), or facts that could not be read - nothing is ordered, told or shown
-    for found in (facts(change_class="none"), facts(), None, facts(change_class="none", head_key=NEW_HEAD)):
+    for found in (facts(change_class="none"), UNCLASSED, None, facts(change_class="none", head_key=NEW_HEAD)):
         assert decided(checkpoints, merge_item(found)) == [WAITING_NONE]
         assert shown(checkpoints) == NO_AUTO_MERGE
     assert events(checkpoints) == []

@@ -122,6 +122,20 @@ def test_auto_merge_line_shows_the_hubs_answer() -> None:
     assert pulls.auto_merge_line({**MERGE, "state": None, "reason": None}) == "Auto-merge: on (in effect)"
 
 
+def test_a_head_in_no_class_shows_why() -> None:
+    """ADR-1276: `not_eligible` with the hub's `class_reason`; a hub before it sends no field."""
+    waiting = {**MERGE, "reason": "not_eligible", "class_reason": "paths"}
+    assert pulls.valid_auto_merge(waiting)
+    assert pulls.auto_merge_line(waiting) == "Auto-merge: waiting - not_eligible: paths"
+    for why in pulls.AUTO_MERGE_CLASS_REASONS:
+        assert pulls.valid_auto_merge({**waiting, "class_reason": why})
+    assert pulls.valid_auto_merge({**MERGE, "class_reason": None})
+    assert pulls.auto_merge_line({**waiting, "class_reason": None}) == "Auto-merge: waiting - not_eligible"
+    assert pulls.auto_merge_line({**MERGE, "reason": "not_eligible"}) == "Auto-merge: waiting - not_eligible"
+    for wrong in ("because", 1, "not_eligible"):
+        assert not pulls.valid_auto_merge({**waiting, "class_reason": wrong}), wrong
+
+
 def test_pr_show_and_list_carry_the_links_auto_merge(tool: Tool, hub: HubFake, account: User) -> None:
     wg = default_wg(hub, account)
     task = new_task(tool, wg)

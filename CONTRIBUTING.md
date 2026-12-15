@@ -230,7 +230,20 @@ The review does not change files.
   where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`),
   only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head.
   Auto-merge and **Merge** above need the same Review 2: a Review 2 of exactly that head without any defect.
-  It merges the same way, without a setting or a mode, a pull request whose every changed file falls in a class of the trusted `.github/auto-merge.json` (Markdown-only or tests-only, ADR-695 addendum of 2026-12-14).
+- **Auto-merge only for changes that alter nothing in production** (owner's rule of 2026-12-15, [ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)), in the owner's words: „Auto-Merge ist nur für Tests, Funktionen hinter einem deaktivierten PRD-Schalter oder Bugfixes.“
+  The platform merges a pull request automatically only when its head is in exactly one class of the trusted `.github/auto-merge.json`, whatever the pull request's setting, the task's mode or the workgroup switch say; `off` on the pull request always wins.
+  It holds in every workgroup of the organization.
+  A pull request in a class is merged the same way without a setting or a mode while the workgroup's switch is on (ADR-695 addendum of 2026-12-14).
+  - `tests`: every changed file is a test file of the class (the acceptance and measurement records of the class `markdown` count as tests).
+    The paths alone decide; nothing is declared.
+  - `feature_off`: a new feature completely behind a feature switch that is `false` for `prd` in `src/agent_hub/features.json`, also nothing that runs differently while the switch is off (no unswitched job, query rework or data backfill).
+    The pull request's text carries the lines `Auto-merge class: feature_off` and `Feature flag: <name>` (one per switch), best as further lines of `Production impact`.
+    The machine checks that every changed path is in the class (no migration), that each switch exists and is off for `prd` at the head and at the base, that no other switch goes on for `prd`, and that the new code reads each switch.
+  - `bugfix`: the change fixes a proven wrong behaviour and adds no function.
+    The text carries the line `Auto-merge class: bugfix`; every changed path is in the class (no migration, no feature switch, no contract), and at least one changed file is a test of the class `tests`: the regression test.
+  - Review 1 and Review 2 confirm a declared class: each comment of the final head names it once in a line `Auto-merge class: <class>` inside its `<details>`, and only when it is true; a wrong or unproven class is a defect ([docs/a38.md](docs/a38.md)).
+  - Everything else - a feature that is on in production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person, also with auto-merge switched on.
+    The pull request then shows "Auto-merge: waiting - not_eligible: <reason>", for example `paths`, `undeclared`, `flag_on` or `unconfirmed`.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request.
   A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
   An agent never merges and never switches auto-merge on; it may switch it off.

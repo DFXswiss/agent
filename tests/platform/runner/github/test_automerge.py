@@ -1204,6 +1204,7 @@ GATE = (
     "src/agent_hub/db/migrations/20261211124936_auto_merge.sql",
     "src/agent_hub/db/migrations/20261212055535_auto_merge_restarted.sql",
     "src/agent_hub/db/migrations/20261214104512_auto_merge_classed.sql",
+    "src/agent_hub/db/migrations/20261215105049_auto_merge_class_reason.sql",
     "src/agent_runner/github/automerge.py",
     "src/agent_runner/github/watch.py",
     "src/agent_runner/github/approval_policy.py",
@@ -1215,8 +1216,10 @@ GATE = (
     "src/agent_runner/store/migrations/20261211125621_auto_merge_attempt.sql",
     "src/agent_platform/automerge.py",
     "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
+    "docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md",
     "docs/pull-request-lifecycle.md",
     "contracts/changes/ADR-695.md",
+    "contracts/changes/ADR-1276.md",
     "contracts/modes/auto_merge.json",
     "contracts/api/workgroup-auto-merge.request.json",
     "contracts/api/workgroup-auto-merge.response.json",
@@ -2866,6 +2869,25 @@ def test_a_class_the_file_does_not_name_takes_nothing() -> None:
         {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["a"], "except": "b"}}},
         {"schema": "auto-merge/v1", "classes": [], "extra": True},
         {"schema": "auto-merge/v1", "classes": {"tests": ["a"]}},
+        # ADR-1276: the declared classes with their own keys only
+        {"schema": "auto-merge/v1", "classes": {"feature_off": {"paths": ["src/**"]}}},
+        {"schema": "auto-merge/v1", "classes": {"feature_off": {"paths": ["a"], "flags": {"file": "f.json"}}}},
+        {"schema": "auto-merge/v1", "classes": {"feature_off": {"paths": ["a"], "flags": "f.json"}}},
+        {
+            "schema": "auto-merge/v1",
+            "classes": {"feature_off": {"paths": ["a"], "flags": {"file": "*.json", "environment": "prd"}}},
+        },
+        {
+            "schema": "auto-merge/v1",
+            "classes": {"feature_off": {"paths": ["a"], "flags": {"file": "f.json", "environment": "PRD"}}},
+        },
+        {
+            "schema": "auto-merge/v1",
+            "classes": {"feature_off": {"paths": ["a"], "flags": {"file": "f.json", "environment": "prd", "x": 1}}},
+        },
+        {"schema": "auto-merge/v1", "classes": {"bugfix": {"paths": ["a"], "regression_test": "yes"}}},
+        {"schema": "auto-merge/v1", "classes": {"bugfix": {"paths": ["a"], "flags": {}}}},
+        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["a"], "regression_test": True}}},
     ],
 )
 def test_a_classes_file_out_of_form_has_no_class(data: Any) -> None:
@@ -2887,7 +2909,26 @@ def test_this_repositorys_own_classes_file_is_in_form() -> None:
     """The trusted `.github/auto-merge.json` of this repository: both classes, and its gate stays out of them."""
     root = Path(__file__).resolve().parents[4]
     own = automerge.parse_classes((root / ".github/auto-merge.json").read_text(encoding="utf-8"))
-    assert set(own) == {"markdown", "tests"}
+    assert set(own) == {"markdown", "tests", "feature_off", "bugfix"}
+    # ADR-1276: the declared classes take no migration, and a bug fix no feature switch; the switches are the hub's
+    assert own["feature_off"].flags == automerge.Flags("src/agent_hub/features.json", "prd")
+    assert (own["bugfix"].regression_test, own["bugfix"].flags) == (True, None)
+    for path in (
+        "src/agent_hub/db/migrations/20261215105049_auto_merge_class_reason.sql",
+        "src/agent_runner/store/migrations/x.sql",
+        ".github/workflows/ci.yml",
+        "deploy/hub/compose.yaml",
+        "pyproject.toml",
+        "web/package.json",
+        "src/agent_guest/x.py",
+    ):
+        assert not own["feature_off"].takes(path), path
+        assert not own["bugfix"].takes(path), path
+    assert own["feature_off"].takes("src/agent_hub/features.json")
+    assert not own["bugfix"].takes("src/agent_hub/features.json")
+    assert not own["bugfix"].takes("contracts/api/objects.json")
+    for path in ("src/agent_hub/tasks/store.py", "web/src/ui/x.tsx", "tests/platform/hub/x/test_y.py"):
+        assert own["feature_off"].takes(path) and own["bugfix"].takes(path), path
     # Markdown only in the listed descriptive folders: any other document - a new one too - stays with a person
     described = ["docs/platform/acceptance/M0.md", "docs/platform/measurements/M0.md"]
     assert automerge.change_class(described, own) == "markdown"
@@ -2992,23 +3033,24 @@ def test_a_class_lifts_no_protected_path() -> None:
 
 
 @pytest.mark.parametrize(
-    ("files", "classes"),
+    ("files", "classes", "reason"),
     [
-        ([file("README.md"), file(".github/workflows/ci.yml")], CLASSES_FILE),  # a .md file and a workflow
-        ([file("src/app.ts", previous="src/__tests__/app.ts", status_="renamed")], CLASSES_FILE),  # test -> source
-        ([file("README.md")], None),  # no classes file: no class
-        ([file("README.md")], {"schema": "auto-merge/v1", "classes": {"docs": {"paths": ["**"]}}}),  # out of form
-        ([], CLASSES_FILE),  # an empty list
+        ([file("README.md"), file(".github/workflows/ci.yml")], CLASSES_FILE, "undeclared"),  # a .md and a workflow
+        ([file("src/app.ts", previous="src/__tests__/app.ts", status_="renamed")], CLASSES_FILE, "undeclared"),
+        ([file("README.md")], None, "no_classes"),  # no classes file: no class
+        ([file("README.md")], {"schema": "auto-merge/v1", "classes": {"docs": {"paths": ["**"]}}}, "no_classes"),
+        ([], CLASSES_FILE, "unread"),  # an empty list
     ],
 )
-def test_a_head_in_no_class_reads_nothing_else(files: list[dict[str, Any]], classes: Any) -> None:
+def test_a_head_in_no_class_reads_nothing_else(files: list[dict[str, Any]], classes: Any, reason: str) -> None:
     client = FakeClient(class_routes(files, classes))
     found = facts_read(client, BY_CLASS)
     facts = {name: value for name, value in found.facts.items() if name not in ("head_key", "facts_key")}
     assert found.facts["head_key"] == prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
     assert found.facts["facts_key"] == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
     assert now_between(facts.pop("head_at"), datetime(2026, 1, 1, tzinfo=UTC))
-    assert facts == {**automerge.UNCLASSED, "named_checks": "none", "change_class": "none"}
+    expected = {**automerge.UNCLASSED, "named_checks": "none", "change_class": "none", "class_reason": reason}
+    assert facts == expected
     # neither the trusted guard file nor any check, review or guard reader: only the class
     read = client.paths("GET") + client.paths("ITEMS")
     assert f"/repos/{REPO}/contents/.github/pr-guard.json" not in read
@@ -3105,3 +3147,299 @@ def test_a_comment_that_fails_leaves_the_merge_as_it_is(store_dsn: str, monkeypa
         assert any("comment_failed" in line for line in env.lines)
 
     with_env(store_dsn, body)
+
+
+# --- only changes that alter nothing in production (ADR-1276) -------------------------------------------------------
+
+DECLARED_FILE: dict[str, Any] = {
+    "schema": "auto-merge/v1",
+    "classes": {
+        **CLASSES_FILE["classes"],
+        "feature_off": {
+            "paths": ["src/**", "test/**", "features.json"],
+            "except": ["**/migrations/**"],
+            "flags": {"file": "features.json", "environment": "prd"},
+        },
+        "bugfix": {"paths": ["src/**", "test/**"], "except": ["**/migrations/**", "features.json"], "regression_test": True},
+    },
+}
+DECLARED = automerge.parse_classes(json.dumps(DECLARED_FILE))
+FEATURES_ROUTE = ("GET", f"/repos/{REPO}/contents/features.json")
+
+
+def features(**switches: bool) -> dict[str, Any]:
+    """A `features/v1` file with each switch's `prd` value (`dev` is always on)."""
+    entries = {name: {"environments": {"dev": True, "prd": value}} for name, value in switches.items()}
+    return {"schema": "features/v1", "features": entries}
+
+
+def patched(name: str, *added: str) -> dict[str, Any]:
+    """A changed file whose patch adds the lines `added`."""
+    return {"filename": name, "status": "modified", "patch": "@@ -1 +1,3 @@\n context\n" + "\n".join(f"+{x}" for x in added)}
+
+
+def declared_routes(
+    files: list[dict[str, Any]], body: str, *, head: Any = None, base: Any = None
+) -> dict[tuple[str, str], Any]:
+    """The answers of a pull request with `body` whose class the text declares; the switches file at the head, then at
+    the base (`features.json`, read in that order)."""
+    found = routes(pull=pull_data(changed_files=len(files), body=body), files=files)
+    found[CLASSES_ROUTE] = contents(DECLARED_FILE)
+    if head is not None:
+        found[FEATURES_ROUTE] = [ANSWERS, [head, base]]
+    return found
+
+
+def confirmed(monkeypatch: pytest.MonkeyPatch, change: str | None) -> None:
+    """The counted Review 1 and Review 2 comments confirm `change` (None: they do not agree on a class)."""
+    guarded = replace(GUARDED, confirmed=change)
+    monkeypatch.setattr(automerge, "guard_sync", lambda api, repo, number, head, config: guarded)
+
+
+BUGFIX_TEXT = "EN:\nFix the thing.\n\n## Production impact\n\n- Auto-merge class: bugfix\n"
+FEATURE_TEXT = "EN:\nNew thing.\n\n## Production impact\n\n- **Auto-merge class:** `feature_off`\n- Feature flag: new_thing\n"
+FEATURE_FILES = [patched("src/thing.py", "if enabled('new_thing'):", "    run()"), patched("features.json", '"new_thing"')]
+
+
+@pytest.mark.parametrize(
+    ("text", "label", "expected"),
+    [
+        ("Auto-merge class: bugfix", "auto-merge class", ["bugfix"]),
+        ("- Auto-merge class: bugfix", "auto-merge class", ["bugfix"]),
+        ("* **Auto-merge class:** `feature_off`", "auto-merge class", ["feature_off"]),
+        ("_Auto-merge class_: bugfix", "auto-merge class", ["bugfix"]),
+        ("+ AUTO-MERGE CLASS : tests ", "auto-merge class", ["tests"]),
+        ("Feature flag: work_management", "feature flag", ["work_management"]),
+        ("Feature flag: _work_management_", "feature flag", ["work_management"]),
+        ("Auto-merge class: bugfix\nAuto-merge class: tests", "auto-merge class", ["bugfix", "tests"]),
+        ("The Auto-merge class: bugfix line", "auto-merge class", []),
+        ("Auto-merge class:", "auto-merge class", []),
+        ("Running processes: none", "auto-merge class", []),
+    ],
+)
+def test_a_labelled_line_is_read_in_its_markdown_forms(text: str, label: str, expected: list[str]) -> None:
+    assert automerge.labelled(text, label) == expected
+
+
+def test_a_text_that_is_no_text_has_no_labelled_line() -> None:
+    for text in (None, 5, ["Auto-merge class: bugfix"]):
+        assert automerge.labelled(text, "auto-merge class") == []
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("- Auto-merge class: bugfix", ("bugfix", None)),
+        ("- Auto-merge class: feature_off\n- Auto-merge class: feature_off", ("feature_off", None)),
+        ("no line", (None, "undeclared")),
+        (None, (None, "undeclared")),
+        ("- Auto-merge class: refactoring", (None, "declaration_invalid")),
+        ("- Auto-merge class: bugfix\n- Auto-merge class: feature_off", (None, "declaration_invalid")),
+        ("- Auto-merge class: Bugfix", (None, "declaration_invalid")),
+    ],
+)
+def test_the_text_declares_exactly_one_class(body: Any, expected: tuple[str | None, str | None]) -> None:
+    assert automerge.declaration(body) == expected
+
+
+def test_the_switches_the_text_names() -> None:
+    assert automerge.declared_flags("Feature flag: a\nFeature flag: b_2\nFeature flag: a") == ("a", "b_2")
+    assert automerge.declared_flags("no switch") is None
+    assert automerge.declared_flags("Feature flag: Bad-Name") is None
+    assert automerge.declared_flags("\n".join(f"Feature flag: f{n}" for n in range(9))) is None
+    assert automerge.declared_flags("\n".join(f"Feature flag: f{n}" for n in range(8))) is not None
+
+
+def comment(body: str) -> dict[str, Any]:
+    return {"body": body, "user": {"id": AUTHOR_ID}}
+
+
+def test_both_counted_reviews_confirm_one_class() -> None:
+    yes = comment("EN:\n...\n<details>\nAuto-merge class: bugfix\n</details>")
+    assert automerge.confirmation((yes, yes)) == "bugfix"
+    other = comment("Auto-merge class: feature_off")
+    for pair in ((yes, other), (yes, None), (None, None), (yes, comment("no line")), (yes, {"body": 5})):
+        assert automerge.confirmation(pair) is None, pair
+    twice = comment("Auto-merge class: bugfix\nAuto-merge class: feature_off")
+    assert automerge.confirmation((twice, twice)) is None
+
+
+def test_the_switches_of_a_features_file() -> None:
+    text = json.dumps(features(a=False, b=True))
+    assert automerge.switches(text, "prd") == {"a": False, "b": True}
+    for wrong in (
+        {"schema": "features/v2", "features": {}},
+        {"schema": "features/v1", "features": []},
+        {"schema": "features/v1", "features": {"a": {"environments": {"dev": True}}}},
+        {"schema": "features/v1", "features": {"a": {"environments": {"prd": "false"}}}},
+        {"schema": "features/v1", "features": {"a": "on"}},
+        [],
+    ):
+        with pytest.raises(ValueError, match=r"\w"):
+            automerge.switches(json.dumps(wrong), "prd")
+
+
+@pytest.mark.parametrize(
+    ("names", "head", "base", "expected"),
+    [
+        (("new",), {"new": False, "old": True}, {"old": True}, None),  # a new switch, off
+        (("new",), {"new": False}, {"new": False}, None),  # an existing switch that stays off
+        (("new",), {"old": True}, {"old": True}, "flag_missing"),
+        (("new",), {"new": True}, {}, "flag_on"),
+        (("new",), {"new": False}, {"new": True}, "flag_on"),  # switching an existing feature off changes production
+        (("new",), {"new": False, "old": True}, {"old": False}, "features_changed"),  # another one goes on
+        (("new",), {"new": False, "fresh": True}, {}, "features_changed"),
+        (("new",), {"new": False}, {"old": True}, "features_changed"),  # one that was on is removed
+        (("a", "b"), {"a": False, "b": True}, {}, "flag_on"),
+    ],
+)
+def test_the_switches_keep_the_change_out_of_production(
+    names: tuple[str, ...], head: dict[str, bool], base: dict[str, bool], expected: str | None
+) -> None:
+    assert automerge.switch_reason(names, head, base) == expected
+
+
+def test_the_change_reads_each_switch_it_names() -> None:
+    def skip(path: str) -> bool:
+        return path == "features.json" or path.startswith("test/")
+
+    code = patched("src/a.py", "if enabled('new_thing'):")
+    assert automerge.used(("new_thing",), [code], skip) is True
+    assert automerge.used(("new_thing", "other"), [code], skip) is False
+    # only added lines of files outside the switch file and the tests count; a removed line or the header is none
+    assert automerge.used(("new_thing",), [patched("features.json", '"new_thing"')], skip) is False
+    assert automerge.used(("new_thing",), [patched("test/a.spec.ts", "new_thing")], skip) is False
+    removed = {"filename": "src/a.py", "patch": "@@ -1 +1 @@\n-new_thing\n+++ new_thing"}
+    assert automerge.used(("new_thing",), [removed], skip) is False
+    assert automerge.used(("new_thing",), [patched("src/a.py", "new_thing_v2 = 1")], skip) is False  # a word
+    assert automerge.used(("new_thing",), [{"filename": "src/a.py"}], skip) is False  # no patch shown
+
+
+def test_a_confirmed_bug_fix_with_its_regression_test_is_in_its_class(monkeypatch: pytest.MonkeyPatch) -> None:
+    confirmed(monkeypatch, "bugfix")
+    files = [file("src/fix.py"), file("test/fix.spec.ts")]
+    found = facts_read(FakeClient(declared_routes(files, BUGFIX_TEXT)), BY_CLASS)
+    facts = {name: value for name, value in found.facts.items() if name not in ("head_key", "facts_key")}
+    assert facts == {**PASSING, "change_class": "bugfix"}
+    assert found.facts["facts_key"] == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
+
+
+def test_a_declared_class_the_reviews_do_not_confirm_is_unconfirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every other fact is read, so the hub shows the reviews first (ADR-1276 section 4)."""
+    for change in (None, "feature_off"):
+        confirmed(monkeypatch, change)
+        files = [file("src/fix.py"), file("test/fix.spec.ts")]
+        found = facts_read(FakeClient(declared_routes(files, BUGFIX_TEXT)), BY_CLASS).facts
+        facts = {name: value for name, value in found.items() if name not in ("head_key", "facts_key")}
+        assert facts == {**PASSING, "change_class": "none", "class_reason": "unconfirmed"}, change
+
+
+@pytest.mark.parametrize(
+    ("files", "body", "reason"),
+    [
+        ([file("src/fix.py")], BUGFIX_TEXT, "no_regression_test"),
+        ([file("src/fix.py"), file("test/a.spec.ts"), file("src/migrations/0002_x.sql")], BUGFIX_TEXT, "paths"),
+        ([file("src/fix.py"), file("test/a.spec.ts"), file("features.json")], BUGFIX_TEXT, "paths"),
+        ([file("src/fix.py"), file("deploy/x.yml")], BUGFIX_TEXT, "paths"),
+        ([file("src/fix.py")], "- Auto-merge class: tests", "paths"),  # a path class its paths do not fit
+        ([file("src/fix.py")], "- Auto-merge class: refactoring", "declaration_invalid"),
+        ([file("src/fix.py")], "EN:\nNo class.", "undeclared"),
+    ],
+)
+def test_a_declared_class_its_paths_or_its_test_do_not_hold_is_no_class(
+    monkeypatch: pytest.MonkeyPatch, files: list[dict[str, Any]], body: str, reason: str
+) -> None:
+    confirmed(monkeypatch, "bugfix")  # the reviews cannot lift a fact of the machine
+    client = FakeClient(declared_routes(files, body))
+    found = facts_read(client, BY_CLASS).facts
+    assert (found["change_class"], found["class_reason"], found["open"]) == ("none", reason, False)
+    assert f"/repos/{REPO}/contents/.github/pr-guard.json" not in client.paths("GET")  # nothing else is read
+
+
+def test_a_bug_fix_of_a_repository_that_asks_no_regression_test() -> None:
+    lenient = automerge.parse_classes(
+        json.dumps({"schema": "auto-merge/v1", "classes": {"bugfix": {"paths": ["src/**"]}}})
+    )
+    pull = pull_data(body=BUGFIX_TEXT)
+    found = asyncio.run(
+        automerge.classify(
+            FakeClient(), REPO, 5, pull, classes=lenient, paths=["src/fix.py"], head=HEAD, base_ref="develop"
+        )
+    )
+    assert found == ("bugfix", None)
+    missing = asyncio.run(
+        automerge.classify(
+            FakeClient(), REPO, 5, pull, classes={}, paths=["src/fix.py"], head=HEAD, base_ref="develop"
+        )
+    )
+    assert missing == ("none", "no_classes")
+    only_tests = automerge.parse_classes(json.dumps(CLASSES_FILE))
+    undeclared_class = asyncio.run(
+        automerge.classify(
+            FakeClient(), REPO, 5, pull, classes=only_tests, paths=["src/fix.py"], head=HEAD, base_ref="develop"
+        )
+    )
+    assert undeclared_class == ("none", "no_classes")  # the repository does not name the declared class
+
+
+def test_a_confirmed_feature_behind_a_switch_that_is_off_is_in_its_class(monkeypatch: pytest.MonkeyPatch) -> None:
+    confirmed(monkeypatch, "feature_off")
+    head, base = contents(features(new_thing=False, old=True)), contents(features(old=True))
+    client = FakeClient(declared_routes(FEATURE_FILES, FEATURE_TEXT, head=head, base=base))
+    found = facts_read(client, BY_CLASS).facts
+    assert (found["change_class"], found["open"], "class_reason" in found) == ("feature_off", True, False)
+    # the switches at the head, then at the base
+    reads = [call for call in client.calls if call[1] == FEATURES_ROUTE[1]]
+    assert reads == [("GET", FEATURES_ROUTE[1], {"ref": HEAD}), ("GET", FEATURES_ROUTE[1], {"ref": "develop"})]
+
+
+@pytest.mark.parametrize(
+    ("files", "body", "head", "base", "reason"),
+    [
+        (FEATURE_FILES, FEATURE_TEXT, features(new_thing=True), features(), "flag_on"),
+        (FEATURE_FILES, FEATURE_TEXT, features(other=False), features(), "flag_missing"),
+        (FEATURE_FILES, FEATURE_TEXT, features(new_thing=False, old=True), features(old=False), "features_changed"),
+        ([patched("src/thing.py", "run()")], FEATURE_TEXT, features(new_thing=False), features(), "flag_unused"),
+        (FEATURE_FILES, "- Auto-merge class: feature_off", features(new_thing=False), features(), "flag_missing"),
+        (FEATURE_FILES, FEATURE_TEXT, {"schema": "features/v2"}, features(), "unread"),
+    ],
+)
+def test_a_feature_its_switches_do_not_keep_out_of_production_is_no_class(
+    monkeypatch: pytest.MonkeyPatch, files: Any, body: str, head: Any, base: Any, reason: str
+) -> None:
+    confirmed(monkeypatch, "feature_off")
+    client = FakeClient(declared_routes(files, body, head=contents(head), base=contents(base)))
+    found = facts_read(client, BY_CLASS).facts
+    assert (found["change_class"], found["class_reason"]) == ("none", reason)
+
+
+def test_switches_that_do_not_read_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    confirmed(monkeypatch, "feature_off")
+    for head, base in (
+        (GitHubError("server_error", status=500), contents(features())),
+        (contents(features(new_thing=False)), {"content": 5}),
+        (contents(features(new_thing=False)), {"content": base64.b64encode(b"\xff").decode()}),
+    ):
+        client = FakeClient(declared_routes(FEATURE_FILES, FEATURE_TEXT, head=head, base=base))
+        assert facts_read(client, BY_CLASS).facts["class_reason"] == "unread"
+    # a switches file the base does not have yet: the switch is new, nothing was on
+    new_file = FakeClient(declared_routes(FEATURE_FILES, FEATURE_TEXT, head=contents(features(new_thing=False))))
+    new_file.routes[FEATURES_ROUTE] = [ANSWERS, [contents(features(new_thing=False)), GitHubError("not_found", status=404)]]
+    assert facts_read(new_file, BY_CLASS).facts["change_class"] == "feature_off"
+    # a file list that does not read for the switches' use
+    broken = FakeClient(declared_routes(FEATURE_FILES, FEATURE_TEXT, head=contents(features(new_thing=False)), base=contents(features())))
+    broken.routes[("ITEMS", f"/repos/{REPO}/pulls/5/files")] = [ANSWERS, [FEATURE_FILES, GitHubError("server_error", status=500)]]
+    assert facts_read(broken, BY_CLASS).facts["class_reason"] == "unread"
+
+
+def test_every_class_names_itself_in_the_merge_comment() -> None:
+    for change in automerge.CLASS_NAMES:
+        text = automerge.merge_comment(change, HEAD)
+        assert f"class `{change}`" in text and HEAD in text and "ADR-1276" in text
+    assert "a bug-fix pull request" in automerge.merge_comment("bugfix", HEAD)
+    assert "a feature behind a switch that is off in production (" in automerge.merge_comment("feature_off", HEAD)
+
+
+def test_the_guards_readers_name_the_class_both_reviews_confirm() -> None:
+    """`guard_sync` takes the confirmation from exactly the counted comments it selected (`confirmation`)."""
+    assert automerge.Guarded("none", "clean").confirmed is None

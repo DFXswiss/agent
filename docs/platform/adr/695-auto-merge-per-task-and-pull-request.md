@@ -401,6 +401,13 @@ Where the approval policy names `review2_model` for the base, a Review 2 of anot
 Right before the merge call the attempt applies the review rule of every merge (`agent_runner.github.review_rule`) and refuses with `rights_denied` and `review_rule=<code>`.
 The word `waived` of an older runner no longer lets a head merge.
 
+## Addendum of 2026-12-15: only changes that alter nothing in production
+
+[ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (rule of the owner of 2026-12-15) adds a condition to section 3 for every candidate: the head is in a class of the trusted `.github/auto-merge.json` - tests, a feature behind a switch that is off in production (`feature_off`), or a bug fix (`bugfix`).
+A pull request set `on` or of a task with the mode no longer merges whatever it changes: a head in no class waits `not_eligible` with the device's reason.
+The settings of section 1 stay as they are, and `off` on the pull request still wins.
+Section 10 point 2 changes accordingly: the assignment of every candidate carries `by_class`, and the device reports the class of every candidate's head.
+
 ## Consequences
 
 - People no longer merge into `develop`; they watch the release pull requests and merge `develop` → `staging` →

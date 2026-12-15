@@ -29,8 +29,9 @@ NO_AUTO_MERGE = {
     "reason": None,
     "refusals": 0,
     "updated_at": None,
+    "class_reason": None,
 }
-"""The auto-merge of a link nobody set and no mode wants (ADR-695 section 10 point 7)."""
+"""The auto-merge of a link nobody set and no mode wants (ADR-695 section 10 point 7; `class_reason` ADR-1276)."""
 WK = bytes(range(32))
 Limits = Callable[..., None]
 """The fixture `limits`: run the hub with other quota settings (`HubConfig.context_*`)."""
