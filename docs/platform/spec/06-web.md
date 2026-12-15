@@ -397,7 +397,7 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   The same button stands in the hero and in the closing band.
 - **What the page sells** ([E-84](../KONZEPT.md#e-84) point 8).
   Autonomous AI agents that run in high numbers, each with everything it needs to work.
-  Parallelism is the main advantage: the hero names it, and the features section opens with it (dozens of agents at once instead of the handful a laptop runs, around the clock, each isolated, no limit on their number); the phone and the team are its cards "Live, also on your phone" and the section teams.
+  Parallelism is the main advantage: the hero names it, and the features section opens with it (dozens of agents at once instead of the handful a laptop runs, around the clock, each isolated, no artificial limit); the phone and the team are its cards "Live, also on your phone" and the section teams.
   The page is no taller than before the offers (calm pages, criterion C2): the offers, prices and calculator are the page `/offers` (§2.4b).
 - **Sections, in this order.**
   Hero (title and lead of the main advantage, the button, "How it works" and "Prices" → `/offers`) · how it works (passkey sign-in, a

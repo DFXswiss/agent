@@ -20,7 +20,7 @@
   "how.3.title": "Decide where it matters",
   "how.3.body": "The agents work on their own. agent.dfx.swiss shows you what needs a decision, what is stuck, what is running and what is finished.",
   "features.title": "Dozens of agents at once",
-  "features.lead": "A laptop runs a handful. Here dozens run at once and around the clock, each isolated, with no limit on their number.",
+  "features.lead": "A laptop runs a handful. Here dozens run at once and around the clock, each isolated, with no artificial limit.",
   "features.roles.title": "Agents in roles",
   "features.roles.body": "A main agent requests subagents with restricted rights – development, review, merge – so that work, review and release stay apart.",
   "features.operations.title": "Every action checked",
