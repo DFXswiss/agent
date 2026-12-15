@@ -253,7 +253,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("removed_seq", INT),
     ],
     # the cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span)
-    "org_member_span_fill": [("id", SI), ("after_org", U), ("done", BOOL)],
+    "org_member_span_fill": [("id", SI), ("after_org", U), ("done", BOOL), ("pending", A)],
     # `session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)
     "wg": [
         ("id", U),

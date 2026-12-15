@@ -29,6 +29,7 @@ Both routes read the stored samples and rollups (`hub.metric_sample`, `hub.metri
 - New projection table `hub.org_member_span`: per org, member and join (`joined_seq` integer) the entry that ended the membership (`removed_seq` integer NULL), with `kind`; primary key (`org_id`, `principal_id`, `joined_seq`).
 - Written with `hub.org_member` by the projection of the membership log and rebuilt with it; the migration copies the newest membership of every member from `org_member`.
 - The earlier memberships of a member that joined again before the migration are written by the one-time job `orgs.fill_member_spans` at the hub's start, before the first request (cursor table `hub.org_member_span_fill`); no person has to act.
+  An org whose stored log does not verify is recorded (`pending`) and skipped, so the start goes on; it keeps the newest membership per member until the hourly pass fills it.
 - `GET /v1/monitoring/capacity` counts a device in the steps of each of its memberships; the answer's shape is unchanged.
 
 ## `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-usage` (new)

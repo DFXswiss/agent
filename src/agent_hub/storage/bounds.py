@@ -175,7 +175,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("latest", "one row per applied migration"),
         "metric_rollup_cursor": ("latest", "one row: how far the rollup looked"),
         "prompt_steps_by_time": ("latest", "one row: since when steps are matched to prompts by time"),
-        "org_member_span_fill": ("latest", "one row: how far the one-time fill of the membership spans reached"),
+        "org_member_span_fill": (
+            "latest",
+            "one row: how far the one-time fill of the membership spans reached, and the orgs it could not fill yet"
+            " (at most the orgs of the hub)",
+        ),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),

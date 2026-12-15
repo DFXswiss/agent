@@ -6,10 +6,13 @@ the earlier memberships the migration could not copy, per org under its row lock
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
+from agent_hub.jobs.runner import JobRunner
 from agent_hub.orgs import jobs
 from agent_hub.orgs.projections import fill_spans, rebuild_orgs
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
@@ -160,12 +163,83 @@ def test_a_join_during_the_fill_of_its_org_waits_for_it_and_is_kept(world: World
 def test_the_fill_ends_without_a_cursor_row_and_skips_an_unknown_org(world: World) -> None:
     draft = world.public_org()
     rows = world.rows(SPANS)
+    key = world.hub.config.platform_root_key
     with world.hub.pool.connection() as connection, connection.transaction():
-        fill_spans(connection, new_id(), world.hub.config.platform_root_key)
+        fill_spans(connection, new_id(), key)
         connection.execute("DELETE FROM hub.org_member_span_fill")
+        assert jobs.fill_next(connection, key) is None
+        assert jobs.retry_next(connection, key, set()) is None
     assert jobs.fill_member_spans(context(world)) == 0
     assert world.rows(SPANS) == rows
     assert world.rows("SELECT count(*) FROM hub.org_member_span WHERE org_id = %s", draft.id) == [(1,)]
+
+
+def orgs_with_a_rejoin(world: World, count: int) -> list[OrgDraft]:
+    """`count` orgs, each with a member that left and joined again, sorted by ID."""
+    found = []
+    for _ in range(count):
+        draft = world.public_org()
+        member = world.user()
+        world.join(draft, member)
+        leave_and_rejoin(world, draft, member)
+        found.append(draft)
+    return sorted(found, key=lambda draft: draft.id)
+
+
+def spans_of(world: World, org: str) -> list[tuple[Any, ...]]:
+    return world.rows(
+        "SELECT principal_id, joined_seq, removed_seq FROM hub.org_member_span WHERE org_id = %s ORDER BY 1, 2", org
+    )
+
+
+def test_a_damaged_log_between_two_good_ones_is_recorded_and_filled_once_it_verifies(world: World) -> None:
+    """The start goes on past an org whose stored log does not verify: the good orgs are filled, the damaged one keeps
+    its newest memberships and is recorded; every later pass retries it once, fills it after its log was repaired and
+    then forgets it; a finished fill reads its one row only."""
+    first, damaged, last = orgs_with_a_rejoin(world, 3)
+    expected = {draft.id: spans_of(world, draft.id) for draft in (first, damaged, last)}
+    as_migrated(world)
+    newest = spans_of(world, damaged.id)
+    (head,) = world.rows("SELECT log_head_hash FROM hub.org WHERE id = %s", damaged.id)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", ("0" * len(head[0]), damaged.id))
+    # the start: the job at start runs as the app runs it, and succeeds
+    runner = JobRunner(jobs.JOBS, context(world))
+    asyncio.run(runner.prepare())
+    assert spans_of(world, first.id) == expected[first.id]
+    assert spans_of(world, last.id) == expected[last.id]
+    assert spans_of(world, damaged.id) == newest
+    assert world.rows("SELECT done, pending::text[] FROM hub.org_member_span_fill") == [(True, [damaged.id])]
+    # further passes while the log stays damaged change nothing
+    for _ in range(2):
+        assert jobs.fill_member_spans(context(world)) == 0
+        assert world.rows("SELECT pending::text[] FROM hub.org_member_span_fill") == [([damaged.id],)]
+    # the log verifies again: the next pass fills the org and forgets it, the one after reads the cursor only
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", (head[0], damaged.id))
+    assert jobs.fill_member_spans(context(world)) == 1
+    assert spans_of(world, damaged.id) == expected[damaged.id]
+    assert world.rows("SELECT done, pending::text[] FROM hub.org_member_span_fill") == [(True, [])]
+    assert jobs.fill_member_spans(context(world)) == 0
+    assert world.rows(SPANS) == rebuilt(world)
+
+
+def test_a_stop_after_a_recorded_org_restarts_after_it(world: World) -> None:
+    damaged, last = orgs_with_a_rejoin(world, 2)
+    expected = spans_of(world, last.id)
+    as_migrated(world)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", ("0" * 64, damaged.id))
+    found = world.rows("SELECT id::text FROM hub.org WHERE id < %s ORDER BY id DESC LIMIT 1", damaged.id)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.org_member_span_fill SET after_org = %s", (found[0][0] if found else None,))
+        # the damaged org is recorded and passed; the process stops right after
+        assert jobs.fill_next(connection, world.hub.config.platform_root_key) == (UUID(damaged.id), False)
+    assert world.rows(CURSOR) == [(damaged.id, False)]
+    # the next start goes on after it, then retries it once (still damaged)
+    assert jobs.fill_member_spans(context(world)) == 1
+    assert spans_of(world, last.id) == expected
+    assert world.rows("SELECT done, pending::text[] FROM hub.org_member_span_fill") == [(True, [damaged.id])]
 
 
 def test_the_fill_is_a_job_at_start() -> None:

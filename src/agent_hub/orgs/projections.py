@@ -43,7 +43,8 @@ def fill_spans(connection: Connection, org_id: UUID, root_key: bytes) -> None:
     """Write `org_member_span` of one org from its stored log (`projection.project_spans`) under the org row's lock,
     which every append to the org takes first (`agent_hub.orgs.append`), so no join or removal runs meanwhile; no
     other projection is touched. The one-time fill of the memberships before migration `20261215074814_org_member_span`
-    (`agent_hub.orgs.jobs.fill_member_spans`)."""
+    (`agent_hub.orgs.jobs.fill_member_spans`); an unknown org is left alone, a stored log that does not verify raises
+    `logs.StoredLogInvalid` (the job records the org and retries it)."""
     org = logs.org_row(connection, org_id, lock=True)
     if org is None:
         return
