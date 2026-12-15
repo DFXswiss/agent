@@ -938,6 +938,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [E-61](#e-61)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
   „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
   ([ADR-642](adr/642-every-view-in-one-place.md) §3).
+  Solange der Schalter `start_net_free` an ist, zeigt die Startseite diesen Link nicht, und der Navigationseintrag „Meine Abos“ führt dorthin ([ADR-1189](adr/1189-start-page-net-free.md) §1).
   Die Abos fremder Inhaber (2026-12-03): gebaut –
   [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von `GET /v1/me/subscriptions`, Seite „Meine Abos“,
   `agent-platform subscriptions list`).
@@ -2362,7 +2363,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-14, zur Seite „Meine Abos“): „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“ · „Netto frei im Verlauf als diagramm ebenfalls“ · „das was heute auf der startseite ist kann weg“
   - **Geltungsbereich:** Solange der Schalter `start_net_free` (`src/agent_hub/features.json`) an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite `/o/:org`.
     Beide kommen aus derselben Antwort des Hubs und aus derselben Komponente wie auf „Meine Abos“; nichts wird ein zweites Mal berechnet.
-    Alles andere der Abos bleibt an seinem einen Ort, der Seite „Meine Abos“; die Startseite verlinkt dorthin.
+    Alles andere der Abos bleibt an seinem einen Ort, der Seite „Meine Abos“; dorthin führt ihr Navigationseintrag.
+    Auch „Wann wieder frei – ohne weiteren Verbrauch“ bleibt dort (Auftraggeber, 2026-12-15).
   - **Umsetzung:** [ADR-1189](adr/1189-start-page-net-free.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module mit diesem Entscheid als Grund.
 
 <a id="e-62"></a>
