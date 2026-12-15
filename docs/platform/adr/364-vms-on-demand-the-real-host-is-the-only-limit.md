@@ -490,6 +490,7 @@ The bound of §3.3 counted the configured sizes of the VMs; guest memory is allo
 3. What idle VMs give back (`RECLAIM`) counts on a measured host by their configured size, at most what the host really uses; stopping a VM frees only its real use, so after they gave way a workgroup VM's start reads the room again and is refused with `memory` when it is still short (`VmManager._room_given`).
 4. Without a measurement the promise is the use, as before: the room never passes the bound of §3.3.
 5. The protection while VMs run stays §4: the pressure pass lets idle work VMs give way while the really free memory is under the reserve, and nothing running is ended.
+   The pass judges the memory really free without the VMs still settling (`Deps.real_free_memory_mib`): their memory is in the reading as far as their guests touched it, so they hold back new starts but never stop an idle VM.
    The worst case of §4 (VMs with running work that all grow at once) is capped by the count ceiling and the VMs' sizes, no longer by the bound of §3.3; macOS then compresses and swaps.
    The fleet alert `fleet-host-swap-in-use` of DFXServer/server pages on a swap level above 1 GiB only under a kernel memory shortage (DFXServer/server#4165), so such a case pages and the designed use of compressor and swap does not.
 6. A refusal of the admission names `disk_free_gib` only when the caller measured the disk; a work VM's admission passes none (its disk quota is ADR-1085), and the wait log no longer reads `disk_free_gib=0` for it.

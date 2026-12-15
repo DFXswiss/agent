@@ -1075,9 +1075,10 @@ machine-id at first boot (cloud-init new instance-id).
   But a device with VMs in its queue (`vms_queued`
   above 0 or the reason `queued`) is *strained* and gets no new session while another eligible device is not strained
   (ADR-819 §5 point 8, ADR-910); the work of the tasks already on it stays there unless ADR-631 moves them.
-- Scale: one device holds as many work VMs as its measured room admits (ADR-364: the RAM above the reserve with the
-  bounded overcommit, less what the workgroup VMs hold); more parallel agents need more execution devices (ADR-059
-  decision 11).
+- Scale: one device holds as many work VMs as its measured room admits (ADR-364 and its addendum of 2026-12-15: the
+  RAM really free above the reserve less the VMs still settling, within the device's count of VMs and its slot accounts;
+  without a measurement the bounded overcommit, less what the workgroup VMs hold); more parallel agents need more
+  execution devices (ADR-059 decision 11).
 - Installed slots (HOT-45): the daemon offers the slot accounts that exist, from `wvm00` on, up to what the admission
   could admit.
   A device installed with fewer accounts than its RAM holds (an older installation) works with those and logs

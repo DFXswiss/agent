@@ -617,6 +617,10 @@ class Deps:
     log: Callable[[str], None]
     emit: Callable[[Any, str, Mapping[str, Any]], Awaitable[None]] = field(default_factory=lambda: _no_emit)
     """Writes an event of the session (`Identity`, kind, body); default: none."""
+    real_free_memory_mib: Callable[[], Awaitable[int]] | None = None
+    """`free_memory_mib` without the VMs still settling, for the pressure pass (`pressure_pass`): their memory is
+    already in the reading as far as their guests touched it, so the pass acts on the memory really free alone
+    (ADR-364 addendum of 2026-12-15). None: `free_memory_mib`."""
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     scratch: Path = field(default_factory=lambda: Path(tempfile.gettempdir()))
     exhausted: Callable[[str], bool] = field(default_factory=lambda: _never)
@@ -1963,11 +1967,12 @@ class WorkVms:
     async def pressure_pass(self) -> int:
         """Watch the host while VMs run (ADR-364): when the memory the host really has free falls below the reserve
         (without a measurement: the promised memory over its bound), idle work VMs give way until it is back; running
-        work is never ended.
+        work is never ended. The VMs still settling do not count here (`Deps.real_free_memory_mib`): they hold back new
+        starts, never stop an idle VM.
         Returns the MiB given back. Nothing while the volume of the slot homes is away (`volume_away`)."""
         if await self.volume_away():
             return 0
-        free = await self.deps.free_memory_mib()
+        free = await (self.deps.real_free_memory_mib or self.deps.free_memory_mib)()
         if free >= 0:
             return 0
         released = await self.give_way(-free)

@@ -75,11 +75,11 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 197 | 24 | 13 | 234 |
+| medium | 198 | 24 | 13 | 235 |
 | low | 91 | 23 | 80 | 194 |
-| total | 430 | 57 | 97 | 584 |
+| total | 431 | 57 | 97 | 585 |
 
-584 items in 908 modules; 427 modules decide nothing (their line in the module table names why).
+585 items in 908 modules; 427 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -2750,6 +2750,13 @@ covers that.
   - Where: `src/agent_runner/mac/cli.py` `cmd_add` (118), `cmd_erase` (156), `cmd_retire` (161), `cmd_restore` (166), `cmd_ready` (150); `src/agent_runner/mac/manager.py` `Macs.retire` (570), `Macs.erase` (558)
   - Decides: which boxes exist, with which model, chip, CPUs, memory and erase method (typed by the operator), and when one is erased or retired.
   - Package: WP-05
+- ID: VM-58
+  - Risk: medium
+  - Verdict: moves
+  - Kind: threshold, admit
+  - Where: `src/agent_runner/vm/capacity.py` `SETTLE_S`; `src/agent_runner/admission.py` `Admission.settle`, `Admission.settling_mib`
+  - Decides: that a VM counts with its whole memory beside the `vm_stat` reading for 600 s after its start while it still holds its memory, so admissions in a row on a measured host do not share one room (ADR-364 addendum of 2026-12-15).
+  - Package: WP-LOAD
 - ID: WV-01
   - Risk: medium
   - Verdict: moves
@@ -6239,7 +6246,7 @@ covers that.
 - Module: `src/agent_runner/vm/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_runner/vm/capacity.py`
-  - Items: VM-01, VM-02, VM-03, VM-06
+  - Items: VM-01, VM-02, VM-03, VM-06, VM-58
 - Module: `src/agent_runner/vm/cli.py`
   - Items: VM-30
 - Module: `src/agent_runner/vm/cli_cordon.py`

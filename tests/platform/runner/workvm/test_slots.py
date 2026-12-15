@@ -1011,6 +1011,26 @@ def test_the_pressure_pass_stops_idle_vms_while_the_host_is_short(world: World) 
     assert [state for state, _reason in states(world) if state == "stopped"] == ["stopped"]
 
 
+def test_the_pressure_pass_ignores_vms_that_still_settle(world: World) -> None:
+    """Review 2 of DFXswiss/agent#1313: the VMs still settling hold back new starts (`free_memory_mib`), but the
+    pressure pass judges the memory really free (`real_free_memory_mib`): a room that is short only because of settling
+    VMs stops no idle VM, a host really under its reserve still does."""
+    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+
+    async def body(vms: WorkVms) -> list[int]:
+        await vms.request(of(TASK), {"cpus": 4})
+        world.helper.jobs.clear()
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        world.free_mib, world.real_free_mib = -4800, 12_000  # short only by the settling VMs
+        settling_only = await vms.pressure_pass()
+        world.real_free_mib = -100  # the host is really under its reserve
+        really_short = await vms.pressure_pass()
+        return [settling_only, really_short]
+
+    assert world.run(body) == [0, 8192]
+    assert any("pressure short_mib=100 released_mib=8192" in line for line in world.logs)
+
+
 def test_a_vm_a_working_session_used_seconds_ago_does_not_give_way(world: World) -> None:
     """Review of HOT-32 ("laufende sessions nicht beenden"): a working session between two tool calls keeps its work
     VM - its services, containers and background processes live there. It gives way only once it was not used for

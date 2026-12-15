@@ -747,12 +747,22 @@ def workvms_for(context: Any) -> WorkVms | None:
         free beyond its base need, less the VMs of every kind still settling (`Admission.settling_mib`) and the pool
         entries that boot (`records.settling_mib`; `vm.capacity.compute`, ADR-364 addendum of 2026-12-15; without a
         measurement the bounded promise of the VMs of every kind counts), less a workgroup VM admitted and in flight."""
+        return await room_mib(settled=False)
+
+    async def real_free_memory_mib() -> int:
+        """`free_memory_mib` without the VMs still settling: the figure of the pressure pass (`WorkVms.pressure_pass`),
+        which stops idle VMs only while the memory really free is under the reserve."""
+        return await room_mib(settled=True)
+
+    async def room_mib(*, settled: bool) -> int:
         live = await records.live(db, *records.MEMORY_STATES)
         pooled = await records.pool(db)
-        # a settling entry counts while its VM holds memory: the work VMs here, the workgroup VMs of the VM area
-        workgroup = {row.id for row in await vm_records.live(db, *VM_SLOT_STATES)}
-        alive = records.memory_keys(live, pooled) | workgroup
-        settling = records.settling_mib(pooled) + device_admission.settling_mib(alive)
+        settling = 0
+        if not settled:
+            # a settling entry counts while its VM holds memory: the work VMs here, the workgroup VMs of the VM area
+            workgroup = {row.id for row in await vm_records.live(db, *VM_SLOT_STATES)}
+            alive = records.memory_keys(live, pooled) | workgroup
+            settling = records.settling_mib(pooled) + device_admission.settling_mib(alive)
         found = compute(
             physical_mib=int(physical_memory_mib()),
             reserve_mib=config.memory_reserve_mib,
@@ -840,6 +850,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         boundary_ok=boundary,
         boundary_holds=boundary.holds,
         free_memory_mib=free_memory_mib,
+        real_free_memory_mib=real_free_memory_mib,
         disk_room_gib=device_disk_room_gib,
         admission=device_admission,
         log=_logger(context),
