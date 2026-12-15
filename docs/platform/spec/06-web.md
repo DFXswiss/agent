@@ -4347,7 +4347,7 @@ the client shows nothing of this section and sends no `handling`.
   The client computes no figure: core hours are the hub's core-seconds shown in hours.
 - Used device capacity per hour (`08-monitoring.md` §6.3a, feature `start_device_capacity`, ADR-1291): while the switch is on, the page shows below the two charts "Used device capacity per hour", closed until asked for like them (`hours`, its range `hours_range`).
   Opened, one range switch (as above) and two stacked bar charts of `GET /v1/monitoring/runner-hours`, one bar per UTC hour in core hours: "Per hour by person" (each person named by the member list, "you" for oneself; beyond four people the three who used most and "n further people") and "Per hour by kind" ("Claude sessions", "Ubuntu VMs", "CI").
-  Above them the hub's total of the range; the tooltip and the data table name each part and the hub's total of the hour; an hour the hub has not computed yet is a gap, and one sentence names from when the hours are complete.
+  No figure of their own stands above them (C14); the tooltip and the data table name each part and the hub's total of the hour; an hour the hub has not computed yet is a gap, and one sentence names from when the hours are complete.
   The same component stands open on the start page of net free (§4.0, ADR-1291).
 
 ### 9.2 Audit

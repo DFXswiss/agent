@@ -176,7 +176,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "ci_vm": (
             "entity",
             "one row per CI VM the runtime items named (20261215132200_runner_usage_hour), kept by decision (E-66);"
-            " read only by its key, one work VM at a time",
+            " read by its key, one work VM at a time, and by the rollup pass through the index ci_vm_recorded: the"
+            " rows recorded since its last pass",
         ),
         "subscription_sample": (
             "retention",
