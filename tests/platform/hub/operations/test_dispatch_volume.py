@@ -14,9 +14,13 @@ workgroup, `scripts/hub_test_volume.py` `COUNTS["pr_links"]`). Measured, `RUNS` 
   `github.comment` (no check H4c, the comparison), a dispatch accepted with the matched tag, one refused because no
   tag is a link of the task, and the repetition of an accepted one.
 
-The bound is every single request, never a percentile: the maximum of every case must stay below `BOUND_S`. The
-figures (p50, p99, max) and the plan are printed (`pytest -s`) for the pull request. `AGENT_HUB_DISPATCH_VOLUME_ROWS`
-sets `ROWS`.
+The bound is every single request, never a percentile: every request of every case must stay below `BOUND_S`, with no
+retry. A failure names each request over the bound with its time and every case's max, p50 and p99, so it keeps its
+reason. The figures and the plan are printed (`pytest -s`) for the pull request. `AGENT_HUB_DISPATCH_VOLUME_ROWS` sets
+`ROWS`.
+
+Marked `timing` like the other volume tests of the hub (`tests/platform/hub/*/test_volume.py`): it runs without the
+coverage tracer and with the earlier tests' objects frozen (`tests/platform/conftest.py`, `pytest_runtest_call`).
 """
 
 from __future__ import annotations
@@ -35,8 +39,6 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from agent_hub.operations import dispatch
 from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_dispatch import body, link
-
-pytestmark = pytest.mark.timing
 
 ROWS = int(os.environ.get("AGENT_HUB_DISPATCH_VOLUME_ROWS", "1000000"))
 WG_LINKS = 100_000
@@ -101,14 +103,16 @@ def seed(ops: Ops, task: str, session: str, other: str, other_session: str) -> N
     ops.desk.execute("ANALYZE hub.pr_link")
 
 
-def figures(name: str, seconds: list[float]) -> dict[str, float]:
+def figures(name: str, seconds: list[float]) -> dict[str, Any]:
+    """p50, p99 and max of a case in ms (printed) and every request's time in the order of the requests (`all_ms`)."""
     ordered = sorted(seconds)
-    found = {
+    shown = {
         "p50_ms": statistics.median(ordered) * 1000,
         "p99_ms": ordered[max(0, round(0.99 * len(ordered)) - 1)] * 1000,
         "max_ms": ordered[-1] * 1000,
     }
-    print(f"{name}: rows={ROWS} runs={len(ordered)} " + " ".join(f"{k}={v:.2f}" for k, v in found.items()))
+    print(f"{name}: rows={ROWS} runs={len(ordered)} " + " ".join(f"{k}={v:.2f}" for k, v in shown.items()))
+    found: dict[str, Any] = {**shown, "all_ms": [value * 1000 for value in seconds]}
     return found
 
 
@@ -128,6 +132,7 @@ def probe_plan(connection: Any, tags: list[str], wg: UUID, task: str) -> str:
     return text
 
 
+@pytest.mark.timing
 def test_check_h4c_holds_the_bound_at_production_volume(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     task, session = ops.session()
     other, other_session = ops.session()
@@ -187,6 +192,16 @@ def test_check_h4c_holds_the_bound_at_production_volume(ops: Ops, monkeypatch: p
     repeated = iter(accepted)
     timed(lambda: ops.register(next(repeated)))
     found["route dispatch repetition"] = figures("route dispatch repetition at the hub", hub_time.take())
-    assert statement["max_ms"] < BOUND_S * 1000, statement
-    over = {name: value for name, value in found.items() if value["max_ms"] >= BOUND_S * 1000}
-    assert not over, over
+    every = {"statement": statement, **found}
+    # every single request, never a percentile: a failure names each request over the bound and every case's figures
+    over = [
+        f"{name}: request {index + 1} of {len(value['all_ms'])} took {ms:.2f} ms"
+        for name, value in every.items()
+        for index, ms in enumerate(value["all_ms"])
+        if ms >= BOUND_S * 1000
+    ]
+    summary = "; ".join(
+        f"{name}: max={value['max_ms']:.2f} p50={value['p50_ms']:.2f} p99={value['p99_ms']:.2f} ms"
+        for name, value in every.items()
+    )
+    assert not over, f"over {BOUND_S * 1000:.0f} ms at {ROWS} links | {summary} | {', '.join(over)}"
