@@ -1,4 +1,4 @@
-"""`agent-platform device list` prints the hub's judgment of the runner version (KONZEPT E-88, ADR-1299): the row of a
+"""`agent-platform device list` prints the hub's judgment of the runner version (KONZEPT E-89, ADR-1299): the row of a
 device carries `runner_version` as the hub sends it, and nothing when an older hub sends none."""
 
 from __future__ import annotations

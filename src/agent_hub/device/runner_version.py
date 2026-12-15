@@ -1,4 +1,4 @@
-"""The minimum runner version (KONZEPT E-88, ADR-1299): a device whose running runner is below the version this hub
+"""The minimum runner version (KONZEPT E-89, ADR-1299): a device whose running runner is below the version this hub
 release expects gets no work from the hub.
 
 The owner's rule of 2026-12-15, in the owner's words: „wenn eine Maschine nicht die erwartete Mindestversion lokal am

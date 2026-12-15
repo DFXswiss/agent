@@ -1,8 +1,8 @@
 """Where the child of an accepted `subagent.request` starts (ADR-631 sections 1 and 7).
 
-Behind the hub switch `AGENT_HUB_CAPACITY_MOVE` (`HubConfig.capacity_move`; off: every child starts on its parent's
-device, as before) `device_for` chooses the child's device, in the registration's transaction, which already holds the
-global audit lock (`agent_hub.operations.register`), so two registrations never book the same room:
+`device_for` chooses the child's device - always: the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone (ADR-1284,
+the owner's rule of 2026-12-15 that a bug fix never sits behind a switch) - in the registration's transaction, which
+already holds the global audit lock (`agent_hub.operations.register`), so two registrations never book the same room:
 
 - a child of a test workgroup (ADR-112, `hub.wg_vm_policy.vm_per_task`) shares its parent's VM, made for their task
   alone, and always stays with its parent; so does a child of a task that holds a dedicated Mac (ADR-325: the Mac is
@@ -14,29 +14,37 @@ global audit lock (`agent_hub.operations.register`), so two registrations never 
   credential key, paid, with a fresh load score and a free place), in scheduler order (the lowest load score first);
 - the parent's device is kept while it is a candidate that has **room** for the child - which says that it is not
   **short** either: a short device's capacity warning is on (`agent_hub.capacity.room.is_short`), and a device whose
-  warning is on has no room;
-- else the first other candidate with room; with none, the parent's device as today.
+  warning is on has no room - and is not strained (`agent_hub.scheduler.core.room_key`, ADR-1284: VMs wait in its
+  queue, or it has no free VM slot and no ready pool VM), since every work VM of the child would start and wait there;
+- else the first other candidate with room, the least strained first (`room_key`) and the scheduler's order among
+  equals; with none, the parent's device as today.
 
-**The task's model** (ADR-641 section 2 as amended 2026-12-12), independent of the switch: when the task's model is
-chosen and the parent's device has not announced `task.model` (`outdated_parent`; its runner would run the access
-default instead of the model), a subagent of such a parent is refused until the device is updated or the model
-cleared: `device_for` answers None, and `agent_hub.operations.children.child_device` does so before it, also with the
-switch off, so the registration denies the `subagent.request` (`model_not_allowed`). The child is never placed on
-another device for it: such a runner predates the remote-child machinery of ADR-631 section 7, and the other device
-starts a child whose parent is elsewhere only while the switch is on. For a parent whose device runs the model, the
+**Protocol compatibility** (ADR-1284 decision 6, no switch): a child goes elsewhere only when the parent's device and
+the child's both announced `capacity.move` (`agent_hub.device.features.CAPACITY_MOVE`): an older runner's parser refuses
+the answer `child_elsewhere`, and an older runner does not take a remote child. A parent on a device without it keeps
+its child, as before; a candidate without it is passed over.
+
+**The task's model** (ADR-641 section 2 as amended 2026-12-12): when the task's model is chosen and the parent's
+device has not announced `task.model` (`outdated_parent`; its runner would run the access default instead of the
+model), a subagent of such a parent is refused until the device is updated or the model cleared: `device_for` answers
+None, and `agent_hub.operations.children.child_device` does so before it, so the registration denies the
+`subagent.request` (`model_not_allowed`). The child is never placed on another device for it: such a runner predates
+the remote-child machinery of ADR-631 section 7. For a parent whose device runs the model, the
 candidates are judged for the model (`load.for_model`), so a child placed elsewhere goes only to a device that runs
 it.
 
 **The subagent setting** (ADR-1032 section 6), by the same rule: a child that would take the model of its owner's
 setting for subagents needs a runner that starts it on the model the hub names (`model.access_order`). While the
 parent's device has not announced it (`outdated_for_setting`), that `subagent.request` is refused the same way
-(`model_not_allowed`, no child, whatever the switch), and for a parent whose device announced it the candidates are
+(`model_not_allowed`, no child), and for a parent whose device announced it the candidates are
 judged for the feature (`_for_setting`), so such a child placed elsewhere goes only to a device that announced it.
 
-**The minimum runner version** (KONZEPT E-88, ADR-1299): a device whose running runner is below the minimum runner
+**The minimum runner version** (KONZEPT E-89, ADR-1299): a device whose running runner is below the minimum runner
 version is no candidate (`agent_hub.scheduler.load.candidates`), and a parent device below it (`below_minimum`) is
-never the child's device, also not as the fallback or for a child bound to its parent: `device_for` answers None
-then, and the registration denies the request (`agent_hub.operations.register.CHILD_VERSION_REFUSAL`).
+never the child's device, also not as the fallback, for a child bound to its parent or for a parent without
+`capacity.move`: such a child goes only to another candidate that announced `capacity.move` (when the parent's device
+announced it too), else `device_for` answers None and the registration denies the request
+(`agent_hub.operations.register.CHILD_VERSION_REFUSAL`).
 
 The terms are those of ADR-631 section 1 as ADR-819 amended it (`agent_hub.capacity.room`), never judged a second
 time here:
@@ -61,9 +69,9 @@ import psycopg
 
 from agent_hub.capacity import room as capacity_room
 from agent_hub.device import runner_version
-from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, announced, outdated_devices
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, TASK_MODEL, announced, outdated_devices
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import Candidate
+from agent_hub.scheduler.core import NOT_STRAINED, Candidate, room_key
 from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
@@ -122,7 +130,7 @@ def outdated_for_setting(connection: Connection, device: UUID) -> bool:
 
 
 def below_minimum(connection: Connection, device: UUID) -> bool:
-    """The device's running runner is below the minimum runner version or named none (KONZEPT E-88,
+    """The device's running runner is below the minimum runner version or named none (KONZEPT E-89,
     `agent_hub.device.runner_version`): no child starts there; `device_for` places it on another device or answers
     None."""
     return runner_version.device_below(connection, device)
@@ -153,9 +161,11 @@ def device_for(
         return None
     if setting and outdated_for_setting(connection, parent_device):
         return None
-    # KONZEPT E-88: a parent device below the minimum runner version takes no child, also not as a fallback
+    # KONZEPT E-89: a parent device below the minimum runner version takes no child, also not as a fallback
     old = below_minimum(connection, parent_device)
-    if _bound(connection, task):
+    if _bound(connection, task) or not announced(connection, parent_device, CAPACITY_MOVE):
+        # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): the child stays with its parent,
+        # or, on a parent below the minimum runner version, is refused
         return None if old else parent_device
     # only devices that run the task's program (ADR-1027, `load.with_runtime`): the parent's device runs it already
     found = load.for_model(
@@ -164,12 +174,15 @@ def device_for(
         load.task_model(connection, task.id),
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
-    ordered = [item for item, _fit in capacity_room.eligible(candidates, now)]
+    # the least strained first (`room_key`, ADR-1284), the scheduler's order among equals (the sort is stable)
+    judged = sorted(capacity_room.eligible(candidates, now), key=lambda pair: room_key(*pair))
     own = str(parent_device)
-    for item in ordered:
-        if item.device_id == own and room(connection, item, now):
+    for item, fit in judged:
+        if item.device_id == own and room_key(item, fit) == NOT_STRAINED and room(connection, item, now):
             return parent_device
-    for item in ordered:
-        if item.device_id != own and room(connection, item, now):
+    # a child elsewhere only on a device whose runner takes a remote child (`capacity.move`)
+    older = set(outdated_devices(connection, [item.device_id for item, _fit in judged], CAPACITY_MOVE))
+    for item, _fit in judged:
+        if item.device_id != own and item.device_id not in older and room(connection, item, now):
             return UUID(item.device_id)
     return None if old else parent_device

@@ -1,4 +1,4 @@
-"""U-HUB-requests (KONZEPT E-88, ADR-1299): no new device request goes to a device whose runner is below the minimum
+"""U-HUB-requests (KONZEPT E-89, ADR-1299): no new device request goes to a device whose runner is below the minimum
 runner version - `GET /v1/me/devices` names no purpose for it, so no client prefers it for a login, and the store
 refuses a new request to it `409 peer_outdated` with the device; a step of a chain that runs there already
 (`follows`) is running work and is not refused for it."""

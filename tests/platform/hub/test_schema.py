@@ -166,7 +166,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("retire_reason", T),
         # migration 20261214092727_device_vm_class: the stored class of the device (ADR-1085 D15)
         ("vm_class", T),
-        # migration 20261215141500_device_runner_version: the runner version of the last connection (E-88, ADR-1299)
+        # migration 20261215141500_device_runner_version: the runner version of the last connection (E-89, ADR-1299)
         ("runner_version", INT),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
@@ -185,7 +185,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("last_heartbeat_at", TS),
         ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
         ("disconnected_at", TS),  # migration 0095_device_presence_kept: when the row's connection ended
-        # migration 20261215141500_device_runner_version: the connection's runner version was judged (E-88)
+        # migration 20261215141500_device_runner_version: the connection's runner version was judged (E-89)
         ("runner_reported", BOOL),
     ],
     # the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)
@@ -1083,6 +1083,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("restarted", BOOL),  # 20261212055535_auto_merge_restarted
         ("classed", BOOL),  # 20261214104512_auto_merge_classed
+        ("dispatched", T),  # 20261214182732_auto_merge_finished
+        ("method", T),  # 20261214182732_auto_merge_finished
+        ("readied", T),  # 20261214182732_auto_merge_finished
+        ("told_key", T),  # 20261214182732_auto_merge_finished
+        ("ordered", U),  # 20261214182732_auto_merge_finished
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
@@ -1753,6 +1758,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # `coarse_before`: how far the back-fill of metric_rollup_2h reached (migration 20261214200254_metric_rollup_2h)
     # `steps_before`: how far the back-fill of device_capacity_step reached (20261214230136_device_capacity_step)
     # `usage_before`: how far the back-fill of the runner usage reached (20261215032233_runner_usage)
+    # `hours_before`: how far the back-fill of the hours of the runner usage reached (20261215132200_runner_usage_hour)
     "metric_rollup_cursor": [
         ("id", SI),
         ("received_through", TS),
@@ -1760,6 +1766,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("coarse_before", TS),
         ("steps_before", TS),
         ("usage_before", TS),
+        ("hours_before", TS),
     ],
     # per session and work VM that measured CPU: the session it counts for, its owner and workgroup, the first and the
     # last measured 5-minute bucket (20261215032233_runner_usage)
@@ -1798,6 +1805,35 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("entity_kind", T),
         ("core_seconds", N),
         ("cpu_seconds", BI),
+    ],
+    # per workgroup, UTC hour, owner and kind the core-seconds of the 5-minute rollups
+    # (20261215132200_runner_usage_hour)
+    "runner_usage_hour": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("owner_id", U),
+        ("kind", T),
+        ("core_seconds", N),
+    ],
+    # the same sums per workgroup, UTC hour and kind (20261215132200_runner_usage_hour)
+    "runner_usage_hour_kind": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("kind", T),
+        ("core_seconds", N),
+    ],
+    # the same sums per workgroup, UTC day and person (20261215132200_runner_usage_hour)
+    "runner_usage_person_day": [
+        ("wg_id", U),
+        ("day", "date"),
+        ("owner_id", U),
+        ("core_seconds", N),
+    ],
+    # the CI VMs the runtime items named (20261215132200_runner_usage_hour)
+    "ci_vm": [
+        ("vm_id", T),
+        ("session_id", U),
+        ("recorded_at", TS),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
@@ -2492,6 +2528,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("published_at", TS),
         ("signature", B),
     ],
+    # the stored verification of the audit chain the job audit.verify moves (ADR-1191, migration
+    # 20261215151724_audit_verify)
+    "audit_verify": [
+        ("id", SI),
+        ("seq", BI),
+        ("hash", T),
+        ("broken_seq", BI),
+        ("checked_at", TS),
+        ("sweep_started_at", TS),
+        ("sweep_seq", BI),
+        ("sweep_hash", T),
+        ("sweep_broken_seq", BI),
+        ("swept_started_at", TS),
+        ("swept_seq", BI),
+    ],
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
@@ -2637,6 +2688,10 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "runner_usage_2h": ("wg_id", "ts", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "runner_usage_last": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "runner_usage_day": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
+    "runner_usage_hour": ("wg_id", "ts", "owner_id", "kind"),  # migration 20261215132200_runner_usage_hour
+    "runner_usage_hour_kind": ("wg_id", "ts", "kind"),  # migration 20261215132200_runner_usage_hour
+    "runner_usage_person_day": ("wg_id", "day", "owner_id"),  # migration 20261215132200_runner_usage_hour
+    "ci_vm": ("vm_id", "session_id"),  # migration 20261215132200_runner_usage_hour
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
@@ -2669,6 +2724,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
     "audit_checkpoint": ("hub_key_id", "seq"),
+    "audit_verify": ("id",),
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
@@ -3437,6 +3493,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "runner_usage_2h",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_last",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_day",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
+            "runner_usage_hour",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "runner_usage_hour_kind",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "runner_usage_person_day",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "task_combination",
             "wg_agent_default",
             "host_bridge",
@@ -3565,8 +3625,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table == "ci_handover":
-            # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs)
+        elif table in ("ci_handover", "audit_verify"):
+            # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
+            # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
+            # 20261215151724_audit_verify)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table

@@ -30,7 +30,7 @@
   Every row carries `retired` (ADR-1006, `retirement_json`): a device a platform operator retired stays in this list
   while its org membership is active, with state `removed` and `{at, by, reason}`, so that the clients, which build the
   org's device list from the verified log, leave it out and show its admins the owed removal; null for every other row.
-  Every row carries `runner_version` (KONZEPT E-88, `agent_hub.device.runner_version.state_json`): the running and the
+  Every row carries `runner_version` (KONZEPT E-89, `agent_hub.device.runner_version.state_json`): the running and the
   expected runner version and the state, `below_minimum_version` for a device the hub gives no work.
 
 Every device row of these lists carries the capacity fields of `agent_hub.scheduler.core.Capacity.fields` (the reported
@@ -263,7 +263,7 @@ def org_devices(
                 **_name_hint(row[9]),
                 **_serves(row),
                 "retired": retirement_json(row[15], row[16], row[17]),
-                # KONZEPT E-88: the running and the expected runner version, `below_minimum_version` gets no work
+                # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work
                 "runner_version": runner_version.state_json(row[18]),
             }
         )

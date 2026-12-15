@@ -98,7 +98,7 @@ class FakeHub:
     ws_features: list[str | None] = field(default_factory=list)
     ws_names: list[str | None] = field(default_factory=list)
     ws_versions: list[str | None] = field(default_factory=list)
-    """The header `Agent-Runner-Version` of each upgrade request (KONZEPT E-88)."""
+    """The header `Agent-Runner-Version` of each upgrade request (KONZEPT E-89)."""
     refuse_ws: int = 0
     redirect_ws: int = 0
     to_send: asyncio.Queue[str | None] = field(default_factory=asyncio.Queue)

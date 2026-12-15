@@ -90,7 +90,7 @@ def insert_identity(pool: Pool, user_id: str, identity: Identity, now: datetime)
         )
 
 
-ORG_ASSIGN_FEATURES = ["log.org_assign", "log.agents_alongside"]
+ORG_ASSIGN_FEATURES = ["log.org_assign", "log.agents_alongside", "capacity.move"]
 """A runner that reads assignments to the whole organization (ADR-075 section 5) and agents added `alongside`
 (ADR-432)."""
 
@@ -107,7 +107,7 @@ def insert_device(
             "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
             " arch, capacity, updated_at, features, name_hint, vm_class, runner_version)"
             # a Mac mini M6 that reported its hardware: the hub stored the class of its chip (ADR-1085 D15); its runner
-            # is the one of this release (KONZEPT E-88)
+            # is the one of this release (KONZEPT E-89)
             " VALUES (%s, %s, %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s, %s, %s, 'Mac mini M6', 'M6',"
             " %s)",
             (

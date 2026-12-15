@@ -4,7 +4,7 @@ moving or starting it).
 
 The device reports its VM start queue (VM-QUEUE, `hub.device_vm_queue`: each waiting request's task, size, age and
 reason) and nothing more is asked of it (E-71: the hub decides, the device reports). Every round of the job
-`capacity.rebalance` - with the gate `AGENT_HUB_CAPACITY_MOVE` on or off - this rule:
+`capacity.rebalance` this rule:
 
 - finds, on every online device with a fresh queue, the work starts (kind `work`, not a hold) that had waited longer
   than `STUCK_QUEUE_SECONDS` (600 s) when the device sampled them, while the request still waits in the queue it
@@ -17,17 +17,26 @@ reason) and nothing more is asked of it (E-71: the hub decides, the device repor
   - the stuck start included - plus everything booked there) and, with a candidate, asks for the release exactly as the
   job of ADR-631 does (`rebalance.consider`: a cut of the turn that waits for the start, or a release between turns;
   the same locks, bookings and bound per device and round);
+- on a **full** device (no free VM slot and no ready pool VM, `full`) already from `EARLY_QUEUE_SECONDS` (60 s, the
+  runner's alarm bound) instead of 600 s - an early move (`Stuck.early`, ADR-1284 addendum of 2026-12-15, the owner's
+  rule "always where the device is least loaded"): its candidates are only the devices with a free slot or a ready
+  pool VM that are strictly less strained than the full device by the scheduler's order (`early_candidates`,
+  `agent_hub.scheduler.core.strain_key`), so the move never goes to a device about as full and two devices never trade
+  a task (with the cooldown); without such a device, while the task moved lately or its last request went unanswered,
+  an early start records nothing and is judged again next round, and from 600 s on by the rule below as before;
 - records the outcome as the audit row `task.queue_wait {device, waited_s, outcome, need_mib, to_device}` of the task
   (`record`): `moving` with every request (its target in `to_device`; the device state lists the request with the
-  session also while the gate is off, `marks.QUEUE_MARK_SQL`), and once per task and outcome within
+  session, `marks.listing`), and once per task and outcome within
   `marks.MOVE_COOLDOWN` `no_room` (no other device has room: the start keeps waiting, and the task says why),
   `moved_lately` (the task moved within the cooldown) or `held` (the task cannot move now: busy, bound to its device, a
   turn that cannot be cut, the round's bound, or its last request of this rule went unanswered within the cooldown -
   a runner without `queue_move`, `marks.UNANSWERED_QUEUE_SQL`);
 - a turn that cannot be cut gets `move_after_turn` (`rebalance._cut`); its `held` row is then written whatever the
   once-per-cooldown bound (`record(force=True)`) and marks the flag as this rule's (`marks.QUEUE_FLAG_SQL`), so the end
-  of the turn asks for the release whatever the gate says and records it (`after_turn_moving`), or clears the flag
-  without room (`rebalance.prepare_after_turn`, `after_turn`).
+  of the turn asks for the release whether the device is short and records it (`after_turn_moving`), or clears the flag
+  without room (`rebalance.prepare_after_turn`, `after_turn`). A flag whose wait - the `held` row's `waited_s` plus the
+  time since (`flag_waited`) - is still at most `STUCK_QUEUE_SECONDS` at the end of the turn is an early move's: that
+  end keeps its candidates (`early_candidates`, between devices of `capacity.move`, `room.for_moves`).
 
 Limit (ADR-953 decision 4 item 7): the hub sees a request only while it waits in the reported queue - it judges it in
 every round from `STUCK_QUEUE_SECONDS` until the runner's time-out (`QUEUE_TIMEOUT_SECONDS`), when the request leaves
@@ -50,7 +59,7 @@ the target, `task.moved`, the cooldown); a work VM stays on its session's device
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -62,6 +71,7 @@ from agent_hub.capacity import marks, rebalance, room
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
+from agent_hub.scheduler.core import STRAIN_SLOTS, Capacity, strain_key
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
 
@@ -83,6 +93,31 @@ OUTCOMES = (MOVING, NO_ROOM, MOVED_LATELY, HELD)
 """The outcomes of the audit row `task.queue_wait` (`contracts/audit/task.queue_wait.json`)."""
 WAITING = ("idle", "suspended", "working")
 """States of a main session the rule may ask to release (between turns, or a turn that waits for the start)."""
+EARLY_QUEUE_SECONDS = room.SLOW_QUEUE_SECONDS
+"""A work start on a full device (no free VM slot and no ready pool VM, `full`) that had waited longer than this (60
+s, the runner's own alarm bound) moves before `STUCK_QUEUE_SECONDS` when another device is clearly less strained
+(ADR-1284 addendum; `early_candidates`): a start that waits only a moment behind a clone never moves."""
+FLAGGED_HELD_SQL = (
+    "SELECT (a.detail->>'waited_s')::bigint, a.at FROM hub.audit a JOIN hub.task t ON t.id = a.task_id"
+    f" WHERE a.task_id = %s AND a.session_id = %s AND a.action = '{marks.QUEUE_WAIT}' AND a.detail->>'outcome' = %s"
+    " AND a.at = date_trunc('milliseconds', t.move_after_turn) ORDER BY a.seq DESC LIMIT 1"
+)
+"""The `held` row that marks the flag of a turn (`after_turn_moving`): the session's `task.queue_wait` rows at the
+flag's time through `audit_session_action` (migration `20261214164819_routing_indexes`). The action is a literal: as a
+parameter a generic plan cannot choose the partial index and read every audit row of the session."""
+BUSY_CUT_SQL = (
+    f"SELECT {marks.QUEUE_MARK_SQL}, (SELECT (a.detail->>'waited_s')::bigint FROM hub.audit a"
+    f" WHERE a.session_id = s.id AND a.action = '{marks.QUEUE_WAIT}' AND a.detail->>'outcome' = %s"
+    " ORDER BY a.seq DESC LIMIT 1), s.release_requested_at FROM hub.session s WHERE s.id = %s"
+)
+"""The mark of the queue rule and the wait of its `moving` row (`busy_cut`, a device's answer `busy` to a cut): the
+session's `task.queue_wait` rows through `audit_session_action`, with the action a literal (as `FLAGGED_HELD_SQL`)."""
+RECORDED_SQL = (
+    f"SELECT EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %s AND action = '{marks.QUEUE_WAIT}'"
+    " AND detail->>'outcome' = %s AND at > %s)"
+)
+"""A row `task.queue_wait` of the task with the outcome within the cooldown (`record`): the task's `task.queue_wait`
+rows through `audit_task_action` (migration `20261214164819_routing_indexes`), not every audit row of the task."""
 
 
 @dataclass(frozen=True)
@@ -92,6 +127,33 @@ class Stuck:
     device: room.Device
     task_id: str
     waited_s: int
+    early: bool = False
+    """The start waits on a full device and not yet `STUCK_QUEUE_SECONDS` (`EARLY_QUEUE_SECONDS`): it moves only to a
+    device that is clearly less strained (`early_candidates`)."""
+
+
+def full(capacity: Capacity | None) -> bool:
+    """The device has neither a free VM slot nor a ready pool VM (strained `slots`, `Capacity.strain`): every start in
+    its queue waits for a VM to end. False without a capacity."""
+    return capacity is not None and STRAIN_SLOTS in capacity.strain()
+
+
+def early_candidates(chosen: room.Plan, source: Capacity) -> room.Plan:
+    """The candidates of a plan for an early move (`Stuck.early`, module docstring): only a device with a free VM slot
+    or a ready pool VM that is strictly less strained than the full device the start waits on, by the scheduler's order
+    of strained devices (`strain_key`; a device that is not strained at all comes first) - so a move never goes to a
+    device that is about as full, and two devices never trade a task back and forth (with `marks.MOVE_COOLDOWN`)."""
+    before = strain_key(source)
+    kept = [
+        (placement, item)
+        for placement, item in zip(chosen.candidates, chosen.judged, strict=True)
+        if (after := strain_key(item.capacity, item.fit().slots_free))[0] == 0 and after < before
+    ]
+    return replace(
+        chosen,
+        candidates=tuple(placement for placement, _item in kept),
+        judged=tuple(item for _placement, item in kept),
+    )
 
 
 def _since(entry: Mapping[str, Any]) -> datetime | None:
@@ -110,6 +172,7 @@ def stuck_starts(device: room.Device) -> list[Stuck]:
     sampled, entries = device.queue
     if not isinstance(entries, list):
         return []
+    bound = EARLY_QUEUE_SECONDS if full(device.capacity) else STUCK_QUEUE_SECONDS
     found: dict[str, Stuck] = {}
     for entry in entries:
         if not isinstance(entry, Mapping) or entry.get("kind") != room.WORK or entry.get("hold") is True:
@@ -118,8 +181,8 @@ def stuck_starts(device: room.Device) -> list[Stuck]:
         if not isinstance(task, str) or since is None:
             continue
         waited = int((sampled - since).total_seconds())
-        if waited > STUCK_QUEUE_SECONDS and (task not in found or waited > found[task].waited_s):
-            found[task] = Stuck(device, task, waited)
+        if waited > bound and (task not in found or waited > found[task].waited_s):
+            found[task] = Stuck(device, task, waited, early=waited <= STUCK_QUEUE_SECONDS)
     return sorted(found.values(), key=lambda item: (-item.waited_s, item.task_id))
 
 
@@ -156,6 +219,10 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
     task, session_id = TaskRow(*row[:6]), UUID(str(row[6]))
     need: int | None = None
     flagged = False
+    if item.early and (rebalance.cooling(row[10], now) or row[12]):
+        # an early move (`EARLY_QUEUE_SECONDS`) records no `moved_lately` or `held` of its own: the rule of
+        # `STUCK_QUEUE_SECONDS` records them as before once the start waited that long
+        return None
     if rebalance.cooling(row[10], now):
         outcome = MOVED_LATELY
     elif row[12]:  # its last request went unanswered (a runner without `queue_move`): no new one within the cooldown
@@ -165,7 +232,11 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
         if stale:  # a flag of an earlier turn never keeps this turn's flag from being the rule's (`_cut`'s COALESCE)
             connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task.id,))
         chosen = room.plan(connection, task, item.device, now, online)
+        if item.early:  # only a clearly less strained device (`early_candidates`), between devices of `capacity.move`
+            chosen = room.for_moves(connection, early_candidates(chosen, item.device.capacity))
         need = chosen.need_mib
+        if not chosen.candidates and item.early:
+            return None  # no `no_room` before `STUCK_QUEUE_SECONDS`: the start may still get a slot here
         if not chosen.candidates:
             outcome = NO_ROOM
         elif rebalance.consider(
@@ -200,14 +271,9 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
 def busy_cut(connection: Connection, task: TaskRow, session_id: UUID, device_id: str, now: datetime) -> None:
     """The device answered `busy` to a cut (`marks.settle`, which set `move_after_turn` at `now`): when the cut was
     this rule's (`marks.QUEUE_MARK_SQL`), its `held` row at `now` marks the flag as the rule's, so the end of the turn
-    moves the task whatever the gate says (`rebalance.prepare_after_turn`); the wait is that of the request's `moving`
-    row plus the time since."""
-    row = connection.execute(
-        f"SELECT {marks.QUEUE_MARK_SQL}, (SELECT (a.detail->>'waited_s')::bigint FROM hub.audit a"
-        " WHERE a.session_id = s.id AND a.action = %s AND a.detail->>'outcome' = %s ORDER BY a.seq DESC LIMIT 1),"
-        " s.release_requested_at FROM hub.session s WHERE s.id = %s",
-        (marks.QUEUE_WAIT, MOVING, session_id),
-    ).fetchone()
+    moves the task whether the device is short (`rebalance.prepare_after_turn`); the wait is that of the request's
+    `moving` row plus the time since."""
+    row = connection.execute(BUSY_CUT_SQL, (MOVING, session_id)).fetchone()
     found = cast(tuple[bool, int, datetime], row)
     if not found[0]:
         return
@@ -225,6 +291,24 @@ def busy_cut(connection: Connection, task: TaskRow, session_id: UUID, device_id:
     )
 
 
+def flag_waited(connection: Connection, task_id: UUID | str, session_id: UUID | str, now: datetime) -> int | None:
+    """The wait of the start behind a flag of this rule at `now`: the `waited_s` of the `held` row that marks the flag
+    (this session, at the flag's time, `marks.QUEUE_FLAG_SQL`) plus the time since; None without such a row. At most
+    `STUCK_QUEUE_SECONDS` at the end of the turn: the flag is an early move's (module docstring)."""
+    row = connection.execute(FLAGGED_HELD_SQL, (task_id, session_id, HELD)).fetchone()
+    if row is None:
+        return None
+    held = cast(tuple[int, datetime], row)
+    return int(held[0]) + max(int((now - held[1]).total_seconds()), 0)
+
+
+def early_flag(connection: Connection, task_id: UUID | str, session_id: UUID | str, now: datetime) -> bool:
+    """The flag of this rule on the task was set by an early move and its start has still waited no longer than
+    `STUCK_QUEUE_SECONDS` at `now` (`flag_waited`): the end of its turn moves it only as an early move would."""
+    waited = flag_waited(connection, task_id, session_id, now)
+    return waited is not None and waited <= STUCK_QUEUE_SECONDS
+
+
 def after_turn_moving(
     connection: Connection, task: TaskRow, session: Any, now: datetime, *, need_mib: int, target: str
 ) -> None:
@@ -232,19 +316,12 @@ def after_turn_moving(
     of the flagged turn only - the `held` row that marks the flag (this session, at the flag's time,
     `marks.QUEUE_FLAG_SQL`) plus the time from it to the end of that turn (the flag is honoured only in its own turn,
     `marks.QUEUE_FLAG_CURRENT_SQL`)."""
-    row = connection.execute(
-        "SELECT (a.detail->>'waited_s')::bigint, a.at FROM hub.audit a JOIN hub.task t ON t.id = a.task_id"
-        " WHERE a.task_id = %s AND a.session_id = %s AND a.action = %s AND a.detail->>'outcome' = %s"
-        " AND a.at = date_trunc('milliseconds', t.move_after_turn) ORDER BY a.seq DESC LIMIT 1",
-        (task.id, session.id, marks.QUEUE_WAIT, HELD),
-    ).fetchone()
-    held = cast(tuple[int, datetime], row)
     record(
         connection,
         task,
         now,
         device_id=str(session.device_id),
-        waited_s=int(held[0]) + max(int((now - held[1]).total_seconds()), 0),
+        waited_s=cast(int, flag_waited(connection, task.id, session.id, now)),
         session_id=UUID(str(session.id)),
         outcome=MOVING,
         need_mib=need_mib,
@@ -271,11 +348,7 @@ def record(
     Whether it was written."""
     if outcome != MOVING and not force:
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-        found = connection.execute(
-            "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %s AND action = %s AND detail->>'outcome' = %s"
-            " AND at > %s)",
-            (task.id, marks.QUEUE_WAIT, outcome, now - marks.MOVE_COOLDOWN),
-        ).fetchone()
+        found = connection.execute(RECORDED_SQL, (task.id, outcome, now - marks.MOVE_COOLDOWN)).fetchone()
         if bool(cast(tuple[bool], found)[0]):
             return False
     audit(

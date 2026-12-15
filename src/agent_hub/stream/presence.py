@@ -131,7 +131,7 @@ def connect(
 ) -> bool | None:
     """Record a new connection, the features the device announced with it (`agent_hub.device.features`), the
     hardware name it proposed (`agent_hub.device.name_hint`) and the version its runner named (`runner`, KONZEPT
-    E-88: the live channel always passes it, None only for a caller that is no connection of a runner and leaves the
+    E-89: the live channel always passes it, None only for a caller that is no connection of a runner and leaves the
     stored version as it is); None when the device is not active, else whether it was online before. `effects`: what
     the orders of an adopted device announce (the `session` frame of a wait), sent by the caller after its commit."""
     device = _device(connection, device_id, "SHARE")
@@ -151,7 +151,7 @@ def connect(
         "SELECT last_heartbeat_at, disconnected_at FROM hub.device_presence WHERE device_id = %s FOR UPDATE",
         (device_id,),
     ).fetchone()
-    # `runner_reported`: this connection's runner version was judged (KONZEPT E-88, `agent_hub.failover.outdated`)
+    # `runner_reported`: this connection's runner version was judged (KONZEPT E-89, `agent_hub.failover.outdated`)
     connection.execute(
         "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at, runner_reported)"
         " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"

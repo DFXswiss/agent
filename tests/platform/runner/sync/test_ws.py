@@ -203,7 +203,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
                 "model.access_order,orchestrator.lookups,model.relay,central.repo_overview,profile.tools,"
-                "mac.booking,vm.cpus,central.requests,central.measurement"
+                "mac.booking,vm.cpus,capacity.move,central.requests,central.measurement"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -418,7 +418,7 @@ def test_the_upgrade_names_the_hardware_once(harness: Harness) -> None:
 
 
 def test_every_upgrade_names_the_runner_version_of_this_release(harness: Harness) -> None:
-    """KONZEPT E-88: every upgrade request, also a repeated one, carries `Agent-Runner-Version: <RUNNER_VERSION>`; the
+    """KONZEPT E-89: every upgrade request, also a repeated one, carries `Agent-Runner-Version: <RUNNER_VERSION>`; the
     hub judges it, the runner only reports it."""
 
     async def body() -> None:

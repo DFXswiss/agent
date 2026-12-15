@@ -166,7 +166,7 @@ class Fleet:
         return response
 
     def org_device(self, draft: OrgDraft, wgs: dict[str, str] | None = None) -> Actor:
-        """An enrolled org device of the draft's org, whose runner is the one of this release (KONZEPT E-88)."""
+        """An enrolled org device of the draft's org, whose runner is the one of this release (KONZEPT E-89)."""
         device = new_device()
         response = self.enroll_org(draft, device, self.org_invite(draft, wgs))
         assert response.status_code == 200, response.text

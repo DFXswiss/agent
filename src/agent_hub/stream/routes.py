@@ -116,7 +116,7 @@ async def device_ws(websocket: WebSocket, principal: ActiveDevice) -> None:
         return
     features = parse_features(websocket.headers.get(FEATURES_HEADER))
     name = parse_name(websocket.headers.get(NAME_HEADER))
-    # KONZEPT E-88: the runner version of this connection; a runner that names none is older than the rule
+    # KONZEPT E-89: the runner version of this connection; a runner that names none is older than the rule
     runner = runner_version.Reported(runner_version.parse(websocket.headers.get(runner_version.HEADER)))
     await service.run_device(websocket, cast(UUID, principal.principal_id), features, name=name, runner=runner)
 

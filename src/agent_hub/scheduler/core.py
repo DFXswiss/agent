@@ -3,7 +3,8 @@
 `choose(candidates, now=…, preferred=…)` picks the device for a new session from the devices assigned to the workgroup
 (directly or through the organization). The rule is the owner's (E-71, ADR-819): every device has one load score, the
 session goes to the **eligible device with the lowest stored score**, and the **smallest device ID** wins among equal
-scores. Nothing else orders the devices.
+scores. Only when every eligible device is strained (point 7) does how strained it is come before the score
+(`room_key`, ADR-1284).
 
 The score (`score`) is the larger of the two percentages a device measures and reports in its heartbeat every 15
 seconds - the CPU use and the RAM use of the whole device (`cpu_use_pct`, `memory_use_pct`) - a whole number from 0 to
@@ -15,7 +16,7 @@ Whether a device can take the session at all is a yes or a no before the order (
 that fails one point is no candidate, whatever its score:
 
 1. **online** (`Candidate.online`: connected, heartbeat within the online window, not closed for new sessions);
-1a. **runs the minimum runner version** (`Candidate.below_minimum`, KONZEPT E-88, ADR-1299): a device whose running
+1a. **runs the minimum runner version** (`Candidate.below_minimum`, KONZEPT E-89, ADR-1299): a device whose running
    runner is below the version this hub release expects, or named none, gets no work
    (`agent_hub.device.runner_version`); the placement log names it `below_minimum_version`;
 2. **keys** (`Candidate.keys`: a device assigned only through the organization holds the wraps it needs);
@@ -46,10 +47,14 @@ that fails one point is no candidate, whatever its score:
    older runner's reason `slots`) - is no candidate while at least one device that passed the points above is not
    strained. Every work VM of a session starts on the session's device (ADR-059 decision 11), so a session placed there
    would wait in that queue with every test run it asks for. When every device that passed the points above is
-   strained, all of them stay eligible and the score orders them as before, so nothing waits that waited not before and
-   devices that are alike keep their order. The targets of ADR-631 (`agent_hub.capacity.room.eligible`: a move, a
-   child) judge without this point: their own room test (`agent_hub.capacity.room.has_room`) already
-   asks for the RAM the start needs, and this point must not take a strained device with that room from them.
+   strained, all of them stay eligible, so nothing waits that waited not before, and the least strained one comes first
+   (`room_key`, ADR-1284, the owner's rule of 2026-12-15): a device with a free VM slot or a ready pool VM before one
+   without, one whose RAM is not short before one whose RAM is, the shorter queue (`vms_queued`) before the longer, and
+   only then the score - so a full device with ten queued VMs never takes a new session while another device has a free
+   slot, however their scores compare. Devices that are alike keep their order. The targets of ADR-631
+   (`agent_hub.capacity.room.eligible`: a move, a child) judge without this point: their own room test
+   (`agent_hub.capacity.room.has_room`) already asks for the RAM the start needs, and this point must not take a
+   strained device with that room from them.
 8. **no repeated start failures while another device has fewer** (rule E-78 point 6; `agent_hub.scheduler.health`): a
    device with at least `health.FAILING_THRESHOLD` start failures in the window (`Candidate.start_failures`) is no
    candidate while at least one device that passed the points above has fewer; when every such device fails, all stay
@@ -144,7 +149,7 @@ LOAD_UNKNOWN = "load_unknown"
 """Devices are online, hold the keys and are paid, but none of them has a fresh load score (ADR-819 section 6)."""
 DEVICE_OUTDATED = "device_outdated"
 """The task's model is chosen and no device of the workgroup announced `task.model` (ADR-641 section 2 as amended
-2026-12-12), or every online device of the workgroup runs a runner below the minimum version (KONZEPT E-88): the task
+2026-12-12), or every online device of the workgroup runs a runner below the minimum version (KONZEPT E-89): the task
 waits until such a device is updated or its model is cleared (no `waiting_action`)."""
 DEVICE_FAILED = "device_failed"
 """The task's main session is interrupted because its device failed (ADR-087; set by the task derivation)."""
@@ -470,7 +475,7 @@ class Candidate:
     runs_model: bool = True
     """False for a device that has not announced `task.model` while the task's model is chosen (point 3)."""
     below_minimum: bool = False
-    """The device's running runner is below the minimum runner version or named none (point 1a, KONZEPT E-88)."""
+    """The device's running runner is below the minimum runner version or named none (point 1a, KONZEPT E-89)."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -563,7 +568,7 @@ def _absent(item: Candidate) -> str | None:
 def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
     first failed point named as the placement log names it - `offline`, `below_minimum_version` (its runner is below
-    the minimum runner version, KONZEPT E-88), `keys`, `unpaid`, `outdated` (it does not run
+    the minimum runner version, KONZEPT E-89), `keys`, `unpaid`, `outdated` (it does not run
     the task's chosen model), `none` (the device never
     reported a score), `stale(<seconds>)` (its score is older than `LOAD_FRESH_SECONDS`), `full` (no room for the
     session), `refused` (it refused the workgroup since its last report), and with `strain` (a new session, `choose`)
@@ -605,9 +610,39 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
             (item, f"failing({item.start_failures})") for _score, item, _fit in eligible if item.device_id in failing
         )
         eligible = [row for row in eligible if row[1].device_id not in failing]
-    # the whole order: the lowest stored score, then the smallest device ID (ADR-819 section 4)
-    eligible.sort(key=lambda row: (row[0], row[1].device_id))
+    # the whole order (ADR-819 section 4, ADR-1284): with `strain`, the least strained device first (`room_key`; equal
+    # for every device that is not strained), then the lowest stored score, then the smallest device ID
+    eligible.sort(key=lambda row: (room_key(row[1], row[2]) if strain else NOT_STRAINED, row[0], row[1].device_id))
     return Judged(tuple(eligible), tuple(others))
+
+
+NOT_STRAINED = (0, 0, 0)
+"""The `room_key` of a device that is not strained: every such device is ordered by its score alone."""
+
+
+def room_key(item: Candidate, fit: Fit) -> tuple[int, int, int]:
+    """How strained a device is for a new session's work (ADR-1284, the owner's rule of 2026-12-15 "always where the
+    device is least loaded"), smaller first: whether it has neither a free VM slot after the new VMs of its pending
+    sessions nor a ready pool VM (`slots`), whether its really free or promisable RAM is short (`memory`), and how many
+    work and CI VMs wait in its queue (`vms_queued`). `NOT_STRAINED` for a device that is not strained
+    (`Capacity.strain` empty). So among devices that are all strained, a device with a free slot and RAM and a short
+    queue comes before a full one with a long queue, whatever their scores; the score orders only what this key
+    leaves equal."""
+    return strain_key(item.capacity, fit.slots_free)
+
+
+def strain_key(capacity: Capacity, slots_free: int | None = None) -> tuple[int, int, int]:
+    """`room_key` of a device's capacity alone: `slots_free` the free slots after its pending sessions' new VMs, the
+    reported `vm_slots_free` without them (a device a task waits on, `agent_hub.capacity.stuck`). A strained device
+    never has the key `NOT_STRAINED`: one strained by its queue counts at least one queued VM, also when only the reason
+    `queued` says so (an older runner without `vms_queued`)."""
+    strains = capacity.strain(slots_free)
+    if not strains:
+        return NOT_STRAINED
+    queued = int(capacity.optional.get("vms_queued", 0))
+    if STRAIN_QUEUE in strains:
+        queued = max(queued, 1)
+    return (int(STRAIN_SLOTS in strains), int(STRAIN_MEMORY in strains), queued)
 
 
 def _not_eligible(judged: Judged) -> str:
@@ -634,7 +669,7 @@ def _fresh(item: Candidate, now: datetime) -> bool:
 
 def _reason(items: list[Candidate], now: datetime) -> str:
     """Why nothing is eligible (module docstring): `device_outdated` when no candidate runs the task's model, or when
-    the candidates that run it have an online device only below the minimum runner version (KONZEPT E-88), else the
+    the candidates that run it have an online device only below the minimum runner version (KONZEPT E-89), else the
     reason among the candidates that run it and meet the minimum - a device that does not counts for no other
     reason."""
     if items and not any(item.runs_model for item in items):

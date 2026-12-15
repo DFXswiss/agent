@@ -10,7 +10,7 @@
   RAM use it was computed from, the hub's time of the measurement and whether it is fresh; null for a device that
   never reported one), the device's VMs with workgroup and sessions and the
   hardware name its runner proposed (`name_hint`) and, for a platform device, `serves` (ADR-471: the organizations it
-  serves, whether it joined this one by itself, its sessions and VMs) and `runner_version` (KONZEPT E-88: the running
+  serves, whether it joined this one by itself, its sessions and VMs) and `runner_version` (KONZEPT E-89: the running
   and the expected runner version, `below_minimum_version` for a device the hub gives no work), and a device the log
   does not know is not shown. For an admin a
   device without a label gets that proposal as its label once, without a question (`label_unnamed`, `named`). A device
@@ -123,7 +123,7 @@ def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
         **({} if hint is None else {"name_hint": hint}),
         # ADR-471: a platform device's organizations served, whether it joined this one by itself, its load
         **({"serves": serves} if isinstance(serves, dict) else {}),
-        # KONZEPT E-88: the running and the expected runner version, `below_minimum_version` gets no work (the hub
+        # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work (the hub
         # judges it; an older hub does not send it)
         **({"runner_version": version} if isinstance(version, dict) else {}),
     }

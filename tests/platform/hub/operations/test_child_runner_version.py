@@ -1,16 +1,15 @@
-"""U-HUB-operations (KONZEPT E-88, ADR-1299): no child of a `subagent.request` starts on a parent device whose runner is
+"""U-HUB-operations (KONZEPT E-89, ADR-1299): no child of a `subagent.request` starts on a parent device whose runner is
 below the minimum runner version.
 
 The scene of `test_child_model`: the parent's main session works on `device` (OLD), `other_device` (NEW) has room.
 After the parent started, OLD's runner falls below the minimum (its version is unknown, a runner older than the rule).
-With the hub switch `AGENT_HUB_CAPACITY_MOVE` off the child cannot go elsewhere and the request is denied with
-`workvm_unavailable`; with it on the child goes to NEW while NEW has room, else it is denied the same way; a child
-bound to its parent is denied as well; once OLD's runner meets the minimum the child starts on OLD again."""
+When OLD's runner has not announced `capacity.move` (ADR-1284 decision 6) the child cannot go elsewhere and the request
+is denied with `workvm_unavailable`; when it has, the child goes to NEW while NEW has room, else it is denied the same
+way; a child bound to its parent is denied as well; once OLD's runner meets the minimum the child starts on OLD
+again."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import replace
 from typing import Any, cast
 from uuid import UUID
 
@@ -31,17 +30,15 @@ from tests.platform.hub.operations.test_child_model import (
     _parent_on_old,
     _room,
 )
-from tests.platform.hub.operations.test_remote_children import _remote_child, _route, _state
+from tests.platform.hub.operations.test_remote_children import _older, _remote_child, _route, _state
 
 
-@pytest.fixture(params=[False, True], ids=["switch-off", "switch-on"])
-def moving(ops: Ops, request: pytest.FixtureRequest) -> Iterator[bool]:
-    """`AGENT_HUB_CAPACITY_MOVE` off and on."""
-    original = ops.hub.app.state.hub
-    state = ops.hub.app.state
-    state.hub = replace(state.hub, config=replace(state.hub.config, capacity_move=bool(request.param)))
-    yield bool(request.param)
-    ops.hub.app.state.hub = original
+@pytest.fixture(params=[False, True], ids=["parent-without-capacity-move", "parent-with-capacity-move"])
+def moving(ops: Ops, request: pytest.FixtureRequest) -> bool:
+    """OLD's runner without and with `capacity.move` (ADR-1284 decision 6)."""
+    if not request.param:
+        _older(ops, ops.device)
+    return bool(request.param)
 
 
 def _old(ops: Ops, version: int | None = None) -> None:
@@ -66,7 +63,7 @@ def test_no_child_on_a_parent_device_below_the_minimum(ops: Ops, moving: bool) -
     _old(ops)
     operation, answer = ops.decide(parent, SUBAGENT)
     if moving:
-        # the switch places the child on the compliant device with room
+        # a parent's runner of `capacity.move` takes `child_elsewhere`: the child goes to the compliant device with room
         assert ops.state(operation) == "accepted"
         assert _children(ops, operation) == [(ops.scene.other_device.id,)]
         _room(ops, ops.scene.other_device, children=0.5)
@@ -97,27 +94,22 @@ def test_an_instruction_to_a_resting_child_on_an_old_device_ends_it_like_a_faile
     """`subagent.instruct` to a child placed on another device (ADR-631 section 7) whose runner then falls below the
     minimum: its device state does not list the instruction, and the failover sweep ends the child like one on a failed
     device (`stopped`/`device_failed`; the main session elsewhere may ask for a new subagent)."""
-    original = ops.hub.app.state.hub
-    ops.hub.app.state.hub = replace(original, config=replace(original.config, capacity_move=True))
-    try:
-        _task, parent, request, child = _remote_child(ops)
-        other = ops.scene.other_device
-        assert _route(ops, request, child, "accepted", other) == [(1, "ok", None)]
-        ops.desk.walk(child, "vm_assigning", "prompt_delivering", "working", "idle", device=other)
-        instruct = ops.decide(parent, "subagent.instruct")[0]
-        assert _route(ops, instruct, child)[0][1] == "ok"
-        listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
-        assert [item["operation_id"] for item in listed[child]["child_prompts"]] == [instruct]
-        ops.desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", other.id)
-        listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
-        assert "child_prompts" not in listed[child]
-        assert failover_sweep.sweep(ops.hub.app.state.hub) == 1
-        assert ops.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [
-            ("stopped", "device_failed")
-        ]
-        assert ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", parent) != [("stopped",)]
-    finally:
-        ops.hub.app.state.hub = original
+    _task, parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    assert _route(ops, request, child, "accepted", other) == [(1, "ok", None)]
+    ops.desk.walk(child, "vm_assigning", "prompt_delivering", "working", "idle", device=other)
+    instruct = ops.decide(parent, "subagent.instruct")[0]
+    assert _route(ops, instruct, child)[0][1] == "ok"
+    listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
+    assert [item["operation_id"] for item in listed[child]["child_prompts"]] == [instruct]
+    ops.desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", other.id)
+    listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
+    assert "child_prompts" not in listed[child]
+    assert failover_sweep.sweep(ops.hub.app.state.hub) == 1
+    assert ops.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [
+        ("stopped", "device_failed")
+    ]
+    assert ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", parent) != [("stopped",)]
 
 
 def test_the_placement_never_falls_back_to_a_parent_below_the_minimum(ops: Ops) -> None:
@@ -132,6 +124,13 @@ def test_the_placement_never_falls_back_to_a_parent_below_the_minimum(ops: Ops) 
         assert placement.device_for(connection, row, UUID(ops.device.id), now, 30) == UUID(ops.scene.other_device.id)
         connection.rollback()
     _room(ops, ops.scene.other_device, children=0.5)
+    with ops.hub.pool.connection() as connection:
+        row = cast(TaskRow, lock_task(connection, task))
+        assert placement.device_for(connection, row, UUID(ops.device.id), now, 30) is None
+        connection.rollback()
+    # a parent's runner without `capacity.move` keeps its child (ADR-1284 decision 6) - but never below the minimum
+    _room(ops, ops.scene.other_device)
+    _older(ops, ops.device)
     with ops.hub.pool.connection() as connection:
         row = cast(TaskRow, lock_task(connection, task))
         assert placement.device_for(connection, row, UUID(ops.device.id), now, 30) is None

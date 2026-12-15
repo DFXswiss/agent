@@ -154,7 +154,7 @@ describe('device list', () => {
     expect(screen.queryByText('Device without a name')).toBeNull();
   });
 
-  it('marks a device whose runner is below the minimum version with both versions (KONZEPT E-88)', async () => {
+  it('marks a device whose runner is below the minimum version with both versions (KONZEPT E-89)', async () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
     devices[0] = hubRow(w.others.dev1.id, { runner_version: { state: 'below_minimum_version', running: 1, expected: 2 } });
     devices[1] = hubRow(w.others.dev2.id, {

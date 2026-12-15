@@ -89,13 +89,12 @@
 - per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
   a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
   hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
-- per main session, only behind the gate `AGENT_HUB_CAPACITY_MOVE` - or, whatever the gate says, for a request of
-  the queue rule of ADR-953 (`agent_hub.capacity.marks.QUEUE_MARK_SQL`) - and while its mark `release_requested` is
-  open and unanswered: `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
+- per main session, while its mark `release_requested` is open and unanswered (ADR-631, ADR-953; no gate since
+  ADR-1284): `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
   moves to a device with room (ADR-631 section 3, `agent_hub.capacity.marks.listing`).
 - `pending_prompts` / `delivered_prompt_event_ids`: the prompt routing of `agent_hub.sessions.prompts` for the main
   sessions in `sessions` (pending only while the session is not `stopping` and the hub does not hold its prompts back
-  for a move, `agent_hub.capacity.marks.held`, nor for a device below the minimum runner version: KONZEPT E-88, a
+  for a move, `agent_hub.capacity.marks.held`, nor for a device below the minimum runner version: KONZEPT E-89, a
   session there that has started gets no new prompt and no open `child_prompts`, `runner_version.withheld`).
 - `prompt_queue` (KOR-46, ADR-083 sections 1 and 3), always sent: among `pending_prompts`, `via_agent` the prompts the
   hub received from their author's agent (the runner's sender line names it) and `withdrawn` those whose author asked
@@ -213,16 +212,14 @@ def _placed(request: StateRequest, sessions: list[dict[str, Any]], below: bool) 
 
 
 def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
-    """`release` of each main session the hub asks to release (behind the gate; with the gate off only the move of a
-    task whose work VM start is stuck, ADR-953, `marks.QUEUE_MARK_SQL`), and the main
-    sessions whose prompts the hub holds back for a move (module docstring; with the gate off only one `stopping` for a
-    move, `marks.held`)."""
+    """`release` of each main session the hub asks to release, and the main sessions whose prompts the hub holds back
+    for a move (module docstring, `marks.held`)."""
     ids = [item["session_id"] for item in mains]
-    releases = marks.listing(request.connection, ids, gate=request.config.capacity_move)
+    releases = marks.listing(request.connection, ids)
     for item in mains:
         if item["session_id"] in releases:
             item["release"] = releases[item["session_id"]]
-    return marks.held(request.connection, ids, gate=request.config.capacity_move)
+    return marks.held(request.connection, ids)
 
 
 def _program(item: dict[str, Any], program: str | None, family: str | None, model: str | None) -> None:
@@ -361,6 +358,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     )
     return {
         "vm_class": device_class[0],
+        # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
+        "default_cpus": vm_size.default_cpus(device_class[0]),
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -375,6 +374,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
 SECTION = Section(
     fields=(
         "vm_class",
+        "default_cpus",
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

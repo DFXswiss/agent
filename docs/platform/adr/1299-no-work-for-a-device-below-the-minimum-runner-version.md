@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-15), the owner's rule of 2026-12-15 after a hub release ran ahead of the runners
 
-- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
+- [KONZEPT](../KONZEPT.md): [E-89](../KONZEPT.md#e-89), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no
 - Summary: Every release has one runner version, a whole number the runner names on every connection of its live channel; the hub release expects the version of its own release.
   A device whose running runner is below it, or names none, gets no new work from the hub: no session, follow-up, move, successor, subagent and no operation handed to it as a central executor.
@@ -40,7 +40,7 @@ The runner decides nothing with the number (rule E-76); the hub judges it.
 - The scheduler's candidates carry `Candidate.below_minimum` (`agent_hub.scheduler.load.candidates`), and such a device is not eligible (point 1a of `agent_hub.scheduler.core`, right after online).
   Every path that takes its candidates there respects it: a new session, a follow-up, the successor after a device failure, the moves of ADR-631, a subagent placed elsewhere and the rescheduling of waiting sessions.
 - A chosen device below the minimum is left like any device that is not eligible (rule E-78 point 6).
-- A subagent of a parent whose device is below the minimum starts on another device that has room, never on the parent's device (`agent_hub.operations.placement.below_minimum`); without one the `subagent.request` is denied with the existing code `workvm_unavailable`, which an older runner reads.
+- A subagent of a parent whose device is below the minimum starts on another device that has room and announced `capacity.move`, never on the parent's device (`agent_hub.operations.placement.below_minimum`), also not for a child bound to its parent; the child goes elsewhere only when the parent's runner announced `capacity.move` too (ADR-1284 decision 6: an older runner refuses `child_elsewhere`); otherwise the `subagent.request` is denied with the existing code `workvm_unavailable`, which an older runner reads.
 - A central executor below the minimum is handed no operation (`agent_hub.central.store.route_operation`); the session's own device executes it as before.
   The shared checks of the central executors leave it out as well (`central.store.serving` and `online`, through `current`), so it takes no device request, serves no relay and holds no secrets function; it is neither an organization's GitHub reader (`repos.store.reader_of`) nor the DFX key issuer (`models.dfx.issuer`).
 - A prompt and an instruction of `subagent.instruct` are work as well.
@@ -79,7 +79,7 @@ The release command lives with the hub stack in the operator's infrastructure re
 - Released in the order of section 6, no device is held back except one whose runner did not switch (on 2026-12-15 the Mac mini M6 that still ran an older release, as intended).
 - Released in the usual order (hub first), every device takes no new work from the hub's switch until its runner switched, and work waits visibly meanwhile; in DEV and STG the hub's timer switches the hub at the merge by itself, so there the runner phase must follow at once.
 - Work already handed to an older device before it fell below the minimum (a start in its queue) is not withdrawn by this rule; the moves of ADR-631 still take a task off a short device.
-  Moving such queued work away is a follow-up after the rebuild of those moves (#1284).
+  Moving such queued work away is a follow-up on the moves as #1284 rebuilt them.
 
 ## Alternatives
 

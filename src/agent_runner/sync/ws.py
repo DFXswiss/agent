@@ -38,7 +38,7 @@ through a signed HTTP fetch by the hint handlers.
   derived from the exact current ready golden's builder receipt alone). A
   header, not a query parameter: an older hub refuses unknown query parameters but ignores unknown headers.
 - The same request names the runner version of this release in the header `Agent-Runner-Version` (`RUNNER_VERSION`,
-  KONZEPT E-88): the hub gives no work to a device whose runner is below the version it expects.
+  KONZEPT E-89): the hub gives no work to a device whose runner is below the version it expects.
 - The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
   which an admin's client writes once while the device has none and the web shows while no label is known.
@@ -74,7 +74,7 @@ FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
 RUNNER_VERSION = 1
-"""The runner version of this release (KONZEPT E-88, ADR-1299), named in `VERSION_HEADER` on every connection: a
+"""The runner version of this release (KONZEPT E-89, ADR-1299), named in `VERSION_HEADER` on every connection: a
 release raises it when its hub needs the runner of that release. The hub gives a device whose running runner is below
 the version it expects (`agent_hub.device.runner_version.MINIMUM`, kept equal to this by a test) no work. A fact of
 the release that the runner only reports; it decides nothing with it (rule E-76)."""
@@ -108,6 +108,7 @@ FEATURES = (
     "profile.tools",
     "mac.booking",
     "vm.cpus",
+    "capacity.move",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -152,7 +153,11 @@ assigns them only to a valid central executor (rule E-62), so on every other dev
 `mac.request` and `mac.release`, the section `mac_bookings` of the device state, ADR-1106), so the hub answers the
 order only to such a device, whose parser takes the field; `vm.cpus` - it reads `child_vm_cpus` of the registration
 answer of `subagent.request`, the size of a new VM of a child the device state does not list yet (ADR-1085), so the
-hub answers the field only to such a device."""
+hub answers the field only to such a device; `capacity.move` - it takes part in the moves of ADR-631 and ADR-1284: it
+takes `child_elsewhere` in the registration answer of `subagent.request` (a remote child, `agent_runner.subagents
+.remote`), answers the release requests of `capacity_move` and claims a start outside the permitted access while the
+hub sends `outside_claims` (ADR-775 section 3), so the hub places a child elsewhere, moves a task and sends those two
+fields only for such a device (protocol compatibility, no switch)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

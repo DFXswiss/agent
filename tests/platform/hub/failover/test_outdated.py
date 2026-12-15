@@ -1,4 +1,4 @@
-"""U-HUB-failover (KONZEPT E-88, ADR-1299 section 3): a new prompt to a device whose runner is below the minimum runner
+"""U-HUB-failover (KONZEPT E-89, ADR-1299 section 3): a new prompt to a device whose runner is below the minimum runner
 version is not delivered there - the device counts as offline for it - and the failover sweep continues the resting
 session as a successor on a device that meets the minimum, from the newest checkpoint; without such a device the
 successor waits `device_outdated` until the rescheduling places it. A running turn is never ended."""

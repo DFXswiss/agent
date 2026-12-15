@@ -1,4 +1,4 @@
-"""New instructions to a device whose runner is below the minimum runner version (KONZEPT E-88, ADR-1299 section 3).
+"""New instructions to a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299 section 3).
 
 A prompt and an instruction of `subagent.instruct` are work the hub gives (the owner's rule: „keine Aufträge“). For new
 instructions the hub treats an online device below the minimum exactly like an offline one, and continues its work the

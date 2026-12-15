@@ -77,7 +77,7 @@ _REQUEST = (
 
 def issuer(connection: Connection, now: datetime, window: int) -> UUID | None:
     """The elected issuer (module docstring), None without one; never a device whose runner is below the minimum runner
-    version (KONZEPT E-88)."""
+    version (KONZEPT E-89)."""
     row = connection.execute(
         "SELECT d.id FROM hub.dfx_issuer i JOIN hub.device d ON d.id = i.device_id AND d.kind = 'platform'"
         f" AND d.state = 'active' AND {runner_version.meets_sql('d')}"

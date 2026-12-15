@@ -2279,11 +2279,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
   `.agent/ci.json`, den Guard, den Treiber),
   wird nie automatisch gemerged.
-  Auto-Merge ist nie von selbst an.
+  Die Arbeitsweise `auto_merge` ist nie von selbst an; seit dem Entscheid des Owners vom 2026-12-14 merged der Hub aber jeden fertigen Pull Request in `develop` auch ohne sie (Nachtrag unten).
 - **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
   Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor.
   Einschalten kann nur eine
   Person (im Web, mit dem Agentenwerkzeug oder mit den Worten ihrer Anweisung); eine Session darf nur ausschalten.
+- **Nachtrag (Entscheid des Owners vom 2026-12-14, „merge by default“):** „du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!“
+  Der Hub merged jeden fertigen Pull Request in eine erlaubte Basis (`develop`) von selbst, ohne Einstellung und ohne Arbeitsweise ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md#owner-decision-of-2026-12-14-merge-by-default), „Owner decision of 2026-12-14: merge by default“).
+  „Wie der Task“ ist damit der Normalfall und heisst: der Hub merged, sobald der Pull Request fertig ist.
+  „Aus“ bei einem Pull Request ist der ausdrückliche Verzicht einer Person, und der Schalter der Arbeitsgruppe ist der Notstopp.
+  Releases, Pull Requests aus Forks und Änderungen geschützter Pfade bleiben bei einer Person.
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -2366,6 +2371,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Alles andere der Abos bleibt an seinem einen Ort, der Seite „Meine Abos“; dorthin führt ihr Navigationseintrag.
     Auch „Wann wieder frei – ohne weiteren Verbrauch“ bleibt dort (Auftraggeber, 2026-12-15).
   - **Umsetzung:** [ADR-1189](adr/1189-start-page-net-free.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module mit diesem Entscheid als Grund.
+- **Ausnahme (2026-12-15) – Gerätekapazität auf der Startseite:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): Das Diagramm „Netto frei im Verlauf“ der Gerätekapazität soll zusätzlich auf die Startseite, direkt unter das Diagramm „Netto frei“ der Abos: „das sind die 2 wichtigsten Kernmarken“.
+    Darunter zwei Stunden-Diagramme der genutzten Gerätekapazität, nach Person und nach Art, die ebenso auf der Monitoring-Seite stehen (gleiche Komponente).
+  - **Geltungsbereich:** Solange der Schalter `start_device_capacity` (`src/agent_hub/features.json`) an ist, stehen das Diagramm „Netto frei im Verlauf“ der Geräte und die zwei Stunden-Diagramme auch auf der Startseite `/o/:org`, offen und je unter einer eigenen Überschrift („Abos: netto frei“, „Geräte: netto frei“).
+    Sie kommen aus denselben Antworten des Hubs und aus denselben Komponenten wie auf der Monitoring-Seite; nichts wird ein zweites Mal berechnet.
+  - **Umsetzung:** [ADR-1291](adr/1291-device-capacity-on-the-start-page.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module von `CapacityChart` mit diesem Entscheid als Grund.
 
 <a id="e-62"></a>
 
@@ -2410,6 +2421,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
   **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; ob er dafür einen eigenen Schreibzugang hält, ist offen ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), D-1).
 
 <a id="e-63"></a>
 
@@ -2595,6 +2607,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Rohmesswerte ohne Rollup (eine Arbeits-VM, die nicht lief, ein verspäteter Wert, ein Fenster ohne Rollup) kommen weiter ins Archiv und bleiben 90 Tage (Klasse `sample-unrolled-expired` von `agent-hub storage-cleanup`).
   - **Bleibt unter E-66:** Anhänge, Rollups, der letzte Checkpoint jeder Session, die Metadaten entfernter Objekte, `hub.row_history`, die Ereignisse und das Audit.
     Keine Audit-Zeile wird geändert oder entfernt; `audit verify` ist nicht berührt.
+    Seit dem zweiten Entscheid vom 2026-12-15 (unten) bleibt der letzte Checkpoint einer Session über 32 MiB, versiegelt vor dem 2026-12-11, nur noch, solange an seinem Task eine Session arbeitet; sonst darf ihn der Betrieb von Hand entfernen (Klassen `checkpoint-oversized`, `checkpoint-oversized-idle`).
   - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile.
     Die bis dahin gespeicherten Zeilen der sechs Archive hat in der Produktion `20261215011719_empty_six_archives` am 2026-12-15 um 03:40 UTC gelöscht (DFXswiss/agent#1256, gemergt und ausgeliefert, Ergänzung vom 2026-12-15 unten); später archivierte Zeilen entfernt das Werkzeug `agent-hub storage-cleanup` von Hand (DFXswiss/agent#1127).
     Sie läuft nach `20261214151831_restore_archives` (DFXswiss/agent#1182), die die Archive überall wieder anlegt, wo sie fehlen, und verweigert den Lauf, solange diese nicht angewendet ist ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B 2026-12-14).
@@ -2612,6 +2625,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Auf DEV und STG leert sie ein Archiv, das seit der Wiederherstellung Zeilen gesammelt hat, ebenso; ein leeres berührt sie nicht.
   - **Bleibt:** die Metadaten entfernter Objekte (`context_object_removed`, `attachment_object_removed`), die Kopier-Trigger der Live-Tabellen, jede Live-Tabelle, `hub.row_history`, die Ereignisse und das Audit; die Audit-Kette wird nicht berührt und bleibt prüfbar (`agent-hub audit verify`).
   - **Zurück** nur aus einer Kopie von vor der Migration, etwa dem Wiederherstellungspunkt des Releases ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
+- **Ergänzt am 2026-12-15 (zweiter Entscheid) – die Altlasten der Checkpoints und Protokolle werden gelöscht:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15, in seiner Session): „mach es selbst“, auf die Vorlage, die vor den Grenzen gespeicherten Altlasten zu löschen, soweit Signaturen, Audit-Kette und Wiederherstellbarkeit gewahrt bleiben.
+  - **Was:** Klassen von `agent-hub storage-cleanup`, die der Betrieb von Hand und nur namentlich anwendet.
+    Live-Checkpoints über 32 MiB geschlossener oder gescheiterter Tasks (`checkpoint-oversized`), dieselben ruhender Tasks als eigene Klasse (`checkpoint-oversized-idle`), gespeicherte Protokolle von Tasks, an denen keine Session arbeitet (`log-stored`), und die archivierten Chunks beider (`checkpoint-oversized-archive`, `log-archive`).
+    Die Klassen nehmen nur Checkpoints, die vor dem 2026-12-11T00:00Z versiegelt wurden, und Protokolle, die der Hub vor dem 2026-12-13T00:00Z angenommen hat; spätere bleiben.
+  - **Bleibt bei diesen Klassen:** die Metadaten jedes entfernten Objekts (`context_object_removed`), jedes Ereignis, das Audit und seine Kette, `hub.row_history`.
+  - **Die zwei weiteren Entscheide vom 2026-12-15** setzen eigene Pull Requests um ([ADR-111](adr/111-bounded-hub-storage.md), zweiter Nachtrag 2026-12-15).
+    Die vor dem 2026-12-14T00:00Z gespeicherten Inhalte der Ereignisse `session.tool`, `operation.result`, `workvm.run` und `session.file` über der Grenze ihrer Art werden gelöscht („Alles vor dem 14.12.“, #1303).
+    Die Audit-Zeilen `read.device.pull`, `read.session.get_operation` und `read.session.get_subagent_result` der behobenen Fehler (#1128, #1019) werden mit einem neuen signierten Ankerpunkt gelöscht („Löschen mit neuem Ankerpunkt“, #1302).
 
 <a id="e-67"></a>
 
@@ -2674,6 +2696,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   nennt die Plattform der fortgesetzten Session und auf der Aufgabe (Pfade und Anzahlen).
   Gespeicherte Checkpoints
   bleiben, [E-66](#e-66) gilt.
+  Ausgenommen sind seit dem 2026-12-15 Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, von Tasks, an denen keine Session arbeitet: sie darf der Betrieb von Hand entfernen (zweiter Entscheid vom 2026-12-15 unter [E-66](#e-66)).
   - **Wortlaut:** „agent hub soll keine code kopieren speichern, das macht git“ (Entscheid des Auftraggebers vom
     2026-12-12).
   - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
@@ -3186,6 +3209,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [runner-logic-inventory.md](runner-logic-inventory.md); die Prüfung `tests/platform/test_runner_decisions.py` hält
   den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Für die Koordination entscheidet der Hub nicht nur, er führt sie auch selbst aus; das Gerät führt nur CI-Jobs, Sessions und VMs aus ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
 
 <a id="e-77"></a>
 
@@ -3392,6 +3416,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Prüfung `tests/platform/test_runner_only_hosts_vms.py` hält die Regeltexte, die Dienste eines Geräts und die Liste
   der offenen Abweichungen fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Ein Runner-Gerät führt CI-Jobs, Sessions und VMs aus und nichts anderes; jede Koordination läuft auf dem Hub ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
 - **Nachtrag 2026-12-14 (Auftraggeber, Entscheid A, Pull Requests #1069 und #1176):**
   Die offene Abweichung von [E-62](#e-62) wird auf die Familie `openai` erweitert (Punkt 8: das kann nur der Auftraggeber).
   Grundlage: Der Auftraggeber entschied „codex und claude vollständig identisch machen“.
@@ -3424,7 +3449,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Grösse gibt es nicht.
      Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
      **Geändert durch [E-84](#e-84)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.
-     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1, 2, 4, 8 oder 12; jede Anforderung, auch die einer Session-VM und eines CI-Laufs, nennt die Kerne, und die VM hat genau diese Kerne, zweimal so viele GiB RAM (mit 12 Kernen in der Klasse M6 allen RAM des Geräts, [E-84](#e-84) Punkt 12) und fünfzehnmal so viele GiB Festplatte.
+     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1, 2, 4, 8 oder 12; die einzige Grössenangabe jeder Anforderung, auch der einer Session-VM und eines CI-Laufs, ist die Anzahl Kerne, ohne sie 1 Kern ([E-84](#e-84) Punkt 2).
+     Die VM hat genau diese Kerne, zweimal so viele GiB RAM (mit 12 Kernen in der Klasse M6 allen RAM des Geräts, [E-84](#e-84) Punkt 12) und fünfzehnmal so viele GiB Festplatte.
   2. **Obergrenze.**
      Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.
      Wer mehr
@@ -3685,7 +3711,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-84"></a>
 
-### E-84 – VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM: die Grössen 1, 2, 4, 8 und 12 Kerne, jede Anforderung nennt die Kerne
+### E-84 – VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM: die Grössen 1, 2, 4, 8 und 12 Kerne, die einzige Grössenangabe sind die Kerne, ohne sie 1 Kern
 
 - **Datum:** 2026-12-14
 - **Regel:**
@@ -3700,9 +3726,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Auf Geräten der Klasse M6 wird sie nicht überbucht: Die Festplatten aller VMs, die ein solches Gerät vergibt, passen zusammen auf das Gerät (zur Klasse M5 Punkt 11).
      Herleitung der 15 GiB (Messung auf dem Mac Mini M6 der Plattform, 2026-12-14): eine SSD von 256 GB gibt etwa 245 GB = 228 GiB; 12 × 15 = 180 GiB lassen 48 GiB (etwa 52 GB) für macOS, Images und den Runner.
      15 GiB ist die grösste ganze Zahl mit sicherer Reserve: 16 GiB liessen nur 36 GiB, ohne Platz für ein macOS-Update, und 20 GiB je Paket (240 GiB) passten nicht ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D3).
-  2. **Jede Anforderung nennt die Kerne.**
-     Wer eine VM anfordert, nennt immer die Anzahl CPU-Kerne N; RAM und alles Übrige ergeben sich daraus.
-     Eine Anforderung ohne Kerne, mit einer Zahl, die nicht in der Grössentabelle der Klasse steht, oder mit einem RAM oder einer Festplatte, die nicht zu dieser Grösse gehören, wird abgelehnt; es gibt keine Rundung, keinen Ausweichwert und keine Voreinstellung für eine Anforderung.
+  2. **Die einzige Grössenangabe sind die Kerne; ohne sie 1 Kern.**
+     Die einzige Grössenangabe einer Anforderung ist die Anzahl CPU-Kerne N; RAM und alles Übrige ergeben sich daraus.
+     Eine Anforderung mit einer Zahl, die nicht in der Grössentabelle der Klasse steht, mit einem Grössennamen oder mit einem RAM oder einer Festplatte, die nicht zu dieser Grösse gehören, wird sofort abgelehnt; es gibt keine Rundung und keinen Ausweichwert.
+     Voreinstellung (Entscheid des Auftraggebers vom 2026-12-15, in seinen Worten: „wenn man nichts mitgibt bekommt man 1 Kern“): Eine Anforderung einer VM, die keine Grösse nennt (keine Kerne und keine Ressourcen-Deklaration), bekommt 1 Kern, bei jedem Gast; der Hub gibt diesen Wert vor, das Gerät wendet ihn nur an ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Addendum 2026-12-15).
   3. **Alle Arten gleich.**
      Session-VM, Arbeits-VM, Test-VM, Browser-VM, die VM eines Subagenten, vorbereitete VMs eines Pools und CI-Läufe für GitHub werden in diesem Punkt identisch behandelt.
   4. **Die grösste passt auf die Mindesthardware.**
@@ -3905,7 +3932,32 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-88"></a>
 
-### E-88 – Ein Gerät, dessen Runner unter der erwarteten Mindestversion läuft, bekommt vom Hub keine Aufträge
+### E-88 – Hub-Arbeit läuft nur auf dem Hub: Runner-Geräte machen CI, Sessions und VMs
+
+- **Datum:** 2026-12-15
+- **Regel:** Ein Runner-Gerät macht genau drei Dinge: es führt CI-Jobs aus, es führt die Sessions von Aufgaben aus, und es betreibt Ubuntu-VMs (Arbeits-VMs, Gäste).
+  Dazu kommt nur, was diese drei zwingend brauchen: Koppeln, Lebenszeichen und Kapazität, das Empfangen der eigenen Jobs und das Melden ihrer Ergebnisse.
+  Alles andere ist Koordination und läuft nur auf dem Hub: jedes Lesen und Schreiben bei GitHub für die Koordination, das Benachrichtigen von Sessions, die Zeitplanung, Aufräumjobs, Audits und jeder periodische oder Hintergrundjob, der keine Aufgabe ausführt.
+  Koordination bei GitHub ist der Zustand und die Überwachung der Pull Requests, Entscheid und Ausführung des Auto-Merge, der Start der CI-Gate-Workflows, das Bereit-Markieren, das Erkennen von Konflikten und die Anweisungen dazu.
+  Der Hub entscheidet die Koordination und führt sie selbst aus, mit eigenen Zugängen zu GitHub und eigenem Budget der Abruflimits; jeder Lesefehler wird laut gezeigt, mit dem Fehler von GitHub und dem Kontingent des Kontos, nie als stilles Warten.
+  Es gibt keinen Ausweichweg über ein Gerät.
+- **Wortlaut:** „Hub work has to happen on the hub and nowhere else.“
+  Später am selben Tag: „Hub work happens on the hub and nowhere else.
+  If any other activity that has nothing to do with executing tasks lives on the runner devices, it must be corrected completely.
+  The central coordination is the hub; the runners do CI, Claude sessions and Ubuntu VMs.“
+  (Entscheide des Auftraggebers vom 2026-12-15, über den Agenten erteilt.)
+- **Bezug:** Anlass: Am 2026-12-15 blieb der Auto-Merge von 18:30 bis 19:10 UTC für zehn fertige Pull Requests auf `waiting - unread` ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), Kontext).
+  Die Überwachung des Geräts las die Fakten des Auto-Merge mit dem Merge-Konto auch bei knappem Kontingent weiter, ohne dessen Rest zu prüfen; das Kontingent der Installation 189561978 (7850 Anfragen je Stunde) war um 14:12, 19:12 und 19:35 UTC erschöpft.
+  Das Lesen scheiterte, das Gerät verschluckte den Fehler, und der Hub zeigte „unread“ ohne Fehler und ohne Kontingent; die Kette im Code und was davon belegt ist, steht in ADR-1316, Kontext.
+  Schärft [E-76](#e-76) (ein Gerät entscheidet nichts) und [E-78](#e-78) (reine VM-Hoster): für die Koordination führt das Gerät auch nichts aus; die Aufteilung „der Hub entscheidet, das Gerät führt aus“ von [ADR-820](adr/820-a-device-decides-nothing.md) gilt nur noch für die Ausführung.
+  Ändert [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 und §6 und [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) (das überwachende Gerät führt den Merge aus).
+  Ein Schreibzugang des Hubs zu GitHub wäre eine weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83); er ist offen (ADR-1316, offene Entscheidung D-1).
+- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, offene Entscheidungen D-1 bis D-6); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
+  Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
+
+<a id="e-89"></a>
+
+### E-89 – Ein Gerät, dessen Runner unter der erwarteten Mindestversion läuft, bekommt vom Hub keine Aufträge
 
 - **Datum:** 2026-12-15
 - **Regel:**
@@ -4220,6 +4272,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt
+- Regel / Stelle: [E-78](#e-78), [E-88](#e-88) Koordination auf den Runner-Geräten
+  - Gebauter Stand heute (`develop` 6bb135b): Die Runner-Geräte koordinieren noch selbst.
+    Sie überwachen die Pull Requests und lesen die Fakten des Auto-Merge (`github/watch.py`, `github/automerge.py`), mergen, markieren bereit und starten das CI-Gate, prüfen den Text der Pull Requests, halten die Branches aktuell und prüfen verschobene Ziele (`github/keeper.py`, `github/moved_target.py`).
+    Sie führen das Approval-Gate aus, lesen die Repository-Übersicht und den Zustand eines Pull Requests auf Anfrage (`github.pull_status`), melden Ergebnisse und Pflichten gemergter Pull Requests, koordinieren im CI-Controller, liefern Notizen an Sessions aus und betreiben die Treiber der Arbeitsweisen und die Telegram-Brücke.
+    Die vollständige Liste mit Klassen steht in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält sie fest
+  - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P6 und P11a nach dem Entscheid D-1, P10 nach D-1 und D-3, P9 nach D-4 und D-5, P11b nach D-6
 - Regel / Stelle: [E-81](#e-81) Weitere Agentenprogramme
   - Gebauter Stand heute: Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029).
     Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
@@ -4263,6 +4321,34 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
     Es gibt keine Messung der Dauer jeder Anfrage und jeder Anweisung, keinen Alarm für eine einzelne Anfrage über der Grenze, keine Ansicht für den Betreiber, keinen Test in CI, der fehlschlägt, wenn eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht, und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7)
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers
+- Regel / Stelle: [E-87](#e-87) Die Routen des Routings der Prompts nach Pull Request #1190: der Gerätezustand eines grossen Batches und die kalten Anfragen
+  - Gebauter Stand heute: Pull Request #1190 macht die Lesungen von hub.audit ohne passenden Index im Routing (`MAIN_SESSIONS_SQL` in `agent_hub.sessions.prompts`) und in den Prüfungen um es herum zu Index-Abfragen; den Rest repariert er nicht.
+    Gemessen je Anfrage nach ADR-1191 Abschnitt 2, vom Übergeben der Anfrage an die Anwendung bis zum letzten Byte der Antwort, am echten Hub über HTTP; je Zelle 5 Anfragen kalt (vorher 3) und 50 warm, Median und schlechteste Anfrage, der Wert vor #1190 in Klammern.
+    Volumen: 4'010'959 Audit-Zeilen, 1'864'681 Übergänge, 900'411 Prompt-Ereignisse und 7'756 Sessions in 901 Tasks, dazu ein nicht vakuumierter Rest von 10'000 Übergängen und 10'000 Audit-Zeilen.
+    Ganz kalt heisst: PostgreSQL und der Hub neu gestartet und der Seiten-Cache des Betriebssystems geleert; Audit kalt: ebenso, dann jede Tabelle und jeder Index des Schemas hub ausser hub.audit im Seiten-Cache.
+    `GET /v1/device/state` für ein Gerät mit 30 Tasks (405 Main-Sessions, 108'947 Übergänge, rund 48'000 Prompts) hält 100 ms in keiner Zelle: ganz kalt 4,5 s, schlechteste 5,6 s (29,7 s); Audit kalt 505 ms, schlechteste 676 ms (31,7 s); warm 332 ms, schlechteste 547 ms, alle 50 über 100 ms (965 ms).
+    Ursache warm (Profil einer Anfrage von 335 ms): `prompts.task_prompts` liest und baut bei jeder Anfrage alle Prompts der 30 Tasks (179 ms, davon 64 ms die Anweisung auf hub.event), das Routing braucht dazu 40 ms (`main_sessions` 25 ms, `route` 15 ms), die 30 Einträge der Sessions 41 ms; die 210 Anweisungen der Anfrage zusammen 181 ms.
+    Ursache ganz kalt (Profil einer Anfrage von 5,9 s): die Anweisung von `prompts.task_prompts` braucht 5,37 s, weil sie die Zeilen aller Prompts des Batches aus kalten Seiten von hub.event liest, die in der Reihenfolge des Empfangs über die Tabelle verteilt liegen; `MAIN_SESSIONS_SQL` braucht 153 ms für die Übergänge der 405 Main-Sessions, meist beendeter.
+    Für ein Gerät mit einem Task (15 Main-Sessions, 4'152 Übergänge) hält nur warm: 38 ms, schlechteste 61 ms (64 ms, schlechteste 153 ms); ganz kalt 470 ms (3,0 s), Audit kalt 140 ms (1,5 s).
+    `GET /v1/tasks/{task}/queue` hält nur warm: 18 ms, schlechteste 21 ms (26 ms); ganz kalt 306 ms (2,2 s), Audit kalt 96 ms, schlechteste 119 ms, 2 von 5 über 100 ms (886 ms).
+    Das Zurückziehen eines Prompts (`POST /v1/tasks/{task}/prompts/{event}/withdraw`) hält nur warm: 24 ms, schlechteste 35 ms (47 ms); ganz kalt 309 ms (1,4 s), Audit kalt 100 ms, schlechteste 150 ms, 3 von 5 über 100 ms (822 ms).
+    `POST /v1/device/outbox` mit einem Übergang `idle` hält nur warm: 38 ms, schlechteste 96 ms (36 ms, schlechteste 212 ms); ganz kalt 421 ms, schlechteste 862 ms (385 ms), Audit kalt 100 ms, schlechteste 108 ms, 2 von 5 über 100 ms (87 ms).
+    Zweite Messung (2026-12-15) mit demselben Mass und denselben Zellen: der Kopf 422a84d gegen develop 7a4f964, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd, je Zelle 5 Anfragen kalt und 50 warm; Median, p95 und schlechteste Anfrage, der Wert vor #1190 in Klammern.
+    Bestand der zweiten Messung: 4'010'980 Audit-Zeilen, 1'966'128 Übergänge, 946'853 Prompt-Ereignisse und 7'824 Sessions in 902 Tasks, dazu ein nicht vakuumierter Rest von 10'000 Übergängen und 10'000 Audit-Zeilen.
+    `POST /v1/device/outbox` mit einem Übergang `idle`, abwechselnd 20 Anfragen ganz kalt, 20 Audit kalt und 200 warm je Seite: warm 29 ms, p95 43 ms, schlechteste 87 ms (30 ms, 44 ms, 71 ms); Audit kalt 66 ms, schlechteste 89 ms (69 ms, 96 ms); ganz kalt 352 ms, schlechteste 491 ms, 20 von 20 über 100 ms (361 ms, 742 ms).
+    Nachher minus vorher im Median, mit dem 95-%-Intervall eines Bootstraps: warm −0,7 ms (−2,3 bis +1,6 ms), Audit kalt −2,9 ms (−10,0 bis +8,6 ms), ganz kalt −8,7 ms (−62,7 bis +11,0 ms); eine Verlangsamung dieser Route durch #1190 zeigt die Messung in keiner Zelle.
+    `POST /v1/device/outbox` mit einem Übergang `stopped`, der eine Main-Session beendet: warm 34 ms, p95 50 ms, schlechteste 110 ms, 1 von 50 über 100 ms (165 ms, p95 365 ms, 33 von 50 über 100 ms); Audit kalt 75 ms, schlechteste 90 ms (249 ms, 565 ms); ganz kalt 258 ms, schlechteste 324 ms, 4 von 5 über 100 ms (618 ms, 1,4 s).
+    `POST /v1/device/outbox` mit der Antwort `busy` (`session_release`) auf eine offene Freigabe: warm 26 ms, p95 34 ms, schlechteste 43 ms (27 ms, 34 ms, 49 ms); Audit kalt 78 ms, schlechteste 79 ms (69 ms, 77 ms); ganz kalt 351 ms, schlechteste 516 ms, 5 von 5 über 100 ms (403 ms, 516 ms).
+    Dieselbe Route Audit kalt nachgemessen, abwechselnd 20 Anfragen je Seite: 67 ms, p95 87 ms, schlechteste 113 ms, 1 von 20 über 100 ms (69 ms, 113 ms, 118 ms, 2 von 20); nachher minus vorher im Median −1,5 ms (95-%-Intervall −8,8 bis +6,3 ms), keine Verlangsamung gezeigt.
+    `POST /v1/device/outbox` mit einem Übergang `idle` einer Session, deren Task `move_after_turn` trägt: warm 32 ms, p95 49 ms, schlechteste 54 ms (33 ms, 49 ms, 62 ms); Audit kalt 77 ms, schlechteste 86 ms (169 ms, 180 ms); ganz kalt 490 ms, schlechteste 660 ms, 5 von 5 über 100 ms (456 ms, 626 ms).
+    Dieselbe Route ganz kalt nachgemessen, abwechselnd 20 Anfragen je Seite: 386 ms, p95 552 ms, schlechteste 769 ms, 20 von 20 über 100 ms (402 ms, 614 ms, 777 ms); nachher minus vorher im Median −16,4 ms (95-%-Intervall −117,0 bis +94,2 ms), keine Verlangsamung gezeigt, bei grosser Streuung der kalten Anfragen.
+    `GET /v1/sessions/{session}` einer Main-Session des Batches: warm 12 ms, p95 18 ms, schlechteste 21 ms (13 ms, 18 ms, 21 ms); Audit kalt 46 ms, schlechteste 53 ms (98 ms, 115 ms); ganz kalt 112 ms, schlechteste 144 ms, 4 von 5 über 100 ms (181 ms, 201 ms).
+    `GET /v1/me/orchestrator` eines Nutzers, dessen gehosteter Orchestrator 16 Main-Sessions hat: warm 24 ms, p95 28 ms, schlechteste 37 ms (32 ms, 36 ms, 41 ms); Audit kalt 56 ms, schlechteste 60 ms (609 ms, 857 ms); ganz kalt 115 ms, schlechteste 259 ms, 4 von 5 über 100 ms (910 ms, 1,0 s).
+    Ursache der kalten Zellen dieser Routen ausser dem Gerätezustand mit 30 Tasks: noch nicht bestimmt, denn keine ihrer kalten Anfragen ist profiliert.
+    Reparatur des Gerätezustands: Der Hub hält das Ergebnis des Routings je Main-Session (zugestellte und wartende Prompts) beim Eingang eines Prompts oder Schritts aktuell und liest es statt aller Prompts und aller Übergänge, auch der beendeten Main-Sessions, deren Schritte sich nicht mehr ändern (ADR-1191 Abschnitt 4).
+    Reparatur der kalten Zellen: zuerst je Route ein Profil der kalten Anfrage, das die Ursache bestimmt; die Reparatur folgt aus ihm.
+    Das sind offene Verstösse gegen E-87, keine Ausnahme; sie stehen nicht in ADR-1191 Abschnitt 5 oder 9 (ADR-1191 Abschnitte 5 und 6)
+  - Schließt: je ein eigener Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))
@@ -4391,7 +4477,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
     sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte.
-    Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads
+    Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads.
+    Ergänzt am 2026-12-15 (zweiter Entscheid, [E-66](#e-66)): Fünf Klassen von `agent-hub storage-cleanup` (`checkpoint-oversized` bis `log-archive`) entfernen von Hand Live-Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, und Protokolle, angenommen vor dem 2026-12-13, beide von Tasks, an denen keine Session arbeitet, mit ihren archivierten Chunks.
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
@@ -4427,7 +4514,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
     Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
 - Regel / Stelle: [E-79](#e-79), [E-84](#e-84) Mindesthardware und Preis
-  - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16), und jede Anforderung nennt die Kerne.
+  - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16); die einzige Grössenangabe einer Anforderung sind die Kerne, ohne sie 1 Kern ([E-84](#e-84) Punkt 2).
     Die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys nennt ihre Kerne (`cpus`, Pull Request #1173: `platform` 8, `legacy` 8, `static` 4, `web` 8; Grössen, die jede Klasse anbietet, sodass jeder Check auf jeder Geräteklasse läuft, E-78).
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
     Die Preisliste vom 2026-12-14 (0,072 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-84 Punkt 5).

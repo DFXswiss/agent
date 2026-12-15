@@ -32,17 +32,17 @@ creates a new main session placed by the scheduler on any suitable device (trigg
 carries `via_agent: true` when the user's agent sent the prompt (ADR-083 section 1). A prompt that waits for a device
 (the main session has none and waits with a reason of the category `waiting_for_device`, or its device is offline)
 notifies its author once (`prompt.waiting_for_device`); so does a prompt to a started main session on a device below the
-minimum runner version, which gets no hint (KONZEPT E-88: its device state withholds the prompt, and the failover
+minimum runner version, which gets no hint (KONZEPT E-89: its device state withholds the prompt, and the failover
 sweep continues the session on another device, `agent_hub.failover.outdated`). That session continues the **same
 conversation**: the device state names the previous main session (`resume_from`) and the task's newest context
 checkpoint (`context`), which the runner restores before it resumes the agent (03-api.md section 4.6.3, ADR-072);
 only when no checkpoint can be used does the session start a new conversation, and the runner reports that. Replays
 answer the original `scope_seq` and session.
-**A task that moves** (ADR-631 sections 3 and 4, `agent_hub.capacity`): behind the gate `AGENT_HUB_CAPACITY_MOVE`, the
+**A task that moves** (ADR-631 sections 3 and 4, `agent_hub.capacity`; no gate since ADR-1284): the
 room of a task whose main session waits (`idle`, `suspended`) on a short device is computed before `append_events`
 (`rebalance.prepare`), and after `lock_task` the prompt asks the device to release the session (`rebalance.on_prompt`,
-which re-reads only the bookings). While a main session is released - its mark is open and the gate is on, or it is
-`stopping` with `device_short` and no person asked to stop it (`session.control` `stop`), whatever the gate says - a
+which re-reads only the bookings). While a main session is released - its mark is open, or it is
+`stopping` with `device_short` and no person asked to stop it (`session.control` `stop`) - a
 prompt is stored and routed to it as always,
 but the hub sends no hint and creates no session: the session's end creates the next one, which takes it. After a
 person's stop the end creates no next session, so a prompt creates the next main session at once.
@@ -888,7 +888,7 @@ def _to_live(
 ) -> bool:
     """A prompt routed to the live main session `main` (module docstring): the hint `prompt` to its device; whether
     the prompt waits for a device. A session without a device waits with the task's scheduling reason; a started
-    session on a device below the minimum runner version takes no new prompt (KONZEPT E-88): no hint, it waits like
+    session on a device below the minimum runner version takes no new prompt (KONZEPT E-89): no hint, it waits like
     one on an offline device, and the failover sweep continues it on another device (`agent_hub.failover.outdated`)."""
     if main.device_id is None:
         # a person wrote: the platform's automatic attempt waits no longer for its time (HOT-51)
@@ -950,9 +950,7 @@ def add_prompt(
             and task.state != "closed"
             # ADR-706: a `running_only` prompt to an ending main session is refused below, also while a move ends it
             and not (running_only and main.state in ENDING)
-            and rebalance.on_prompt(
-                connection, early, task, main, gate=context.config.capacity_move, effects=outcome.effects
-            )
+            and rebalance.on_prompt(connection, early, task, main, effects=outcome.effects)
         )
         if held:
             # ADR-631 section 3 step 1: the session is released for a move; its end creates the next session, which
@@ -1014,13 +1012,15 @@ def stop_sessions_all(
     effects: Effects,
     *,
     audits: list[AuditRow] | None = None,
+    derive: bool = True,
 ) -> None:
     """Every live session of locked, closed tasks (each once) as `stop_sessions` stops those of one, with the session
     rows locked in one statement (by task in the order given, then by ID) and the transitions to `stopping` stored
     together (`transitions.record_all`, ADR-1191: the tasks one report of their pull requests completes). A session
     without a device ends (`stopped`), which may change the task's attention record (its active subagents): a task with
     such a session stops its sessions one by one in their order, as before. `audits` takes the audit rows instead of
-    appending them."""
+    appending them; `derive` False leaves the attention records of the tasks whose sessions stop together to the caller
+    (`record_all`), which refreshes every closed task once after the stop (`completion._close_all`)."""
     ids = [task.id for task in tasks]
     found = connection.execute(
         "SELECT id, task_id, device_id, state FROM hub.session WHERE task_id = ANY(%s::uuid[])"
@@ -1042,7 +1042,7 @@ def stop_sessions_all(
                     _stop_hint(session, effects)
             continue
         steps += [Step(task, session, STOPPING, None, now, now) for session in sessions if allowed(session, STOPPING)]
-    record_all(connection, steps, actor=actor, effects=effects, audits=audits)
+    record_all(connection, steps, actor=actor, effects=effects, derive=derive, audits=audits)
     for each in steps:
         _stop_hint(each.session, effects)
 

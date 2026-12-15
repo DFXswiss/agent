@@ -85,7 +85,7 @@ class Desk:
         """A presence row with a fresh heartbeat (or `seen`), the reported capacity and - unless `load` is None - the
         load measurement of that heartbeat (CPU use and RAM use in percent, ADR-819), stored as the hub stores it."""
         now = self.hub.clock()
-        # a connection of a runner of this release, whose version the live channel judged (KONZEPT E-88)
+        # a connection of a runner of this release, whose version the live channel judged (KONZEPT E-89)
         self.execute(
             "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at,"
             " runner_reported) VALUES (%s, 'test', %s, %s, true) ON CONFLICT (device_id) DO UPDATE SET"

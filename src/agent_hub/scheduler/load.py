@@ -44,7 +44,7 @@ Load (ADR-819): the device's newest stored load measurement (`hub.device.load_sc
 reads no history. A device list serves it as `load` (`load_json`, with the two figures of the newest history row,
 `LOAD_COLUMNS`): `fresh` is judged here, by the hub's clock, so no client judges the age a second time.
 
-The minimum runner version (KONZEPT E-88, ADR-1299): every candidate carries whether its running runner is below the
+The minimum runner version (KONZEPT E-89, ADR-1299): every candidate carries whether its running runner is below the
 version this hub release expects (`Candidate.below_minimum`, from `hub.device.runner_version`; a runner that named
 none is below it, `agent_hub.device.runner_version`). Such a device stays a candidate, so the placement log names it
 (`below_minimum_version`) and a task whose only online devices are below it waits `device_outdated`, but it is never
@@ -271,7 +271,7 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
         " AND e.scope_id = w.org_id)), d.kind, w.org_id, d.load_score, d.load_measured_at,"
-        # KONZEPT E-88: the device's runner meets the minimum runner version (unknown does not)
+        # KONZEPT E-89: the device's runner meets the minimum runner version (unknown does not)
         f" {runner_version.meets_sql('d')}"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
@@ -515,6 +515,17 @@ def without_device(connection: Connection, wg_id: UUID | str) -> NoPlacement:
     return NoPlacement(NO_DEVICE)
 
 
+TASK_PIN_SQL = (
+    "SELECT t.placement_device_id, t.placement_vm_id, (SELECT a.actor_id FROM hub.audit a WHERE a.task_id = t.id"
+    " AND a.action = 'task.placement' AND a.result = 'ok' ORDER BY a.seq DESC LIMIT 1) FROM hub.task t"
+    " WHERE t.id = %s"
+)
+"""The statement of `task_pin`: the task's stored device and VM and who stored them. The newest `task.placement` row
+is read through `audit_task_action` (migration `20261214164819_routing_indexes`), with the action a literal so a
+generic plan chooses it too; through `audit_task` the read walked every audit row of the task newer than that row, or
+all of them when there is none (the device state reads it for each main session with a stored VM)."""
+
+
 def task_pin(connection: Connection, task_id: UUID | str) -> Pin | None:
     """The chosen device and VM of a task while a platform operator made the choice (rule E-78 point 6): the newest
     `task.placement` audit row of the task (written by `PUT /v1/tasks/{task}/placement` and, since rule E-78, by a
@@ -526,12 +537,7 @@ def task_pin(connection: Connection, task_id: UUID | str) -> Pin | None:
     from agent_hub.platform.fleet import is_admin  # noqa: PLC0415 - fleet imports this module
     from agent_hub.platform.pause import OPERATOR_ROLES  # noqa: PLC0415 - pause imports fleet
 
-    row = connection.execute(
-        "SELECT t.placement_device_id, t.placement_vm_id, (SELECT a.actor_id FROM hub.audit a WHERE a.task_id = t.id"
-        " AND a.action = 'task.placement' AND a.result = 'ok' ORDER BY a.seq DESC LIMIT 1) FROM hub.task t"
-        " WHERE t.id = %s",
-        (task_id,),
-    ).fetchone()
+    row = connection.execute(TASK_PIN_SQL, (task_id,)).fetchone()
     if row is None or row[0] is None or row[2] is None or not is_admin(connection, row[2], OPERATOR_ROLES):
         return None
     return Pin(str(row[0]), None if row[1] is None else str(row[1]))

@@ -23,7 +23,7 @@
   `agent_hub.monitorops.notices.watched`).
 
 Runs and wakes are listed only for tasks of workgroups the device is assigned to, whose mode is on and that are not
-closed. A device whose runner is below the minimum runner version (KONZEPT E-88) gets no run, wake or notice - new
+closed. A device whose runner is below the minimum runner version (KONZEPT E-89) gets no run, wake or notice - new
 work -, only its `turns`; the failover sweep continues a resting monitor session elsewhere
 (`agent_hub.failover.outdated`). The section's presence tells a runner that this hub knows monitors.
 """
@@ -45,7 +45,7 @@ API = 1
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `monitor` for the device of `request` (module docstring)."""
     wgs = [wg for _org, wg in request.view.assigned()]
-    # KONZEPT E-88: a device below the minimum runner version gets no run, no wake and no notice (new work); the turns
+    # KONZEPT E-89: a device below the minimum runner version gets no run, no wake and no notice (new work); the turns
     # it reports are running work and stay
     below = runner_version.device_below(request.connection, request.device_id)
     given = [] if below else wgs

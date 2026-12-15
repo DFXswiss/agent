@@ -486,7 +486,7 @@ def _order_due(connection: Connection, task: TaskRow, now: datetime) -> UUID | N
         return None
     session, device = live
     if runner_version.device_below(connection, device):
-        # KONZEPT E-88: no run for a device below the minimum runner version; the failover sweep continues the resting
+        # KONZEPT E-89: no run for a device below the minimum runner version; the failover sweep continues the resting
         # session on another device (`agent_hub.failover.outdated`), where the next sweep orders the run
         return None
     connection.execute(

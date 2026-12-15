@@ -470,7 +470,7 @@ def _central_only(connection: Connection, header: dict[str, object], root_key: b
 def _require_device(connection: Connection, user_id: UUID, device_id: UUID, *, follows: bool) -> None:
     """The device may take the request: one the user may reach (`403 device_not_assigned` otherwise) and, for a new
     request (not a step that `follows` a chain running there already, which is running work), one whose runner meets
-    the minimum runner version (KONZEPT E-88, `409 peer_outdated` with the device)."""
+    the minimum runner version (KONZEPT E-89, `409 peer_outdated` with the device)."""
     if device_id not in eligible_device_ids(connection, user_id):
         raise HubError("device_not_assigned")
     if not follows and runner_version.device_below(connection, device_id):

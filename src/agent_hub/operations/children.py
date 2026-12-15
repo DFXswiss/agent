@@ -1,7 +1,7 @@
 """Child sessions of accepted `subagent.request` operations (03-api.md section 9, 05-runner.md section 13, ADR-017).
 
 The hub creates the child in the registration's transaction, right after the decision `accepted`: a new session of the
-parent's task on the parent's device (with `AGENT_HUB_CAPACITY_MOVE` on: the device below) and - until the runner's
+parent's task on the device below (ADR-631 section 7, ADR-1284) and - until the runner's
 transition names the VM it placed the child on, which may be another VM of the workgroup (ADR-075 addendum 9;
 `outbox.handlers_session`) - the parent's VM, `parent_session_id` = the requesting session, `origin_operation_id` = the
 operation, `depth` = parent depth + 1, owner = the task owner, agent `claude-code`, state `requested` with its first
@@ -33,21 +33,21 @@ device goes only to one that announced it (`agent_hub.operations.placement.devic
 started on another model (ADR-1032 section 6), and nobody else is held back: no setting is refused, and a request
 that names its own `model_id` on an up-to-date device, or an owner without the setting, is not touched.
 
-Behind the hub switch `AGENT_HUB_CAPACITY_MOVE` (ADR-631 section 7) the child's device is chosen by
-`agent_hub.operations.placement.device_for` under the audit lock the registration holds, which books it there until
-that device reports its start: the parent's device while it is not short and has room, else a device with room. A child
+The child's device is chosen by `agent_hub.operations.placement.device_for` (ADR-631 section 7; always since ADR-1284,
+the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone) under the audit lock the registration holds, which books it
+there until that device reports its start: the parent's device while it has room and is not strained, else the least
+strained device with room. A child
 placed on another device gets no VM of its parent's, its `subagent.request` is recorded as its first instruction
 (`agent_hub.operations.remote.record_start`), the hint `session.start` goes to its device and the hint `reconcile` to
 its parent's, whose device state lists it in `remote_children`; the audit row keeps naming the parent's device, which
 reported the request.
 
-The task's model (ADR-641 section 2 as amended 2026-12-12), whatever the switch: when the task's model is chosen and the
-parent's device has not announced `task.model`, a subagent of such a parent is refused until the device is updated or
-the model cleared - the registration denies the `subagent.request` with `model_not_allowed` and no child is created
-(`child_device`). It is never placed on another device: the runner of such a device predates the remote-child
-machinery of ADR-631 section 7 (its decision parser refuses `child_elsewhere`), and the other device starts a child
-whose parent is elsewhere only while the switch is on. With a parent whose device runs the model, the switch decides
-as above, and `agent_hub.operations.placement.device_for` places the child only on a device that runs the model.
+The task's model (ADR-641 section 2 as amended 2026-12-12): when the task's model is chosen and the parent's device has
+not announced `task.model`, a subagent of such a parent is refused until the device is updated or the model cleared -
+the registration denies the `subagent.request` with `model_not_allowed` and no child is created (`child_device`). It is
+never placed on another device: the runner of such a device predates the remote-child machinery of ADR-631 section 7
+(its decision parser refuses `child_elsewhere`). With a parent whose device runs the model,
+`agent_hub.operations.placement.device_for` places the child only on a device that runs the model.
 """
 
 from __future__ import annotations
@@ -114,7 +114,6 @@ def child_device(
     parent: Parent,
     now: datetime,
     *,
-    capacity_move: bool = False,
     requested_model: str | None = None,
 ) -> UUID | None:
     """The device of the child of a `subagent.request` the registration is about to accept (module docstring), decided
@@ -122,19 +121,16 @@ def child_device(
     `task.model` (`agent_hub.operations.placement.outdated_parent`), and likewise while the child would take the
     model of its owner's setting for subagents (`setting_model` for `requested_model`) and the parent's device has
     not announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`): the registration
-    denies the request, whatever the switch. Else the parent's device, or with the switch on
-    `agent_hub.operations.placement.device_for`, which then places a child on the setting only on a device that
-    announced the feature. None as well while the parent's device runs a runner below the minimum runner version and
-    no other device takes the child (KONZEPT E-88, `agent_hub.operations.placement.below_minimum`)."""
+    denies the request. Else `agent_hub.operations.placement.device_for`, which places a child on the setting only on a
+    device that announced the feature, and answers None as well while the parent's device runs a runner below the
+    minimum runner version and no other device takes the child (KONZEPT E-89,
+    `agent_hub.operations.placement.below_minimum`)."""
     setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
     if placement.outdated_parent(connection, task, parent.device_id):
         return None
     if setting and placement.outdated_for_setting(connection, parent.device_id):
         return None
-    if capacity_move:
-        return placement.device_for(connection, task, parent.device_id, now, binding.online_window(), setting=setting)
-    # KONZEPT E-88: no child on a parent device whose runner is below the minimum runner version
-    return None if placement.below_minimum(connection, parent.device_id) else parent.device_id
+    return placement.device_for(connection, task, parent.device_id, now, binding.online_window(), setting=setting)
 
 
 def create_child(

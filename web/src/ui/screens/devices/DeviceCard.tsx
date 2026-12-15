@@ -1,6 +1,6 @@
 // The one presentation of a device (06-web.md section 7.3, ADR-760, ADR-642): the card of the page "Devices". It shows
 // what the verified log says of the device (name, kind, workgroups or "Whole organization", decertified), what the
-// hub's device list adds (presence, last seen, version, a runner below the minimum version (KONZEPT E-88), the load
+// hub's device list adds (presence, last seen, version, a runner below the minimum version (KONZEPT E-89), the load
 // score with its bars, the memory bar, the capacity-low badge and its (i),
 // the capacity details, whom a platform device serves) and what the monitoring overview measured (06-web.md section
 // 9.1: the age of the newest value, reachability, the disk as a third bar of the same style, network, uptime), with the
@@ -164,7 +164,7 @@ function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice 
   );
 }
 
-/** KONZEPT E-88: the badge of a device whose runner is below the minimum version, with the running and the expected
+/** KONZEPT E-89: the badge of a device whose runner is below the minimum version, with the running and the expected
  *  version as the hub judged them (`runner_version`; the client judges nothing); none otherwise. */
 function RunnerBelow({ hub }: { readonly hub: HubDevice }) {
   const { t } = useI18n();

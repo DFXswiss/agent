@@ -30,7 +30,7 @@ once right after a retirement (signal `device.retired`, `agent_hub.scheduler.sig
    - Every device whose sessions ended gets the hint `reconcile` (dropped while it is offline): one that connects right
      after the commit stops them at once.
 
-3. **A device below the minimum runner version** (KONZEPT E-88): after the points above, the same pass continues the
+3. **A device below the minimum runner version** (KONZEPT E-89): after the points above, the same pass continues the
    new instructions to such a device like those of a failed device (`agent_hub.failover.outdated`).
 
 Every transaction sends its effects after the commit. The function answers the number of tasks moved.
@@ -418,7 +418,7 @@ def sweep(context: Any) -> int:
         with transaction(context.pool) as connection:
             moved += handle(connection, task_id, context.clock(), settings, effects)
         effects.flush()
-    # KONZEPT E-88: new instructions to a device below the minimum runner version continue like a failed device's
+    # KONZEPT E-89: new instructions to a device below the minimum runner version continue like a failed device's
     from agent_hub.failover import outdated  # noqa: PLC0415 - it builds on this module
 
     return moved + outdated.sweep(context)

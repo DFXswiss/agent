@@ -70,13 +70,23 @@ production the operator decides the next attempt, and every attempt needs the tw
   - Step: stop the running hub (exactly one hub process per database)
   - Red means: the old hub keeps running: start nothing new
 - #: 5
-  - Step: `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files in one transaction
+  - Step: `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files except those with the header `-- transaction: none` in one transaction
+    Then, after its commit, each pending file whose header holds `-- transaction: none` outside a transaction, statement by statement (an index built concurrently, which blocks no writer of its table; under the advisory lock `OUTSIDE_LOCK`, `objid = 742180105`, which the run takes before its transaction and holds to its end, each statement with the 60 s lock timeout).
+    A second run started meanwhile waits for that lock up to the lock timeout (60 s), also while the first one builds its indexes, applies nothing in that time and then ends `failed lock`; run it again once no backend holds `OUTSIDE_LOCK` any more.
+    Migration `20261214164819_routing_indexes` builds five indexes this way, three of hub.audit and two of hub.session_transition.
+    In the measurement of its pull request (12 million audit rows, 10 GB; 5.4 million transitions, 402 MB; cold) the first four took 6.4 s, 6.4 s, 1.7 s and 0.8 s, and the file with them 10.5 s; each build of hub.audit reads the table about twice.
+    The fifth, `audit_task_action`, was added later and measured on another copy (12 million audit rows in 5.5 GB; cold): 3.4 s, where `audit_session_action` took 2.8 s, so expect about as long as each other build of hub.audit.
+    Migration `20261214231626_insert_vacuum_routing_tables` runs in the transaction of the other files: it sets storage parameters of hub.audit and hub.session_transition under a SHARE UPDATE EXCLUSIVE lock for the moment of the change, without a rewrite.
   - Red means: `failed <step>`; the commit is marked.
     Step 2 had nothing pending: the schema is the old one (at most the one-time widening of `hub.schema_version.version`, which the previous image accepts), start the previous image, no restore.
     Step 2 had a pending migration: start no image yet.
     Wait, at most two minutes, until no backend holds the advisory lock `MIGRATE_LOCK` of `agent_hub.db.migrate` in the hub's database (`pg_locks`: `locktype = 'advisory'`, `database` the hub database, `classid = 0`, `objid = 742180100`, `objsubid = 1`;
     the migrate transaction holds it until it has ended on the server, also after its client lost the connection), then run `migrate --plan --list` of the new image: the same pending versions as in step 2 - rolled back, start the previous image, no restore; nothing pending any more - the connection broke during the commit and the migration is applied, take the way back of step 6;
     anything else (the lock still held after two minutes, the lock check or the plan red, or other pending versions) - unknown whether it is applied: keep the hub stopped, alert that it is stopped, repeat until they answer; a fault that stays needs a person, and no newer head starts a release meanwhile
+    With a file of `-- transaction: none` among the pending versions, "the same pending versions" also means that its build did not finish: an invalid index, or a valid one whose version is not recorded, may remain; it is harmless to the previous image, and the next `agent-hub migrate` drops it and builds it again.
+    One case of "other pending versions" is decided: only versions of files with `-- transaction: none` are pending, the others are applied (the transaction committed and such a file stopped, for example at its lock timeout).
+    Then wait, at most two minutes, until no backend holds `OUTSIDE_LOCK` either (`objid = 742180105`), and run `agent-hub migrate` of the new image again: such a file drops what the stopped build left and builds it again.
+    `applied <n>`: go on with step 6; red again: take the way back of step 6.
 - #: 6
   - Step: start the hub of the new image and check it (`GET /v1/health` answers `200`, the checks of the stack; once the image build passes the commit, `commit` of the answer equals the release commit - `unknown` is no reason for red, §0.1)
   - Red means: the commit is marked.
@@ -238,7 +248,7 @@ finishes it on that device alone).
 
 ### 1.2 A release that raises the runner version
 
-The hub gives no work to a device whose runner is below the runner version it expects ([KONZEPT E-88](../KONZEPT.md#e-88), [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)).
+The hub gives no work to a device whose runner is below the runner version it expects ([KONZEPT E-89](../KONZEPT.md#e-89), [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)).
 A release whose commit raises `RUNNER_VERSION` (`src/agent_runner/sync/ws.py`, the first one is #1299) therefore releases its runners before its hub, an exception to "update the hub before the runners" ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
 An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before, and when the new hub starts only the devices that did not get the runner are held back.
 The release command lives with the hub stack in the operator's infrastructure repository, not here, and its phases put the hub before the runners (§1): it does not choose this order by itself.

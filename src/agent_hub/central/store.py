@@ -50,7 +50,7 @@ session on a platform device whose runner announced `central.handover` (it hands
 executing them) goes to the online valid central executor with the smallest ID that announced `central.operations` and
 serves the session's workgroup (an active member of the organization assigned to the workgroup - it reads the
 parameters with the workgroup key, which it holds as every platform device that joined the organization, ADR-471)
-and whose runner meets the minimum runner version (KONZEPT E-88, `agent_hub.device.runner_version`).
+and whose runner meets the minimum runner version (KONZEPT E-89, `agent_hub.device.runner_version`).
 Without one the session's device executes it as before; an older runner never announces `central.handover`, so its
 operations stay with it. For `web.request`, `telegram.find` and `telegram.send` the hub then refuses that device the
 vault item (`vault.store.session`, rule E-62), so the operation fails with the reason and nothing is read or sent;
@@ -151,7 +151,7 @@ def _announced(connection: Connection, devices: Iterable[UUID], feature: str) ->
 
 
 def current(connection: Connection, devices: Iterable[UUID]) -> list[UUID]:
-    """Those of `devices` whose runner meets the minimum runner version (KONZEPT E-88,
+    """Those of `devices` whose runner meets the minimum runner version (KONZEPT E-89,
     `agent_hub.device.runner_version`), by ID: a central executor below it serves no function, as a device below it
     gets no other work."""
     wanted = sorted(set(devices))
@@ -177,7 +177,7 @@ def online(connection: Connection, devices: Iterable[UUID], *, now: datetime, on
     an operation (`route_operation`), the relay (`agent_hub.central.relay.serves`) and the function `secrets`
     (`functions`) - a crashed or disconnected executor keeps its certificate and its announced features, but takes
     nothing (ADR-538 section 1: any executor answers, none strands work). An executor whose runner is below the minimum
-    runner version counts as not online (KONZEPT E-88, `current`): every function that asks this check follows it."""
+    runner version counts as not online (KONZEPT E-89, `current`): every function that asks this check follows it."""
     from agent_hub.stream import presence  # noqa: PLC0415 - the stream area imports the device areas
 
     wanted = current(connection, devices)
@@ -335,7 +335,7 @@ def route_operation(
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
         " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND d.id = ANY(%s::uuid[])"
-        # KONZEPT E-88: an executor whose runner is below the minimum runner version is handed no operation
+        # KONZEPT E-89: an executor whose runner is below the minimum runner version is handed no operation
         f" AND {runner_version.meets_sql('d')}"
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
         f" AND {self_joined('w.org_id', 'd.id')})"

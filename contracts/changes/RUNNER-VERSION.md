@@ -1,7 +1,7 @@
 # RUNNER-VERSION – the minimum runner version of the hub
 
 Additive changes (ADR-027 section 3).
-KONZEPT E-88, ADR-1299, 03-api.md sections 4.5 and 6.2, 02-data-model.md section 2.1.
+KONZEPT E-89, ADR-1299, 03-api.md sections 4.5 and 6.2, 02-data-model.md section 2.1.
 
 - Header `Agent-Runner-Version: <version>` of the signed upgrade request of `GET /v1/device/ws`, next to `Agent-Features`: the whole number of the runner's release (`agent_runner.sync.ws.RUNNER_VERSION`, 1 to 2147483647, no sign, no leading zero).
   It is not signed, like `Agent-Features`: a device that lies about it only harms itself.

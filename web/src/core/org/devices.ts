@@ -139,11 +139,11 @@ export interface HubDevice extends CapacityFigures {
   readonly serves?: DeviceServes;
   /** The retirement mark (ADR-1006 C6): null or absent (an older hub) for a device that is not retired. */
   readonly retired?: DeviceRetirement | null;
-  /** KONZEPT E-88: the runner version the hub judged (absent from an older hub, and dropped when malformed). */
+  /** KONZEPT E-89: the runner version the hub judged (absent from an older hub, and dropped when malformed). */
   readonly runner_version?: DeviceRunnerVersion;
 }
 
-/** `runner_version` of a device row: below the minimum the hub gives the device no new work (KONZEPT E-88). */
+/** `runner_version` of a device row: below the minimum the hub gives the device no new work (KONZEPT E-89). */
 export interface DeviceRunnerVersion {
   readonly state: 'ok' | 'below_minimum_version';
   /** The version the runner named on its last connection; null for a runner older than the rule. */

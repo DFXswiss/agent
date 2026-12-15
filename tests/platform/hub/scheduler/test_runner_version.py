@@ -1,4 +1,4 @@
-"""U-HUB-scheduler (KONZEPT E-88, ADR-1299): a device whose running runner is below the minimum runner version the hub
+"""U-HUB-scheduler (KONZEPT E-89, ADR-1299): a device whose running runner is below the minimum runner version the hub
 release expects gets no work from the hub (`agent_hub.device.runner_version`, point 1a of `agent_hub.scheduler.core`).
 
 The owner's rule of 2026-12-15: „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf

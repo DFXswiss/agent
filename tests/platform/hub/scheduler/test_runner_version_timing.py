@@ -1,5 +1,5 @@
 """U-HUB-scheduler (timing, rule E-87, ADR-1191 sections 2 and 6): the calls and statements the minimum runner version
-(KONZEPT E-88, ADR-1299) adds or changes, measured each single one at a volume like production's; those the rule
+(KONZEPT E-89, ADR-1299) adds or changes, measured each single one at a volume like production's; those the rule
 decides answer within 100 ms (`BOUNDED`).
 
 The estate: `DEVICES` devices of the scene's organization, all assigned to its workgroup and online, `TASKS` tasks and

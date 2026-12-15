@@ -223,7 +223,7 @@ def remove_watch(connection: Connection, org: UUID, watch_id: UUID, user: UUID, 
 
 def reader_of(connection: Connection, org: UUID, root_key: bytes, now: datetime, online_seconds: int) -> UUID | None:
     """The device that reads GitHub for the organization (module docstring), None while there is none; never one whose
-    runner is below the minimum runner version (KONZEPT E-88)."""
+    runner is below the minimum runner version (KONZEPT E-89)."""
     candidates = central.executors(connection, root_key)
     if not candidates:
         return None

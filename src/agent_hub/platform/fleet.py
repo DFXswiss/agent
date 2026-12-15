@@ -17,7 +17,7 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   `online` stays the presence, the scheduler counts a closed device as offline), `vm_class` (the stored class, M6
   sold or M5 the operator's own workspace device: derived once from the chip, set by an operator,
   `agent_hub.platform.vm_class`, `agent_hub.vm_size.class_sql`; null for a device without a class),
-  `runner_version` (KONZEPT E-88: the running and the expected runner version, `below_minimum_version` for a device
+  `runner_version` (KONZEPT E-89: the running and the expected runner version, `below_minimum_version` for a device
   that gets no work, `agent_hub.device.runner_version.state_json`), the capacity
   fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
@@ -140,7 +140,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "pause": pause_json(row[9], row[10], row[11]),
                 # the stored class (derived once from the chip, set by an operator); None for a device without one
                 "vm_class": row[13],
-                # KONZEPT E-88: the running and the expected runner version, `below_minimum_version` gets no work
+                # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work
                 "runner_version": runner_version.state_json(row[14]),
                 **capacity.fields(load_json(stored_load(*row[-4:]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),

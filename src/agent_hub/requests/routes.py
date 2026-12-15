@@ -97,7 +97,7 @@ def my_devices(connection: Any, user: UUID, now: Any, online_seconds: int) -> li
     announced = dict(
         connection.execute("SELECT id, features FROM hub.device WHERE id = ANY(%s::uuid[])", (ids,)).fetchall()
     )
-    # KONZEPT E-88: a device whose runner is below the minimum runner version serves no purpose (no new request)
+    # KONZEPT E-89: a device whose runner is below the minimum runner version serves no purpose (no new request)
     current = {
         row[0]
         for row in connection.execute(

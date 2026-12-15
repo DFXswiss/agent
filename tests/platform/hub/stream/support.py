@@ -281,7 +281,7 @@ class LiveHub:
 
     def device(self, key: SigningKey, *, headers: dict[str, str] | None = None) -> DeviceClient:
         """Open the device socket (raises on a refused handshake); without `headers` as a runner of this release, which
-        names its runner version (KONZEPT E-88)."""
+        names its runner version (KONZEPT E-89)."""
         current = {**signed_headers(key, self.clock, "/v1/device/ws"), VERSION_HEADER: str(CURRENT_RUNNER_VERSION)}
         opener = ws_connect(
             f"ws://127.0.0.1:{self.port}/v1/device/ws",
