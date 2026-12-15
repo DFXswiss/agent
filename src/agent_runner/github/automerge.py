@@ -9,7 +9,8 @@ with no other identity.
 
 **Order** (`order_of`): the item's `auto_merge` as the contract gives it - `identity_id`, `protected_paths`,
 `release_bases`, `checks` and `attempt` (null or `{id, head_key, facts_key, merge_method}`; an attempt without a
-method of `ORDERED_METHODS` is out of form), and the flags `by_class` and `finished` (true or absent). An order that
+method of `ORDERED_METHODS` is out of form), and the flags `by_class`, `finished` and `read_errors` (true or absent;
+with `read_errors` a report without facts carries why the read failed, `read_error_of`, ADR-1316 P5). An order that
 misses a field or holds one out of form is no order: its facts are reported null (ADR-820 section 4,
 `decision_missing`), never filled with a default of the device's own, and its attempt is not carried out. An
 `identity_id` null, which the hub sends only for a link whose attempt's outcome it has not taken while the workgroup
@@ -231,6 +232,7 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.pr_guard_config import load_pr_guard_config
 from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
+from agent_runner.crypto.encoding import format_time
 from agent_runner.github import (
     app,
     approval_gate,
@@ -243,6 +245,7 @@ from agent_runner.github import (
     ops,
     pull_text,
     pull_update,
+    quota,
     review_rule,
 )
 from agent_runner.github.a38 import Transient
@@ -360,6 +363,8 @@ class Order:
     """Neither the setting nor the mode wants the link: its head's class is reported (module docstring, "Classes")."""
     finished: bool = False
     """The hub decides the owner's rule of 2026-12-14: the facts of it are reported (module docstring, "Finished")."""
+    read_errors: bool = False
+    """The hub takes why the read of the facts failed (`read_error`, `read_error_of`; ADR-1316 P5)."""
 
 
 @dataclass(frozen=True)
@@ -442,8 +447,9 @@ def order_of(value: object) -> Order | None:
     checks = _names(value.get("checks"), 0, 20)
     if identity is not None and (not isinstance(identity, str) or not UUID_RE.fullmatch(identity)):
         return None
-    # the contract knows only `by_class: true` and `finished: true` (absent otherwise)
-    flags_out_of_form = any(name in value and value[name] is not True for name in ("by_class", "finished"))
+    # the contract knows only `by_class: true`, `finished: true` and `read_errors: true` (absent otherwise)
+    flags = ("by_class", "finished", "read_errors")
+    flags_out_of_form = any(name in value and value[name] is not True for name in flags)
     if attempt is ... or paths is None or bases is None or checks is None or flags_out_of_form:
         return None
     ordered = attempt_of(attempt)
@@ -454,7 +460,8 @@ def order_of(value: object) -> Order | None:
         pending = pending_of(value["pending_attempt"])
         if pending is None or ordered is not None:
             return None
-    return Order(identity, paths, frozenset(bases), checks, ordered, pending, "by_class" in value, "finished" in value)
+    by_class, finished, read_errors = (name in value for name in flags)
+    return Order(identity, paths, frozenset(bases), checks, ordered, pending, by_class, finished, read_errors)
 
 
 # -- the facts -------------------------------------------------------------------------------------------------------
@@ -1697,13 +1704,41 @@ async def merger_client(
             yield client, settings
 
 
-async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None:
-    """The facts of the link's head (`read_facts`) with the merge account, None when there are none (any failure: fail
-    closed)."""
+def read_error_of(error: BaseException, client: GitHubClient | None) -> dict[str, Any]:
+    """Why the read of the facts failed, as this device saw it (`auto_merge_read_error`, ADR-1316 P5): its GitHub
+    client's kind of the error as `code` (`not_connected` without the merge account's token, `other` for any other
+    failure), the HTTP status, and from the budget of the client's rate gate the points remaining and the time GitHub
+    resets them (`x-ratelimit-remaining`, `x-ratelimit-reset` of its last answer). The device reports its own state;
+    the hub names the reason."""
+    if isinstance(error, GitHubError):
+        code, status = error.kind, error.status
+    else:
+        code, status = ("not_connected" if isinstance(error, ops.NotConnected) else "other"), None
+    found: dict[str, Any] = {"code": code}
+    if status is not None and 100 <= status <= 599:
+        found["status"] = status
+    if client is None:
+        return found
+    now = client.wall()
+    # the resource whose rate gate is closed now (the one GitHub held), else `core`
+    held = next((name for name in quota.RESOURCES if client.gate.budget(name).blocked_until > now), "core")
+    budget = client.gate.budget(held)
+    if budget.remaining is not None and budget.remaining >= 0:
+        found["remaining"] = int(budget.remaining)
+    if budget.reset is not None and budget.reset > 0:
+        found["reset_at"] = format_time(datetime.fromtimestamp(budget.reset, UTC))
+    return found
+
+
+async def facts_read(env: SessionEnv, target: Target, order: Order) -> tuple[Read | None, dict[str, Any] | None]:
+    """The facts of the link's head (`read_facts`) with the merge account, or None and why the read failed
+    (`read_error_of`; any failure: fail closed)."""
+    opened: list[GitHubClient] = []
     try:
         gate = merge.gate_of(env.context, target.repo)
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
-            return await read_facts(
+            opened.append(client)
+            found = await read_facts(
                 client,
                 pool=env.context.pool,
                 settings=settings,
@@ -1712,9 +1747,15 @@ async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None
                 gate=gate,
                 names=merge_release.release_names(env.desired),
             )
-    except Exception as exc:  # no facts: the hub's reason is `unread`, nothing merges
+            return found, None
+    except Exception as exc:  # no facts: the hub names why from `read_error`, nothing merges
         env.log(f"runner.github auto_merge unread session_id={target.session_id} error={type(exc).__name__}")
-        return None
+        return None, read_error_of(exc, opened[0] if opened else None)
+
+
+async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None:
+    """The facts of the link's head (`facts_read`), None when there are none."""
+    return (await facts_read(env, target, order))[0]
 
 
 async def merge_call(
@@ -1953,6 +1994,7 @@ async def item(
     hub's `tell` means and the source of a red guard)."""
     order = order_of(raw)
     found = None
+    failed = None
     unsettled = None
     if order is not None:
         if order.pending is not None:
@@ -1960,12 +2002,15 @@ async def item(
         elif order.attempt is not None and await carry_out(env, target, order, order.attempt) == UNSETTLED:
             unsettled = order.attempt.id  # settled on a later round only (`outcome_of`)
         if order.pending is None and order.identity_id is not None:
-            found = await facts_of(env, target, order)
+            found, failed = await facts_read(env, target, order)
     if found is not None and heads is not None:
         source = found.facts.get("guard_source")
         heads[target.key] = (str(found.facts["head_key"]), found.head_sha, None if source is None else str(source))
     attempt = await outcome_of(env, target, order, unsettled=unsettled)
-    return {"facts": None if found is None else found.facts, "attempt": attempt}
+    reported: dict[str, Any] = {"facts": None if found is None else found.facts, "attempt": attempt}
+    if failed is not None and order is not None and order.read_errors:
+        reported["read_error"] = failed  # only to a hub that takes it (`Order.read_errors`, ADR-1316 P5)
+    return reported
 
 
 # -- the orders of the answer: the light checks and the notice to the task ---------------------------------------------
@@ -2134,83 +2179,13 @@ UNKNOWN_REFUSER = "GitHub or the device's own check right before the merge call"
 """Who refused a merge whose code `REFUSERS` does not know."""
 UNKNOWN_HEAD = "the head the hub decided on (this device did not read it)"
 """The head of a notice whose head this device did not read (`tell_text`): the notice is handed all the same."""
-READ_REASONS = ("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet")
-"""The hub's reasons when it has no facts of the head (ADR-1316 P5, `agent_hub.automerge.reads`): told once per new
-reason with what the hub knows (`read_text`), whatever head this device read."""
-READ_TEXT = (
-    "The hub cannot decide the auto-merge of pull request {repo}#{number} now: {reason}. It decides by itself once it"
-    " has the facts of the head; ask a person if this stays."
-)
-"""The notice of a reason without facts (`read_text`)."""
-READ_WORDS: Mapping[str, str] = {
-    "read_throttled": "the hub's reader of the core repositories is held by GitHub's rate limit{until}{github}",
-    "read_failed": "the hub's read of the repository failed{github}",
-    "read_failed_device": (
-        "this device could not read the facts of the head with the workgroup's merge account (the hub reads the pull"
-        " request itself)"
-    ),
-    "not_tied": (
-        "the hub cannot tie the link to a pull request it reads: no task link of the link names a pull request of a"
-        " core repository (a repository outside the core list, whose reading the owner's decision D-2 of ADR-1316"
-        " leaves open, or a link a person or an older device made)"
-    ),
-    "not_core": (
-        "the repository is no longer one of the core repositories the hub reads itself, so it has no facts of the head"
-    ),
-    "not_read_yet": "the hub has not read the pull request yet{within}",
-}
-"""The words of each reason without facts (`read_text`); `read_failed` of the device (`source` `device`) has its own."""
-
-
-def _when(value: object) -> str | None:
-    """A time of the hub's detail (`2026-12-15T19:13:01.000Z`) as a person reads it (`2026-12-15 19:13 UTC`)."""
-    if not isinstance(value, str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", value) is None:
-        return None
-    return f"{value[:10]} {value[11:16]} UTC"
-
-
-def read_text(reason: object, detail: object, repo: str, number: int) -> str | None:
-    """The notice of a reason without facts (`READ_TEXT`, `READ_WORDS`) with what the hub's detail names - the time it
-    reads again, GitHub's code, status and message, the points left, the period of its reconciliation - each only in
-    its form; None for a reason that is none of `READ_REASONS`."""
-    if reason not in READ_REASONS:
-        return None
-    found = detail if isinstance(detail, dict) else {}
-    key = "read_failed_device" if reason == "read_failed" and found.get("source") == "device" else str(reason)
-    code, status, message = found.get("code"), found.get("status"), found.get("message")
-    said = [
-        part
-        for part in (
-            code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else None,
-            f"HTTP {status}" if isinstance(status, int) and not isinstance(status, bool) else None,
-            f'"{message}"' if isinstance(message, str) and re.fullmatch(r"[ -~]{1,200}", message) else None,
-        )
-        if part is not None
-    ]
-    remaining = found.get("remaining")
-    if isinstance(remaining, int) and not isinstance(remaining, bool):
-        said.append(f"{remaining} points left")
-    at = _when(found.get("at"))
-    if at is not None and reason == "read_failed":
-        said.append(f"at {at}")
-    until = _when(found.get("reset_at"))
-    seconds = found.get("reconcile_seconds")
-    words = READ_WORDS[key].format(
-        until="" if until is None else f" until {until}",
-        github="" if not said else f" (GitHub: {', '.join(said)})",
-        within=f"; its reader reads it within {seconds} seconds" if seconds in (60, 300) else "",
-    )
-    return READ_TEXT.format(repo=repo, number=number, reason=words)
 
 
 def tell_text(tell: object, repo: str, number: int, head: str | None, guard_source: object = None) -> str | None:
     """The notice of the hub's `tell` (`TELL_TEXTS`) for the head it names (`UNKNOWN_HEAD` when the device did not read
-    it), the reason `guard` in the words of its source (`GUARD_TEXTS`, `guard_source` of the head's facts), a reason
-    without facts with the hub's detail (`read_text`); None for a `tell` out of form or a waiting reason without a
-    text."""
+    it), the reason `guard` in the words of its source (`GUARD_TEXTS`, `guard_source` of the head's facts); None for a
+    `tell` out of form or a waiting reason without a text."""
     event, reason, code = _field(tell, "event"), _field(tell, "reason"), _field(tell, "code")
-    if event == "waiting" and reason in READ_REASONS:
-        return read_text(reason, _field(tell, "detail"), repo, number)
     template = TELL_TEXTS.get(str(event))
     if template is None or (event == "waiting" and str(reason) not in REASON_TEXTS):
         return None

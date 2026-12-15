@@ -7512,6 +7512,10 @@
         "finished": {
           "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (merge by default): present (true) from a hub that decides the owner's rule; the device then reports head_release, review1, guard_source, migration_files, wording, merge_methods, light_missing and red_checks with the facts",
           "const": true
+        },
+        "read_errors": {
+          "description": "contracts/changes/ADR-695.md, Reasons without facts (ADR-1316 P5): present (true) from a hub that takes read_error in auto_merge_report; only then the device reports why its read of the facts failed",
+          "const": true
         }
       },
       "required": [
@@ -7764,7 +7768,7 @@
     },
     "auto_merge_report": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an item of POST /v1/device/pr-watch, only for an item whose assignment carried one: the facts of the head (null when they could not be read) and the outcome of an attempt (null when none is reported)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an item of POST /v1/device/pr-watch, only for an item whose assignment carried one: the facts of the head (null when they could not be read), the outcome of an attempt (null when none is reported) and, only with facts null and only for an assignment that carried read_errors, why the device's read of the facts failed (read_error, ADR-1316 P5; a runner before it sends none)",
       "properties": {
         "facts": {
           "anyOf": [
@@ -7785,11 +7789,40 @@
               "type": "null"
             }
           ]
+        },
+        "read_error": {
+          "$ref": "#/$defs/auto_merge_read_error"
         }
       },
       "required": [
         "facts",
         "attempt"
+      ],
+      "additionalProperties": false
+    },
+    "auto_merge_read_error": {
+      "type": "object",
+      "description": "contracts/changes/ADR-695.md, Reasons without facts (ADR-1316 P5): why the watching device's read of the facts failed, the device's own state and no decision: the code of its GitHub client (rate_limited, forbidden, not_found, server_error, unreachable, invalid_response and the like, or not_connected without a merge account's token, other for any other failure), the HTTP status, the points remaining of its budget (x-ratelimit-remaining) and the time GitHub resets them, each but code only when the device saw it",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$"
+        },
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "remaining": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reset_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "code"
       ],
       "additionalProperties": false
     },

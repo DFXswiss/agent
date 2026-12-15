@@ -63,8 +63,8 @@ export const AUTO_MERGE_REASONS = [
 
 /**
  * The codes a detail names (`auto_merge_read_detail.code`): the hub's GitHub App client's (`hub.core_repo.read_failure`
- * of `20261215194512_auto_merge_read_reasons`), and why the reader cannot read a repository at all (`not_configured`,
- * `read_error`). Each has words in de and en; a code outside the list is shown as "another error", the code itself only
+ * of `20261215194512_auto_merge_read_reasons`), why the reader cannot read a repository at all (`not_configured`,
+ * `read_error`), and the watching device's client's (`auto_merge_read_error`). Each has words in de and en; a code outside the list is shown as "another error", the code itself only
  * on demand (calm pages C8).
  */
 export const READ_DETAIL_CODES = [
@@ -80,6 +80,13 @@ export const READ_DETAIL_CODES = [
   'not_configured',
   'not_installed',
   'alias_unmapped',
+  // the watching device's client (`auto_merge_read_error`, `agent_runner.github.client.KINDS`)
+  'server_error',
+  'conflict',
+  'gone',
+  'unprocessable',
+  'invalid_response',
+  'not_connected',
 ] as const;
 
 export const APPROVALS_MAX = 10;

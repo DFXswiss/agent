@@ -254,6 +254,7 @@ def pending(identity: str | None, attempt: dict[str, Any] | None = None) -> dict
         "checks": [],
         "attempt": None,
         "finished": True,
+        "read_errors": True,
     }
     if attempt is not None:
         found["pending_attempt"] = {"id": attempt["id"]}

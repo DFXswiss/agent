@@ -94,13 +94,15 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   until the device reports it.
 - **Without facts** (ADR-1316 P5; incident of 2026-12-15, when ten finished pull requests waited `unread` without a
   word why): a report of a candidate without facts is decided with the reason `agent_hub.automerge.reads.why` names
-  from the hub's own records of the link's pull request - `read_throttled`, `read_failed`, `not_tied`, `not_core` or
+  from what the device reported of its failed read (`Report.read_error`, asked for by `read_errors` of the assignment)
+  and the hub's own records of the link's pull request - `read_throttled`, `read_failed`, `not_tied`, `not_core` or
   `not_read_yet` - and its detail (`State.detail`, `hub.auto_merge_state.reason_detail`: GitHub's code, status and
-  message, the reset and the remaining points of the reader's budget, the source of a failed read). It is audited as
-  the event `waiting` with the detail, flat and without GitHub's message (`READ_AUDIT`, `read_<name>`), whenever the
-  reason or its detail changed, shown with the link (`detail`, absent where there is none, so a client before
-  ADR-1316 P5 still reads every other link) and told to the task once per new reason (`tell` with `detail`; not by
-  `told_key`, which needs a head).
+  message, the reset and the remaining points, the source of a failed read). It is audited as the event `waiting`
+  with the detail, flat and without GitHub's message (`READ_AUDIT`, `read_<name>`), whenever the reason or its detail
+  changed, and shown with the link (`detail`, absent where there is none, so a client before ADR-1316 P5 still reads
+  every other link). The answer's `tell` names it once per new reason (with `detail`; not by `told_key`, which needs a
+  head); no device writes a notice of it - a device ignores a waiting reason it has no text for, and the hub-written
+  notice of ADR-1316 P4 tells the session.
   Every other reason carries no detail. `unread` is never decided any more; a row a previous hub wrote keeps it until
   the link is decided again.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
@@ -566,6 +568,7 @@ def assignment(link: Link) -> dict[str, Any] | None:
         "checks": list(link.conditions.checks),
         "attempt": _order(cast(State, link.state)) if link.may_carry_out else None,
         "finished": True,  # the device reports the facts of the owner's rule of 2026-12-14 (module docstring)
+        "read_errors": True,  # the device reports why its read of the facts failed (module docstring, "Without facts")
     }
     if link.outcome_pending and not link.may_carry_out:
         found["pending_attempt"] = {"id": str(cast(State, link.state).attempt)}
@@ -629,6 +632,8 @@ class Report:
 
     facts: Facts | None
     attempt: Outcome | None
+    read_error: reads.Failure | None = None
+    """Why the device's read of the facts failed, as it reported it (`reads.Failure`); only without facts."""
 
 
 @dataclass(frozen=True)
@@ -940,7 +945,7 @@ def decide(
     if not ended and link.candidate:
         current = decision.state
         if current is None or current.state != MERGING:
-            unread = reads.why(connection, key) if report.facts is None else None
+            unread = reads.why(connection, key, report.read_error) if report.facts is None else None
             _facts(decision, link, report.facts, now, unread)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:

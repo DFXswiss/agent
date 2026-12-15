@@ -2801,6 +2801,7 @@
    "/$defs/auto_merge_facts/properties/approvals/maximum": "external",
    "/$defs/auto_merge_facts/properties/merge_methods/maxItems": "external",
    "/$defs/auto_merge_read_detail/properties/status/maximum": "external",
+   "/$defs/auto_merge_read_error/properties/status/maximum": "external",
    "/$defs/board/properties/columns/maxItems": "answer",
    "/$defs/board/properties/position/maximum": "integer",
    "/$defs/board/properties/unmapped/maxItems": "answer",

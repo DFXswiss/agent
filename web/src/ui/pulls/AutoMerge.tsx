@@ -87,8 +87,9 @@ const isReadCode = (code: string): code is (typeof READ_DETAIL_CODES)[number] =>
  * What the hub knows about a reason without facts of the head (ADR-1316 P5), exactly as it answered: the time its
  * reader reads again (in the user's zone, `useClock` of the release times), the period of its reconciliation, whose
  * read failed and what GitHub said - its code in words of the catalog (`READ_DETAIL_CODES`; the code itself only on
- * demand, as the title and `data-code` of the text, calm pages C8), the HTTP status and GitHub's own message. Nothing
- * is computed; a detail without any of them shows nothing.
+ * demand, as the title and `data-code` of the text, calm pages C8), the HTTP status, GitHub's own message and the
+ * points left; the device's read without any cause says so. Nothing is computed; a detail without any of them shows
+ * nothing.
  */
 function AutoMergeDetailText({ detail }: { readonly detail: AutoMergeDetail }) {
   const { t } = useI18n();
@@ -106,8 +107,11 @@ function AutoMergeDetailText({ detail }: { readonly detail: AutoMergeDetail }) {
     code === undefined ? undefined : t(`pulls.auto-merge.detail.code.${isReadCode(code) ? code : 'other'}`),
     detail.status === undefined ? undefined : `HTTP ${detail.status}`,
     detail.message === undefined ? undefined : `"${detail.message}"`,
+    detail.remaining === undefined ? undefined : t('pulls.auto-merge.detail.remaining', { count: detail.remaining }),
   ].filter((part): part is string => part !== undefined);
   if (said.length > 0) parts.push(t('pulls.auto-merge.detail.github', { said: said.join(', ') }));
+  // a runner before ADR-1316 P5 reports no cause of its failed read
+  else if (detail.source === 'device') parts.push(t('pulls.auto-merge.detail.no-cause'));
   if (parts.length === 0) return null;
   return (
     <span

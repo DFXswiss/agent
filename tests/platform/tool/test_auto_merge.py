@@ -150,7 +150,12 @@ def test_auto_merge_line_shows_the_hubs_answer() -> None:
             {"source": "hub", "code": "unavailable", "status": 502, "at": "2026-12-15T18:30:30.000Z"},
             "Auto-merge: waiting - read_failed the hub's read, GitHub: unavailable, HTTP 502, at 2026-12-15 18:30 UTC",
         ),
-        ("read_failed", {"source": "device"}, "Auto-merge: waiting - read_failed the device's read"),
+        ("read_failed", {"source": "device"}, "Auto-merge: waiting - read_failed the device's read, no cause named"),
+        (
+            "read_throttled",
+            {"source": "device", "code": "rate_limited", "status": 403, "remaining": 0},
+            "Auto-merge: waiting - read_throttled the device's read, GitHub: rate_limited, HTTP 403, 0 points left",
+        ),
         ("not_read_yet", {"reconcile_seconds": 60}, "Auto-merge: waiting - not_read_yet within 60 s"),
         ("not_tied", {}, "Auto-merge: waiting - not_tied"),
         # values out of their form are left out, never shown raw
@@ -160,7 +165,7 @@ def test_auto_merge_line_shows_the_hubs_answer() -> None:
             "Auto-merge: waiting - read_throttled",
         ),
     ],
-    ids=["throttled", "hub-failed", "device-failed", "not-read-yet", "not-tied", "out-of-form"],
+    ids=["throttled", "hub-failed", "device-no-cause", "device-held", "not-read-yet", "not-tied", "out-of-form"],
 )
 def test_auto_merge_line_names_why_the_hub_has_no_facts(reason: str, detail: dict[str, Any], line: str) -> None:
     """ADR-1316 P5: `pr show` names why the hub has no facts of the head, with what the hub knows."""

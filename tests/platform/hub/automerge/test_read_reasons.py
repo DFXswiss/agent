@@ -31,8 +31,9 @@ from tests.platform.hub.automerge.test_decision import (
     ready,
     shown,
 )
-from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
+from tests.platform.hub.contexts.test_pr_watch import item, report, watched
 from tests.platform.hub.tasks.support import audit_rows
 
 RESET = datetime(2026, 12, 15, 19, 13, 1, tzinfo=UTC)
@@ -127,15 +128,17 @@ def read_rows(checkpoints: Checkpoints) -> list[dict[str, Any]]:
 
 
 def test_a_spent_budget_of_the_hubs_reader_is_read_throttled_with_its_reset(checkpoints: Checkpoints) -> None:
-    """The incident's case: the reader of the link's core repository is held by GitHub's rate limit. The link waits
-    `read_throttled` with the reset, GitHub's status and words and the points remaining; the audit row names the same
-    without GitHub's words; the task is told once, with the detail; the same report again changes nothing, a new
-    reset is audited but not told again."""
+    """The hub has no row of the link's pull request yet, and its reader of the core repository is held by GitHub's
+    rate limit (the hub's reader is what is missing). The link waits `read_throttled` with `source` `hub`, the reset,
+    GitHub's status and words and the points remaining; the audit row names the same without GitHub's words; the answer
+    tells it once, with the detail; the same report again changes nothing, a new reset is audited but not told
+    again."""
     task, session, _identity = ready(checkpoints)
-    repo = core(checkpoints, task, session)
+    repo = core(checkpoints, task, session, read=False)
     fail(checkpoints, repo, pulls.Failure("rate_limited", 403, MESSAGE, 0, RESET))
     throttle(checkpoints, repo)
     detail = {
+        "source": "hub",
         "code": "rate_limited",
         "status": 403,
         "message": MESSAGE,
@@ -161,6 +164,7 @@ def test_a_spent_budget_of_the_hubs_reader_is_read_throttled_with_its_reset(chec
         {
             "event": "waiting",
             "reason": "read_throttled",
+            "read_source": "hub",
             "read_code": "rate_limited",
             "read_status": 403,
             "read_at": "2026-12-15T18:30:30.000Z",
@@ -185,7 +189,7 @@ def test_a_failed_read_of_the_hubs_reader_is_read_failed_with_githubs_error(chec
     """A 5xx of GitHub on the reader's newest read: `read_failed` with the source, GitHub's code, status and message
     and the budget then; facts that arrive afterwards decide as always and drop the detail."""
     task, session, _identity = ready(checkpoints)
-    repo = core(checkpoints, task, session)
+    repo = core(checkpoints, task, session, read=False)
     fail(checkpoints, repo, pulls.Failure("unavailable", 502, "Server Error", 4200, RESET))
     assert decided(checkpoints, merge_item(None)) == waiting("read_failed")
     assert shown(checkpoints)["detail"] == {
@@ -217,7 +221,7 @@ def test_a_reader_that_cannot_read_the_repository_is_read_failed(
     checkpoints: Checkpoints, reader: tuple[str, int | None, None], error: str | None, code: str
 ) -> None:
     task, session, _identity = ready(checkpoints)
-    repo = core(checkpoints, task, session, reader=reader)
+    repo = core(checkpoints, task, session, read=False, reader=reader)
     if error is not None:
         with checkpoints.outbox.desk.hub.pool.connection() as connection, connection.transaction():
             pulls.set_read_error(connection, repo, error, FAILED_AT)
@@ -331,7 +335,7 @@ def test_reads_of_no_link_read_nothing(checkpoints: Checkpoints) -> None:
         (
             reads.Read(mapped=True, listed=True, reader="throttled", reader_reset_at=RESET),
             "read_throttled",
-            {"reset_at": "2026-12-15T19:13:01.000Z"},
+            {"source": "hub", "reset_at": "2026-12-15T19:13:01.000Z"},
         ),
         (
             reads.Read(mapped=True, listed=True, reader="ok", reconcile_seconds=300),
@@ -340,7 +344,7 @@ def test_reads_of_no_link_read_nothing(checkpoints: Checkpoints) -> None:
         ),
         (reads.Read(mapped=True, listed=True, reader="ok", pull_read=True), "read_failed", {"source": "device"}),
         (
-            reads.Read(mapped=True, listed=True, reader="ok", failure="timeout", failure_at=FAILED_AT, pull_read=True),
+            reads.Read(mapped=True, listed=True, reader="ok", failure="timeout", failure_at=FAILED_AT),
             "read_failed",
             {"source": "hub", "code": "timeout", "at": "2026-12-15T18:30:30.000Z"},
         ),
@@ -350,6 +354,109 @@ def test_reads_of_no_link_read_nothing(checkpoints: Checkpoints) -> None:
 def test_the_first_rule_that_applies_names_the_reason(read: reads.Read, reason: str, detail: dict[str, Any]) -> None:
     """`reads.reason_of`, every rule of its module docstring in its order."""
     assert reads.reason_of(read) == (reason, detail)
+
+
+HELD_RESET = "2026-12-15T19:13:01.000Z"
+"""GitHub's reset of the device's budget in the incident."""
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason", "detail"),
+    [
+        # the incident: the shared installation's primary limit, GitHub's 403 with no points left
+        (
+            {"code": "rate_limited", "status": 403, "remaining": 0, "reset_at": HELD_RESET},
+            "read_throttled",
+            {"source": "device", "code": "rate_limited", "status": 403, "remaining": 0, "reset_at": HELD_RESET},
+        ),
+        # a 403 with no points left that the device's client named otherwise is the rate limit all the same
+        (
+            {"code": "forbidden", "status": 403, "remaining": 0},
+            "read_throttled",
+            {"source": "device", "code": "forbidden", "status": 403, "remaining": 0},
+        ),
+        # a secondary limit
+        (
+            {"code": "unavailable", "status": 429, "remaining": 12, "reset_at": HELD_RESET},
+            "read_throttled",
+            {"source": "device", "code": "unavailable", "status": 429, "remaining": 12, "reset_at": HELD_RESET},
+        ),
+        # a 5xx, and a 403 with points left: GitHub refused for another cause
+        (
+            {"code": "server_error", "status": 502, "remaining": 4200},
+            "read_failed",
+            {"source": "device", "code": "server_error", "status": 502, "remaining": 4200},
+        ),
+        (
+            {"code": "forbidden", "status": 403, "remaining": 4200},
+            "read_failed",
+            {"source": "device", "code": "forbidden", "status": 403, "remaining": 4200},
+        ),
+        ({"code": "unreachable"}, "read_failed", {"source": "device", "code": "unreachable"}),
+    ],
+    ids=["403-rate-limit", "403-no-points", "429", "5xx", "403-refused", "unreachable"],
+)
+def test_the_devices_failed_read_names_the_reason_whatever_the_hubs_reader_does(
+    failure: dict[str, Any], reason: str, detail: dict[str, Any]
+) -> None:
+    """Review 1 of #1319: the incident's case is the device's failed read of the facts while the hub's reader is fine;
+    what the device reported decides, also while the hub's reader is held or has no row of the pull request - the
+    hub's reader reads no facts and is never their cause."""
+    for read in (
+        reads.Read(mapped=True, listed=True, reader="ok", pull_read=True),
+        reads.Read(mapped=True, listed=True, reader="throttled", reader_reset_at=RESET),
+        reads.Read(mapped=True, listed=True, reader="ok"),
+    ):
+        assert reads.reason_of(read, reads.Failure(**failure)) == (reason, detail)
+    # a link the hub cannot tie, or of an unlisted repository, stays that
+    assert reads.reason_of(reads.NOT_TIED, reads.Failure(**failure)) == ("not_tied", {})
+
+
+def test_a_report_with_the_devices_failed_read_is_decided_shown_and_audited(checkpoints: Checkpoints) -> None:
+    """`POST /v1/device/pr-watch` with `read_error` (the incident: the device's read of the facts with the spent
+    shared installation failed, the hub's reader is fine and holds the pull request): `read_throttled` with the
+    device's GitHub code, status, points and reset; the assignment asks for it (`read_errors`)."""
+    task, session, _identity = ready(checkpoints)
+    core(checkpoints, task, session)
+    failed = {"code": "rate_limited", "status": 403, "remaining": 0, "reset_at": HELD_RESET}
+    [answer] = full(checkpoints, item("clean", auto_merge={"facts": None, "attempt": None, "read_error": failed}))
+    assert (answer["state"], answer["reason"]) == ("waiting", "read_throttled")
+    assert shown(checkpoints)["detail"] == {"source": "device", **failed}
+    assert read_rows(checkpoints) == [
+        {
+            "event": "waiting",
+            "reason": "read_throttled",
+            "read_source": "device",
+            "read_code": "rate_limited",
+            "read_status": 403,
+            "read_remaining": 0,
+            "read_reset_at": HELD_RESET,
+        }
+    ]
+    [assigned] = [entry for entry in watched(checkpoints)["items"] if entry["tag"] == TAG]
+    assert assigned["auto_merge"]["read_errors"] is True
+    # a runner before ADR-1316 P5 sends no cause: the device's read failed, cause not named
+    assert decided(checkpoints, merge_item(None)) == waiting("read_failed")
+    assert shown(checkpoints)["detail"] == {"source": "device"}
+
+
+@pytest.mark.parametrize(
+    "auto_merge",
+    [
+        {"facts": facts(), "attempt": None, "read_error": {"code": "rate_limited"}},
+        {"facts": None, "attempt": None, "read_error": {"code": "Rate Limited"}},
+        {"facts": None, "attempt": None, "read_error": {"code": "rate_limited", "status": 600}},
+        {"facts": None, "attempt": None, "read_error": {"code": "rate_limited", "remaining": -1}},
+        {"facts": None, "attempt": None, "read_error": {"code": "rate_limited", "reset_at": "soon"}},
+        {"facts": None, "attempt": None, "read_error": {"status": 403}},
+        {"facts": None, "attempt": None, "read_error": {"code": "rate_limited", "message": "x"}},
+    ],
+    ids=["with-facts", "code", "status", "remaining", "reset", "no-code", "extra"],
+)
+def test_a_read_error_out_of_form_is_refused(checkpoints: Checkpoints, auto_merge: dict[str, Any]) -> None:
+    ready(checkpoints)
+    status, body = report(checkpoints, item("clean", auto_merge=auto_merge), extensions=NOT_CONTRACT)
+    assert status == 400, body
 
 
 def test_the_head_of_a_told_reason_is_the_last_head_the_hub_had_facts_of(checkpoints: Checkpoints) -> None:
