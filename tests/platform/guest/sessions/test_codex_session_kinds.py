@@ -296,6 +296,45 @@ def test_a_reload_whose_launch_fails_fails_the_session(
     assert records(context, "session.state")[-1]["reason"] == "sandbox_failed"
 
 
+@pytest.mark.parametrize("final", ["failed", "stopped"])
+def test_a_reload_whose_new_worker_ends_before_it_begins_launches_nothing(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, final: str
+) -> None:
+    """Review 1 of #1138: ``agent_starting`` is emitted without the lock; a ``fail_running`` (or a stop) in that
+    moment ends the new worker, which leaves ``_codex`` before the reload would let it begin. The reload has done its
+    part and answers ``True``; the ended worker starts no process and the session ends, not stuck."""
+    launcher = started(manager, context)
+    events: list[str] = []
+    ended: list[sessions._CodexRunning] = []
+
+    def emit(event: str, _sid: str) -> None:
+        events.append(event)
+        if event != "agent_starting":
+            return
+        worker = manager._codex[SESSION]
+        ended.append(worker)
+        if final == "failed":
+            assert manager.fail_running(SESSION, "hook_unavailable") is True
+        else:
+            manager.stop(SESSION)
+        assert worker.thread is not None
+        worker.thread.join(5)
+        assert not worker.thread.is_alive()
+        assert SESSION not in manager._codex  # the worker removed itself before the reload's last lock section
+
+    monkeypatch.setattr(manager, "_emit", emit)
+    assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
+    [worker] = ended
+    assert worker.stop.is_set()
+    assert worker.unit_process is None  # it never launched its process
+    assert len(launcher.processes) == 1  # only the first worker's
+    assert SESSION not in manager._codex
+    assert events[:2] == ["agent_ended", "agent_starting"]
+    assert state_of(context) == final
+    if final == "failed":
+        assert records(context, "session.state")[-1]["reason"] == "hook_unavailable"
+
+
 class NoTurn:
     """A protocol that must not run a turn (the prompt belongs to another worker)."""
 
