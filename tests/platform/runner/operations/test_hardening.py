@@ -90,13 +90,14 @@ def test_a_locally_rejected_operation_is_never_executed_even_if_the_hub_accepts_
         assert items[1][1]["error_code"] == "params_invalid"
         assert items[1][1]["result_event_id"] == items[0][1]["header"]["id"]
         assert any("hub_contradiction" in line for line in kit_.lines)
-        # the failed result event keeps the refusal's message, which the contract requires (ADR-1145 addendum)
+        # the failed result event keeps the refusal's message (ADR-1145 addendum) and its pointers
         [(header, result)] = await kit_.kit.pushed_events()
         assert header["kind"] == "operation.result"
         assert result["error"] == {
             "code": "params_invalid",
             "retryable": False,
             "message": op.answer["error"]["message"],
+            "pointers": ["/params/title"],
         }
 
     run(rig, body)
