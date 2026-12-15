@@ -311,12 +311,12 @@ def keep_figures(connection: Connection, computed: Computed, now: datetime) -> i
 
 
 SINCE = (
-    "(SELECT min(o.held_at) FROM hub.urgency_hold o JOIN hub.session y ON y.id = o.session_id"
-    " WHERE o.org_id = {org} AND o.released_at IS NULL AND y.state <> ALL(%(ended)s))"
+    "(SELECT o.held_at FROM hub.urgency_hold o JOIN hub.session y ON y.id = o.session_id"
+    " WHERE o.org_id = {org} AND o.released_at IS NULL AND y.state <> ALL(%(ended)s) ORDER BY o.held_at LIMIT 1)"
 )
-"""SQL of the start of the organization's current period of holds: when its oldest open hold of a live session began
-(the partial index `urgency_hold_org`). A stored figure computed before it belongs to an earlier period and is not
-shown."""
+"""SQL of the start of the organization's current period of holds: when its oldest open hold of a live session began,
+read in the order of the partial index `urgency_hold_since` (one short scan). A stored figure computed before it
+belongs to an earlier period and is not shown."""
 TASK_OPEN = (
     f"SELECT {', '.join(f'h.{name.strip()}' for name in COLUMNS.split(','))}, t.urgency, f.free_percent,"
     " f.measured_at FROM hub.urgency_hold h JOIN hub.session s ON s.id = h.session_id"
