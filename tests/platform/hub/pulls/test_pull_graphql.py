@@ -1,0 +1,534 @@
+"""The reader's queries and the parsing of GitHub's answers (ADR-1137 section 3; `agent_hub.pulls.graphql`).
+
+Every field the reader reads is checked: a missing field or one of another type than GitHub documents is
+`AnswerInvalid`, never a wrong value in the hub's tables.
+"""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import replace
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from agent_hub.pulls import graphql, reader, store
+from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
+from agent_hub.pulls.graphql import AnswerInvalid, Check
+from tests.platform.hub.pulls.github_double import FakePull, actor, check_run, comment, status
+
+SHA = "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"
+AT = datetime(2026, 11, 21, 11, 0, tzinfo=UTC)
+
+
+def full_node(**change: Any) -> dict[str, Any]:
+    pull = FakePull(5, SHA, contexts=[check_run("lint", 1)], comments=[comment(1, "hi")])
+    node = pull.listed()
+    node.update(
+        {
+            "baseRefOid": "b" * 40,
+            "merged": False,
+            "mergedAt": None,
+            "closedAt": None,
+            "mergedBy": None,
+            "allComments": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": pull.comments},
+            "head": {
+                "nodes": [
+                    {
+                        "commit": {
+                            "oid": SHA,
+                            "statusCheckRollup": {
+                                "contexts": {
+                                    "pageInfo": {"hasNextPage": True, "endCursor": "1"},
+                                    "nodes": pull.contexts,
+                                }
+                            },
+                        }
+                    }
+                ]
+            },
+        }
+    )
+    node.update(change)
+    return node
+
+
+def test_the_queries_ask_the_rate_limit_and_the_listed_branches() -> None:
+    query = graphql.reconcile_query(2)
+    assert "rateLimit { remaining resetAt }" in query
+    assert "$branch0: String!, $branch1: String!" in query
+    assert "branch1: ref(qualifiedName: $branch1) @include(if: $first)" in query
+    assert "branch2" not in query
+    assert "$branch" not in graphql.reconcile_query(0)
+    assert "rateLimit { remaining resetAt }" in graphql.PULL_QUERY
+    assert graphql.variables("o", "n", number=3) == {"owner": "o", "name": "n", "number": 3}
+
+
+def test_a_full_pull_request_is_parsed() -> None:
+    pull = graphql.parse_pull(full_node(mergedBy=actor("dev-four"), author={"__typename": "User", "login": ""}))
+    assert (pull.number, pull.state, pull.author, pull.merged_by, pull.head_sha) == (
+        5,
+        "open",
+        "ghost",
+        "dev-four",
+        SHA,
+    )
+    assert pull.comments[0].comment_id == 1
+    assert pull.checks_cursor == "1"
+    assert pull.comments_cursor is None
+    assert graphql.parse_pull(full_node(state="MERGED", merged=True)).state == "merged"
+    assert graphql.parse_pull(full_node(state="CLOSED")).state == "closed"
+    long = graphql.parse_pull(full_node(title="t" * 400, labels={"nodes": [{"name": "é" * 300}]}))
+    assert len(long.title) == 300
+    assert len(long.labels[0].encode()) <= 255
+    # pages of comments and checks that GitHub answers as null
+    bare = graphql.parse_pull(full_node(allComments=None, head=None))
+    assert (bare.comments, bare.checks, bare.comments_cursor, bare.checks_cursor) == ((), (), None, None)
+    assert graphql.parse_pull(full_node(head={"nodes": []})).checks == ()
+    assert (
+        graphql.parse_pull(full_node(head={"nodes": [{"commit": {"oid": SHA, "statusCheckRollup": None}}]})).checks
+        == ()
+    )
+    # a comment of a deleted account, and one without a body
+    node = full_node()
+    node["allComments"]["nodes"] = [comment(2, "x", author=None) | {"body": None}]
+    assert graphql.parse_pull(node).comments[0].author == "ghost"
+    assert graphql.parse_pull(node).comments[0].body == ""
+
+
+def without(*keys: str) -> dict[str, Any]:
+    """A full node without `keys`, as GitHub answers a field whose `@include` was false: left out."""
+    node = full_node()
+    for key in keys:
+        del node[key]
+    return node
+
+
+def test_a_list_that_was_not_asked_is_not_parsed() -> None:
+    """Review 2 of #1166: the reader asks the next page of only the list that has one, and GitHub leaves the other
+    one out of its answer."""
+    assert "@include(if: $withComments)" in graphql.PULL_QUERY
+    assert "@include(if: $withContexts)" in graphql.PULL_QUERY
+    only_contexts = graphql.parse_pull(without("allComments"), comments=False)
+    assert (only_contexts.comments, only_contexts.comments_cursor) == ((), None)
+    assert (len(only_contexts.checks), only_contexts.checks_cursor) == (2, "1")
+    only_comments = graphql.parse_pull(without("head"), contexts=False)
+    assert (only_comments.checks, only_comments.checks_cursor) == ((), None)
+    assert [item.comment_id for item in only_comments.comments] == [1]
+    neither = graphql.parse_pull(without("allComments", "head"), comments=False, contexts=False)
+    assert (neither.comments, neither.checks, neither.comments_cursor, neither.checks_cursor) == ((), (), None, None)
+    # a list that was not asked is not read even when an answer carries it
+    assert graphql.parse_pull(full_node(), comments=False, contexts=False).comments == ()
+    # the rest of the pull request is parsed alike
+    assert replace(neither, comments=(), checks=()) == replace(
+        graphql.parse_pull(full_node()), comments=(), checks=(), checks_cursor=None
+    )
+
+
+@pytest.mark.parametrize(
+    ("missing", "asked"),
+    [
+        (("allComments",), {}),
+        (("head",), {}),
+        (("allComments",), {"contexts": False}),
+        (("head",), {"comments": False}),
+    ],
+)
+def test_a_list_that_was_asked_and_is_missing_is_refused(missing: tuple[str, ...], asked: dict[str, bool]) -> None:
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_pull(without(*missing), **asked)
+
+
+def test_an_apps_login_carries_the_bot_suffix_of_the_webhook_payloads() -> None:
+    # GraphQL answers a GitHub App as a `Bot` whose login lacks `[bot]`; the webhook hand-off stores the payload's
+    # `name[bot]`, so the reader stores the same login for author, merger and comment author
+    assert actor("invented-app[bot]") == {"__typename": "Bot", "login": "invented-app"}
+    node = full_node(author=actor("invented-app[bot]"), mergedBy=actor("other-app[bot]"))
+    node["allComments"]["nodes"] = [comment(3, "x", author="invented-app[bot]")]
+    pull = graphql.parse_pull(node)
+    assert (pull.author, pull.merged_by, pull.comments[0].author) == (
+        "invented-app[bot]",
+        "other-app[bot]",
+        "invented-app[bot]",
+    )
+    # a login that already carries the suffix keeps one, a person's login stays as it is
+    assert graphql.parse_pull(full_node(author={"__typename": "Bot", "login": "x[bot]"})).author == "x[bot]"
+    assert graphql.parse_pull(full_node(author={"__typename": "User", "login": "dev-one"})).author == "dev-one"
+    # the actor's type is part of the answer
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_pull(full_node(author={"login": "dev-one"}))
+    assert "author { __typename login }" in graphql.PULL_QUERY
+    assert "mergedBy { __typename login }" in graphql.PULL_QUERY
+    assert "author { __typename login }" in graphql.reconcile_query(0)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"number": "5"},
+        {"title": 7},
+        {"title": "a\x00b"},
+        {"title": "\ud800"},
+        {"headRefName": "a\x00b"},
+        {"isDraft": "false"},
+        {"updatedAt": "yesterday"},
+        {"updatedAt": "2026-11-21T11:00:00"},
+        {"createdAt": None},
+        {"mergedAt": 5},
+        {"labels": {"nodes": "x"}},
+        {"labels": {}},
+        {"commits": {"nodes": [{}]}},
+        {
+            "head": {
+                "nodes": [
+                    {
+                        "commit": {
+                            "statusCheckRollup": {
+                                "contexts": {"pageInfo": {"hasNextPage": False}, "nodes": [{"__typename": "Other"}]}
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        {"author": {"name": "x"}},
+    ],
+)
+def test_an_answer_out_of_form_is_refused(change: dict[str, Any]) -> None:
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_pull(full_node(**change))
+
+
+def test_an_optional_text_postgresql_cannot_store_counts_as_missing() -> None:
+    """Review 1 of #1166 on a1d4a606: the hand-off's rule (`derive.storable`) for the reader's texts too."""
+    assert graphql._optional_text({"body": "a\x00b"}, "body") is None
+    assert graphql._optional_text({"body": "\ud800"}, "body") is None
+    assert graphql._optional_text({"body": "fine"}, "body") == "fine"
+
+
+def test_a_listed_branch_leaves_out_a_check_it_cannot_store() -> None:
+    """Review 1 of #1166 on b0afe30a: a check name with a NUL on a listed branch's head refused the whole first page
+    of the reconciliation, every pass. The branch keeps its other checks."""
+    nodes = [check_run("a\x00b", 1), check_run("build", 2), status("x\x00y", node_id="SC_bad"), status("ci/ok")]
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_checks(nodes)
+    names = sorted(check.name for check in graphql.branch_checks(nodes))
+    assert "build" in names
+    assert "ci/ok" in names
+    assert not any("\x00" in name for name in names)
+
+
+def test_an_empty_check_name_is_refused_and_a_listed_branch_leaves_it_out() -> None:
+    """Review 1 of #1166 on f201eb83: an empty check-run name, status context or check suite app name was parsed as
+    a check, and its insert broke `core_check_name_check` (`octet_length(name) BETWEEN 1 AND 1024`) on every pass."""
+    empty = [
+        check_run("", 1),
+        status("", node_id="SC_empty"),
+        check_run("build", 2, workflow=None, app="", suite_id=901),
+    ]
+    for node in empty:
+        with pytest.raises(AnswerInvalid):
+            graphql.parse_checks([node])
+    kept = graphql.branch_checks([*empty, check_run("lint", 3)])
+    assert sorted((check.kind, check.name) for check in kept) == [
+        ("check_run", "lint"),
+        ("check_suite", "platform-static"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        check_run("x", 1, status="in progress"),
+        check_run("x", 1, status="A" * 33),
+        check_run("x", 1, conclusion="NOT/OK"),
+        check_run("x", 0),
+        check_run("x", 2**63),
+        check_run("x", 1, suite_id=0),
+        status("x", "WEIRD STATE"),
+    ],
+    ids=[
+        "status-with-space",
+        "status-too-long",
+        "conclusion-no-word",
+        "id-zero",
+        "id-beyond-bigint",
+        "suite-id-zero",
+        "state-with-space",
+    ],
+)
+def test_a_check_value_hub_core_check_refuses_is_refused(node: dict[str, Any]) -> None:
+    """Review 1 of #1166 on f201eb83: every value of a check the reader writes keeps the CHECK constraints of
+    `hub.core_check` (status and conclusion `^[a-z_]{1,32}$`, `github_id` a positive `bigint`), so a value GitHub or an
+    App sends that a column refuses is refused before the write, and a listed branch leaves the check out."""
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_checks([node])
+    assert graphql.branch_checks([node]) == []
+
+
+def _comment_id(value: int) -> dict[str, Any]:
+    node = full_node()
+    return {"allComments": node["allComments"] | {"nodes": [comment(value, "x")]}}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"number": 0},
+        {"number": 2**31},
+        {"baseRefName": ""},
+        {"headRefName": ""},
+        {"headRefName": "h" * 256},
+        {"headRefOid": "xyz"},
+        {"baseRefOid": "g" * 40},
+        {"comments": {"totalCount": -1}},
+        {"comments": {"totalCount": 2**31}},
+        _comment_id(0),
+        _comment_id(2**63),
+    ],
+)
+def test_a_pull_value_hub_core_pull_refuses_is_refused(change: dict[str, Any]) -> None:
+    """Review 1 of #1166 on f201eb83: the number, branches, SHAs and counts of a pull request keep the CHECK
+    constraints of `hub.core_pull` and `hub.core_review` (a read the database would refuse is an invalid answer)."""
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_pull(full_node(**change))
+
+
+def test_a_pull_value_a_column_cannot_keep_is_left_out_or_cut() -> None:
+    # a review decision GitHub adds later is shown as none; a login is cut to 100 bytes; a SHA is kept in lower case
+    assert graphql.parse_pull(full_node(reviewDecision="SOMETHING_NEW")).review_decision is None
+    assert graphql.parse_pull(full_node(reviewDecision="APPROVED")).review_decision == "APPROVED"
+    author = graphql.parse_pull(full_node(author={"__typename": "User", "login": "é" * 100})).author
+    assert author == "é" * 50
+    assert graphql.parse_pull(full_node(headRefOid=SHA.upper())).head_sha == SHA
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"databaseId": 0},
+        {"defaultBranchRef": {"name": ""}},
+        {"defaultBranchRef": {"name": "b" * 256}},
+        {"issues": {"totalCount": -1}},
+        {"branch0": {"target": {"oid": "nope", "statusCheckRollup": None}}},
+    ],
+)
+def test_a_repository_value_hub_core_repo_refuses_is_refused(change: dict[str, Any]) -> None:
+    """Review 1 of #1166 on f201eb83: the facts of a repository and the head of a listed branch keep the CHECK
+    constraints of `hub.core_repo` and `hub.core_branch`."""
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_page(page_answer(**change), first=True, guard=True, branches=("develop",))
+
+
+def test_checks_runs_suites_and_statuses() -> None:
+    nodes = [
+        check_run("build", 1),
+        check_run("test", 2, status="IN_PROGRESS", conclusion=None),
+        check_run("plain", 3, workflow=None, suite_id=7),
+        check_run("lonely", 4, workflow=None, app=None, suite_id=8),
+        check_run("orphan", 5) | {"checkSuite": None},
+        status("agent/migrations"),
+        status("ci/legacy", "PENDING", node_id="SC_other"),
+        status("ci/expected", "EXPECTED", node_id="SC_third"),
+    ]
+    checks = {(check.kind, check.name): check for check in graphql.parse_checks(nodes)}
+    assert (checks[("check_run", "test")].status, checks[("check_run", "test")].conclusion) == ("in_progress", None)
+    assert checks[("check_run", "build")].conclusion == "success"
+    # the workflow name of a check run is its check suite's workflow (the reader reads it, ADR-1137 section 4)
+    assert checks[("check_run", "build")].workflow == "platform-static"
+    assert checks[("check_suite", "platform-static")].workflow == "platform-static"
+    assert checks[("check_suite", "GitHub Actions")].workflow == ""
+    assert ("check_suite", "check suite") in checks
+    assert checks[("check_run", "orphan")].workflow == ""
+    assert checks[("status", "agent/migrations")] == Check(
+        "status",
+        "agent/migrations",
+        "",
+        "completed",
+        "success",
+        checks[("status", "agent/migrations")].github_id,
+        datetime(2026, 11, 21, 11, 51, tzinfo=UTC),
+        None,
+    )
+    assert (checks[("status", "ci/legacy")].status, checks[("status", "ci/legacy")].conclusion) == ("pending", None)
+    assert checks[("status", "ci/expected")].conclusion is None
+    assert checks[("status", "agent/migrations")].github_id > 0
+    assert checks[("status", "ci/legacy")].github_id != checks[("status", "agent/migrations")].github_id
+    long = graphql.parse_checks([check_run("n" * 2000, 9)])
+    assert all(len(check.name.encode()) <= 1024 for check in long)
+
+
+def page_answer(**change: Any) -> GraphQLAnswer:
+    repository: dict[str, Any] = {
+        "databaseId": 4242,
+        "isPrivate": True,
+        "defaultBranchRef": {"name": "main"},
+        "issues": {"totalCount": 2},
+        "guardFile": {"text": '{"one_review_authors": ["dev-one", 7, ""]}'},
+        "branch0": {"target": {"oid": SHA, "statusCheckRollup": None}},
+        "branch1": None,
+        "pullRequests": {
+            "pageInfo": {"hasNextPage": True, "endCursor": "Y3Vyc29yOjE="},
+            "nodes": [FakePull(5, SHA, rollup=None).listed() | {"commits": {"nodes": []}}],
+        },
+    }
+    repository.update(change)
+    return GraphQLAnswer({"repository": repository})
+
+
+def test_a_page_of_the_reconciliation() -> None:
+    page = graphql.parse_page(page_answer(), first=True, guard=True, branches=("develop", "main"))
+    assert (page.github_id, page.private, page.default_branch, page.open_issues, page.cursor) == (
+        4242,
+        True,
+        "main",
+        2,
+        "Y3Vyc29yOjE=",
+    )
+    assert page.guard == ("dev-one",)
+    assert page.branches == (graphql.Branch("develop", SHA, None, ()), graphql.Branch("main", None, None, ()))
+    assert page.pulls[0].rollup is None
+    later = graphql.parse_page(
+        page_answer(pullRequests={"pageInfo": {"hasNextPage": False, "endCursor": "x"}, "nodes": []}),
+        first=False,
+        guard=False,
+        branches=(),
+    )
+    assert (later.cursor, later.default_branch, later.guard, later.branches) == (None, None, None, ())
+    empty = graphql.parse_page(page_answer(defaultBranchRef=None, guardFile=None), first=True, guard=True, branches=())
+    assert (empty.default_branch, empty.guard) == (None, ())
+
+
+@pytest.mark.parametrize(
+    ("text", "authors"),
+    [
+        (None, ()),
+        ("not json", ()),
+        ("[1]", ()),
+        ('{"one_review_authors": "dev-one"}', ()),
+        ("{}", ()),
+        ('{"one_review_authors": ["a", "b"]}', ("a", "b")),
+        # Review 1 of #1166 on a1d4a606: a nesting beyond the decoder's depth and a name PostgreSQL cannot store
+        ("[" * 20000 + "]" * 20000, ()),
+        ('{"one_review_authors": ["a", "b\\u0000c", "\\ud800", "d"]}', ("a", "d")),
+    ],
+)
+def test_the_one_review_authors_of_the_guard_file(text: str | None, authors: tuple[str, ...]) -> None:
+    assert graphql.one_review_authors(text) == authors
+
+
+def test_the_read_error_of_a_repository() -> None:
+    assert graphql.repository_error(page_answer()) is None
+    missing = {"repository": None}
+    assert graphql.repository_error(GraphQLAnswer(missing, (GraphQLIssue("NOT_FOUND", ("repository",)),))) == (
+        "not_installed"
+    )
+    forbidden = (GraphQLIssue("FORBIDDEN", ("repository",)), GraphQLIssue("NOT_FOUND", ("repository",)))
+    assert graphql.repository_error(GraphQLAnswer(missing, forbidden)) == "forbidden"
+    with pytest.raises(AnswerInvalid):
+        graphql.repository_error(GraphQLAnswer(missing, (GraphQLIssue("NOT_FOUND", ("viewer",)),)))
+    with pytest.raises(AnswerInvalid):
+        graphql.repository_error(GraphQLAnswer({}))
+    assert graphql.pull_of(GraphQLAnswer(missing)) is None
+    assert graphql.pull_of(GraphQLAnswer({"repository": {"pullRequest": None}})) is None
+
+
+def test_a_list_index_beyond_the_answer_is_refused() -> None:
+    with pytest.raises(AnswerInvalid):
+        graphql._get({"a": [1]}, "a", 3)
+    with pytest.raises(AnswerInvalid):
+        graphql._get({"a": 1}, "a", 0)
+    assert graphql._get({"a": [1, 2]}, "a", -1) == 2
+    with pytest.raises(AnswerInvalid):
+        graphql._optional_text({"a": 1}, "a")
+
+
+def stored(**change: Any) -> store.Stored:
+    values: dict[str, Any] = {
+        "state": "open",
+        "updated_at": AT,
+        "head_sha": SHA,
+        "mergeable": "clean",
+        "mergeable_current": True,
+        "pending": False,
+        "ci": "success",
+        "comments": 0,
+        "base": "develop",
+        "head": "feat/invented",
+        "counted": True,
+        "author": "dev-two",
+        "draft": False,
+        "title": "Add a feature",
+        "labels": (),
+        "review1_result": "no_defect",
+        "review1_head_sha": SHA,
+        "review2_result": "no_defect",
+        "review2_head_sha": SHA,
+        "pull_class": "merge_ready",
+        "merge_ready": True,
+    }
+    values.update(change)
+    return store.Stored(**values)
+
+
+def listed(**change: Any) -> graphql.Listed:
+    values: dict[str, Any] = {
+        "number": 1,
+        "updated_at": AT,
+        "head_sha": SHA,
+        "mergeable": "MERGEABLE",
+        "rollup": "SUCCESS",
+        "comments": 0,
+    }
+    values.update(change)
+    return graphql.Listed(**values)
+
+
+def test_what_makes_a_listed_pull_request_differ() -> None:
+    base = "develop"
+
+    def differs(row: store.Stored | None, pull: graphql.Listed, counting_base: str | None) -> bool:
+        return reader._differs(row, pull, counting_base, ())
+
+    assert not differs(stored(), listed(), base)
+    assert differs(None, listed(), base)
+    assert differs(stored(state="closed"), listed(), base)
+    assert differs(stored(), listed(comments=1), base)
+    assert differs(stored(), listed(rollup="FAILURE"), base)
+    assert differs(stored(), listed(mergeable="CONFLICTING"), base)
+    assert differs(stored(mergeable_current=False), listed(), base)
+    # a stored row still waiting for the merge state is read once GitHub lists an answer (a lost retry heals)
+    assert differs(stored(pending=True), listed(), base)
+    assert differs(stored(pending=True, mergeable="conflict"), listed(mergeable="CONFLICTING"), base)
+    # GitHub still computes: only a merge state nobody waits for is read
+    assert differs(stored(), listed(mergeable="UNKNOWN"), base)
+    assert not differs(stored(pending=True), listed(mergeable="UNKNOWN"), base)
+    # a stored `counted` the counting base no longer gives is read again (a wrongly derived row heals)
+    assert differs(stored(), listed(), "main")
+    assert differs(stored(), listed(), None)
+    assert differs(stored(counted=False), listed(), base)
+    assert not differs(stored(counted=False, base="main"), listed(), base)
+    assert not differs(stored(counted=False, head="develop", base="main", pull_class="release"), listed(), "main")
+
+
+def test_a_stored_class_or_merge_ready_the_current_waiver_list_no_longer_gives_differs() -> None:
+    base = "develop"
+    # Review 1 alone: merge-ready only while the author is on the waiver list (matched without case)
+    one_review: dict[str, Any] = {"author": "dev-one", "review2_result": None, "review2_head_sha": None}
+    waived = stored(**one_review)
+    assert not reader._differs(waived, listed(), base, ("DEV-ONE",))
+    assert reader._differs(waived, listed(), base, ())
+    assert reader._differs(waived, listed(), base, ("dev-two",))
+    # the healed row (read again under the empty list) no longer differs; under the old list it would again
+    healed = stored(**one_review, pull_class="waiting", merge_ready=False)
+    assert not reader._differs(healed, listed(), base, ())
+    assert reader._differs(healed, listed(), base, ("dev-one",))
+    # a stored class alone that the facts do not give differs as well
+    assert reader._differs(stored(pull_class="waiting"), listed(), base, ())
+    assert not reader._differs(stored(draft=True, pull_class="draft", merge_ready=False), listed(), base, ())
+
+
+def test_a_copy_of_an_answer_is_parsed_alike() -> None:
+    node = full_node()
+    assert graphql.parse_pull(copy.deepcopy(node)) == graphql.parse_pull(node)

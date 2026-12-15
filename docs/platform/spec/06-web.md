@@ -274,6 +274,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/monitoring/unassigned`
   - Screen: monitoring entries not assigned to a listed device or VM (§9.1)
   - Right: org:member
+- Route: `/o/:org/monitoring/runner-usage`
+  - Screen: the full list of "Who used how much" of the monitoring page, only while the hub has `device_capacity_charts` on (§9.1, `08-monitoring.md` §6.3)
+  - Right: org:member (only sessions of readable workgroups count)
 - Route: `/o/:org/audit`
   - Screen: audit (§9.2)
   - Right: org:member (scope per `03-api.md` §4.11)
@@ -4250,6 +4253,15 @@ the client shows nothing of this section and sends no `handling`.
   legend and tooltips; values with units; accessible data table toggle.
   The data table shows at most the bucket count of the
   longest range (360 rows, newest first) and says how many points it shows when a series has more.
+- Device capacity charts (`08-monitoring.md` §6.3, feature `device_capacity_charts`): only while `features` of `GET /v1/config` has the switch on, the page shows below its link to "Devices" two charts in the form of "My subscriptions", each closed until asked for (ADR-796 C6).
+  The open state and the range of each stand in the address (`capacity`, `capacity_range`, `runners`, `runners_range`), and each reads its answer only while it is open, for the chosen range, again every minute and on "Load again".
+  Both have the range switch of "My subscriptions" (1 h, 5 h, 24 h, 7 d, 30 d, 90 d; default 24 h).
+  "Net free over time" (`GET /v1/monitoring/capacity`) draws the hub's free device capacity in percent 0 to 100: the total line and, for at most three devices, one line per device named by its `name_hint` (else "Device n"), with legend, tooltip and data table; a step the hub answers as null is a gap.
+  With more devices the chart shows the total line only and says so; a cut device list (`devices_truncated`) is named in one sentence.
+  "Who used how much" (`GET /v1/monitoring/runner-usage`) shows the hub's total as figures (people, core hours, mean cores, sessions, work VMs, who used most), then the ten people who used most in the hub's order, each named by the member list ("you" for oneself) with the hub's `share` as a bar, the core hours and the sessions and work VMs.
+  "Show all n" leads to the full list `/o/:org/monitoring/runner-usage` (windowed list `monitoring.runners`, search by name, order "used most" or by name, the range kept in the address, a link back to the opened chart).
+  View type of the UI health report: `monitoring.runners`.
+  The client computes no figure: core hours are the hub's core-seconds shown in hours.
 
 ### 9.2 Audit
 

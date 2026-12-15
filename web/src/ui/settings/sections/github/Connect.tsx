@@ -4,6 +4,7 @@
 // is missing); otherwise the section says so and offers the token alone – never a button that cannot work (E-05). One component for the settings section, the waiting card in a
 // task's chat and the composer's hint, so every place offers the same flow (also on a phone: buttons of 44 px, the
 // flow stacks). After a connection the `github` slice is loaded again (the section passes its own reload instead).
+import '../../../../core/i18n/lazy/github';
 import { useCallback, useEffect, useState } from 'react';
 import { githubWays, loadGithub } from '../../../../core/github/connection';
 import { useI18n } from '../../../i18n';

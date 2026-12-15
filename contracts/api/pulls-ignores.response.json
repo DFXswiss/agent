@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-ignores.response.json",
+  "title": "GET /v1/orgs/{org}/pulls/ignores response",
+  "description": "body of GET /v1/orgs/{org}/pulls/ignores (03-api.md section 4.20, ADR-1035 amendment 1 as ADR-1137 re-keys it): the caller's own active rows of pull requests of the listed core repositories, oldest first, at most 500, each with the pull request's repository, number, title and state",
+  "type": "object",
+  "properties": {
+    "ignores": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "pull_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "merged",
+              "closed"
+            ]
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "id",
+          "pull_id",
+          "repo",
+          "alias",
+          "number",
+          "title",
+          "state",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 500
+    },
+    "max": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "required": [
+    "ignores",
+    "max"
+  ],
+  "additionalProperties": false
+}

@@ -1172,14 +1172,20 @@ ask GitHub per repository.
 Open pull requests are those from a feature branch into `develop` (the default branch where
 there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
 A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
-While the hub has the switch off, every `repo`
-command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+While the hub has the switch off, every `repo overview`
+and `repo watch` command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+Pull requests of the core repositories you ignore (`repo ignore add`, ADR-1035 amendment 1) leave your own lists,
+counts and changes of the hub's pull request reads (`/v1/orgs/{org}/pulls`), and only yours; these commands need no
+switch.
 
 ```sh
 agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release
 agent-platform repo watch list --org <org_id>                        # the watched list with the time of each newest read
 agent-platform repo watch add --org <org_id> [--wg <wg_id>] <owner/name>...   # org admins; --wg for a private repository
 agent-platform repo watch remove --org <org_id> <owner/name>         # org admins; what was read stays
+agent-platform repo ignore add --org <org_id> <owner/name>#<number>...      # only for you: out of your lists and counts
+agent-platform repo ignore remove --org <org_id> <owner/name>#<number>...   # show them to you again
+agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`

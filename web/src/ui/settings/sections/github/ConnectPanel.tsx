@@ -1,6 +1,7 @@
 // A connect panel for own GitHub identities (KOR-47, ADR-078): the two ways of `ConnectFlow` (device flow, existing
 // token) with the option "also create a signing key", for adding a further own account and reconnecting a listed one.
 // The connection itself is `ConnectFlow` with `options`. Buttons of 44 px; the panel stacks on a phone.
+import '../../../../core/i18n/lazy/github';
 import { useId, useState } from 'react';
 import type { ConnectOptions } from '../../../../core/github/connection';
 import { useI18n } from '../../../i18n';

@@ -1156,6 +1156,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/repos (the central repository overview: per watched repository open pull requests, drafts, conflicts, red CI, ready, open issues, CI of develop / staging / main, the total row; one repository's pull requests with filters; the watched list of an org admin; live; ADR-1035)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
   - State: done
+- Action: pull-ignores
+  - Screen: – (agent only until the page `/o/:org/repos` reads the routes of ADR-1137 section 7 and offers "Ignore", "Unignore" and "Show ignored" there: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
+  - Command: `repo ignore list --org`, `repo ignore add --org`, `repo ignore remove --org`
+  - State: done
 - Action: task-watchers
   - Screen: – (agent only until the web package WM-17 builds them on the task page: watch a task and stop watching it, the list of its watchers with the hub's total, add another person as a watcher; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work package WM-16a)
   - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
@@ -1475,6 +1479,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: repo-overview
 - Route: `POST /v1/orgs/{org}/repo-watches/{id}/remove`
   - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls/ignores`
+  - Actions: pull-ignores
+- Route: `POST /v1/orgs/{org}/pulls/ignores`
+  - Actions: pull-ignores
+- Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`
+  - Actions: pull-ignores
 - Route: `GET /v1/orgs/{org}/audit`
   - Actions: audit, task-model-switch, audit-agent-actor, task-history
 - Route: `GET /v1/orgs/{org}/audit/verify`

@@ -771,7 +771,7 @@ groups:
           summary: A read of the core pull requests takes more than 100 ms at the 95th percentile
           description: >-
             The p95 of agent_hub_pulls_read_seconds of a route (summary, pulls,
-            pull, changes) is above 100 ms for 10 minutes (ADR-1137 section 7:
+            pull, changes, ignores) is above 100 ms for 10 minutes (ADR-1137 section 7:
             the owner requires every answer within 100 ms). Look at the
             statement of agent_hub.pulls.read and the size of the core_* tables.
         data:
