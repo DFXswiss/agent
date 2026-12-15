@@ -5266,7 +5266,7 @@ covers that.
 - Module: `src/agent_runner/github/heavy.py`
   - Items: none - docstring only, removed
 - Module: `src/agent_runner/github/hints.py`
-  - Items: none - routes the content-free hints `github_events` and `repo_overview` to their tasks
+  - Items: none - routes the content-free hints `github_events` and `fix_order_now` to their tasks
 - Module: `src/agent_runner/github/identity.py`
   - Items: GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
 - Module: `src/agent_runner/github/issues.py`
@@ -5307,8 +5307,6 @@ covers that.
   - Items: GB-12
 - Module: `src/agent_runner/github/ops.py`
   - Items: GB-13, GB-14, GB-15, GB-16
-- Module: `src/agent_runner/github/overview.py`
-  - Items: none - reads the entries the hub assigns at the timing the hub sends and applies the hub's class rule of ADR-1035 section 6; which of the hub's two intervals applies follows the webhook liveness of DW-02
 - Module: `src/agent_runner/github/pages.py`
   - Items: GB-17
 - Module: `src/agent_runner/github/people.py`

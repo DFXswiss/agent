@@ -4178,16 +4178,6 @@
    "/properties/hours/maxItems": "page",
    "/properties/people/maxItems": "answer"
   },
-  "contracts/api/device-repo-overview-report.request.json": {
-   "/properties/pulls/items/properties/epoch/maximum": "integer",
-   "/properties/pulls/items/properties/links/items/properties/epoch/maximum": "integer",
-   "/properties/pulls/items/properties/links/maxItems": "answer",
-   "/properties/pulls/maxItems": "answer"
-  },
-  "contracts/api/device-repo-overview.response.json": {
-   "/properties/entries/items/properties/epoch/maximum": "integer",
-   "/properties/entries/items/properties/open/items/properties/epoch/maximum": "integer"
-  },
   "contracts/api/repo-overview.response.json": {
    "/oneOf/0/properties/repos/items/properties/epoch/maximum": "integer",
    "/oneOf/0/properties/repos/items/properties/pulls/items/properties/epoch/maximum": "integer",

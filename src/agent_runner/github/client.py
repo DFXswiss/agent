@@ -234,8 +234,7 @@ _NO_WAIT: ContextVar[bool] = ContextVar("github_no_wait", default=False)
 
 def graphql_failure(items: list[dict[str, Any]], status: int | None = None) -> GitHubError:
     """The failure of a GraphQL answer with `errors` (`GitHubClient.graphql`): an error of type `NOT_FOUND` is
-    `not_found`, `FORBIDDEN` `forbidden`, any other `unprocessable`; GitHub's messages kept for classification only.
-    Also for a caller of `graphql_read` that takes any error as the failure of the whole query (`github.overview`)."""
+    `not_found`, `FORBIDDEN` `forbidden`, any other `unprocessable`; GitHub's messages kept for classification only."""
     kinds = {item.get("type") for item in items}
     kind = "not_found" if "NOT_FOUND" in kinds else "forbidden" if "FORBIDDEN" in kinds else "unprocessable"
     message = "; ".join(str(item["message"]) for item in items if isinstance(item.get("message"), str))

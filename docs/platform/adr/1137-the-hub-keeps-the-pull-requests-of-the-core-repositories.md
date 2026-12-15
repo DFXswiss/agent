@@ -270,6 +270,7 @@ Everything else stays as 04-crypto.md section 7 says, also every repository that
 
 Retired, sections 1 to 5 and 9 as a whole: the watched list (`hub.repo_watch`, its routes, `agent-platform repo watch`), the executor's assignment and report (`GET`/`POST /v1/device/repo-overview`, `agent_runner/github/overview.py`), the sealing of section 5 and the feature switch `repo_overview`.
 Their tables stay with their rows (E-66) and are no longer written.
+The code of the executor's assignment and report is removed (2026-12-15): `agent_runner/github/overview.py`, both device routes, the device hint `repo_overview` and the runner's feature `central.repo_overview`.
 
 Section 6 (classes and counts):
 

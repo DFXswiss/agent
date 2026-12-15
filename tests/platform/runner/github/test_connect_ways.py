@@ -46,14 +46,13 @@ ANNOUNCED = (
     "model.access_order",
     "orchestrator.lookups",
     "model.relay",
-    "central.repo_overview",
     "profile.tools",
     "mac.booking",
     "vm.cpus",
 )
 """What every device announces before its GitHub ways (`github.app`: ADR-681; `terminal`, `terminal.files`: ADR-544;
 `task.model`: ADR-641; `telegram`: ADR-706; `model.access_order`: ADR-818; `orchestrator.lookups`: ADR-912;
-`model.relay`: ADR-538 section 3a; `central.repo_overview`: ADR-1035; `profile.tools`: ADR-1012; `mac.booking`:
+`model.relay`: ADR-538 section 3a; `profile.tools`: ADR-1012; `mac.booking`:
 ADR-1106; `vm.cpus`: ADR-1085)."""
 
 

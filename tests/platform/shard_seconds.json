@@ -943,7 +943,6 @@
   "runner/github/test_reach.py": 8.5,
   "runner/github/test_rebase.py": 0.2,
   "runner/github/test_rebase_pipeline.py": 7.8,
-  "runner/github/test_repo_overview.py": 0.9,
   "runner/github/test_revoke.py": 11.6,
   "runner/github/test_selection.py": 16.7,
   "runner/github/test_sha256.py": 9.9,

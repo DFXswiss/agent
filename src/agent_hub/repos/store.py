@@ -3,121 +3,39 @@
 - **Watched list** (`watches`, `add_watch`, `remove_watch`): an organization's watched repositories, each in one of
   its workgroups with its name sealed under that workgroup's key (the hub never reads it). Removing sets `removed_at`
   (E-66). At most `WATCH_MAX` active entries per organization.
-- **Reader** (`reader_of`, `assigned`): the hub decides which device reads GitHub for an organization - the online
-  valid central executor with the smallest ID that announced `central.repo_overview` and is an active member of the
-  organization (the rule of `agent_hub.central.store.route_operation`) - and answers it its entries with the open pull
-  requests the hub holds and the timing it follows (`REFRESH_S`, `LIVE_REFRESH_S`, `MIN_INTERVAL_S`).
-- **Report** (`report`): what one read of an entry found. A pull request or a repository snapshot gets a new version
-  only when a clear field or the content's `fp` changed; the previous version is marked `superseded_at` and stays.
-  Every change the hub sees on the way is appended to `hub.repo_change` (`opened`, `merged`, `closed`, `class`,
-  `branch`). The time, device and error of the newest report are kept on the entry (`read_*`, metadata).
 - **Read** (`overview`, `changes`): the counts per repository and in total over the workgroups the reader reads, the
   current pull requests of one repository with their task, and the changes after a time. The hub counts; the client
   computes no figure (KONZEPT E-58).
+
+The device reader of ADR-1035 sections 2 to 4 (its assignment and its reports) is removed (ADR-1137 section 9):
+nothing writes `hub.repo_item`, `hub.repo_snapshot`, `hub.repo_change` or the `read_*` columns of an entry any more,
+and their rows stay (E-66).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from collections.abc import Iterable, Sequence
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
-from psycopg.types.json import Jsonb
 
-from agent_hub.audit.recorder import unchanged
-from agent_hub.central import store as central
 from agent_hub.crypto.encoding import format_time
-from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions.derive import ENDING
 
 Connection = psycopg.Connection[Any]
 
-FEATURE = "central.repo_overview"
-"""What a runner announces when it carries out the reads of the overview (`agent_runner.github.overview`)."""
-HINT = "repo_overview"
-"""The device hint that has the reader read its assignment: after a change of the list and on every connection of a
-device that announced `FEATURE` (`agent_hub.stream.service`), so the device keeps no schedule of its own (E-76)."""
 WATCH_MAX = 50
 """Active watched repositories of one organization at most."""
-REFRESH_S = 60
-"""A full read of an entry while no webhook of its owner is live (ADR-1035 section 3)."""
-LIVE_REFRESH_S = 300
-"""A full read of an entry while a webhook of its owner is live: the bound for a delivery that never came."""
-MIN_INTERVAL_S = 5
-"""One pull request is read at most once in this many seconds on events (bursts are coalesced)."""
 CHANGES_MAX = 1000
 """Changes in one answer of `since` at most (`more` when further ones exist)."""
 BRANCHES = ("develop", "staging", "main")
 COUNTS = ("open", "draft", "conflict", "red", "ready", "superseded")
 """The figures per repository and in total; each counts only the `counted` pull requests (the owner's rule)."""
 CLASS_COUNT = {"draft": "draft", "conflict": "conflict", "red": "red", "ready": "ready", "superseded": "superseded"}
-PULL_FIELDS = ("state", "class", "draft", "release", "counted", "ci", "mergeable", "review", "fp")
-"""The fields of a pull request whose change makes a new version (with `epoch`, `sealed` and `links` it is written)."""
-
-
-@dataclass(frozen=True)
-class Pull:
-    """One pull request of a report (ADR-1035 section 4)."""
-
-    tag: str
-    state: str
-    pull_class: str
-    draft: bool
-    release: bool
-    counted: bool
-    ci: str
-    mergeable: str
-    review: str
-    epoch: int
-    sealed: str
-    fp: str
-    links: tuple[tuple[int, str], ...] = ()
-
-    def values(self) -> tuple[Any, ...]:
-        return (
-            self.state,
-            self.pull_class,
-            self.draft,
-            self.release,
-            self.counted,
-            self.ci,
-            self.mergeable,
-            self.review,
-            self.fp,
-        )
-
-
-@dataclass(frozen=True)
-class Snapshot:
-    """The repository's state of a report: `branches` maps `develop`, `staging`, `main` to a CI state or None (the
-    branch does not exist)."""
-
-    private: bool
-    open_issues: int
-    branches: Mapping[str, str | None]
-
-    def values(self) -> tuple[Any, ...]:
-        return (self.private, self.open_issues, *(self.branches.get(name) for name in BRANCHES))
-
-
-@dataclass(frozen=True)
-class Report:
-    """One report of the reader (`POST /v1/device/repo-overview/{watch}`): `snapshot` None for a read of single pull
-    requests, `error` a code of a read that failed (then nothing else is kept)."""
-
-    read_at: datetime
-    snapshot: Snapshot | None = None
-    pulls: tuple[Pull, ...] = ()
-    error: str | None = None
-
-
-def _new_id(now: datetime) -> UUID:
-    return UUID(uuid7(int(now.timestamp() * 1000)))
 
 
 # -- the watched list -------------------------------------------------------------------------------------------------
@@ -215,233 +133,6 @@ def remove_watch(connection: Connection, org: UUID, watch_id: UUID, user: UUID, 
         (now, user, watch_id, org),
     ).fetchone()
     return None if row is None else cast(UUID, row[0])
-
-
-# -- the reader --------------------------------------------------------------------------------------------------------
-
-
-def reader_of(connection: Connection, org: UUID, root_key: bytes, now: datetime, online_seconds: int) -> UUID | None:
-    """The device that reads GitHub for the organization (module docstring), None while there is none."""
-    candidates = central.executors(connection, root_key)
-    if not candidates:
-        return None
-    row = connection.execute(
-        "SELECT d.id FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id AND d.state = 'active'"
-        " JOIN hub.device_presence p ON p.device_id = d.id"
-        " WHERE m.org_id = %s AND m.removed_seq IS NULL AND d.id = ANY(%s::uuid[]) AND %s = ANY(d.features)"
-        " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s ORDER BY d.id LIMIT 1",
-        (org, [str(found) for found in candidates], FEATURE, now - timedelta(seconds=online_seconds)),
-    ).fetchone()
-    return None if row is None else cast(UUID, row[0])
-
-
-def _open_pulls(connection: Connection, watch_ids: Sequence[UUID]) -> dict[UUID, list[dict[str, Any]]]:
-    found: dict[UUID, list[dict[str, Any]]] = {watch: [] for watch in watch_ids}
-    if not watch_ids:
-        return found
-    rows = connection.execute(
-        "SELECT watch_id, tag, epoch, sealed FROM hub.repo_item WHERE watch_id = ANY(%s::uuid[])"
-        " AND superseded_at IS NULL AND state = 'open' ORDER BY watch_id, tag",
-        ([str(watch) for watch in watch_ids],),
-    ).fetchall()
-    for watch, tag, epoch, sealed in rows:
-        found[cast(UUID, watch)].append({"tag": str(tag), "epoch": int(epoch), "sealed": str(sealed)})
-    return found
-
-
-def assigned(
-    connection: Connection, device: UUID, root_key: bytes, now: datetime, online_seconds: int
-) -> dict[str, Any]:
-    """`GET /v1/device/repo-overview`: the entries `device` reads (module docstring)."""
-    orgs = connection.execute(
-        "SELECT DISTINCT org_id FROM hub.repo_watch WHERE removed_at IS NULL ORDER BY org_id"
-    ).fetchall()
-    mine = [
-        cast(UUID, row[0]) for row in orgs if reader_of(connection, row[0], root_key, now, online_seconds) == device
-    ]
-    rows = (
-        connection.execute(
-            "SELECT id, org_id, wg_id, epoch, sealed, added_by FROM hub.repo_watch WHERE removed_at IS NULL"
-            " AND org_id = ANY(%s::uuid[]) ORDER BY org_id, added_at, id",
-            ([str(org) for org in mine],),
-        ).fetchall()
-        if mine
-        else []
-    )
-    open_pulls = _open_pulls(connection, [cast(UUID, row[0]) for row in rows])
-    return {
-        "entries": [
-            {
-                "watch_id": str(row[0]),
-                "org_id": str(row[1]),
-                "wg_id": str(row[2]),
-                "epoch": int(row[3]),
-                "sealed": str(row[4]),
-                "added_by": str(row[5]),
-                "open": open_pulls[cast(UUID, row[0])],
-            }
-            for row in rows
-        ],
-        "refresh_s": REFRESH_S,
-        "live_refresh_s": LIVE_REFRESH_S,
-        "min_interval_s": MIN_INTERVAL_S,
-    }
-
-
-# -- the report --------------------------------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Reported:
-    """What a report changed: the entry's organization and workgroup, and whether a version or change was written."""
-
-    org_id: UUID
-    wg_id: UUID
-    changed: bool
-
-
-@dataclass(frozen=True)
-class Entry:
-    """The organization and ID of an entry: every row of the overview names both."""
-
-    org_id: UUID
-    watch_id: UUID
-
-
-def _change(
-    connection: Connection,
-    entry: Entry,
-    now: datetime,
-    kind: str,
-    *,
-    tag: str | None = None,
-    pull_id: UUID | None = None,
-    branch: str | None = None,
-    before: str | None = None,
-    after: str | None = None,
-) -> None:
-    connection.execute(
-        "INSERT INTO hub.repo_change (id, org_id, watch_id, at, kind, tag, item_id, ref, from_value, to_value)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (_new_id(now), entry.org_id, entry.watch_id, now, kind, tag, pull_id, branch, before, after),
-    )
-
-
-def _snapshot(connection: Connection, entry: Entry, found: Snapshot, now: datetime) -> bool:
-    watch_id = entry.watch_id
-    current = connection.execute(
-        "SELECT id, private, open_issues, ci_develop, ci_staging, ci_main FROM hub.repo_snapshot"
-        " WHERE watch_id = %s AND superseded_at IS NULL FOR UPDATE",
-        (watch_id,),
-    ).fetchone()
-    if current is not None and tuple(current[1:]) == found.values():
-        return False
-    if current is not None:
-        connection.execute("UPDATE hub.repo_snapshot SET superseded_at = %s WHERE id = %s", (now, current[0]))
-    connection.execute(
-        "INSERT INTO hub.repo_snapshot (id, org_id, watch_id, at, private, open_issues, ci_develop, ci_staging,"
-        " ci_main) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (_new_id(now), entry.org_id, watch_id, now, *found.values()),
-    )
-    for index, branch in enumerate(BRANCHES):
-        before = None if current is None else current[3 + index]
-        after = found.branches.get(branch)
-        if current is not None and before != after:
-            _change(connection, entry, now, "branch", branch=branch, before=before, after=after)
-    return True
-
-
-def _link_set(links: Iterable[Sequence[Any]] | None) -> frozenset[tuple[int, str]]:
-    """The link tags of a version as a set of `(epoch, tag)` (stored as a JSON list of pairs)."""
-    return frozenset((int(epoch), str(tag)) for epoch, tag in links or ())
-
-
-def _pull(connection: Connection, entry: Entry, found: Pull, now: datetime) -> bool:
-    watch_id = entry.watch_id
-    current = connection.execute(
-        "SELECT id, state, class, draft, release, counted, ci, mergeable, review, fp, links FROM hub.repo_item"
-        " WHERE watch_id = %s AND tag = %s AND superseded_at IS NULL FOR UPDATE",
-        (watch_id, found.tag),
-    ).fetchone()
-    # new link tags alone (a key rotation: the executor computes them under every epoch, ADR-1035 section 5) are a new
-    # version too, so the pull request keeps its task
-    if (
-        current is not None
-        and tuple(current[1:-1]) == found.values()
-        and _link_set(current[-1]) == _link_set(found.links)
-    ):
-        return False
-    if current is None and found.state != "open":
-        return False  # the end of a pull request the hub never held open: nothing to tell
-    if current is not None:
-        connection.execute("UPDATE hub.repo_item SET superseded_at = %s WHERE id = %s", (now, current[0]))
-    pull_id = _new_id(now)
-    connection.execute(
-        "INSERT INTO hub.repo_item (id, org_id, watch_id, tag, at, state, class, draft, release, counted, ci,"
-        " mergeable, review, fp, epoch, sealed, links)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (
-            pull_id,
-            entry.org_id,
-            watch_id,
-            found.tag,
-            now,
-            *found.values(),
-            found.epoch,
-            found.sealed,
-            Jsonb([[epoch, tag] for epoch, tag in found.links]),
-        ),
-    )
-    if current is None or current[1] != found.state:
-        kind = "opened" if found.state == "open" else found.state
-        _change(connection, entry, now, kind, tag=found.tag, pull_id=pull_id, after=found.pull_class)
-    elif current[2] != found.pull_class:
-        _change(
-            connection, entry, now, "class", tag=found.tag, pull_id=pull_id, before=current[2], after=found.pull_class
-        )
-    return True
-
-
-def report(
-    connection: Connection,
-    device: UUID,
-    watch_id: UUID,
-    found: Report,
-    *,
-    root_key: bytes,
-    now: datetime,
-    online_seconds: int,
-) -> Reported:
-    """`POST /v1/device/repo-overview/{watch}` (module docstring); `not_found` for an entry that is not active or
-    whose reader the device is not."""
-    row = connection.execute(
-        "SELECT org_id, wg_id, read_error FROM hub.repo_watch WHERE id = %s AND removed_at IS NULL FOR UPDATE",
-        (watch_id,),
-    ).fetchone()
-    if row is None or reader_of(connection, row[0], root_key, now, online_seconds) != device:
-        raise HubError("not_found")
-    org_id, wg_id = cast(UUID, row[0]), cast(UUID, row[1])
-    epochs = _epochs(connection, wg_id)
-    for index, pull in enumerate(found.pulls):
-        # a body sealed, or a link tag made, under an epoch the workgroup does not have opens for nobody
-        if pull.epoch not in epochs:
-            raise HubError("params_invalid", detail={"pointers": [f"/pulls/{index}/epoch"]})
-        if any(epoch not in epochs for epoch, _tag in pull.links):
-            raise HubError("params_invalid", detail={"pointers": [f"/pulls/{index}/links"]})
-    unchanged()  # the reader's report is its metadata (as the conflict watch's, ADR-608): `repo_change` is its record
-    connection.execute(
-        "UPDATE hub.repo_watch SET read_at = %s, read_error = %s, read_by = %s WHERE id = %s",
-        (found.read_at, found.error, device, watch_id),
-    )
-    changed = row[2] != found.error
-    if found.error is not None:
-        return Reported(org_id, wg_id, changed)
-    entry = Entry(org_id, watch_id)
-    if found.snapshot is not None:
-        changed = _snapshot(connection, entry, found.snapshot, now) or changed
-    for pull in sorted(found.pulls, key=lambda item: item.tag):
-        changed = _pull(connection, entry, pull, now) or changed
-    return Reported(org_id, wg_id, changed)
 
 
 # -- the read ----------------------------------------------------------------------------------------------------------
