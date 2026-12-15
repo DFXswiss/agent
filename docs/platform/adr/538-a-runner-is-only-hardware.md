@@ -781,7 +781,8 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - For a handed-over operation the session's runner seals them with the parameters to the executor the hub named (04-crypto.md §4.15g, kind `gitstate`).
 - The executor returns the new values sealed to the device key of the session's runner through the transfer relay (04-crypto.md §4.15f, the git metadata answer, kind `gitstate`), never in the stored form of the result event; so no marker line reaches an event or a hub table, and the session's device keeps the values in its store as today.
 - The git metadata answer is lost or kept like the result: the executor posts it before it reports the result event, keeps it with its own copy of the result for the same time, and re-seals it to the key of the requesting device with every re-delivery (signed as above); `peek` answers `gitstate_lost` when the hub lost it.
-- When the hub answers `gone` for it, the session's device fails the operation visibly (`answer_lost`) and marks the repository's merge state unknown, so a later `github.commit` with `merge: true` is refused until `github.merge_base` runs again; it never keeps a stale preparation silently.
+- The session's runner takes and stores the git metadata answer before it hands the result to the guest, so a `gone` for it can come only while the result is still undelivered, and the failure below stays consistent with point 3 (the session never holds a result whose git metadata its runner lacks).
+- When the hub answers `gone` for it, the session's device does not hand the result to the guest, fails the operation visibly (`answer_lost`) and marks the repository's merge state unknown, so a later `github.commit` with `merge: true` is refused until `github.merge_base` runs again; it never keeps a stale preparation silently.
 
 **5. Pre-checks and the facts of the registration.**
 

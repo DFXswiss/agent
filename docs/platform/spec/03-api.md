@@ -3544,14 +3544,15 @@ judges only the newest of each device, the one with the highest `seq`.
     Both are ciphertext: nothing the relay holds names the size or the `sha256` of the result.
     A result is at most 64 MiB, so every result type has a path (`github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies).
   - Effect: the hub records that the value came (metadata only), keeps it in the transfer relay for the session's device, names it in that device's `central.transfers` and hints `reconcile` to it.
-    The executor posts a `result` before it reports the operation's result event and steps, so a result event the session's device sees has its result in the relay unless the hub lost it.
+    The executor posts the `gitstate` and the `result` before it reports the operation's result event and steps, so a result event the session's device sees has both in the relay unless the hub lost them.
+    The session's device takes and stores the `gitstate` first and only then hands the `result` to the guest (05-runner.md §12.5).
 - Method and path: `POST /v1/device/central-transfers/peek` **(Target of ADR-538 §4b, step P4, not built)**
   - Auth, right: device (the executor for `params`, the session's device for `check`, `gitstate` and `result`, else `404 not_found`)
   - Answer: body `{operation_id, kind}` → `{sealed}` or `{items}` without taking it, or one of:
     - `{pending: true}`: the hub's recorded request is open and no value came yet (a pre-check not answered, a result or a re-delivery not posted yet) - not a loss;
     - `{lost}` with `params_lost`, `check_lost`, `gitstate_lost` or `result_lost`: the hub recorded that the value came but no longer holds it (a restart), or the executor named for it went offline or lost its certificate before it answered;
     - `{gone: true}` for `result` or `gitstate` after a re-delivery: the executor answered `result_gone`, or 30 minutes passed since the hub recorded the request for re-delivery; the hub decides this, and only on this answer does the session's device fail the operation `answer_lost`.
-      For `gitstate` the device also marks the repository's merge state unknown and never keeps a stale preparation (ADR-538 §4b point 4).
+      For `gitstate` this can come only while the result is still undelivered, since the device takes the `gitstate` before it hands the result to the guest; the device then hands no result, marks the repository's merge state unknown and never keeps a stale preparation (ADR-538 §4b point 4).
 - Method and path: `POST /v1/device/central-transfers/take` **(Target of ADR-538 §4b, step P4, not built)**
   - Auth, right: as `peek`
   - Answer: body `{operation_id, kind}` → `{}`: the receiver took the value it read with `peek` once it stored it or handed it on (the executor: once it kept the items sealed to itself for the execution; the session's device: once it holds the pre-check answer or the git metadata answer, or once the guest opened the result), and the relay drops it; a repetition changes nothing
