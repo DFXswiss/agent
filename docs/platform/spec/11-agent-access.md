@@ -861,7 +861,8 @@ commands and options as `agent-platform <group> --help` lists them):
     Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`).
     The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6)
 - Command: `diagnose [--task <id>]`
-  - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists
+  - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists;
+    a running task is `session_start_stuck` while its newest session has waited more than ten minutes in its start, and `prompt_undelivered` while its queue (`GET /v1/tasks/{task}/queue`) holds a prompt the hub marks `undelivered` or one that has waited more than two minutes for a session whose device is online, else `task_running`
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
   - Effect: the task's model: `models` prints the hub's one list (`GET /v1/orgs/{org}/models`; without `--org` the only organization, else `org_ambiguous`): the default of the settings, every model of the list with label, `model_id`, its `provider_family` as the hub names it (null when the hub names none or a malformed one;
     ADR-1027 §4), `retires`, context window, output limit, list prices and per access (`subscription`, `operator`, `api_key`, `platform`) whether it offers the model now and why not (`not_offered`, `no_access`, `quota_used_up` with `until`, `not_preferred` when the access preference does not use that access, `dfx_setting` when the fallback settings bar that DFX access, each also as a sentence;

@@ -980,6 +980,43 @@ def test_diagnose_a_session_that_does_not_get_its_prompt(
         assert document["healthy"] is False
 
 
+def _queued(state: str, received: _Ago, **extra: Any) -> dict[str, Any]:
+    return {"event_id": "01a1ee56-5e00-7242-9e24-f87629ad2978", "state": state, "received_at": received, **extra}
+
+
+@pytest.mark.parametrize(
+    ("queue", "reason"),
+    [
+        # 2026-12-15: a prompt to an idle session waited minutes on a device whose delivery was held up
+        ({"prompts": [_queued("waiting", _at(240))]}, "prompt_undelivered"),
+        (
+            {"prompts": [_queued("waiting", _at(30)), _queued("waiting", _at(400), undelivered={"reason": "x"})]},
+            "prompt_undelivered",
+        ),
+        # a delivery in progress, a device that is offline (the devices check names it) or a withdrawal is no finding
+        ({"prompts": [_queued("waiting", _at(30))]}, "task_running"),
+        ({"prompts": [_queued("waiting_for_device", _at(240)), _queued("withdrawing", _at(240))]}, "task_running"),
+        ({"prompts": []}, "task_running"),
+        # rows that do not have the contract's form are left out
+        ({"prompts": "x"}, "task_running"),
+        ({"prompts": ["x", _queued("waiting", _at(240), received_at="garbage"), {"state": "waiting"}]}, "task_running"),
+    ],
+)
+def test_diagnose_a_prompt_that_does_not_reach_the_agent(
+    tool: Tool, hub: HubFake, account: User, queue: dict[str, Any], reason: str
+) -> None:
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    hub.tasks[task_id] = {"task": {"state": "idle"}, "sessions": [], "transitions": []}
+    answer = {"task_id": task_id, "withdrawals": [], **_resolved(queue)}
+    hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
+    document = tool.run("diagnose", "--task", task_id)[1]
+    found = document["findings"][-1]
+    assert found["reason"] == reason
+    if reason == "prompt_undelivered":
+        assert "agent-platform task queue" in found["next"]
+        assert document["healthy"] is False
+
+
 # --- the generic call, status, display name ---
 
 

@@ -443,6 +443,9 @@ agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "�
 # exist already (its answer was lost), and the repetition then answers it (`existing: true`) instead of a second one
 agent-platform task show --task <task_id>                        # the task and its chat, decrypted here
 agent-platform task prompt --task <task_id> --text "…"           # a further prompt to its session
+# the same as `task start --text` on a started task: an idle or paused session takes it (resumed when paused), an ended
+# one is followed by a new session that takes it; never send it again because no answer came yet - `diagnose --task`
+# names a prompt that has not reached the agent (prompt_undelivered) and the platform moves it on after five minutes
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
 agent-platform task create --wg <wg_id> --text "…" --attach attachments/<event_id>/1-photo.jpg   # pass a file on
 agent-platform task prompt --task <task_id> --text "…" --attach <other_task_id>:attachments/<event_id>/2-report.pdf

@@ -15,6 +15,12 @@ A running task whose newest session (by `created_at`) is still in `agent_startin
 `STUCK_SECONDS` after it entered that state (its newest transition into it, else its creation) is
 `session_start_stuck` instead of `task_running`: its device has not handed the prompt to the agent yet, for example
 while it still catches up on the workgroup's events (05-runner.md section 2.3).
+
+A running task whose queue (`GET /v1/tasks/{task}/queue`) holds a prompt that has waited more than
+`PROMPT_WAIT_SECONDS` while its session's device is online (`waiting`), or one the hub marks `undelivered`, is
+`prompt_undelivered` instead of `task_running`: the prompt was recorded but has not reached the agent (2026-12-15: two
+prompts to idle sessions waited almost five minutes on a device whose delivery was held up, and diagnose said
+`task_running`).
 """
 
 from __future__ import annotations
@@ -108,7 +114,16 @@ REASONS |= {
         " and starts it again by itself; not to wait for that, end the session (`agent-platform session stop"
         " --session <session_id>`) and send the prompt again."
     ),
+    "prompt_undelivered": (
+        "A prompt of the task was recorded but has not reached the agent although its device is online:"
+        " `agent-platform task queue --task <task_id>` shows it and, after five minutes, why. The platform hands it to"
+        " a next attempt by itself after five minutes; check again then. Do not send it again: it would run twice."
+    ),
 }
+PROMPT_WAIT_SECONDS = 120
+"""How long a prompt may wait in the queue of a running task while its device is online before diagnose names it: a
+delivery takes seconds (hint, pull, hand-over, typing), and the hub's watchdog acts after five minutes
+(`agent_hub.failover.watchdog.PROMPT_SECONDS`), which this package may not import."""
 _RUNNING = {"starting", "working", "idle", "running"}
 STARTING = frozenset({"agent_starting", "prompt_delivering"})
 """Session states before the agent has its prompt (`contracts/enums/session-states.json`)."""
@@ -201,6 +216,32 @@ def start_stuck(answer: dict[str, Any], now: datetime) -> bool:
     return (now - since).total_seconds() > STUCK_SECONDS
 
 
+def prompt_undelivered(queue: dict[str, Any], now: datetime) -> bool:
+    """The task's queue answer holds a prompt the hub marks `undelivered`, or one `waiting` (its device online) for
+    more than `PROMPT_WAIT_SECONDS` (module docstring); rows that do not have the contract's form are left out."""
+    listed = queue.get("prompts")
+    for item in listed if isinstance(listed, list) else []:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("undelivered"), dict):
+            return True
+        received = _time(item.get("received_at"))
+        waiting = item.get("state") == "waiting" and received is not None
+        if waiting and (now - cast(datetime, received)).total_seconds() > PROMPT_WAIT_SECONDS:
+            return True
+    return False
+
+
+def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, str]:
+    """The finding of a running task: a start that does not finish, a prompt that does not arrive, else running."""
+    now = datetime.now(UTC)
+    if start_stuck(answer, now):
+        return finding("task", "session_start_stuck")
+    if prompt_undelivered(account.call("GET", f"/v1/tasks/{segment(task)}/queue"), now):
+        return finding("task", "prompt_undelivered")
+    return finding("task", "task_running")
+
+
 def _task(account: Account, task: str) -> dict[str, str]:
     answer = account.call("GET", f"/v1/tasks/{segment(task)}")
     found_row = answer.get("task")
@@ -214,7 +255,7 @@ def _task(account: Account, task: str) -> dict[str, str]:
     if state == "closed":
         return finding("task", "task_closed")
     if state in _RUNNING:
-        return finding("task", "session_start_stuck" if start_stuck(answer, datetime.now(UTC)) else "task_running")
+        return _running(account, task, answer)
     waiting = row.get("state_reason") if state == "scheduling" else None
     for found in (waiting, reason):
         if isinstance(found, str) and found in WAITING:

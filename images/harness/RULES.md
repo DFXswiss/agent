@@ -938,6 +938,20 @@ are there - nothing calls you back.
 Only if the tools are still missing after about a minute of retrying, tell the user
 plainly that the platform tools did not connect, and do everything that needs no platform tool.
 
+## Waiting for work you started
+
+Only two things wake a main session that ended its turn: an operation that answered `pending` becoming final, and a
+turn of one of your subagents ending.
+Their answers say so with `wake` ("This session gets a prompt when ..."); only then end your turn and let the
+platform wake you.
+Nothing else wakes you: not a job of your work VM, not a work VM that is still starting, not a GitHub check or
+workflow you did not wait for with `github.get_checks` and `wait_seconds`, not a person you did not ask with
+`human.question`, `human.approval` or `person.request`.
+Wait for such work inside your turn: follow a job with `workvm_output` and `wait_seconds`, call a starting work VM
+again, wait for checks with `github.get_checks` and `wait_seconds`.
+Never end your turn with an announcement of a next step that waits for something - "I'll continue once the run
+finishes" - unless that something is one of the two above: nothing calls you back, and the task lies idle.
+
 ## When only a person can decide
 
 If you are the main session and only a person can decide (a question, an approval), ask with
