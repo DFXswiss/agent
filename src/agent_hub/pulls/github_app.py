@@ -10,7 +10,8 @@
 - `GitHubApp`: exchanges the JWT for an installation token (`POST /app/installations/{id}/access_tokens`, the one
   REST call), keeps it in memory only and renews it 50 minutes after it was issued, or 5 minutes before GitHub's
   `expires_at` when that comes first; a 401 drops it, so the next call takes a new one. `graphql` sends one query
-  (`POST /graphql`) that must ask `rateLimit { remaining resetAt }`.
+  (`POST /graphql`) that must ask `rateLimit { remaining resetAt }` and must not name `markPullRequestReadyForReview`
+  (`READY`, ADR-1298).
 - `RateGuard`: below `SLOW_BELOW` (1,000) remaining points the reconciliation stretches to 300 seconds, below
   `PAUSE_BELOW` (200) no query is sent until `resetAt`; a primary limit spent or a secondary rate limit
   (`retry-after`, `x-ratelimit-remaining: 0`, 429, a GraphQL `RATE_LIMITED` error) holds every query until the time
@@ -50,6 +51,10 @@ from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_A
 API_URL = "https://api.github.com"
 API_VERSION = "2022-11-28"
 USER_AGENT = "agent-hub-reader"
+READY = "markpullrequestreadyforreview"
+"""The GraphQL mutation that marks a pull request ready, case-folded: `graphql` refuses a query that names it, in any
+case and with any whitespace inside (ADR-1298; the runner's `ready_shapes.names_ready`, which the hub does not
+import)."""
 JWT_SECONDS = 9 * 60
 JWT_BACKDATE_SECONDS = 60
 TOKEN_RENEW_SECONDS = 50 * 60
@@ -459,6 +464,8 @@ class GitHubApp:
         the budget is paused or held (module docstring)."""
         if "rateLimit" not in query:
             raise ValueError("a query of the reader asks rateLimit { remaining resetAt } (ADR-1137 section 3)")
+        if READY in re.sub(r"\s+", "", query).casefold():
+            raise ValueError("the reader never takes a pull request out of draft (ADR-1298)")
         self._admitted()
         token = await self.token()
         self._admitted()  # another call may have been refused with a rate limit while this one waited

@@ -1,0 +1,515 @@
+"""ADR-1298 (owner order of 2026-12-15, after DFXswiss/agent#1290 was marked ready without any review of its head): no
+path of the platform takes a pull request out of draft unless a valid Review 1 and a clean Review 2 comment of exactly
+its current head exist, and never on a repository whose A38 guard owns Ready.
+
+One regression test per layer: the pre-check of `github.update_pull_request` and `github.create_pull_request` through
+the operation pipeline against the GitHub double (`text_gate.ready_checked`, `text_gate.new_pull_draft`, the A38 guard's
+real selection of the review comments: nothing of the guard replaced), the executor's check right before the mutation
+(`pull_update.ready`), the GitHub client's refusal of every Ready request without a permit (`ready_shapes`,
+`client.ReadyRefused`), the formal check of `web.request` and the hub's reader. The worked comments of
+`examples/a38-review-comments.md` are the review comments."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_hub.pulls import github_app
+from agent_runner.github import approval_policy, ops, pull_update, ready_rule, ready_shapes, text_gate
+from agent_runner.github.client import GitHubClient, RateGate, ReadyRefused, graphql_url
+from agent_runner.github.op_prechecks import PRECHECKS
+from agent_runner.operations.extensions import CheckFailed
+from agent_runner.vaultuse import web
+
+from ..credentials.kit import Env
+from .comment_texts import FIRST_RUN, SECOND_RUN, example
+from .conftest import PUBLIC, REPO, TOKEN, GitHub
+from .run10_kit import R10, refused, run10
+from .test_executors import fails, precheck_request, with_env
+from .test_merge_reviews import FABLE, LIGHT, merge_base_into_head, policy
+
+UPDATE = "github.update_pull_request"
+READY = {"repo": REPO, "number": 1, "draft": False}
+
+
+def repo(github: Any) -> Any:
+    return github.double.world.repo("octo-org", "hello")
+
+
+def drafted(github: Any) -> str:
+    """Pull request #1 as a draft; its head."""
+    repo(github).pulls[1].draft = True
+    return str(repo(github).refs["refs/heads/feature"])
+
+
+def post(github: Any, title: str, head: str, *, model: str | None = None) -> None:
+    """A worked review comment of the opener `octo-user` for `head`, its Review 2 model replaced by `model`."""
+    body = example(title, head)
+    if model is not None:
+        body = body.replace(FABLE, model).replace("Claude Fable 5.2", "Claude Opus 5.5")
+    github.double.world.add_comment(repo(github), 1, body, "octo-user")
+
+
+def push(github: Any, files: dict[str, str]) -> str:
+    return str(github.double.world.add_commit({"repo": REPO, "branch": "feature", "commit": {"files": files}}))
+
+
+def guarded(github: Any) -> None:
+    """The trusted `.github/pr-guard.json` on the default branch gives Ready to the A38 guard (`lifecycle.auto_ready`)."""
+    github.double.world.add_commit(
+        {"repo": REPO, "branch": "main", "commit": {"files": {".github/pr-guard.json": json.dumps(LIGHT)}}}
+    )
+
+
+def ready_code(op: Any) -> str:
+    """The code of the Ready rule a refusal names (`ready_rule=<code>: ...`), with the pointer of the pre-check."""
+    assert refused(op) == "rights_denied", op.answer
+    text = str(op.answer["error"]["message"])
+    assert text.startswith(ready_rule.PREFIX), text
+    assert op.answer["error"].get("pointers") == ["/params/draft"], op.answer
+    return text.split(":", 1)[0].removeprefix(ready_rule.PREFIX)
+
+
+def no_mutation(github: Any) -> None:
+    """No request of the run took a pull request out of draft (no GraphQL write reached the double)."""
+    assert "POST /graphql" not in github.paths()
+
+
+async def settled(r: R10) -> str:
+    await r.ok.settings([REPO], protected=[])
+    return await r.session()
+
+
+# --- (a)-(e), (j): the pre-check through the pipeline --------------------------------------------------------------
+
+
+def test_a_draft_without_reviews_or_with_review_1_only_stays_a_draft(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """(a) The incident (#1290): `draft: false` on a draft without any review comment of its head. (b) Review 1 only.
+    The repository is one the approval policy does not serve: for Ready that means both reviews, never "allowed"."""
+    github = start_github()
+    head = drafted(github)
+
+    async def body(r: R10) -> None:
+        sid = await settled(r)
+        op = await r.run(sid, UPDATE, READY)
+        assert ready_code(op) == "review1_missing"
+        assert repo(github).pulls[1].draft is True
+        post(github, FIRST_RUN, head)
+        op = await r.run(sid, UPDATE, READY, key="first")
+        assert ready_code(op) == "review2_missing"
+        assert "does not waive it here" in str(op.answer["error"]["message"])
+        assert repo(github).pulls[1].draft is True
+        no_mutation(github)
+        # registered at the hub as a local rejection with its code (`operation.rejected` in the task and the audit)
+        assert [(q["local_check"], q["error_code"]) for q in r.ok.hub.requests[-2:]] == [
+            ("rejected", "rights_denied"),
+            ("rejected", "rights_denied"),
+        ]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_reviews_of_an_older_head_do_not_let_a_draft_leave(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """(c) Review 1 and Review 2 name the head before a code change; also a head that only merged the base needs both
+    reviews of exactly it (the carried-over Review 2 of ADR-1193 does not count here)."""
+    github = start_github()
+    old = drafted(github)
+    post(github, FIRST_RUN, old)
+    post(github, SECOND_RUN, old)
+    push(github, {"src/app.py": "x = 3\n"})
+
+    async def body(r: R10) -> None:
+        sid = await settled(r)
+        assert ready_code(await r.run(sid, UPDATE, READY)) == "review_head_mismatch"
+        head = merge_base_into_head(github)
+        post(github, FIRST_RUN, head)
+        assert ready_code(await r.run(sid, UPDATE, READY, key="merged")) == "review_head_mismatch"
+        assert repo(github).pulls[1].draft is True
+        no_mutation(github)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_both_reviews_of_the_head_let_the_draft_leave(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """(d) Review 1 and a clean Review 2 of exactly the head: the pre-check passes, the executor checks once more and
+    sends the mutation under the rule's permit; the pull request is ready."""
+    github = start_github()
+    head = drafted(github)
+    post(github, FIRST_RUN, head)
+    post(github, SECOND_RUN, head)
+
+    async def body(r: R10) -> None:
+        sid = await settled(r)
+        op = await r.run(sid, UPDATE, READY)
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert op.result["draft"] is False
+        assert repo(github).pulls[1].draft is False
+        assert github.paths().count("POST /graphql") == 1
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_review_2_with_defects_or_of_another_model_keeps_the_draft(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 with any defect is no clean Review 2; where the approval policy's base names a model, a Review 2 of
+    another model does not count (the merge's rule, ADR-1153)."""
+    policy(tmp_path, monkeypatch)
+    github = start_github()
+    head = drafted(github)
+    post(github, FIRST_RUN, head)
+    post(github, SECOND_RUN, head, model="claude-opus-5-5")
+
+    async def body(r: R10) -> None:
+        sid = await settled(r)
+        op = await r.run(sid, UPDATE, READY)
+        assert ready_code(op) == "review2_model"
+        assert FABLE in str(op.answer["error"]["message"])
+        post(github, "Second review, defects that do not block the merge", head)
+        assert ready_code(await r.run(sid, UPDATE, READY, key="defects")) == "review2_defects"
+        assert repo(github).pulls[1].draft is True
+        no_mutation(github)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_repository_whose_guard_owns_ready_is_never_marked_ready(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """(e) The trusted `.github/pr-guard.json` gives Ready to the A38 guard: refused even with both reviews of the head;
+    a trusted file out of the guard's form is `guard_unreadable`."""
+    github = start_github()
+    head = drafted(github)
+    post(github, FIRST_RUN, head)
+    post(github, SECOND_RUN, head)
+    guarded(github)
+
+    async def body(r: R10) -> None:
+        sid = await settled(r)
+        assert ready_code(await r.run(sid, UPDATE, READY)) == "guard_owns_ready"
+        github.double.world.add_commit(
+            {"repo": REPO, "branch": "main", "commit": {"files": {".github/pr-guard.json": "{"}}}
+        )
+        assert ready_code(await r.run(sid, UPDATE, READY, key="broken")) == "guard_unreadable"
+        assert repo(github).pulls[1].draft is True
+        no_mutation(github)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_policy_that_does_not_load_refuses(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(j) A fact that does not read refuses: an approval policy that does not load is `review_unreadable`."""
+    broken = tmp_path / "broken.json"
+    broken.write_text("{", "utf-8")
+    monkeypatch.setattr(approval_policy, "PATH", broken)
+    github = start_github()
+    head = drafted(github)
+    post(github, FIRST_RUN, head)
+    post(github, SECOND_RUN, head)
+
+    async def body(r: R10) -> None:
+        sid = await settled(r)
+        assert ready_code(await r.run(sid, UPDATE, READY)) == "review_unreadable"
+        no_mutation(github)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_comments_that_do_not_read_refuse(store_dsn: str, github: GitHub) -> None:
+    """(j) The comments of the pull request do not read (GitHub answers 500): the pre-check refuses
+    (`upstream_error`) and the executor refuses too; nothing is marked ready."""
+    head = drafted(github)
+    post(github, FIRST_RUN, head)
+    post(github, SECOND_RUN, head)
+
+    async def body(env: Env) -> None:
+        github.faults({"route": "GET /repos/{owner}/{repo}/issues/{number}/comments", "kind": "error", "status": 500})
+        with pytest.raises(CheckFailed) as failed:
+            await PRECHECKS[UPDATE](precheck_request(env, UPDATE, READY))
+        assert (failed.value.code, failed.value.message) == ("upstream_error", text_gate.READY_UNREADABLE)
+        executed = await fails(env, UPDATE, READY)
+        assert executed.code in ("upstream_error", "rights_denied")
+        assert repo(github).pulls[1].draft is True
+        no_mutation(github)
+
+    with_env(store_dsn, github, body)
+
+
+def test_an_update_that_leaves_the_draft_as_it_is_is_not_judged(store_dsn: str, github: GitHub) -> None:
+    """`draft: false` on a pull request that is no draft sends no mutation and reads no review; `draft: true` and a
+    title alone are not judged either."""
+
+    async def body(env: Env) -> None:
+        found = await PRECHECKS[UPDATE](precheck_request(env, UPDATE, READY))
+        assert found.dedupe == {}
+        await PRECHECKS[UPDATE](precheck_request(env, UPDATE, {"repo": REPO, "number": 1, "draft": True}))
+        assert not any("/comments" in line for line in github.paths())
+        missing = await PRECHECKS[UPDATE](precheck_request(env, UPDATE, {**READY, "number": 99}))
+        assert missing.dedupe == {}  # GitHub knows no such pull request: the update fails there
+
+    with_env(store_dsn, github, body)
+
+
+# --- (f): a new pull request is a draft ----------------------------------------------------------------------------
+
+
+def test_a_new_pull_request_that_is_no_draft_is_refused(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """(f) `github.create_pull_request` with `draft` false - also from the workgroup's default `pr_draft_default`
+    false - is refused before anything reaches GitHub; `draft` true passes."""
+    github = start_github()
+    params = {"repo": REPO, "head": "topic", "base": "main", "title": "01a27a04 - Topic", "draft": False}
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[], draft=False)
+        sid = await r.session()
+        op = await r.run(sid, "github.create_pull_request", {k: v for k, v in params.items() if k != "draft"})
+        assert ready_code(op) == "new_pull_not_draft"
+        op = await r.run(sid, "github.create_pull_request", params, key="explicit")
+        assert ready_code(op) == "new_pull_not_draft"
+        assert not any(line.startswith("POST") for line in github.paths())
+        done = await r.run(sid, "github.create_pull_request", {**params, "draft": True}, key="draft")
+        assert done.state == "succeeded", done.answer
+        assert done.result is not None
+        assert done.result["draft"] is True
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_new_pull_draft_is_pure() -> None:
+    def request(op_type: str, params: dict[str, Any]) -> Any:
+        return type("R", (), {"operation": type("O", (), {"type": op_type})(), "params": params})()
+
+    text_gate.new_pull_draft(request("github.create_pull_request", {"draft": True}))
+    text_gate.new_pull_draft(request(UPDATE, {"draft": False}))  # another type: not judged here
+    for params in ({"draft": False}, {}, {"draft": "true"}):
+        with pytest.raises(CheckFailed) as failed:
+            text_gate.new_pull_draft(request("github.create_pull_request", params))
+        assert failed.value.code == "rights_denied"
+        assert str(failed.value.message).startswith("ready_rule=new_pull_not_draft: ")
+
+
+# --- (g): the executor's check after the head moved ----------------------------------------------------------------
+
+
+def test_the_executor_refuses_when_the_head_moved_after_the_pre_check(store_dsn: str, github: GitHub) -> None:
+    """(g) The pre-check passed at the reviewed head; a new commit arrives before the executor runs: the executor reads
+    the reviews of the new head right before the mutation and refuses, with the log line `ready_refused`."""
+    head = drafted(github)
+    post(github, FIRST_RUN, head)
+    post(github, SECOND_RUN, head)
+
+    async def body(env: Env) -> None:
+        await PRECHECKS[UPDATE](precheck_request(env, UPDATE, READY))  # passes at the reviewed head
+        push(github, {"src/app.py": "x = 4\n"})
+        written: list[str] = []
+        original = env.context.log.write
+        env.context.log.write = lambda line: (written.append(line), original(line))[1]  # type: ignore[method-assign]
+        failed = await fails(env, UPDATE, READY)
+        assert failed.code == "rights_denied"
+        assert str(failed.message).startswith("ready_rule=review_head_mismatch: ")
+        assert any("runner.github ready_refused" in line and "code=review_head_mismatch" in line for line in written)
+        assert repo(github).pulls[1].draft is True
+        no_mutation(github)
+
+    with_env(store_dsn, github, body)
+
+
+# --- (h): the GitHub client refuses every Ready request without a permit -------------------------------------------
+
+
+def client_for(github: Any) -> GitHubClient:
+    return GitHubClient(
+        api_url=github.url, web_url=PUBLIC, token=TOKEN, wall=github.clock, sleep=asyncio.sleep, gate=RateGate()
+    )
+
+
+ALIASED = (
+    "mutation($id: ID!) { a: markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
+)
+SPACED = "mutation($id: ID!) {\n  MarkPullRequestReadyForReview  (input: {pullRequestId: $id}) { clientMutationId } }"
+
+
+def test_the_client_sends_no_ready_request_without_a_permit(store_dsn: str, github: GitHub) -> None:
+    """(h) A direct call of the mutation - also aliased, in another case, with whitespace, beside another mutation -
+    never reaches GitHub without a permit of the Ready rule; nor does a permit of another pull request, a REST update
+    with `draft` false or a REST create that is no draft. With the rule's permit the mutation goes out."""
+    head = drafted(github)
+
+    async def main() -> None:
+        async with client_for(github) as client:
+            pull = (await client.request("GET", f"/repos/{REPO}/pulls/1")).data
+            node = pull["node_id"]
+            for query in (pull_update.TO_READY, ALIASED, SPACED, pull_update.TO_DRAFT + ALIASED):
+                with pytest.raises(ReadyRefused) as caught:
+                    await client.graphql(query, {"id": node})
+                assert caught.value.refusal == ready_shapes.MESSAGE
+                assert not caught.value.retryable
+            with pytest.raises(ReadyRefused):  # an inline node id instead of a variable
+                await client.graphql(pull_update.TO_READY.replace("$id", f'"{node}"'), {})
+            with pytest.raises(ReadyRefused):  # a query that only reads, sent as one
+                await client.graphql_read(pull_update.TO_READY, {"id": node})
+            for method, path, body in (
+                ("PATCH", f"/repos/{REPO}/pulls/1", {"draft": False}),
+                ("PATCH", f"/repos/{REPO.upper()}/pulls/1/", {"title": "x", "draft": None}),
+                ("POST", f"/repos/{REPO}/pulls", {"title": "t", "head": "topic", "base": "main"}),
+                ("POST", f"/repos/{REPO}/pulls", {"title": "t", "head": "topic", "base": "main", "draft": False}),
+            ):
+                with pytest.raises(ReadyRefused):
+                    await client.request(method, path, body=body)
+            no_mutation(github)
+            assert not any(line.startswith(("PATCH", "POST")) for line in github.paths())
+            # a permit of another pull request lets nothing through
+            other = ready_rule.Permit("PR_other", REPO, 2, ready_rule._SEAL)
+            with ready_rule.permit(other), pytest.raises(ReadyRefused):
+                await client.graphql(pull_update.TO_READY, {"id": node})
+            with pytest.raises(ValueError, match="only from ready_rule.check"):
+                ready_rule.permit(ready_rule.Permit(node, REPO, 1)).__enter__()
+            # the rule's own permit, after the rule passed (both reviews of the head)
+            post(github, FIRST_RUN, head)
+            post(github, SECOND_RUN, head)
+            found = await ready_rule.check(client, REPO, 1, pull)
+            assert (found.node_id, found.repo, found.number) == (node, REPO, 1)
+            with ready_rule.permit(found):
+                await client.graphql(pull_update.TO_READY, {"id": node})
+            assert ready_shapes.PERMIT.get() == frozenset()  # only for the block
+            assert repo(github).pulls[1].draft is False
+            # a REST create asked as a draft goes out
+            created = await client.request(
+                "POST", f"/repos/{REPO}/pulls", body={"title": "t", "head": "topic", "base": "main", "draft": True}
+            )
+            assert created.data["draft"] is True
+
+    asyncio.run(main())
+    assert github.failures() == []
+
+
+def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
+    failed = ops.failure(ReadyRefused(ready_shapes.MESSAGE))
+    assert (failed.code, failed.message, failed.retryable) == ("rights_denied", ready_shapes.MESSAGE, False)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "kind"),
+    [
+        ("POST", "/graphql", {"query": pull_update.TO_READY, "variables": {"id": "PR_1"}}, "graphql"),
+        ("POST", "/api/graphql", {"query": 'mutation{markpullrequestreadyforreview(input:{pullRequestId:"PR_1"})}'}, "graphql"),
+        ("POST", "/api/v3/repos/o/r/pulls", {"title": "t"}, "create"),
+        ("POST", "/repos/o/r/pulls", None, "create"),
+        ("PATCH", "/repos/o/r/pulls/7", {"draft": False}, "update"),
+        ("PUT", "/repos/o/r/pulls/7//", {"draft": 0}, "update"),
+    ],
+)
+def test_the_shapes_of_a_ready_request(method: str, path: str, body: Any, kind: str) -> None:
+    found = ready_shapes.shape(method, path, body)
+    assert found is not None
+    assert found.kind == kind
+    assert ready_shapes.refusal(method, path, body) == ready_shapes.MESSAGE
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/repos/o/r/pulls/7", None),
+        ("POST", "/graphql", {"query": pull_update.TO_DRAFT, "variables": {"id": "PR_1"}}),
+        ("POST", "/graphql", {"query": "mutation { addComment }", "variables": {"body": "markPullRequestReadyFor"}}),
+        ("POST", "/repos/o/r/pulls", {"title": "t", "draft": True}),
+        ("PATCH", "/repos/o/r/pulls/7", {"title": "markPullRequestReadyForReview", "draft": True}),
+        ("PATCH", "/repos/o/r/pulls/7", {"body": "text"}),
+        ("POST", "/repos/o/r/pulls/7/reviews", {"event": "COMMENT"}),
+        ("POST", "/repos/o/r/issues/7/comments", {"body": "x"}),
+    ],
+)
+def test_other_requests_are_no_ready_request(method: str, path: str, body: Any) -> None:
+    assert ready_shapes.shape(method, path, body) is None
+    assert ready_shapes.refusal(method, path, body) is None
+
+
+def test_a_permit_lets_exactly_its_pull_request_through() -> None:
+    mutation = {"query": pull_update.TO_READY, "variables": {"id": "PR_1"}}
+    permit = frozenset({"PR_1", ready_shapes.pull_key("O/R", 7)})
+    assert ready_shapes.permitted(ready_shapes.Shape("graphql", frozenset({"PR_1"})), permit)
+    assert not ready_shapes.permitted(ready_shapes.Shape("graphql", frozenset({"PR_1", "PR_2"})), permit)
+    assert not ready_shapes.permitted(ready_shapes.Shape("graphql", frozenset()), permit)
+    assert not ready_shapes.permitted(ready_shapes.Shape("create", frozenset()), permit)
+    token = ready_shapes.PERMIT.set(permit)
+    try:
+        assert ready_shapes.refusal("POST", "/graphql", mutation) is None
+        assert ready_shapes.refusal("PATCH", "/repos/o/r/pulls/7", {"draft": False}) is None
+        assert ready_shapes.refusal("PATCH", "/repos/o/r/pulls/8", {"draft": False}) == ready_shapes.MESSAGE
+        assert ready_shapes.refusal("POST", "/repos/o/r/pulls", {"title": "t"}) == ready_shapes.MESSAGE
+    finally:
+        ready_shapes.PERMIT.reset(token)
+
+
+def test_the_graphql_endpoint_is_judged_by_its_url() -> None:
+    assert graphql_url("https://ghe.example/api/v3") == "https://ghe.example/api/graphql"
+    # whitespace inside counts as none (fail closed), case does not matter
+    assert ready_shapes.names_ready("mutation { m a r k PullRequestReadyForReview }") is True
+    assert ready_shapes.names_ready("mutation {\tMARKpullRequestReadyForReview\n}") is True
+    assert ready_shapes.names_ready("mutation { convertPullRequestToDraft }") is False
+
+
+# --- (i): web.request and the hub's reader -------------------------------------------------------------------------
+
+
+GH = "https://api.github.com"
+
+
+def web_params(method: str, url: str, body: str | None = None) -> dict[str, Any]:
+    params: dict[str, Any] = {"item": "0193002d-0000-7000-8000-0000000000c3", "url": url, "method": method}
+    if body is not None:
+        params["body"] = body
+    return params
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": pull_update.TO_READY, "variables": {"id": "PR_1"}})),
+        web_params("POST", f"{GH}/graphql?query=mutation%7BmarkPullRequestReadyForReview%7D", "{}"),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": "mutation { MARKPULLREQUESTREADYFORREVIEW }"})),
+        web_params("PATCH", f"{GH}/repos/o/r/pulls/7", json.dumps({"draft": False})),
+        web_params("PATCH", f"{GH}/repos/o/r/%70ulls/7", json.dumps({"draft": False})),
+        web_params("POST", "https://ghe.example/api/v3/repos/o/r/pulls", json.dumps({"title": "t", "head": "h"})),
+        web_params("POST", f"{GH}/repos/o/r/pulls", "title=t"),
+    ],
+)
+def test_a_web_request_never_takes_a_pull_request_out_of_draft(params: dict[str, Any]) -> None:
+    """(i) A request with a vault item never passes the Ready rule: refused in its formal check, on any host."""
+    with pytest.raises(CheckFailed) as failed:
+        web.check(params)
+    assert failed.value.code == "rights_denied"
+    assert failed.value.message == ready_shapes.MESSAGE
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        web_params("GET", "https://api.github.com/repos/o/r/pulls/7"),
+        web_params("POST", "https://api.github.com/repos/o/r/pulls", json.dumps({"title": "t", "draft": True})),
+        web_params("PATCH", "https://api.github.com/repos/o/r/pulls/7", json.dumps({"title": "t"})),
+        web_params("POST", "https://api.example.com/v1/items", json.dumps({"name": "x"})),
+    ],
+)
+def test_other_web_requests_pass_the_ready_check(params: dict[str, Any]) -> None:
+    web.check(params)
+    assert web.ready_refusal(params) is None
+
+
+def test_the_hubs_reader_never_sends_the_mutation() -> None:
+    app = github_app.GitHubApp.__new__(github_app.GitHubApp)
+
+    async def main() -> None:
+        with pytest.raises(ValueError, match="ADR-1298"):
+            await app.graphql("mutation { markPullRequestReadyForReview(input: {}) { a } rateLimit { remaining } }")
+
+    asyncio.run(main())

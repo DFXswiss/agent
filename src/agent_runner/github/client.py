@@ -51,6 +51,11 @@ with its own token. A query with REST as its fallback (`graphql_try`) never wait
 the running step's note as it was when it fails; such a refusal counts no hold of its lane (ADR-1051 section 5: its
 caller reads with REST at once, nobody waits).
 
+ADR-1298: a write that would take a pull request out of draft (the GraphQL mutation `markPullRequestReadyForReview`, a
+REST create without `draft: true`, a REST update with `draft` other than `true`; `ready_shapes`) is refused before it is
+sent (`ReadyRefused`), unless the Ready rule passed for exactly that pull request and its permit is active
+(`ready_rule.permit`).
+
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
 may set `github_options` (`GitHubOptions`) on the context.
@@ -72,7 +77,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 
-from agent_runner.github import quota, vendor_names
+from agent_runner.github import quota, ready_shapes, vendor_names
 from agent_runner.httpshare import tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -190,6 +195,16 @@ class TextRefused(GitHubError):
     def __init__(self, field: str, refusal: str) -> None:
         super().__init__("unprocessable", message=refusal)
         self.field = field
+        self.refusal = refusal
+
+
+class ReadyRefused(GitHubError):
+    """A write request that would take a pull request out of draft without a permit of the Ready rule
+    (`ready_shapes.refusal`, ADR-1298): refused before it is sent, kind `unprocessable`, never retryable. `refusal` is
+    the sentence (`ready_rule=ready_not_permitted: ...`); `ops.failure` makes it `rights_denied` with it."""
+
+    def __init__(self, refusal: str) -> None:
+        super().__init__("unprocessable", message=refusal)
         self.refusal = refusal
 
 
@@ -666,14 +681,19 @@ class GitHubClient:
     ) -> GitHubResponse:
         """One API request (`path` below the API URL, or an absolute `url` of a `Link` header on the API host); a `GET`
         is answered from the response cache where it can be, and joins the same read on its way (module docstring). A
-        write request whose text breaks the rule of ADR-657 is refused before it is sent (`TextRefused`). `reads`: a
-        `POST` that changes nothing (a GraphQL query, `graphql_read`) - admitted as a read of its type of work, and it
-        neither ends fresh answers nor marks the step as writing."""
+        write request whose text breaks the rule of ADR-657 is refused before it is sent (`TextRefused`), and so is one
+        that would take a pull request out of draft without a permit of the Ready rule (`ReadyRefused`, ADR-1298).
+        `reads`: a `POST` that changes nothing (a GraphQL query, `graphql_read`) - admitted as a read of its type of
+        work, and it neither ends fresh answers nor marks the step as writing."""
         if method.upper() in WRITE_METHODS:
             # an absolute `url` is GraphQL's endpoint (`graphql`): judged by the path of that URL
-            refused = vendor_names.outgoing(method, urlsplit(path if url is None else url).path, body)
+            sent = urlsplit(path if url is None else url).path
+            refused = vendor_names.outgoing(method, sent, body)
             if refused is not None:
                 raise TextRefused(*refused)
+            ready = ready_shapes.refusal(method, sent, body)
+            if ready is not None:
+                raise ReadyRefused(ready)
         write = method.upper() in WRITE_METHODS and not reads
         target = url if url is not None else self.api_url + path
         resource, endpoint, relative = resource_of(target), self._endpoint(method, target), self._relative(target)

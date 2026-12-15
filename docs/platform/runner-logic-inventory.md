@@ -5333,6 +5333,10 @@ covers that.
   - Items: DW-02, GB-28, GB-29, GB-30
 - Module: `src/agent_runner/github/reach.py`
   - Items: GB-31
+- Module: `src/agent_runner/github/ready_rule.py`
+  - Items: none - reads the A38 review facts of one head with the merge's review rule and the trusted `.github/pr-guard.json` (measurements, ADR-1298); its refusal is the own check of `github.update_pull_request`, like `review_rule` of `github.merge`, and decides no work
+- Module: `src/agent_runner/github/ready_shapes.py`
+  - Items: none - recognises the request shapes that take a pull request out of draft and the permit of the Ready rule (format, ADR-1298); the client's refusal is the backstop of that operation's own check, like `vendor_names`
 - Module: `src/agent_runner/github/rebase.py`
   - Items: GB-32, GB-33
 - Module: `src/agent_runner/github/reconcile.py`

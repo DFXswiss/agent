@@ -235,6 +235,9 @@ TEXT = frozenset({"contents"})
 REVIEW = frozenset({"contents", "pull_requests"})
 """What an A38 review comment or local CI report also reads: the A38 guard's pull request, review threads, reviews,
 comments, files, commits, compare, `REVIEW.md` and `.github/a38.json` (`scope_of`, `comments.comment`, `a38_report`)."""
+READY = frozenset({"contents", "pull_requests", "issues"})
+"""What `draft: false` of `github.update_pull_request` also reads (`scope_of`): the Ready rule's pull request, its
+files, commits and comments and the trusted `.github/pr-guard.json` (`ready_rule`, ADR-1298)."""
 DRAFT = frozenset({"contents"})
 """What a draft change of `github.update_pull_request` also writes (`writes_of`): GitHub refuses the GraphQL mutations
 `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without `contents: write`
@@ -256,6 +259,7 @@ READ_ALL: frozenset[str] = shared(
     | BRIEF
     | TEXT
     | REVIEW
+    | READY
     | frozenset().union(*ACTIONS_HEAD.values())
 )
 """Every repository permission an operation type reads with (`WANTED`, `BRIEF`, `TEXT`, `REVIEW`, `ACTIONS_HEAD`),
@@ -372,7 +376,8 @@ READING: ContextVar[frozenset[str]] = ContextVar("github_app_reading", default=f
 
 def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
     """What the parameters add to read: `BRIEF` for a brief `github.get_pull_request`, `TEXT` for a pull request's
-    body (the comment gate reads `CONTRIBUTING.md`), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`:
+    body (the comment gate reads `CONTRIBUTING.md`), `READY` for `draft: false` of `github.update_pull_request` (the
+    Ready rule), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`:
     a review record or a local CI report, `comments.comment`),
     `ACTIONS_HEAD` for the commit of `github.get_job_logs`."""
     from agent_runner.github import text_rules  # noqa: PLC0415 - text_rules is a leaf, app is imported early
@@ -381,6 +386,8 @@ def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
         return BRIEF
     if op_type == "github.get_job_logs":
         return frozenset().union(*(reads for name, reads in ACTIONS_HEAD.items() if name in params))
+    if op_type == "github.update_pull_request" and params.get("draft") is False:
+        return READY | (TEXT if isinstance(params.get("body"), str) else frozenset())
     if op_type in ("github.create_pull_request", "github.update_pull_request") and isinstance(params.get("body"), str):
         return TEXT
     body = params.get("body")

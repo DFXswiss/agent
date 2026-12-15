@@ -349,8 +349,12 @@ Operation types and parameter examples:
   `{"type": "github.update_issue", "params": {"repo": "example-org/example-repo", "number": 17, "state": "closed", "state_reason": "completed"}}`
 - `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
-  `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request):
-  `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word.", "draft": false}}`
+  `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request).
+  `draft` false is refused with `rights_denied` and `ready_rule=<code>` (ADR-1298) unless a valid Review 1 and a
+  clean Review 2 comment of exactly the current head exist, and always where the repository's trusted
+  `.github/pr-guard.json` gives Ready to its guard (`lifecycle.auto_ready`); a new pull request is always a draft
+  (`new_pull_not_draft`):
+  `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word."}}`
 - `github.list_pull_requests` – list one page of the pull requests of a repository, newest first (`state`, `base`,
   `sort` `created`/`updated`, `direction`, `per_page` and `page` optional):
   `{"type": "github.list_pull_requests", "params": {"repo": "example-org/example-repo", "state": "open", "per_page": 10}}`

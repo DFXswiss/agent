@@ -32,6 +32,12 @@ is refused at once (`summary_missing`). Then:
    needs the sections `not_found`. A refusal of the title has the pointer `/params/title`, of the text `/params/body`.
    An existing pull request whose text changed outside the platform is marked by the central watch, and its merge is
    refused (`merge`, `automerge`).
+4. Draft (ADR-1298, the owner's order of 2026-12-15): a new pull request is opened only as a draft (`new_pull_draft`,
+   before the repository check), and an update with `draft` false of a pull request that is a draft now passes only
+   the Ready rule (`ready_checked`, `ready_rule`): Review 1 and a clean Review 2 of exactly its current head, never on
+   a repository whose A38 guard owns Ready. Both refuse `rights_denied` with the pointer `/params/draft` and
+   `ready_rule=<code>`, a local rejection like the text rule's; a read that fails is `upstream_error`
+   (`READY_UNREADABLE`). The draft state is judged although no text is.
 
 A refusal is `params_invalid` with the pointer `/params/body` and `text_rules.message`: it is registered as a local
 rejection (05-runner.md section 12 step 2), so the hub records it in the task's operations and its audit, no dedupe
@@ -64,6 +70,7 @@ from agent_runner.github import (
     ops,
     precheck,
     pull_text,
+    ready_rule,
     text_rules,
     vendor_names,
 )
@@ -82,6 +89,11 @@ FILES_UNREADABLE = (
     " on them (Markdown-only or not); request the operation again."
 )
 NO_PULL = "The pull request does not exist."
+DRAFT_POINTER = "/params/draft"
+READY_UNREADABLE = (
+    "The pull request, its review comments or its repository's trusted .github/pr-guard.json could not be read at"
+    " GitHub, and leaving draft depends on them (ADR-1298); request the operation again."
+)
 
 
 TEXT_FIELDS: dict[str, tuple[str, ...]] = {
@@ -289,14 +301,51 @@ async def review_models(request: PrecheckRequest) -> frozenset[str]:
     return frozenset(await a38_models.checked(request, body))
 
 
+def new_pull_draft(request: PrecheckRequest) -> None:
+    """A new pull request is a draft (ADR-1298): `github.create_pull_request` whose effective `draft` (the formal checks
+    fill it from `pr_draft_default`) is not true is `rights_denied` with `ready_rule=new_pull_not_draft`."""
+    if request.operation.type == CREATE_PULL and request.params.get("draft") is not True:
+        raise CheckFailed(
+            "rights_denied", pointers=[DRAFT_POINTER], message=ready_rule.refusal_text("new_pull_not_draft")
+        )
+
+
+async def ready_checked(request: PrecheckRequest) -> None:
+    """The Ready rule (`ready_rule`, ADR-1298) for `github.update_pull_request` with `draft` false on a pull request
+    that is a draft now: `rights_denied` with `ready_rule=<code>` and the pointer `/params/draft` unless Review 1 and a
+    clean Review 2 of exactly its current head exist and its repository's guard does not own Ready. A pull request that
+    is no draft (the update sends no mutation) or that GitHub does not know (the update fails there) is not judged; a
+    read that fails is `upstream_error`, as the rest of the gate."""
+    if request.operation.type != "github.update_pull_request" or request.params.get("draft") is not False:
+        return
+    repo, number = str(request.params["repo"]), int(str(request.params["number"]))
+    try:
+        async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
+            pull = await _pull_of(client, request)
+            if pull is None or pull.get("draft") is False:
+                return
+            await ready_rule.refusal(client, repo, number, pull=pull, failure=_ready_refused)
+    except ops.NotConnected:
+        raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
+    except GitHubError:
+        raise CheckFailed("upstream_error", message=READY_UNREADABLE) from None
+
+
+def _ready_refused(code: str, *, message: str) -> CheckFailed:
+    return CheckFailed(code, pointers=[DRAFT_POINTER], message=message)
+
+
 async def checked(request: PrecheckRequest) -> PrecheckResult:
-    """The model of an A38 review record (`review_models`), no other vendor or model name of AI (`vendor_free`),
-    `precheck.repo_access`, then the gate (module docstring). The verified model texts go to the executor in the
-    data (`a38_models.DATA_KEY`)."""
+    """The model of an A38 review record (`review_models`), no other vendor or model name of AI (`vendor_free`), a new
+    pull request only as a draft (`new_pull_draft`), `precheck.repo_access`, the gate (module docstring), then the
+    Ready rule of a draft change (`ready_checked`). The verified model texts go to the executor in the data
+    (`a38_models.DATA_KEY`)."""
     permitted = await review_models(request)
     vendor_free(request, permitted)
+    new_pull_draft(request)
     result = await precheck.repo_access(request)
     await judge(request, result.data)
+    await ready_checked(request)
     if permitted:
         result = PrecheckResult(dedupe=result.dedupe, data={**result.data, a38_models.DATA_KEY: sorted(permitted)})
     return await labelled(request, result)

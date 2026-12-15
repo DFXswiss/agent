@@ -20,8 +20,10 @@
   retryable errors (network, `5xx`, `429`, secondary and primary rate limits) -> `upstream_error` with `retryable`
   and `retry_after`, a `403` that names an organisation requiring SSO authorisation of the token -> `upstream_error`
   with `SSO_REQUIRED` (GitHub's authorisation URL is never passed on), a write the client refused for a vendor or
-  model name of AI (`client.TextRefused`, ADR-657) -> `params_invalid` with the place and the fix, anything else ->
-  `upstream_error`.
+  model name of AI (`client.TextRefused`, ADR-657) -> `params_invalid` with the place and the fix, a write the client
+  refused because it would take a pull request out of draft without the Ready rule (`client.ReadyRefused`, ADR-1298)
+  -> `rights_denied` with `ready_rule=ready_not_permitted` (the executor also writes `ready_refused`, a log line),
+  anything else -> `upstream_error`.
 - validators of the GitHub answer fields a result carries (`contracts/ops/objects.json`): an answer that does not fit
   the result contract is `upstream_error`, never passed on.
 """
@@ -36,7 +38,7 @@ from typing import Any
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.github import app, gitobj, quota, reach
-from agent_runner.github.client import TOKEN_RE, GitHubClient, GitHubError, TextRefused, settings_for
+from agent_runner.github.client import TOKEN_RE, GitHubClient, GitHubError, ReadyRefused, TextRefused, settings_for
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.db import session
@@ -289,6 +291,8 @@ def data_client(
 def failure(error: GitHubError, *, not_found: str = "not_found") -> OperationFailed:
     if isinstance(error, TextRefused):  # refused before it was sent (ADR-657): the session corrects its text
         return OperationFailed("params_invalid", message=error.refusal)
+    if isinstance(error, ReadyRefused):  # refused before it was sent (ADR-1298): no Ready without the Ready rule
+        return OperationFailed("rights_denied", message=error.refusal)
     return _github_failure(error, not_found=not_found)
 
 
@@ -322,9 +326,18 @@ def executor(body: Body, *, not_found: str = "not_found") -> Callable[[Operation
         except app.NotInstalled as missing:
             raise OperationFailed("repo_not_accessible", message=not_installed(ctx.context, missing).message) from None
         except GitHubError as error:
+            if isinstance(error, ReadyRefused):
+                ready_refused(ctx, "ready_not_permitted")
             raise _refused(client, ctx, error) or failure(error, not_found=not_found) from None
 
     return run
+
+
+def ready_refused(ctx: OperationContext, code: str) -> None:
+    """The runner's log line of a Ready the executor refused (ADR-1298): the hub's `operation.failed` keeps only the
+    error code `rights_denied`, this line names the pull request and the code of the Ready rule."""
+    number = ctx.params.get("number")
+    ctx.context.log.write(f"runner.github ready_refused operation_id={ctx.operation.id} pr={number} code={code}\n")
 
 
 def not_installed(context: Any, missing: app.NotInstalled) -> CheckFailed:

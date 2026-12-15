@@ -6,7 +6,8 @@ pointers): `item` (the item's ID), `url` (`https`, a host name or IPv4 address, 
 (`GET` by default, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`; no `body` with `GET` or `HEAD`), `place` (`header`,
 `query` or `basic`: a choice among the places the item's owner named), `headers` (at most `MAX_HEADERS` further
 headers; no hop-by-hop, framing or `Accept-Encoding` header, each name once), `body` (text, at most `MAX_REQUEST_BODY`
-characters) and `timeout_seconds` (1 to `MAX_TIMEOUT`, default `DEFAULT_TIMEOUT`).
+characters) and `timeout_seconds` (1 to `MAX_TIMEOUT`, default `DEFAULT_TIMEOUT`). A write that would take a pull
+request out of draft is refused `rights_denied` with `ready_rule=ready_not_permitted` (`ready_refusal`, ADR-1298).
 
 **Placement** (`prepare`, with the opened item): the owner of the item fixes where its secret goes; the session never
 names a header or parameter for it and may at most choose among the places the owner named (`PLACE_ITEM` otherwise).
@@ -218,6 +219,31 @@ def check(params: Mapping[str, Any]) -> None:
         bad.append(_pointer("headers"))
     if bad:
         raise CheckFailed("params_invalid", pointers=bad, message="The parameters of the web request do not fit.")
+    refused = ready_refusal(params)
+    if refused is not None:
+        raise CheckFailed("rights_denied", pointers=[_pointer("body")], message=refused)
+
+
+def ready_refusal(params: Mapping[str, Any]) -> str | None:
+    """The Ready rule's refusal of a web request (ADR-1298, `ready_shapes.web_refusal`): a write that would take a pull
+    request out of draft - the GraphQL mutation `markPullRequestReadyForReview` in any decoded text of its body or
+    query, or a REST create or update of a pull request that is not `draft: true` - on any host and in any reading of
+    the path's percent escapes. A request with a vault item never passes the Ready rule, so it is always refused."""
+    from agent_runner.github import label_names, ready_shapes  # noqa: PLC0415 - the vault keeps GitHub's imports lazy
+    from agent_runner.github.review_once import web_texts  # noqa: PLC0415
+
+    found = target(params["url"])
+    if found is None:
+        return None
+    path, query = found.path.partition("?")[0], urlsplit(str(params["url"])).query
+    body, method = str(params.get("body", "")), str(params.get("method", "GET"))
+    texts = web_texts(body, query)
+    readings, _escaped = label_names.readings(path)
+    for reading in readings:
+        refused = ready_shapes.web_refusal(method, reading, body, texts)
+        if refused is not None:
+            return refused
+    return None
 
 
 def headers_valid(value: object) -> bool:
