@@ -107,6 +107,12 @@ new VM of the child before the next device state lists it, and starts no VM of a
 answers the field only to such a device (`agent_hub.operations.register`): the parser of an older runner refuses
 unknown fields of that answer.
 
+`review.once` (ADR-1145 as amended 2026-12-15): the runner names `review_once` in the registration of every type that
+can write a review comment (`github.comment`, `web.request`). The hub refuses such a registration without the facts
+(`params_invalid`, fail closed) only from a device that announced it (`agent_hub.operations.reviews.refusal`): a
+runner older than ADR-1145 sends no facts, and its comments pass as before ADR-1145, so the hub may be released before
+the runners (the production incident of 2026-12-15: every comment of such a runner was refused).
+
 `agent.codex-app-server` and `agent.antigravity-cli` (ADR-1027 section 6): the device runs the agent program in its
 guests - announced only with an attested golden that contains the program. The hub places a session of a task pinned
 to such a program only on a device that announced the program's feature, on every path that places one
@@ -179,6 +185,9 @@ only to such a device, whose parser takes the field."""
 VM_CPUS = "vm.cpus"
 """The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
 field only to such a device, whose parser takes it."""
+REVIEW_ONCE = "review.once"
+"""The runner names `review_once` in every registration of a type that can write a review comment (ADR-1145): the hub
+refuses such a registration without it only from a device that announced it (`agent_hub.operations.reviews`)."""
 PROGRAM_LOGIN = "login.program"
 """The runner runs the second agent program's subscription login (`program.login`, the owner decision of 2026-12-14):
 its login area handles the kind and the program's device-code login command resolves exactly as the login starts it:
@@ -188,10 +197,10 @@ program's twin of `subscriptions` without `login.cli_missing`. The hub offers th
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
 MAX_FEATURES = 48
-"""Room for every token a runner announces (at most 40 since `login.program`, `vm.cpus`, ADR-1085, `mac.booking`,
-ADR-1106, `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538
-steps P2 and P3: the 29 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, `orchestrator.lookups`, ADR-912,
-`profile.tools`, `mac.booking` and `vm.cpus`, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
+"""Room for every token a runner announces (at most 41 since `review.once`, ADR-1145, `login.program`, `vm.cpus`,
+ADR-1085, `mac.booking`, ADR-1106, `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`,
+ADR-1027, and ADR-538 steps P2 and P3: the 30 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706,
+`orchestrator.lookups`, ADR-912, `profile.tools`, `mac.booking`, `vm.cpus` and `review.once`, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
 `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings, the two
 `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the two runtime features of an
 attested golden and `login.program` of a device that runs the second program's login) and some more; a token cut off

@@ -100,6 +100,7 @@ FEATURES = (
     "profile.tools",
     "mac.booking",
     "vm.cpus",
+    "review.once",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -144,7 +145,9 @@ assigns them only to a valid central executor (rule E-62), so on every other dev
 `mac.request` and `mac.release`, the section `mac_bookings` of the device state, ADR-1106), so the hub answers the
 order only to such a device, whose parser takes the field; `vm.cpus` - it reads `child_vm_cpus` of the registration
 answer of `subagent.request`, the size of a new VM of a child the device state does not list yet (ADR-1085), so the
-hub answers the field only to such a device."""
+hub answers the field only to such a device; `review.once` - it names `review_once` in the registration of every type
+that can write a review comment (ADR-1145), so the hub refuses such a registration without the facts only from such a
+device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

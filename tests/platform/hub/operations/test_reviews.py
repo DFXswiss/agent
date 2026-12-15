@@ -2,7 +2,8 @@
 repeats a review of the same kind for the same head with the same result (defects, for Review 2 also blocks_merge),
 or whose repetition it cannot
 rule out, before anything is forwarded to a device, on the facts the device names in plaintext (`review_once`), and
-every type that can write a review comment without them (fail closed); the refusal is recorded in the operation rows
+every type that can write a review comment without them from a device that announced `review.once` (fail closed; a
+device older than ADR-1145 comments as before, ADR-1145 as amended 2026-12-15); the refusal is recorded in the operation rows
 and the audit. The incident of DFXswiss/agent#1105 (the same Review 1 of head 8379f042 posted twice, 30 seconds
 apart) is refused."""
 
@@ -13,6 +14,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.device import features
 from agent_hub.failover import sweep
 from agent_hub.operations import jobs, reviews
 from agent_hub.operations.device_state import API
@@ -281,15 +283,47 @@ def test_a_repetition_or_a_fact_that_was_not_read_is_rejected(ops: Ops, review_o
         assert decide(ops, session, op_type, review_once)[1] == REFUSED, op_type
 
 
+def announce_review_once(ops: Ops) -> None:
+    """The scene's device announces `review.once` (a runner of ADR-1145 or later)."""
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", features.REVIEW_ONCE, ops.device.id
+    )
+
+
 @pytest.mark.parametrize("op_type", REVIEW_TYPES)
 def test_a_type_that_can_write_a_review_without_the_facts_is_rejected(ops: Ops, op_type: str) -> None:
-    """An older runner, or one that leaves the facts out: the hub cannot tell whether the comment is a review, so it
-    refuses - with a code every runner reads (`reviews.OUTDATED_CODE`)."""
+    """A runner that announced `review.once` and leaves the facts out: the hub cannot tell whether the comment is a
+    review, so it refuses - with a code every runner reads (`reviews.OUTDATED_CODE`)."""
+    announce_review_once(ops)
     _task, session = ops.session()
     operation, answer = decide(ops, session, op_type, None)
     assert answer == {"state": "rejected", "error_code": "params_invalid"}
     assert ops.operation(operation)[:2] == ("rejected", "params_invalid")
     assert set(answer) <= {"state", "replayed", "error_code"}
+
+
+@pytest.mark.parametrize("op_type", REVIEW_TYPES)
+def test_a_runner_older_than_adr_1145_comments_as_before(ops: Ops, op_type: str) -> None:
+    """The production incident of 2026-12-15 (ADR-1145 as amended): the hub was released before the runners, and every
+    `github.comment` and `web.request` of a device without `review.once` - it sends no facts - was refused with a bare
+    `params_invalid`. Such a device's registration without facts passes as before ADR-1145."""
+    _task, session = ops.session()
+    operation, answer = decide(ops, session, op_type, None)
+    assert answer == {"state": "accepted"}
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    assert claims(ops) == []
+
+
+def test_the_facts_are_judged_whatever_the_device_announced(ops: Ops) -> None:
+    """A device without `review.once` that names the facts gets the refusal of a repetition all the same, and a device
+    that announced it gets the same decisions."""
+    _task, session = ops.session()
+    assert decide(ops, session, "github.comment", facts(posted=[held()]))[1] == REFUSED
+    assert decide(ops, session, "github.comment", facts(posted=[]))[1] == {"state": "accepted"}
+    assert decide(ops, session, "github.comment", facts(posted=[]))[1] == REFUSED  # the claim holds it
+    announce_review_once(ops)
+    assert decide(ops, session, "web.request", facts(posted=[held()]))[1] == REFUSED
+    assert decide(ops, session, "github.comment", NO_REVIEW)[1] == {"state": "accepted"}
 
 
 def test_other_types_ignore_the_facts_and_need_none(ops: Ops) -> None:
@@ -383,4 +417,7 @@ def test_the_codes_and_the_interface_version() -> None:
     ],
 )
 def test_the_rule(op_type: str, review_once: reviews.ReviewFacts | None, code: str | None) -> None:
-    assert reviews.refusal(op_type, review_once) == code
+    """With `review.once` announced; without it, only the refusal of a registration without facts falls away."""
+    assert reviews.refusal(op_type, review_once, announced=True) == code
+    older = None if review_once is None else code
+    assert reviews.refusal(op_type, review_once, announced=False) == older

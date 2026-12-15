@@ -7,6 +7,7 @@ the `operation.finished` notifier."""
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -367,12 +368,47 @@ def test_executor_codes_and_messages_outside_the_contract_are_replaced(rig: Rig)
 
 def test_clean_error_keeps_only_contract_members() -> None:
     error = {"code": "nope", "message": "x" * 2000, "pointers": "/a", "retryable": "yes", "extra": 1}
-    assert clean_error(error) == {"code": "upstream_error"}
+    assert clean_error(error) == {"code": "upstream_error", "message": "x" * 1021 + "..."}
     assert clean_error({"code": "timeout", "message": "M.", "pointers": ["/a"], "retryable": True}) == {
         "code": "timeout",
         "message": "M.",
         "pointers": ["/a"],
         "retryable": True,
+    }
+
+
+REFUSED_TEXT = "The operation was refused with the code params_invalid; nothing was done."
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (None, REFUSED_TEXT),
+        ("", REFUSED_TEXT),
+        ("  \n\t ", REFUSED_TEXT),
+        (7, REFUSED_TEXT),
+        ("Ungültige Parameter: “repo”.", "Ung?ltige Parameter: ?repo?."),
+        ("line one\nline two", "line one?line two"),
+        ("é" * 2000, "?" * 1021 + "..."),
+        ("y" * 1024, "y" * 1024),
+        ("y" * 1025, "y" * 1021 + "..."),
+    ],
+)
+def test_a_refusal_always_names_its_reason(message: object, expected: str) -> None:
+    """The production incident of 2026-12-15: a refusal whose message the contract did not allow answered a bare
+    code. Every error object now carries a message within `contracts/ops/objects.json#/$defs/error`."""
+    error = clean_error({"code": "params_invalid", "message": message})
+    assert error == {"code": "params_invalid", "message": expected}
+    objects = json.loads((CONTRACTS / "ops" / "objects.json").read_text(encoding="utf-8"))
+    rule = objects["$defs"]["error"]["properties"]["message"]
+    assert re.fullmatch(rule["pattern"], expected)
+    assert rule["minLength"] <= len(expected) <= rule["maxLength"]
+
+
+def test_an_original_that_failed_without_a_message_names_its_code() -> None:
+    assert clean_error({"code": "timeout"}, refused=False) == {
+        "code": "timeout",
+        "message": "The operation failed with the code timeout.",
     }
 
 
