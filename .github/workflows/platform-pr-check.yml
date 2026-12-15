@@ -5,7 +5,7 @@
 # over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
 # changes only Markdown) and runs the fast consistency tests of the platform and the web client
 # (tests/platform/light-consistency.json: test files that check repository files and need no PostgreSQL, browser,
-# Docker or internet), in about two minutes; lint, format and types are platform-static.yml (its paths). When
+# Docker or internet), in a few minutes; lint, format and types are platform-static.yml (its paths). When
 # the change touches what the release build of the web client reads, it also runs the release build checks
 # (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget of
 # web/build/budget.ts; about a minute), on every push run always, so a pull request that crosses the budget cannot be

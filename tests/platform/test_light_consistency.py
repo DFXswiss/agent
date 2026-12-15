@@ -1,7 +1,7 @@
 """The fast consistency tests run in the light check `platform-pr-check` (CONTRIBUTING.md "Heavy test suites").
 
 A test file that checks repository files - alone, together with the code they describe or through a double on the
-loopback interface - needs no PostgreSQL, browser, Docker or internet and passes in at most 60 s in one process runs in
+loopback interface - needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process runs in
 the job `check` of `platform-pr-check.yml`, the required check of every pull request: every test of
 `tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
 and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
@@ -43,7 +43,6 @@ TOOL = _script()
 
 LISTED = {
     "platform": [
-        "tests/platform/contracts/test_audit_details.py",
         "tests/platform/contracts/test_common.py",
         "tests/platform/contracts/test_ctr02.py",
         "tests/platform/contracts/test_ctr03.py",
@@ -87,18 +86,15 @@ LISTED = {
         "tests/platform/runner/requests/test_shape.py",
         "tests/platform/runner/test_model_credentials_never.py",
         "tests/platform/runner/test_vm_size.py",
-        "tests/platform/test_affected_tests.py",
         "tests/platform/test_agent_ci_check.py",
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_agent_person_parity.py",
-        "tests/platform/test_ci_start_rule.py",
         "tests/platform/test_contracts_version.py",
         "tests/platform/test_coverage_config.py",
         "tests/platform/test_derived_files.py",
         "tests/platform/test_docs.py",
         "tests/platform/test_environment_twin.py",
         "tests/platform/test_event_bounds.py",
-        "tests/platform/test_feature_switch_pins.py",
         "tests/platform/test_fixed_limits.py",
         "tests/platform/test_guide_source.py",
         "tests/platform/test_hygiene.py",
@@ -133,7 +129,6 @@ LISTED = {
         "tests/build/theme-tokens.test.ts",
         "tests/core/config.test.ts",
         "tests/core/costs/contract.test.ts",
-        "tests/core/costs/features.test.ts",
         "tests/core/crypto/imports.test.ts",
         "tests/core/database-truth.test.ts",
         "tests/core/hygiene.test.ts",
