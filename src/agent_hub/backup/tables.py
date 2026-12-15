@@ -616,6 +616,8 @@ _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _CLOCK_RE = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+UUID_TEXT = _UUID_RE
+"""The form of a UUID in an export file (lower-case, with dashes); also the org IDs of a hub-wide file's header."""
 _DECIMAL_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 MAX_BIGINT = 2**63 - 1
 

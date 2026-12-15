@@ -21,7 +21,8 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
    a backup of the split form (`agent_hub.backup.export`) is its org files and their one hub-wide file: an org file of
    that form holds no hub-wide row and the hub-wide file nothing else (`file:part`), every such org file names the
    digest, row count, schema and heads of exactly that hub-wide file, which the run holds once (`file:hub_wide`,
-   `file:duplicate_hub_wide`, `check_parts`), so the hub-wide rows are staged once however many org files there are;
+   `file:duplicate_hub_wide`, `check_parts`), so the hub-wide rows are staged once however many org files there are,
+   and the org files are exactly the orgs the hub-wide file lists (`file:org_missing`);
    self-contained files restore as before, also next to split ones;
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
@@ -105,6 +106,7 @@ from agent_hub.backup.tables import (
     OWN_ORG_ROWS,
     RULE_BY_TABLE,
     RULES,
+    UUID_TEXT,
     Table,
     TableRule,
     ValueInvalid,
@@ -317,6 +319,17 @@ def _reference_valid(value: object) -> bool:
     )
 
 
+def _orgs_valid(value: object) -> bool:
+    """The header member `orgs` of a hub-wide file: the IDs of the backup's organizations, a non-empty, sorted list of
+    distinct UUID texts (a hub without any org has no split backup, `agent_hub.backup.export.OrgsMissing`)."""
+    return (
+        isinstance(value, list)
+        and len(value) > 0
+        and all(isinstance(item, str) and UUID_TEXT.fullmatch(item) is not None for item in value)
+        and value == sorted(set(value))
+    )
+
+
 def _kind(value: Row) -> str:
     """The kind of file its header names; `file:header` for any other header."""
     members = tuple(value)
@@ -324,7 +337,7 @@ def _kind(value: Row) -> str:
         return FULL
     if members == SPLIT_HEADER_ORDER and value["format"] == FORMAT and _reference_valid(value["hub_wide"]):
         return ORG_PART
-    if members == HUB_WIDE_HEADER_ORDER and value["format"] == HUB_WIDE_FORMAT:
+    if members == HUB_WIDE_HEADER_ORDER and value["format"] == HUB_WIDE_FORMAT and _orgs_valid(value["orgs"]):
         return HUB_PART
     raise _file_invalid("header")
 
@@ -496,7 +509,10 @@ def check_parts(files: Sequence[ExportFile]) -> None:
     """The files of the split form belong together (step `file`): at most one hub-wide file (`file:duplicate_hub_wide`,
     so its rows are staged once), and every org file of the split form names exactly that file - the digest and row
     count of its trailer - and the same hub key, schema and heads (`file:hub_wide`, also when the hub-wide file is
-    missing). A hub-wide file no org file names is refused alike: the files are not one backup."""
+    missing). A hub-wide file no org file names is refused alike: the files are not one backup. Every org the hub-wide
+    file lists is given (by its org file of the split form, or by a self-contained file of that org) and no org file of
+    the split form is outside the list (`file:org_missing`), so a backup restores whole or not at all: a restore writes
+    only into an empty database and could not be completed later."""
     hubs = [parsed for parsed in files if parsed.kind == HUB_PART]
     parts = [parsed for parsed in files if parsed.kind == ORG_PART]
     if len(hubs) > 1:
@@ -506,6 +522,12 @@ def check_parts(files: Sequence[ExportFile]) -> None:
     for parsed in parts:
         if not hubs or not _belongs(parsed, hubs[0]):
             raise _file_invalid("hub_wide")
+    if parts:
+        listed = set(hubs[0].header["orgs"])
+        split = {parsed.header["org_id"] for parsed in parts}
+        given = split | {parsed.header["org_id"] for parsed in files if parsed.kind == FULL}
+        if split - listed or listed - given:
+            raise _file_invalid("org_missing")
 
 
 def _belongs(part: ExportFile, hub: ExportFile) -> bool:

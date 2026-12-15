@@ -64,6 +64,7 @@ The split form writes them once, with one call:
 
 - `hub-wide.jsonl` (format `agent-hub-export-hub-wide-v1`): header, the rows of every table whose rule selects all rows, and a signed trailer with its own row count and digest.
   These tables are `HUB_WIDE` in `src/agent_hub/backup/tables.py`: the whole audit chain with its checkpoints, the platform log, the platform roles, keys and certificates, the community, the price lists and the other hub-wide tables.
+  Its header lists the organizations of the backup (`orgs`, their sorted IDs), covered by its digest and signature.
 - `org-<org id>.jsonl` for every named organization, or for every organization when none is named: the organization's file without those tables.
   Its header names the hub-wide file it belongs to: the member `hub_wide` with the digest and row count of that file's trailer, covered by the org file's own digest and signature.
 
@@ -83,7 +84,7 @@ A migration that holds a table late in the export's lock order and then asks for
 Run the backup again after the maintenance statement, or the release again after the backup.
 Do not run `agent-hub storage-reclaim` during a backup: the backup holds `ACCESS SHARE` on every exported table for its whole run, so each `VACUUM FULL` waits its lock timeout (5 s) and skips the table, and the hub's queries on that table queue behind each wait ([hub-storage.md](hub-storage.md)).
 The snapshot holds back the vacuum of every row deleted or updated after it began, for as long as it runs; such rows are cleaned up once it ends.
-The call takes about as long as the per-organization exports it replaces, minus the repeated hub-wide part; a full nightly backup took 64 minutes on 2026-12-10, of which 144 s were the database dump.
+The call takes about as long as the per-organization exports it replaces, minus the repeated hub-wide part.
 Its memory is bounded as for one export (section 2: blocks of at most 500 rows and about 16 MiB, every line written at once).
 
 **A directory of that name is always a whole backup.**
@@ -92,13 +93,16 @@ Each complete file and then the partial directory are written to the disk (`fsyn
 Any failure removes the partial directory, and the call ends with `failed <step>` and exit code 1: a full disk is `failed write`, an unknown organization `failed org`, a lost database connection or another database error `failed database`, a table lock the export does not get `failed lock` (also for the self-contained form).
 A hub without any organization has no split backup (`failed org`, nothing written): the platform devices, the platform invitations and the hub's request nonces go only into org files, so a hub-wide file alone would be no whole backup, and the restore refuses one no org file names.
 A killed process leaves at most the hidden partial directory, never `<dir>`.
-One call per `<dir>` runs at a time, for calls on one host and a local file system.
-A call creates its directory empty as `.<dir name>.<16 hex digits>.creating`, takes an exclusive `flock` on it, renames it to `.<dir name>.<16 hex digits>.partial` and holds the lock until its end; only then does it look for other directories of the same `<dir>`.
+One call per parent directory of `<dir>` runs at a time, for calls on one host and a local file system: a second backup into the same parent directory, also under another `<dir>` name, ends with `failed running <path>`.
+A call creates its directory empty as `.<dir name>.<16 hex digits>.creating`, takes an exclusive `flock` on it, renames it to `.<dir name>.<16 hex digits>.partial` and holds the lock until its end; only then does it look for the directories of other calls in the parent directory, of any `<dir>` name (`.<name>.<16 hex digits>.creating` or `.partial`).
+A nightly backup takes a new `<dir>` name each night, so a call killed in an earlier night (out of memory, a reboot, `SIGTERM`) left its directory under another name; the next call finds it all the same.
 A `.partial` directory whose lock is held belongs to a running call and is refused with `failed running <path>`, with or without `--clean-leftovers`; nothing is removed.
-A `.partial` directory whose lock is free was left by a killed call, since a call names it so only once it holds the lock: the next call for the same `<dir>` refuses it with `failed leftover <path>`, because it can be a whole uncompressed backup on a disk that is short already.
+A `.partial` directory whose lock is free was left by a killed call, since a call names it so only once it holds the lock: the next call into the same parent directory refuses it with `failed leftover <path>`, because it can be a whole uncompressed backup on a disk that is short already.
 A `.creating` directory is empty and may belong to a call that is just starting: a call ignores it while it is younger than one hour (`CREATING_STALE_SECONDS`) or its lock is held, and treats an older one with a free lock as a leftover (refused, or removed with `rmdir`, which never removes a directory that holds anything).
 A call stopped that long between creating and locking its directory then finds it gone and ends with `failed partial_gone` before it writes anything.
-With `--clean-leftovers` the call first removes the leftovers of exactly this `<dir>`, each while it holds its lock, nothing else (a symbolic link of such a name is neither followed nor removed).
+With `--clean-leftovers` the call first removes those leftovers of every `<dir>` name in the parent directory, each while it holds its lock, nothing else (a symbolic link of such a name is neither followed nor removed).
+Keep only backups in the parent directory: `--clean-leftovers` takes every directory of such a name whose lock is free for a leftover of this command.
+The self-contained form with `--out` writes `.<file name>.<16 hex digits>.partial`, a file without a lock: a call killed there leaves it, and no call can tell it from the file of a running call, so none refuses or removes it; remove it by hand when no export runs.
 `flock` holds only between processes of one host: on a network file system (NFS) a call on another host does not see the lock.
 The backup directory of the deployment is a local disk of the hub's VM, so its backups run on one host; do not point `--out-dir` of calls from several hosts at one shared directory.
 An existing `<dir>` is refused (`failed out_exists`), also one that appears during the call and is not empty.
@@ -111,8 +115,11 @@ The audit chain stays complete in one file, from `seq` 1 to its head with every 
 The saving per full backup is (N - 1) times the compressed hub-wide part, where N is the number of organizations.
 
 Restore a split backup with all its files in one run (section 3): `agent-hub restore --in <org file> … --in <hub-wide file>`.
-The files name no list of the backup's organizations, so the restore cannot tell that an org file is missing: it restores the organizations of the files it is given, so name every `org-<id>.jsonl` of `<dir>`.
+The hub-wide file lists the backup's organizations, so a set of files without one of them is refused: a restore writes only into an empty database and could not be completed later.
+A backup of only some organizations is one made with `--org`, whose list holds exactly those.
 The restore refuses, before it inserts anything:
+
+- an org file of the split form that the hub-wide file does not list, or a set of files without an organization it lists (`failed file:org_missing`); a self-contained file of a listed organization counts as given;
 
 - an org file of the split form without exactly the hub-wide file it names, also one of another digest, row count, schema or heads (`failed file:hub_wide`);
 - a hub-wide file no org file names (`failed file:hub_wide`) and a second hub-wide file (`failed file:duplicate_hub_wide`);

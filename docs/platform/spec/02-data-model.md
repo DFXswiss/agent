@@ -1599,9 +1599,11 @@ It moves the sequence of the `bigserial` ID of `relay_key` past the highest rest
   `runbooks/export-restore.md`).
   In the split form of a backup the hub-wide file holds them instead.
   Split form of a backup of every org (`runbooks/export-restore.md` §1a): `agent-hub export --split --out-dir <dir> [--org <id> …]` writes, from ONE `REPEATABLE READ, READ ONLY` snapshot while the hub runs, `hub-wide.jsonl` and `org-<id>.jsonl` of every named org (every org when none is named) into a directory that exists only once every file is complete.
-  `hub-wide.jsonl` holds the tables every self-contained export selects completely once, as `agent-hub-export-hub-wide-v1` (header `format`, `exported_at`, `hub_key_id`, `schema`, `platform_head`, `audit_head`; the rows; a trailer `trailer`, `rows`, `sha256`, `signature`, the signature over `agent-hub-export-hub-wide-v1`, the hub key ID, the rows and the digest).
+  `hub-wide.jsonl` holds the tables every self-contained export selects completely once, as `agent-hub-export-hub-wide-v1` (header `format`, `exported_at`, `hub_key_id`, `schema`, `platform_head`, `audit_head`, `orgs`; the rows; a trailer `trailer`, `rows`, `sha256`, `signature`, the signature over `agent-hub-export-hub-wide-v1`, the hub key ID, the rows and the digest).
+  Its `orgs` are the sorted IDs of the orgs of the backup.
   An org file of the split form leaves those tables out; its header ends with `hub_wide` `{"sha256","rows"}`, the trailer digest and row count of its hub-wide file.
   Restore takes the org files with their one hub-wide file and refuses a missing, second or other hub-wide file; nothing is left out, and the audit chain is complete in the hub-wide file.
+  It refuses a set of files without an org the hub-wide file lists, or with an org file of the split form it does not list (`file:org_missing`).
   A hub without any org has no split backup (`failed org`): the platform devices, the platform invitations and the hub's request nonces go only into org files, so a hub-wide file alone is no whole backup, and restore refuses one no org file names.
   Required for disaster recovery tests (`07-testing.md` §5.6).
 

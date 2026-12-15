@@ -372,6 +372,48 @@ def test_a_split_backup_restores_exactly_what_the_self_contained_files_restore(
         assert len(numbers[0]) == len(set(numbers[0])) > len(split["metric_rollup_removed"])
 
 
+OWNER_COLUMNS = ("org_id", "wg_id", "task_id", "session_id")
+"""The columns that name an org, a workgroup, a task or a session: each belongs to exactly one org."""
+
+
+def owner_orgs(database: HubDatabase) -> dict[str, str]:
+    """The org of every org, workgroup, task and session of the hub, by ID."""
+    with database.admin() as admin:
+        found = admin.execute(
+            "SELECT id::text, id::text FROM hub.org UNION ALL SELECT id::text, org_id::text FROM hub.wg"
+            " UNION ALL SELECT id::text, org_id::text FROM hub.task"
+            " UNION ALL SELECT id::text, org_id::text FROM hub.session"
+        ).fetchall()
+    return {str(row[0]): str(row[1]) for row in found}
+
+
+def test_no_org_file_holds_a_row_of_another_org(
+    estate: Estate, backup: tuple[bytes, bytes, bytes], migrated_db: HubDatabase
+) -> None:
+    """Every row of an org file that names an org, workgroup, task or session (`OWNER_COLUMNS`) names one of the
+    file's own org. The estate's org has a row in every exported table (`test_roundtrip.py`), so a rule of any table
+    that selected too much would put such a row into the other org's file. Checked for the org files of the split form
+    and the self-contained files of both orgs and every table but the hub-wide ones, read from the files themselves,
+    so a table a later migration adds is checked as well."""
+    owners = owner_orgs(migrated_db)
+    files = {
+        estate.org: [backup[0], estate.export()],
+        estate.other_org: [backup[1], estate.export(estate.other_org)],
+    }
+    checked: set[str] = set()
+    for org, written in files.items():
+        for data in written:
+            for item in lines(data)[1:-1]:
+                if item["table"] in HUB_WIDE:
+                    continue
+                for column in OWNER_COLUMNS:
+                    named = item["row"].get(column)
+                    if named in owners:
+                        checked.add(item["table"])
+                        assert owners[named] == org, (org, item["table"], column)
+    assert {"task", "work_log", "session", "event", "operation"} <= checked
+
+
 @pytest.mark.parametrize("cut", ["org", "hub_wide"])
 def test_a_truncated_file_of_a_split_backup_is_refused(
     backup: tuple[bytes, bytes, bytes], target: HubDatabase, cut: str
@@ -403,6 +445,31 @@ def test_an_org_file_without_its_hub_wide_file_is_refused(
     assert run(target, [shared]) == "failed file:hub_wide"
     assert run(target, [estate.export(), shared]) == "failed file:hub_wide"
     assert empty(target)
+
+
+def test_a_split_backup_restores_only_with_every_org_it_lists(
+    estate: Estate, backup: tuple[bytes, bytes, bytes], target: HubDatabase
+) -> None:
+    """The hub-wide file lists the backup's orgs (covered by its digest, which every org file names): a set of files
+    without one of them, or with an org file of the split form the list does not name, is refused before any insert,
+    since a restore writes only into an empty database and could not be completed later. A backup of some orgs is one
+    made with `--org`; it lists exactly those and restores."""
+    first, second, shared = backup
+    assert lines(shared)[0]["orgs"] == sorted([estate.org, estate.other_org])
+    assert run(target, [first, shared]) == "failed file:org_missing"
+    assert run(target, [shared, second]) == "failed file:org_missing"
+    assert empty(target)
+    files, _written = split_backup(estate, [estate.org])
+    subset, one = files[HUB_WIDE_NAME], files[org_file_name(UUID(estate.org))]
+    assert lines(subset)[0]["orgs"] == [estate.org]
+    trailer = lines(subset)[-1]
+    # an org file bound to the subset's hub-wide file (same state) whose org the list does not name
+    extra = resign(second, estate.hub, _member("hub_wide", {"sha256": trailer["sha256"], "rows": trailer["rows"]}))
+    assert run(target, [one, extra, subset]) == "failed file:org_missing"
+    assert empty(target)
+    assert run(target, [one, subset]).startswith("restored ")
+    with target.admin() as connection:
+        assert [str(row[0]) for row in connection.execute("SELECT id FROM hub.org")] == [estate.org]
 
 
 def _member(name: str, value: object) -> Change:
@@ -494,6 +561,22 @@ def test_a_hub_wide_file_of_another_key_is_refused(backup: tuple[bytes, bytes, b
 def test_a_reference_of_another_form_is_refused(backup: tuple[bytes, bytes, bytes], named: object) -> None:
     with pytest.raises(RestoreFailed, match="file:header"):
         restore_module._header({**lines(backup[0])[0], "hub_wide": named})
+
+
+ORG_A, ORG_B = "01930028-0000-7000-8000-00000000000a", "01930028-0000-7000-8000-00000000000b"
+
+
+@pytest.mark.parametrize(
+    "orgs",
+    [None, ORG_A, [], [ORG_A, ORG_A], [ORG_B, ORG_A], ["not-an-id"], [ORG_A.upper()], [1]],
+)
+def test_an_org_list_of_another_form_is_refused(backup: tuple[bytes, bytes, bytes], orgs: object) -> None:
+    """The `orgs` of a hub-wide header: a non-empty, sorted list of distinct UUID texts (a hub without any org has no
+    split backup, so an empty list is no backup either)."""
+    header = lines(backup[2])[0]
+    assert restore_module._header({**header, "orgs": [ORG_A, ORG_B]})[1] == restore_module.HUB_PART
+    with pytest.raises(RestoreFailed, match="file:header"):
+        restore_module._header({**header, "orgs": orgs})
 
 
 def test_a_hub_wide_header_or_trailer_of_another_form_is_refused(
@@ -646,29 +729,40 @@ def test_a_directory_created_during_the_backup_is_kept(
 def test_a_leftover_of_a_killed_backup_is_refused_or_cleaned_on_request(
     estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A killed run leaves its hidden partial directory; the next run refuses it (it can be a whole uncompressed backup)
-    unless `--clean-leftovers` removes exactly the partial directories of the same `--out-dir`."""
+    """A killed run leaves its hidden partial directory; the next run into the same parent directory refuses it (it can
+    be a whole uncompressed backup) unless `--clean-leftovers` removes it, also when the killed run had another
+    `--out-dir` name (a nightly backup takes a new name each night). Only names of the form of `_write_dir` are taken;
+    the partial file of the `--out` form, which holds no lock, is never refused or removed."""
     out = tmp_path / "exports"
-    leftover = tmp_path / ".exports.0123456789abcdef.partial"
-    leftover.mkdir()
-    (leftover / HUB_WIDE_NAME).write_bytes(b"half")
+    same = tmp_path / ".exports.0123456789abcdef.partial"
+    yesterday = tmp_path / ".backup-2026-12-14.fedcba9876543210.partial"
+    for leftover in (same, yesterday):
+        leftover.mkdir()
+        (leftover / HUB_WIDE_NAME).write_bytes(b"half")
     kept = [
         tmp_path / ".exports.0123456789abcdeX.partial",  # not the pattern
-        tmp_path / ".other.0123456789abcdef.partial",  # another backup's name
+        tmp_path / ".other.0123456789abcde.partial",  # 15 hex digits
         tmp_path / "exports.0123456789abcdef.partial",  # not hidden
+        tmp_path / ".other.0123456789abcdef.part",  # another suffix
     ]
     for path in kept:
         path.mkdir()
-    (tmp_path / ".exports.fedcba9876543210.partial").write_bytes(b"a file, not a directory")
+    file_partial = tmp_path / ".org.jsonl.fedcba9876543210.partial"  # the `--out` form: a file without a lock
+    file_partial.write_bytes(b"a file, not a directory")
     assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
-    assert capsys.readouterr().err == f"failed leftover {leftover}\n"
-    assert leftover.is_dir()
+    assert capsys.readouterr().err == f"failed leftover {yesterday}\n"  # the first of the sorted names
+    yesterday.rename(tmp_path / "moved")  # the leftover under the same name alone is refused as well
+    assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
+    assert capsys.readouterr().err == f"failed leftover {same}\n"
+    (tmp_path / "moved").rename(yesterday)
+    assert same.is_dir()
     assert not out.exists()
     assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 0
     capsys.readouterr()
-    assert not leftover.exists()
+    assert not same.exists()
+    assert not yesterday.exists()
     assert all(path.is_dir() for path in kept)
-    assert (tmp_path / ".exports.fedcba9876543210.partial").is_file()
+    assert file_partial.is_file()
     assert sorted(path.name for path in out.iterdir()) == sorted(split_backup(estate)[0])
 
 
@@ -705,7 +799,8 @@ def test_a_running_backup_is_neither_removed_nor_called_a_leftover(
 ) -> None:
     """Two processes for one `--out-dir`: run A waits in its `LOCK` behind a session that holds `work_log` exclusively,
     holding the lock of its partial directory; run B refuses with `failed running <A's directory>`, with and without
-    `--clean-leftovers`, removes nothing and leaves nothing; A then completes its backup."""
+    `--clean-leftovers` and also under another `--out-dir` name in the same parent directory (one call per parent
+    directory), removes nothing and leaves nothing; A then completes its backup."""
     out = tmp_path / "exports"
     with migrated_db.admin(autocommit=False) as holder:
         holder.execute("LOCK TABLE hub.work_log IN ACCESS EXCLUSIVE MODE")
@@ -715,7 +810,9 @@ def test_a_running_backup_is_neither_removed_nor_called_a_leftover(
             running = leftovers(out)[0]
             assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
             assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 1
-            assert capsys.readouterr().err.splitlines() == [f"failed running {running}"] * 2
+            other = str(tmp_path / "other")
+            assert main_cli.main(["export", "--split", "--out-dir", other, "--clean-leftovers"]) == 1
+            assert capsys.readouterr().err.splitlines() == [f"failed running {running}"] * 3
             assert leftovers(out) == [running]
             assert [path.name for path in tmp_path.iterdir()] == [running.name]
         finally:

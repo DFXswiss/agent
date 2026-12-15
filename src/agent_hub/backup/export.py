@@ -17,7 +17,8 @@ without spaces, ASCII only, members in a fixed order), every line ending in `\\n
 Split form (one backup of every org, `write_split`): the tables every export selects completely
 (`agent_hub.backup.tables.HUB_WIDE`, the audit chain above all) are written once, into the hub-wide file
 `hub-wide.jsonl` of format `agent-hub-export-hub-wide-v1`: the header
-`{"format","exported_at","hub_key_id","schema","platform_head","audit_head"}`, the rows of those tables in the same
+`{"format","exported_at","hub_key_id","schema","platform_head","audit_head","orgs"}` (`orgs`: the sorted IDs of the
+orgs the backup holds, so the restore refuses a set without one of them), the rows of those tables in the same
 line form, and the trailer `{"trailer","rows","sha256","signature"}` (`trailer` its format name, the signature over
 `agent-hub-export-hub-wide-v1\\n<hub key id>\\n<rows>\\n<sha256>`). Each org file `org-<id>.jsonl` of the
 split form holds every line of its self-contained form but the rows of those tables, and its header ends with the
@@ -100,7 +101,7 @@ HUB_WIDE_FORMAT = "agent-hub-export-hub-wide-v1"
 """The format of the hub-wide file of a split backup (module docstring)."""
 HUB_WIDE_NAME = "hub-wide.jsonl"
 """The name of the hub-wide file of a split backup (`write_split`)."""
-HUB_WIDE_HEADER_ORDER = ("format", "exported_at", "hub_key_id", "schema", "platform_head", "audit_head")
+HUB_WIDE_HEADER_ORDER = ("format", "exported_at", "hub_key_id", "schema", "platform_head", "audit_head", "orgs")
 SPLIT_HEADER_ORDER = (*HEADER_ORDER, "hub_wide")
 """The header of an org file of the split form: the self-contained header and the reference to its hub-wide file."""
 HUB_WIDE_REF_ORDER = ("sha256", "rows")
@@ -233,13 +234,14 @@ def _hub_state(connection: Connection) -> dict[str, object]:
     return {"schema": schema, "platform_head": _head(platform.fetchone()), "audit_head": _head(audit.fetchone())}
 
 
-def hub_wide_header(connection: Connection, hub_key_id: str, now: datetime) -> dict[str, object]:
-    """The header line of the hub-wide file."""
+def hub_wide_header(connection: Connection, hub_key_id: str, now: datetime, orgs: Sequence[UUID]) -> dict[str, object]:
+    """The header line of the hub-wide file; `orgs` are the orgs of the backup."""
     values: dict[str, object] = {
         "format": HUB_WIDE_FORMAT,
         "exported_at": format_timestamp(now),
         "hub_key_id": hub_key_id,
         **_hub_state(connection),
+        "orgs": sorted(str(org) for org in orgs),
     }
     return {name: values[name] for name in HUB_WIDE_HEADER_ORDER}
 
@@ -329,11 +331,18 @@ def _org_file(
 
 
 def _hub_wide_file(
-    connection: Connection, tables: Sequence[Table], signer: HubSigner, out: BinaryIO, now: datetime
+    connection: Connection,
+    tables: Sequence[Table],
+    signer: HubSigner,
+    out: BinaryIO,
+    now: datetime,
+    *,
+    orgs: Sequence[UUID],
 ) -> HubWideRef:
-    """The hub-wide file inside the caller's snapshot; the reference its org files carry."""
+    """The hub-wide file inside the caller's snapshot, naming the `orgs` of the backup; the reference its org files
+    carry (it covers the list: the digest and the signature cover the header)."""
     body = _Body(out)
-    body.emit(hub_wide_header(connection, signer.key_id, now))
+    body.emit(hub_wide_header(connection, signer.key_id, now, orgs))
     nobody = Selection(org=NIL, wgs=[], users=[], devices=[])  # `ALL_ROWS` reads none of its sets
     for table in tables:
         if table.name in HUB_WIDE:
@@ -387,7 +396,8 @@ def write_split(
     the snapshot when empty, by ID), all in ONE `REPEATABLE READ, READ ONLY` transaction, so the heads of every file
     agree by construction and rows written meanwhile belong to no file. The rows per file name, in writing order;
     OrgUnknown for a named org the snapshot does not hold, OrgsMissing (before any file is opened) when no org is named
-    and the snapshot holds none."""
+    and the snapshot holds none. The hub-wide file lists the chosen orgs (fixed before it is opened), so the restore
+    refuses a set of files without one of them."""
     written: dict[str, int] = {}
     with connection.transaction():
         _snapshot(connection)
@@ -396,7 +406,7 @@ def write_split(
         if not chosen:
             raise OrgsMissing("no org")
         with open_file(HUB_WIDE_NAME) as out:
-            reference = _hub_wide_file(connection, tables, signer, out, now)
+            reference = _hub_wide_file(connection, tables, signer, out, now, orgs=chosen)
         written[HUB_WIDE_NAME] = reference.rows
         for org in chosen:
             with open_file(org_file_name(org)) as out:
