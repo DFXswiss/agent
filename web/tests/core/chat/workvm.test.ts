@@ -12,6 +12,7 @@ import {
   parseWorkvmState,
   selectWorkvmRequests,
   selectWorkvmStates,
+  sizeText,
   START_TARGET_MS,
   workvmPanel,
   workvmRuntime,
@@ -153,6 +154,15 @@ describe('parseWorkvmState', () => {
     ['a missing runtime', (({ runtime_ms: _, ...rest }) => rest)(vmState())],
   ])('refuses %s', (_, body) => {
     expect(parseWorkvmState(body)).toBeNull();
+  });
+});
+
+describe('sizeText', () => {
+  it('names an old size by its label, a VM of the packages by its cores, and no cores as zero', () => {
+    expect(sizeText({ size: 'large', cpus: 8 })).toEqual({ key: 'workvm.state.size.large', values: {} });
+    expect(sizeText({ cpus: 2 })).toEqual({ key: 'workvm.state.size.cores', values: { cpus: 2 } });
+    // a record that names neither (the type allows it): zero cores rather than a missing value in the sentence
+    expect(sizeText({})).toEqual({ key: 'workvm.state.size.cores', values: { cpus: 0 } });
   });
 });
 

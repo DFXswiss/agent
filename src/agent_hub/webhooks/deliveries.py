@@ -2,8 +2,9 @@
 by. Pure functions, no database.
 
 **Signature** (`signature_valid`): GitHub signs the raw body with the hook's secret, HMAC SHA-256, and sends
-`X-Hub-Signature-256: sha256=<64 hex>`. The comparison is constant-time (`hmac.compare_digest`) against the digest
-of each active secret; a missing, malformed or wrong header verifies against none.
+`X-Hub-Signature-256: sha256=<64 hex>`; the key is the text pasted into GitHub's form, the secret's hex (`pasted_key`).
+The comparison is constant-time (`hmac.compare_digest`) against the digest of each active secret's key; a missing,
+malformed or wrong header verifies against none.
 
 **Fields** (`extract`): of the events in `EVENTS` only what routes the delivery - the action, the repository
 (`owner/name` in lower case, GitHub's names ignore case), the head commit, the pull request number and a state - and
@@ -81,6 +82,12 @@ class Delivery:
 def digest(secret: bytes, body: bytes) -> str:
     """The `X-Hub-Signature-256` value GitHub sends for `body` signed with `secret`."""
     return PREFIX + hmac.new(secret, body, hashlib.sha256).hexdigest()
+
+
+def pasted_key(secret: bytes) -> bytes:
+    """The HMAC key GitHub signs with for a hook secret: the text the operator pasted into GitHub's form, which is the
+    secret's 64 hex characters as the hub answered them once (`POST /v1/platform/github-hooks`), never its raw bytes."""
+    return secret.hex().encode("ascii")
 
 
 def signature_valid(header: str | None, body: bytes, secrets: Iterable[bytes]) -> int | None:

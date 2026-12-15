@@ -206,6 +206,31 @@
         }
       ],
       "window_seconds": 86400
+    },
+    "github.workflow_dispatch": {
+      "fields": [
+        {
+          "name": "repo",
+          "source": "params.repo, lowercased"
+        },
+        {
+          "name": "workflow",
+          "source": "params.workflow"
+        },
+        {
+          "name": "ref",
+          "source": "params.ref without refs/heads/"
+        },
+        {
+          "name": "head_sha",
+          "source": "the head commit of the pull request whose branch is params.ref, read at check time, lowercased (a new head is new)"
+        },
+        {
+          "name": "inputs",
+          "source": "sha256_hex of the body JSON of params.inputs (sorted keys, no whitespace, UTF-8), of {} when left out (other inputs are new)"
+        }
+      ],
+      "window_seconds": 600
     }
   }
 }

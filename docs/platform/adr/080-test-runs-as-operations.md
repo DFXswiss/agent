@@ -189,6 +189,7 @@ Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84)
 Owner decision of 2026-12-12, binding, verbatim: "agent hub soll keine code kopieren speichern, das macht git".
 The complete output of a command often holds file contents (`cat`, `git diff`, compiler and test output), so a full log is a copy of code in the sense of that decision, also encrypted.
 Section 3 is withdrawn for new output; what the hub stored before stays (rule E-66: the hub deletes nothing).
+Since the owner's decision of 2026-12-15 the operator may delete those logs by hand: the classes `log-stored` and `log-archive` of `agent-hub storage-cleanup` take the logs taken before 2026-12-13 of tasks no session works on, with their archived chunks ([ADR-111](111-bounded-hub-storage.md), second addendum 2026-12-15).
 
 Owner decision of 2026-12-14 on the full logs, verbatim: „nein, der hub speichert alles was der hub bekommt, nicht was local passiert".
 What happens locally on a device or in a work VM - the full output of a test run, a CI check or a job - is not copied into the hub.
@@ -217,6 +218,7 @@ So this addendum rests on both decisions; the question whether full logs are sti
   A person sees the counts and the size; the tail of a test run reaches only the session with the operation's answer.
   The complete output of a work VM job is read in the session with `workvm_output` while its VM lives, no longer from the task page after the VM is gone.
   Logs stored before stay readable as before.
+  A log the operator deleted with the class `log-stored` is no longer readable; its run's event stays.
 - `AGENT_HUB_LOG_KEEP`, `AGENT_HUB_LOG_ORG_BYTES` and `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bound nothing any more (the device
   state still names `log_max_object_bytes` for older runners); `AGENT_RUNNER_LOG_MAX_MIB` bounds only the host mirror
   of a run's output.

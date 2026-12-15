@@ -81,6 +81,12 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}": ONE,
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
     "/v1/orgs/{org}/pulls/ignores": "capped:500",
+    # ADR-1088 section 13: one `auto_fix` per named pull request, 1 to 50 named (`agent_hub.autofix.routes.PULLS_MAX`)
+    "/v1/orgs/{org}/pulls/auto-fix": "capped:50",
+    # ADR-1088 section 13: the open orders of the device's sessions, the query's LIMIT 100 (`autofix.delivery`)
+    "/v1/device/fix-orders": "capped:100",
+    # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
+    "/v1/device/core-repos": "structural: the listed core repositories of docs/a38.md (a closed list)",
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
@@ -130,6 +136,8 @@ BOUNDS: dict[str, str] = {
         " explicit change of a writer or an admin (administrative set)"
     ),
     "/v1/health": ONE,
+    # 200: at most the 2 reasons space_unknown and space_low; the 503 detail: at most the 9 reasons of its closed list
+    "/v1/health/backup": "structural: one object (at most 2 reasons in the 200 body, at most 9 in the 503 detail)",
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
     "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
     # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
@@ -201,6 +209,9 @@ BOUNDS: dict[str, str] = {
     # times their points, which only DEVICE_LINES (3) devices carry (`device_points`), so at most 3 x 360 device
     # points beside the 2 x 360 of the total and the available devices; the largest list is the devices
     "/v1/monitoring/capacity": "capped:10000",
+    # the hours of the window (at most some 2 200 of a 90-day range, the contract's `maxItems`), each line one value per
+    # hour; at most four people and the three kinds (ADR-1291)
+    "/v1/monitoring/runner-hours": "capped:2200",
     "/v1/monitoring/runner-usage": (
         "structural: one entry per person whose sessions of the organization measured CPU in the window (the people"
         " behind the organization's sessions, complete by design)"
@@ -257,6 +268,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/costs": "capped:10000",
     # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)
     "/v1/orgs/{org}/costs/people/{user}": "capped:1000",
+    # ADR-1164: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks, models and subscriptions
+    "/v1/orgs/{org}/costs/value": "capped:10000",
+    # ADR-1164: one price per tier, the newest tier of each subscription an admin assigned (administrative set)
+    "/v1/orgs/{org}/costs/value/settings": "structural: the AI value settings (administrative set)",
     # ADR-1012: the organization's task handling, its four values
     "/v1/orgs/{org}/task-handling": ONE,
     "/v1/orgs/{org}/devices": "paged",

@@ -113,7 +113,8 @@ def counts(watch: Watch) -> dict[tuple[str, str], int]:
 
 
 def secret_of(hook: dict[str, Any]) -> bytes:
-    return bytes.fromhex(hook["secret"])
+    """The key GitHub signs with: the secret exactly as the hub answered it and the operator pasted it."""
+    return str(hook["secret"]).encode("ascii")
 
 
 def hints(published: publish.MemoryPublisher) -> list[UUID]:
@@ -186,6 +187,17 @@ def test_a_missing_header_or_an_unknown_secret_is_refused(watch: Watch) -> None:
     other = gh.deliver("push", gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000), b"\x01" * 32)
     assert send(watch, other, checked=False).status_code == 401
     assert counts(watch) == {("refused", "headers"): 2, ("refused", "signature"): 2}
+
+
+def test_the_pasted_text_verifies_and_the_raw_bytes_do_not(watch: Watch) -> None:
+    """GitHub signs with the text pasted into its form, the hex the hub answered once; a signature made with the raw
+    bytes behind that hex is not what GitHub sends and is refused (the App webhook got only 401s before)."""
+    hook = create(admin(watch))
+    payload = gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000)
+    raw = gh.deliver("push", payload, bytes.fromhex(hook["secret"]))
+    assert send(watch, raw, checked=False).status_code == 401
+    pasted = gh.deliver("push", payload, str(hook["secret"]).encode("ascii"))
+    assert send(watch, pasted).status_code == 200
 
 
 def test_without_a_hook_nothing_verifies(watch: Watch) -> None:
@@ -513,6 +525,16 @@ def test_signatures_compare_every_secret() -> None:
     assert deliveries.signature_valid(deliveries.digest(secrets[1], body), body, secrets) == 1
     assert deliveries.signature_valid(None, body, secrets) is None
     assert deliveries.signature_valid("sha256=" + "G" * 64, body, secrets) is None
+
+
+def test_the_key_is_the_pasted_hex() -> None:
+    # GitHub's documented example: secret "It's a Secret to Everybody", payload "Hello, World!"
+    body = b"Hello, World!"
+    expected = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+    assert deliveries.digest(b"It's a Secret to Everybody", body) == expected
+    secret = bytes(range(32))
+    assert deliveries.pasted_key(secret) == secret.hex().encode("ascii")
+    assert len(deliveries.pasted_key(secret)) == 64
 
 
 def test_extraction_drops_what_does_not_fit() -> None:

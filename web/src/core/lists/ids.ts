@@ -40,6 +40,8 @@ export const LIST_IDS = [
   'task.queue',
   'community.messages',
   'pulls',
+  // every responsible person of the open pull requests older than 24 hours of a workgroup (PR-STALE-BY-PERSON)
+  'pulls.people',
   'task.pulls',
   // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
   'task.glance.pulls',
@@ -84,6 +86,12 @@ export const LIST_IDS = [
   // the models of the token costs of the period, and of one person (ADR-1010)
   'costs.models',
   'costs.person.models',
+  // the AI value overview (ADR-1164): every task, every person and every model of the period, and the counted
+  // subscriptions with their tiers
+  'value.tasks',
+  'value.people',
+  'value.models',
+  'value.subscriptions',
   // direct messages (ADR-1050): the full list of the conversations of an organization and of the messages of one
   'messages.conversations',
   'messages.thread',

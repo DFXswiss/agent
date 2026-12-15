@@ -173,8 +173,10 @@ In this order, for the head commit of the environment's branch; the running hub 
 5. **Migrate**: `agent-hub migrate` from the new image.
    It prints `applied <n>` or `unchanged <n>`; every pending
    file is applied in one transaction.
+   Correction of 2026-12-14: a file with the header `-- transaction: none` runs after that transaction, outside one; the runbook ([platform-release.md](../runbooks/platform-release.md) step 5) says what a red step 5 means then.
    Red (`failed <step>`): the transaction is rolled back, the schema is the old
    one; start the previous image and mark the commit.
+   With a file of `-- transaction: none` pending, an index of its unfinished build (invalid, or valid but unrecorded) may remain beside the old schema; it is harmless to the previous image, and the next migrate drops it and builds it again.
    No restore is needed.
    The one exception is a connection that
    breaks during the commit of that transaction: `failed migrate` is printed although the migration may be applied,
@@ -190,6 +192,7 @@ In this order, for the head commit of the environment's branch; the running hub 
    Only once the lock is free does it run `migrate --plan --list` of the new
    image:
    - the same pending versions as in step 2: rolled back, start the previous image as above;
+     with a file of `-- transaction: none` among them it also means that its build did not finish, which may leave such an index;
    - nothing pending any more: the migration is applied, take the way back of step 6 for an applied migration
      (restore point, then the previous image);
    - anything else - the lock still held after two minutes (for example a backend whose client is gone stays idle

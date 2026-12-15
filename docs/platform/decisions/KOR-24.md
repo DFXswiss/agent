@@ -215,6 +215,7 @@ hub test suite and while fixing the findings of the second security review.
     blocks audit writes (and therefore most writing requests) for the build time; the index is partial
     (`agent_id IS NOT NULL`) and empty on existing data, so the build is a scan of the table without sorting -
     seconds for millions of rows.
+    Correction of 2026-12-14: a hub migration with the header `-- transaction: none` runs outside the migration transaction and may build an index with `CONCURRENTLY` (`agent_hub.db.migration_files`, migration `20261214164819_routing_indexes`).
     Run the migration in the release window as before.
 15. **Revocation closes open streams** (review M5): a stream remembers the key that opened it; after a revocation (one,
     all, or the agent's own session end) and after a browser session end, the internal frame `close_keys`
