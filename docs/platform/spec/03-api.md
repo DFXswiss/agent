@@ -1580,6 +1580,7 @@ main session at once for an ending one is off for this case), and every operatio
 fails `503 unavailable` (§8.3).
 After a person's stop the end creates no next session (below), so a prompt creates the
 next main session at once and operations are accepted, as for every ending session.
+**Withheld prompts (KONZEPT E-89):** a device whose runner is below the minimum version gets no new prompt either: its `pending_prompts` list nothing of a session that has started, a follow-up prompt sends it no hint, and the failover sweep continues the resting session elsewhere (§4.6.5).
 On
 `busy`, or without an answer within `RELEASE_TIMEOUT` plus the outbox's delivery window, the mark is cleared: the
 held-back prompts go to the session as today, operations are accepted again, the task stays and no cooldown starts.
@@ -1672,6 +1673,8 @@ stays.
 
 #### 4.6.5 Device failure (KOR-58, ADR-087)
 
+The code `device_failed` names both triggers: the device failed (below), or it runs a runner below the minimum version (KONZEPT E-89, the point "Device below the minimum runner version").
+
 - **Failed device.**
   Offline (no fresh heartbeat of a connection that has not ended, §6.2) since `device.offline_since` for at least
   `AGENT_HUB_DEVICE_FAILOVER_SECONDS` (default 300, at least twice `AGENT_HUB_DEVICE_ONLINE_SECONDS`; hub clock only).
@@ -1703,6 +1706,13 @@ stays.
   Its tasks move as above; a task whose main session finds no other
   device does **not** wait: its sessions there end `stopped` (`device_failed`) with their operations `failed`
   (`device_failed`), as for a closed task, and its next instruction is placed by the scheduler like any other.
+- **Device below the minimum runner version (KONZEPT E-89, ADR-1299 §3).**
+  For new instructions an online device whose runner is below the minimum version counts as offline: its device state lists no `pending_prompts` of a session that has started and no open `child_prompts`, and a follow-up prompt to such a main session sends no hint and notifies its author `prompt.waiting_for_device`.
+  The same job `failover.sweep` takes each task whose sessions there rest (`idle`, `suspended`) while one holds a pending prompt, an open instruction or monitor work (an undelivered wake, a due run; such a device gets no run, wake or notice in its device state); nothing is interrupted, a running turn is never ended.
+  It judges only a connection whose version the live channel of this release judged (`device_presence.runner_reported`).
+  It ends them as for a failed device, with the same code: sessions `stopped` (`device_failed`), operations `failed` (`device_failed`), and the successor (`failover_of`, first transition `requested` with `device_failed`).
+  The successor goes to a device that meets the minimum, or waits with `device_outdated` until the rescheduling places it; a child there whose main session runs elsewhere ends without a successor.
+  `device_failed` therefore means: the device failed or runs a runner below the minimum version; the code is kept, so an older guest needs no new text.
 - **Lost device.**
   Its later transitions for the session are refused, its registrations denied (H1), its events
   stamped after the move refused (E7); it gets `reconcile` and finds the session no longer listed.
@@ -3823,7 +3833,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `wait.until` is the release plus an offset of the session's own of up to 120 s (ADR-818 §6, "Amendment 2026-12-15"), or for an access whose release nobody knows the time of its next try plus that offset.
     A runner that announced the feature `model.access_order` provisions exactly the ordered access after its own check, never another one, and reports a refused order as `access_refused`; without the field - a session the hub has not decided for, a hub with `subscriptions.api` below 6 - such a runner starts and resumes the session on no model access, and it fails with `access_order_missing`.
     An order made for such a runner is a placement that counts for the next choice; an order for an older runner, which reads past the field and still chooses itself, is recorded as not applied.
-    A new order is announced with the hint `reconcile`)`}],pending_prompts:[{task_id,session_id,scope_id,scope_seq,event_id}],delivered_prompt_event_ids:{session_id:[event_id]}` (last 100 per active session)`,requests:[{request_id}],pings:[{ping_id,session_id,kind,level,ref,created_at}]` (undelivered rows of
+    A new order is announced with the hint `reconcile`)`}],pending_prompts:[{task_id,session_id,scope_id,scope_seq,event_id}],delivered_prompt_event_ids:{session_id:[event_id]}` (last 100 per active session; `pending_prompts` withheld from a device below the minimum runner version, §4.6.5)`,requests:[{request_id}],pings:[{ping_id,session_id,kind,level,ref,created_at}]` (undelivered rows of
     `session_ping`)`,credentials_changed:[owner_id],rotation_pending:[…],github_defaults:[{scope,scope_id,identity_id}],github_enablement:[{identity_id,wg_id}],quota_poll_owners:[owner_id],platform_budget:{usd_per_org_day,spent_today_by_org}|null,model_fallback:{api:5},dfx_keys?:{requests:[{request_id,org_id,device_id,device_kem,headroom_usd}],keys:[{key_ref,org_id,device_id,headroom_usd,disabled,revoke}]},dfx_key_held?:[{org_id,key_ref,envelope,issuer_device_id}],prompt_queue?:{via_agent:[event_id],withdrawn:[event_id]},restore_reports?:true,contexts?:{api,max_object_bytes,log_max_object_bytes,exclude?},hub_time}`;
     `contexts`: the hub's limit of one checkpoint (`log_max_object_bytes` is still sent for older runners and bounds nothing since 2026-12-12, ADR-080 addendum of 2026-12-12), its rule of what a checkpoint leaves out (`exclude`, ADR-072 addendum 2026-12-12: the hub stores no pictures;
     the runner passes it on with every export order to a guest with `CHECKPOINT-EXCLUDE` and orders none without it), and the sign that it takes `size` with a chunk upload and refuses an object declared above its limit at the first chunk (ADR-111, addendum "a refused checkpoint stores nothing"; a runner sends `size` only to a hub that sends it); `contexts.api` 1: the limits and `size` alone;
@@ -4498,6 +4508,9 @@ on every connection; a runner whose feature set changes while connected (its log
 with the next one.
 `log.admit` (ADR-060): the runner verifies `admit` and `user_certify`/`user_decertify`; an
 `admit` batch is refused with `409 peer_outdated` (`detail.devices`) while an active device of the org lacks it.
+It carries `Agent-Runner-Version: <version>`, the runner version of the runner's release (a whole number from 1, no sign, no leading zero; KONZEPT E-89, ADR-1299).
+The hub stores it on every connection in `device.runner_version`; a missing or malformed header stores none, which counts as below every minimum.
+A device whose runner is below the version the hub release expects gets no new work (no session, move, child, handed operation or new device request, which `POST /v1/device-requests` refuses `409 peer_outdated`), and `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` serve `runner_version` per device (`{state, running, expected}`, `state` `ok` or `below_minimum_version`).
 It may also carry `Agent-Device-Name: <percent-encoded UTF-8>`, the hardware name the runner proposes for its device
 (a Mac: model and chip, "Mac Studio M5 Ultra"; Linux: maker and model; else the host name; 1–100 code points, one
 line).
