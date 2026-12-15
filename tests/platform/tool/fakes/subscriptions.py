@@ -67,7 +67,10 @@ class Subscriptions:
     needs: dict[str, Json] = field(default_factory=dict)
     """Record ID -> the `need` the list names (SUB-NEED)."""
     summary: Json | None = None
-    """The answer of `GET /v1/me/subscriptions/summary` (SUB-SUMMARY), sent as it is; None answers no subscription."""
+    """The answer of `GET /v1/me/subscriptions/summary` (SUB-SUMMARY), sent as it is; None answers no subscription.
+    That default is no pair the hub sends beside a list with records: a test that lists records without setting it
+    reads no figure of the summary; a test that sets one pairs it with the list (`summary_stubs.beside`,
+    `assert_hub_order`)."""
     summary_queries: list[dict[str, str]] = field(default_factory=list)
     shared: list[Json] | None = None
     """`shared` of `GET /v1/me/subscriptions` (ADR-703), sent as it is; None leaves it out (an older hub)."""
@@ -119,33 +122,43 @@ def add(hub: HubFake, owner: str, record: Json, reading: Json | None = None) -> 
     return str(header["id"])
 
 
+def list_rows(hub: HubFake, user: str) -> list[Json]:
+    """The caller's records as `GET /v1/me/subscriptions` lists them, in the hub's order (`owner_records`: newest
+    change first, then the ID descending): the fake knows no time of a change, so every record of one answer has the
+    same `updated_at` and the IDs decide."""
+    found = state_of(hub)
+    listed = []
+    primary = hub.credentials.get((user, KIND))
+    if primary is not None:
+        listed.append((primary["record"], True, found.readings.get(user)))
+    for record_id, row in found.records.items():
+        if row["owner_id"] == user:
+            listed.append((row["record"], False, found.readings.get(record_id)))
+    listed.sort(key=lambda item: str(item[0]["header"]["id"]), reverse=True)
+    changed = now_ms_text()
+    return [
+        {
+            "id": record["header"]["id"],
+            "owner_id": user,
+            "primary": primary,
+            "version": record["header"]["version"],
+            "epoch": record["header"]["epoch"],
+            "created_at": changed,
+            "updated_at": changed,
+            "reading": reading,
+            "duplicate": record["header"]["id"] in found.duplicates,
+            "need": found.needs.get(record["header"]["id"]),
+            "record": record,
+        }
+        for record, primary, reading in listed
+    ]
+
+
 def install(hub: HubFake) -> None:  # noqa: PLR0915
     found = state_of(hub)
 
     def rows(user: str) -> list[Json]:
-        listed = []
-        primary = hub.credentials.get((user, KIND))
-        if primary is not None:
-            listed.append((primary["record"], True, found.readings.get(user)))
-        for record_id, row in found.records.items():
-            if row["owner_id"] == user:
-                listed.append((row["record"], False, found.readings.get(record_id)))
-        return [
-            {
-                "id": record["header"]["id"],
-                "owner_id": user,
-                "primary": primary,
-                "version": record["header"]["version"],
-                "epoch": record["header"]["epoch"],
-                "created_at": now_ms_text(),
-                "updated_at": now_ms_text(),
-                "reading": reading,
-                "duplicate": record["header"]["id"] in found.duplicates,
-                "need": found.needs.get(record["header"]["id"]),
-                "record": record,
-            }
-            for record, primary, reading in listed
-        ]
+        return list_rows(hub, user)
 
     def own(user: str, record_id: str) -> Json | None:
         return next((row for row in rows(user) if row["id"] == record_id), None)

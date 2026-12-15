@@ -772,6 +772,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.state",
                         "mac.state",
                         "ci.check",
+                        "pr.fix_instruction",
                     ],
                 }
             ],
@@ -1630,6 +1631,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "review_duplicate",
                         "vm_size_invalid",
                     ],
                 },
@@ -1697,6 +1699,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "review_duplicate",
                         "vm_size_invalid",
                     ],
                 },
@@ -1764,6 +1767,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "review_duplicate",
                         "vm_size_invalid",
                     ],
                 },
@@ -1831,6 +1835,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "review_duplicate",
                         "vm_size_invalid",
                     ],
                 },
@@ -1898,6 +1903,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "review_duplicate",
                         "vm_size_invalid",
                     ],
                 },
@@ -1965,6 +1971,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "review_duplicate",
                         "vm_size_invalid",
                     ],
                 },
@@ -2032,6 +2039,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "review_duplicate",
                         "vm_size_invalid",
                     ],
                 },
@@ -2099,6 +2107,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "review_duplicate",
                         "vm_size_invalid",
                     ],
                 },
@@ -2166,6 +2175,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "review_duplicate",
                         "vm_size_invalid",
                     ],
                 },
@@ -2425,6 +2435,60 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "assignee_id"],
     },
+    "pr.auto_fix": {
+        "properties": {
+            "pull_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "event": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "ordered",
+                        "handed",
+                        "taken",
+                        "outdated",
+                        "superseded",
+                        "lost",
+                        "blocked",
+                        "started",
+                        "notified",
+                    ],
+                }
+            ],
+            "order_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "fork_unwritable",
+                        "branch_protected",
+                        "repo_not_allowed",
+                        "identity",
+                        "not_connected",
+                        "merge_unsupported",
+                        "no_task",
+                        "wake_failed",
+                        "undelivered",
+                    ],
+                },
+                {"type": "null"},
+            ],
+            "code": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+        },
+        "required": ["pull_id", "event", "order_id", "reason", "code"],
+    },
+    "pr.auto_fix_setting": {
+        "properties": {
+            "pull_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "setting": [{"type": "string", "enum": ["on", "off"]}],
+        },
+        "required": ["pull_id", "setting"],
+    },
     "pr.auto_merge": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -2599,7 +2663,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
+    "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
+    "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
@@ -2694,6 +2760,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
+    "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
     "read.org.repo_overview": {"properties": {}, "required": []},
@@ -3596,6 +3663,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.state",
                         "mac.state",
                         "ci.check",
+                        "pr.fix_instruction",
                     ],
                 }
             ],

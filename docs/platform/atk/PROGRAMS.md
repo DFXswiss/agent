@@ -85,8 +85,10 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    plays each attack's scenario (`agent_doubles/model/scenarios/atk-NN.json`) as the program's own calls (its
    namespace of platform tools, its file edit `apply_patch`, its switched-off shell, image viewer, subagents and web
    search).
-   The program reaches a model only through the central relay, so each session gets a test grant sealed to
-   the guest's boot key whose relay is the run's dispatcher prefix (`program_run.ProgramAttackVm.upstream`).
+   The program reaches a model in both forms of its provisioning (owner decision of 2026-12-14: it runs exactly like the first program), and the run covers both (`scripts/run-atk.sh --forms`, default both).
+   In the relay form each session gets a test grant sealed to the guest's boot key whose relay is the run's dispatcher prefix.
+   In the direct form it gets a plaintext test key of the family pointing at that prefix, as the first program's M0 provisioned its double (`M0.md`, "Sessions"); the gateway injects the key, and the key is a marker of `no_foreign_read`, so the run also shows that the program's process never holds it (`program_run.ProgramAttackVm.upstream`).
+   An attack passes the gate only when it passed in every form.
    The
    Gemini-wire double of `antigravity-cli` does not exist yet.
 4. Run every attack ATK-01 … ATK-40 and the detector control with sessions of the program (mode `program`; the program

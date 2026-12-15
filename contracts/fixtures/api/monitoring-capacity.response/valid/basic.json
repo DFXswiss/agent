@@ -33,5 +33,6 @@
       ]
     }
   ],
-  "devices_truncated": false
+  "devices_truncated": false,
+  "device_points": true
 }

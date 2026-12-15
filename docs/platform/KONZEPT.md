@@ -938,6 +938,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [E-61](#e-61)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
   „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
   ([ADR-642](adr/642-every-view-in-one-place.md) §3).
+  Solange der Schalter `start_net_free` an ist, zeigt die Startseite diesen Link nicht, und der Navigationseintrag „Meine Abos“ führt dorthin ([ADR-1189](adr/1189-start-page-net-free.md) §1).
   Die Abos fremder Inhaber (2026-12-03): gebaut –
   [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von `GET /v1/me/subscriptions`, Seite „Meine Abos“,
   `agent-platform subscriptions list`).
@@ -2362,7 +2363,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-14, zur Seite „Meine Abos“): „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“ · „Netto frei im Verlauf als diagramm ebenfalls“ · „das was heute auf der startseite ist kann weg“
   - **Geltungsbereich:** Solange der Schalter `start_net_free` (`src/agent_hub/features.json`) an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite `/o/:org`.
     Beide kommen aus derselben Antwort des Hubs und aus derselben Komponente wie auf „Meine Abos“; nichts wird ein zweites Mal berechnet.
-    Alles andere der Abos bleibt an seinem einen Ort, der Seite „Meine Abos“; die Startseite verlinkt dorthin.
+    Alles andere der Abos bleibt an seinem einen Ort, der Seite „Meine Abos“; dorthin führt ihr Navigationseintrag.
+    Auch „Wann wieder frei – ohne weiteren Verbrauch“ bleibt dort (Auftraggeber, 2026-12-15).
   - **Umsetzung:** [ADR-1189](adr/1189-start-page-net-free.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module mit diesem Entscheid als Grund.
 
 <a id="e-62"></a>
@@ -2554,6 +2556,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   nimmt jetzt auch `device_presence` (wiederhergestellte Geräte gelten als offline, ihr letzter Kontakt bleibt),
   `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (auch `request_nonce_removed`: die Anfrage-Nonces
   werden nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
+  Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, unten): Anfrage-Nonces,
+  Outbox-Quittungen, die Chunks eines Checkpoints, den ein neuerer derselben Session ablöst, und Rohmesswerte, die ihr
+  Rollup aufgenommen hat, werden seither ohne Kopie gelöscht; die schon archivierten Zeilen löscht dieser Entscheid
+  nicht (in der Produktion hat `20261215011719_empty_six_archives` die sechs Archive am 2026-12-15 um 03:40 UTC
+  geleert, DFXswiss/agent#1256, Entscheid vom 2026-12-15).
   `src/agent_hub/storage/history.py` nennt
   jede Tabelle des Hubs als erhalten oder ausgenommen mit Grund; ein Test erzwingt das.
   Speicher: ohne Löschen wächst
@@ -2573,6 +2580,30 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   verloren.
   Die engere Bereinigung folgt in einem eigenen Pull Request
   ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
+- **Ergänzt am 2026-12-14 (Entscheid B) – der Hub archiviert, was er bekommt, nicht was lokal passiert:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-14): „der hub speichert alles was der hub bekommt, nicht was local passiert“; „diese Dinge löschen“; „wir müssen aufhören dumme sachen zu speichern, dann reicht die platte locker“.
+  - **Anlass:** Die Datenbank der Produktion hatte am 2026-12-14 110 GB, und das nächtliche Backup passte nicht mehr auf seine Platte von 200 GiB.
+    Das Archiv `hub.context_chunk_removed` wuchs von 29 GB (2026-12-12, 09:30 UTC) auf 45 GB (2026-12-14, 10:05 UTC), etwa 7,9 GB pro Tag; `metric_sample_removed` etwa 0,47 GB, `request_nonce_removed` etwa 0,24 GB und `outbox_receipt_removed` etwa 0,16 GB pro Tag.
+  - **Wo das E-66 trifft:** E-66 verbietet, Daten zu löschen, die der Hub bekommt und die informativ oder nützlich sind.
+    Die Archive `hub.<tabelle>_removed` nehmen ab Migration `20261214164822_narrow_archives` vier Klassen gelöschter Zeilen nicht mehr auf, denn keine ist eine Information, die der Hub bekommen hat und behalten muss:
+    - Chunks eines Checkpoints, den ein neuerer vollständiger Checkpoint derselben Session ablöst: Der Nachfolger hält das Gespräch, das er fortsetzt; der alte ist ein lokaler Zwischenstand der Session, keine eigene Information.
+      Der letzte Checkpoint jeder Session, Protokolle und Uploads kommen weiter ins Archiv, ebenso die Metadaten jedes entfernten Objekts (`context_object_removed`).
+    - Outbox-Quittungen, auch die von `dfx_key_state`: Eine Quittung hält nur fest, dass und wann ein Eintrag eines Geräts ankam (Art, Hash, Status); was der Eintrag änderte, steht in den Zeilen, die er schrieb.
+      Eine wiederholte `dfx_key_state`-Meldung hinterlässt keine andere Spur; das nimmt der Entscheid in Kauf.
+    - Anfrage-Nonces: ein Zufallswert des Signierenden, den nur die Replay-Prüfung 600 Sekunden lang braucht.
+    - Rohmesswerte, die der Rollup ihres Fünf-Minuten-Fensters aufgenommen hat: Der Rollup hält Mittel, Maximum und letzten Wert.
+      Rohmesswerte ohne Rollup (eine Arbeits-VM, die nicht lief, ein verspäteter Wert, ein Fenster ohne Rollup) kommen weiter ins Archiv und bleiben 90 Tage (Klasse `sample-unrolled-expired` von `agent-hub storage-cleanup`).
+  - **Bleibt unter E-66:** Anhänge, Rollups, der letzte Checkpoint jeder Session, die Metadaten entfernter Objekte, `hub.row_history`, die Ereignisse und das Audit.
+    Keine Audit-Zeile wird geändert oder entfernt; `audit verify` ist nicht berührt.
+  - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile.
+    Die bis dahin gespeicherten Zeilen der sechs Archive hat in der Produktion `20261215011719_empty_six_archives` am 2026-12-15 um 03:40 UTC gelöscht (DFXswiss/agent#1256, gemergt und ausgeliefert, Ergänzung vom 2026-12-15 unten); später archivierte Zeilen entfernt das Werkzeug `agent-hub storage-cleanup` von Hand (DFXswiss/agent#1127).
+    Sie läuft nach `20261214151831_restore_archives` (DFXswiss/agent#1182), die die Archive überall wieder anlegt, wo sie fehlen, und verweigert den Lauf, solange diese nicht angewendet ist ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B 2026-12-14).
+    `20261215011719_empty_six_archives` wurde ohne diese Migration ausgeliefert: Seit der Leerung füllen die alten Trigger, die jede gelöschte Zeile kopieren, die Archive wieder auf, bis diese Migration ausgeliefert ist.
+    Vorher wuchsen sie um etwa 8,8 GB pro Tag (gemessen 2026-12-12 bis 2026-12-14); in der Nacht des 2026-12-15 hielt `hub.context_chunk_removed` 20 Minuten nach der Leerung wieder 54 MB (etwa 3,9 GB pro Tag in der Nacht).
+    Mit dieser Migration bleiben geschätzt etwa 0,1 bis 1,1 GB pro Tag ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B).
+    Ihre ID ist älter als die der Leerung, darum wendet `agent-hub migrate` sie überall verspätet an; sie verengt dann die Trigger und löscht keine der seit der Leerung archivierten Zeilen; in welcher Reihenfolge die beiden laufen, das Ergebnis ist dasselbe.
+    Rohmesswerte gelten als aufgenommen, wenn sie zählen und spätestens zum Zeitpunkt `metric_rollup.received_through` empfangen wurden, dem neuesten Empfang, den der Rollup ihres Fensters aufgenommen hat, unter der Spätcommit-Grenze des Laufs; ein Rollup ohne diesen Wert gilt als unbekannt.
+    Die Grenze: `received_through` ist höchstens der Start des Laufs minus `LATE_COMMIT_SECONDS` (300 s), denn `received_at` ist der Start der schreibenden Transaktion, nicht ihr Commit (`agent_hub.monitoring.rollup.TAKEN_IN_THROUGH`).
 - **Ergänzt am 2026-12-15 – die Zeilen der sechs Archive werden gelöscht:**
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „löschen“; der Entscheid nimmt zurück, was R2 erhalten hat (die Zeilen); den vollen Abbau führt die Produktion weiterhin nie aus (`RECORDED_ONLY`).
     Der Entscheid fiel, nachdem in der Produktion gemessen gezeigt wurde, dass keine Seite und keine API des Hubs diese Zeilen liest, nur der Export einer Organisation.
@@ -4302,7 +4333,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`,
     dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm.
     Seit 2026-12-14 breiter: Entscheid A, den der Orchestrator des Auftraggebers wählte und mit dessen Worten „entscheide das selbst“ in der von der Plattform bestätigten Anweisung des Auftraggebers vom 2026-12-14 (10:05 UTC) berichtete ([E-78](#e-78), Nachtrag vom 2026-12-14), erweitert die Abweichung auf die Familie `openai`:
-    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen des ersten Programms (vorgesehen, noch nicht gebaut; nur bis P6 und unter den vier Bedingungen des Nachtrags)
+    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen des ersten Programms (gebaut mit #1071 auf der Seite des Hubs und #1070 auf der Seite von Runner und Gast; nur bis P6 und unter den vier Bedingungen des Nachtrags)
   - Schließt: [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a)
 - Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
   - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,
@@ -4348,7 +4379,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember;
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
-    sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte
+    sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte.
+    Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.

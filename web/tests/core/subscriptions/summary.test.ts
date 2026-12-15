@@ -35,6 +35,7 @@ import {
 import {
   account,
   answer,
+  assertHubAnswer,
   entry,
   factor,
   figure,
@@ -46,6 +47,7 @@ import {
   requests,
   section,
   totals,
+  unchecked,
   variant,
   window,
 } from './answer';
@@ -209,17 +211,10 @@ describe('the answer', () => {
           }),
         ],
         {
+          // the hub's orders (`orders`): 0 % before 40 %; usable now before usable again in an hour
           orders: {
             least_free: ranked(['operator:team-a', id(1)]),
-            // a malformed item is left out, a repeated key keeps its first rank
-            usable_again: [
-              ...ranked([[id(1), 'operator:team-a']]),
-              { key: id(1), rank: 3 },
-              { key: 5, rank: 1 },
-              { key: 'x', rank: -1 },
-              { key: 'y', rank: 1.5 },
-              'x',
-            ],
+            usable_again: ranked([id(1), 'operator:team-a']),
           },
           sections: [
             section('workspace', [part(id(1), 40), part('operator:team-a', 0)], {
@@ -261,7 +256,17 @@ describe('the answer', () => {
   const copy = () => JSON.parse(JSON.stringify(good()));
 
   it('reads every figure of a good answer', () => {
-    const found = parseSummary(good());
+    // a malformed item of an order is left out, a repeated key keeps its first rank (no answer the hub sends: these
+    // items are added to its answer only here, for the parser)
+    const body = copy();
+    body.general.orders.usable_again.push(
+      { key: id(1), rank: 3 },
+      { key: 5, rank: 1 },
+      { key: 'x', rank: -1 },
+      { key: 'y', rank: 1.5 },
+      'x',
+    );
+    const found = parseSummary(body);
     expect(found.at).toBe(NOW);
     expect(found.fable!.accounts).toEqual([]);
     const general = found.general!;
@@ -300,7 +305,7 @@ describe('the answer', () => {
       ]),
       usableAgain: new Map([
         [id(1), 0],
-        ['operator:team-a', 0],
+        ['operator:team-a', 1],
       ]),
     });
     expect(general.sections).toEqual([
@@ -459,6 +464,7 @@ describe('the answer', () => {
     body.general.preview = preview(NOW, [line], [NOW, NOW + 1, NOW + DAY, NOW + 7 * DAY]);
     // the chart's preview of a range of 7 days: the same
     body.general.ahead = structuredClone(body.general.preview);
+    assertHubAnswer(body);
     const found = parseSummary(body).general!;
     expect(found.preview.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 1 }]);
     expect(found.ahead!.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 1 }]);
@@ -473,6 +479,7 @@ describe('the answer', () => {
     expect(parseSummary(body).asking).toBeNull();
     // the record whose need names a blocker (the token file can be read: it asks nobody)
     body.owner_requests = requests([id(1)]);
+    assertHubAnswer(body);
     expect(parseSummary(body).asking).toEqual([id(1)]);
     body.owner_requests = requests([]);
     expect(parseSummary(body).asking).toEqual([]);
@@ -615,9 +622,11 @@ describe('the answer', () => {
 });
 
 describe('what the page shows', () => {
+  // kept as it was, no answer the hub sends (`unchecked`): figures without a reading; its tests read the join and the
+  // orders, written before the check of `answer`
   const general = (): Variant =>
     parseSummary(
-      answer(
+      unchecked(
         NOW,
         variant(
           NOW,

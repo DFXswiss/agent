@@ -4,6 +4,7 @@ section 4 `prompt_delivery`)."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from unittest import mock
 
@@ -502,8 +503,6 @@ def test_rows_without_a_place_are_refused_as_stale(rig: Rig) -> None:
 
 
 def test_unknown_delivery_states_are_refused() -> None:
-    import asyncio  # noqa: PLC0415
-
     import pytest  # noqa: PLC0415
 
     with pytest.raises(ValueError, match="unknown prompt delivery state"):
@@ -531,5 +530,170 @@ def test_a_row_the_journal_ended_meanwhile_is_never_reopened(rig: Rig) -> None:
         await pk.deliverer._guest_refused(session, head, "id_conflict")
         await pk.deliverer._guest_refused(session, head, "not_found")
         assert (await pk.row(event_id)).state == "failed"
+
+    run(rig, body)
+
+
+FIX = "01a1ee56-5e00-7007-8f1b-340691d99f31"
+HANDED = (
+    "INSERT INTO runner.platform_prompt (prompt_id, session_id, cause, priority, handed_at, hold_until)"
+    " VALUES (%s, %s, 'fix_order', 1, now(), now() + make_interval(secs => %s)) RETURNING 1"
+)
+"""A platform prompt of the hub's order handed with the hold the hub set on it (`github.autofix`)."""
+
+
+def test_a_persons_prompt_waits_while_the_hubs_priority_order_is_handed_and_not_taken(rig: Rig) -> None:
+    """ADR-1088 section 6: while the hub's order "fix merge conflicts" (a platform prompt of priority 1) is handed to
+    the session's guest and not accepted, no person's prompt that was not handed yet goes to the session - the fix
+    comes first; once the hold the hub set on the order ended (`hold_until`, the device sets no time of its own) the
+    person's prompt follows. A platform prompt without a priority (a notice) holds nothing."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await env.rows(
+            "INSERT INTO runner.platform_prompt (prompt_id, session_id, cause, priority)"
+            " VALUES (%s, %s, 'branch', NULL) RETURNING 1",
+            "01a1ee56-5e00-7007-8f1b-340691d99f32",
+            sid,
+        )
+        await env.rows(HANDED, FIX, sid, 3600)
+        await pk.deliverer.advance(sid)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == []
+        assert await pk.rows(sid) == {event_id: "pending"}
+        assert [line for line in pk.lines if "priority_held" in line] == [
+            f"runner.prompts priority_held session_id={sid} event_id={event_id}"
+        ]  # said once
+        # the hold the hub set ended: no hold any more, whatever time the device would have chosen
+        await env.rows(
+            "UPDATE runner.platform_prompt SET hold_until = now() - interval '1 second' WHERE prompt_id = %s"
+            " RETURNING 1",
+            FIX,
+        )
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [event_id]
+
+    run(rig, body)
+
+
+def test_the_hold_is_the_hubs_and_not_the_devices(rig: Rig) -> None:
+    """The hold lasts as long as the order's `hold_s`: a hold of an hour still holds after the device's own
+    `TYPED_RETRY_S` passed since the hand-over (E-76: the device decides no time)."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await env.rows(HANDED, FIX, sid, 3600)
+        await env.rows(
+            "UPDATE runner.platform_prompt SET created_at = now() - make_interval(secs => %s),"
+            " handed_at = now() - make_interval(secs => %s) RETURNING 1",
+            TYPED_RETRY_S + 1,
+            TYPED_RETRY_S + 1,
+        )
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == []
+
+    run(rig, body)
+
+
+def test_a_taken_priority_order_lets_the_persons_prompt_go(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await env.rows(HANDED, FIX, sid, 3600)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == []
+        await env.rows("UPDATE runner.platform_prompt SET accepted_at = now() RETURNING 1")
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [event_id]
+
+    run(rig, body)
+
+
+async def _sent_within(pk: Any, event_id: str, seconds: float) -> bool:
+    for _ in range(int(seconds / 0.05)):
+        if event_id in pk.guest.sent():
+            return True
+        await asyncio.sleep(0.05)
+    return event_id in pk.guest.sent()
+
+
+def test_a_slow_session_does_not_hold_back_the_prompt_of_another_session(rig: Rig) -> None:
+    """2026-12-15: two prompts to idle main sessions of a device waited almost five minutes and were delivered in the
+    same instant - the round waited for a slow session (a resume with a restore, a lock another holder kept), and a
+    prompt routed meanwhile was looked at only in the next round. Now every session has its own delivery task: the
+    idle session gets its prompt at once, the slow one keeps its single task, and the loop's end cancels it."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        slow = await pk.add_session(1)
+        idle = await pk.add_session(2)
+        first = add_prompt(env, 1, "slow")
+        await pull(env)
+        await pk.route(slow, 1, first)
+        held = pk.deliverer.lock(slow)
+        await held.acquire()  # another holder works on the slow session
+        stopping = asyncio.Event()
+        loop = asyncio.create_task(pk.deliverer.loop(stopping, asyncio.sleep))
+        await asyncio.sleep(0.2)
+        task = pk.deliverer.running[slow]
+        second = add_prompt(env, 2, "idle")
+        await pull(env)
+        await pk.route(idle, 2, second)
+        pk.deliverer.wake()
+        assert await _sent_within(pk, second, 10.0)
+        assert first not in pk.guest.sent()
+        # rounds go on while the slow session waits: still the one task of the round that started it
+        await pk.deliverer.run_once()
+        assert pk.deliverer.running == {slow: task}
+        stopping.set()
+        pk.deliverer.wake()
+        await asyncio.wait_for(loop, 10.0)
+        assert task.cancelled()
+        assert pk.deliverer.running == {}
+        held.release()
+
+    run(rig, body)
+
+
+def test_a_failed_delivery_task_is_logged_and_tried_again(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        with mock.patch.object(pk.deliverer, "advance", side_effect=RuntimeError("boom")):
+            await pk.deliverer.run_once()
+        assert any(f"advance_failed session_id={sid} error=RuntimeError" in line for line in pk.lines)
+        assert pk.guest.sent() == []
+        await pk.deliverer.run_once()
+        assert pk.guest.sent() == [event_id]
+        assert pk.deliverer.running == {}
+
+    run(rig, body)
+
+
+def test_the_idle_suspension_never_waits_for_a_held_session_lock(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=0)
+        sid = await pk.add_session()
+        held = pk.deliverer.lock(sid)
+        await held.acquire()
+        await asyncio.wait_for(pk.deliverer.suspend_idle(), 5.0)
+        assert (await pk.session(sid)).state == "idle"
+        held.release()
+        await pk.deliverer.suspend_idle()
+        assert (await pk.session(sid)).state == "suspended"
 
     run(rig, body)

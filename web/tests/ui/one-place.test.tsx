@@ -28,7 +28,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/recover': 'the recovery',
   '/invite': 'the link of an invitation',
   '/connect': 'the link of a pairing',
-  '/security': 'the security page, linked in the footer and in "More"',
+  '/security': 'the security page, linked in "More", from the landing page and from the notice of the community',
+  '/offers': 'the public page of the offers and prices, linked from the hero and the header of the landing page',
   '*': 'the not-found page',
   '/notifications': 'the bell of the header and the bottom bar',
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
@@ -55,12 +56,18 @@ const VIEWS: Readonly<Record<string, string>> = {
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
+  // the numbers of the situations while the start page of net free is on (ADR-1189 section 9): on that page only; the
+  // landing page of the tasks renders no second form of them (`LINKS` keeps it from linking their sub-pages)
+  NetFreeTasks: 'src/ui/screens/home/NetFreeScreen.tsx',
   // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
   // "Connections" only; the chat shows at most the mark "via Telegram" of a prompt, no view of the bot
   TelegramView: 'src/ui/settings/sections/telegram/index.tsx',
   TelegramLink: 'src/ui/settings/sections/telegram/TelegramView.tsx',
   // who started whom (ADR-715): the start tree of the organization (one task's is its tab "Sessions")
   StartsScreen: 'src/ui/screens/starts/routes.tsx',
+  // the offers of the public page (KONZEPT E-84 point 8, ADR-1085 D14): the sizes with their price, the Mac and the
+  // calculator, what the public hub route answers, on the page `/offers` only
+  VmOffers: 'src/ui/screens/offers/OffersScreen.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
@@ -70,6 +77,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   // (its line and settings, a part of the one row of a link)
   AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   AutoMergeBlock: 'src/ui/pulls/PullRow.tsx',
+  // ADR-1088: the automatic conflict resolution of one linked pull request (its line and its opt-out), a part of the
+  // one row of a link
+  AutoFixBlock: 'src/ui/pulls/PullRow.tsx',
   // the responsible person of a pull-request link by hand (PR-AGE-RESPONSIBLE), in the details of its one row
   PersonChange: 'src/ui/pulls/PullRow.tsx',
   // ADR-1106: the booking of a dedicated Mac by a workgroup (booked, given to an agent and ended by its writers)
@@ -198,7 +208,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason:
       'the course of net free over time on "My subscriptions" and, by the owner\'s order of 2026-12-14, on the start ' +
       'page while the hub has `start_net_free` on (ADR-1189): one component with the same reads and figures, the ' +
-      'start page shows nothing else of the subscriptions and links to their one place',
+      'start page shows nothing else of the subscriptions (in the compact form, without the milestones)',
   },
   ElsewhereList: {
     modules: [
@@ -208,7 +218,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     ],
     reason:
       "the other organizations with tasks of a situation and the hub's number of each: beside the tiles of the start " +
-      'page, and on the sub-page of the situation while the start page of net free shows no tile (ADR-1189) - one ' +
+      'page, and on the sub-page of the situation while the start page of net free shows the numbers of the ' +
+      'situations without the other organizations (ADR-1189) - one ' +
       'component, the same counters, never both at once; likewise the other organizations with open tasks of the ' +
       'view by person, on the sub-page of every person while the start page of net free is on',
   },
@@ -313,6 +324,13 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'the subscriptions that served one session in its detail page; the tab "Consumption" is the task\'s account ' +
       'of all its sessions (ADR-103 section 5)',
   },
+  // ADR-1153: "merged, review pending" / "merged, fix pending" of a link
+  MergeObligation: {
+    modules: ['src/ui/pulls/PullRow.tsx', 'src/ui/screens/home/PullLine.tsx'],
+    reason:
+      'a state word of one link, shown where the state of that link is shown: in its one row of the pull-request ' +
+      'lists and in the compact line of a situation-view entry, beside the state and conflict words it belongs to',
+  },
   PullLine: {
     modules: ['src/ui/screens/home/AttentionItem.tsx'],
     reason:
@@ -385,8 +403,6 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
     // (ADR-1189): "Show all {n} subscriptions that need you"
     'src/ui/screens/home/HomeScreen.tsx',
-    // the start page of net free (ADR-1189): the figure and its course, then the way to their one place
-    'src/ui/screens/home/NetFreeScreen.tsx',
     'src/ui/settings/sections/model-quotas/index.tsx',
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -479,12 +495,13 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
   // every task of one situation (the sub-page of the start page's situation view): "Show all {n}" of the start page's
   // list and the other organizations of its sub-page (`HomeScreen.tsx`); while the start page of net free is on
-  // (ADR-1189), whose page lists no task, the situation links of the landing page of the tasks and the start page's
-  // redirect of an address of before (`?show=`)
+  // (ADR-1189), whose page lists no task, the start page's redirect of an address of before (`?show=`) and the numbers
+  // of its overview of the tasks (`NetFreeTasks`, ADR-1189 section 9) – the one place of these numbers, so the landing
+  // page of the tasks links no situation (rule E-61)
   '/o/:org/situation': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
-    'src/ui/screens/tasks/TasksLandingScreen.tsx',
+    'src/ui/screens/home/NetFreeTasks.tsx',
   ],
   // every person with open main agents: "Show all {n}" of the start page's view "By person" (`HomeScreen.tsx`); while
   // the start page of net free is on (ADR-1189), the link "By person" of the landing page of the tasks and the start
@@ -579,8 +596,8 @@ const SUB_PAGES: Readonly<
   '/o/:org/situation': {
     landing: '/o/:org',
     // every task of one situation of the start page: the attention list with its window, searched and ordered. While
-    // the start page of net free is on (ADR-1189) its landing page shows no situation: the landing page of the tasks
-    // links it and its way back leads there (`useSituationBack`; `LINKS` names every place that links it)
+    // the start page of net free is on (ADR-1189) its landing page links it from the number of the situation and its
+    // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it)
     module: 'src/ui/screens/home/HomeScreen.tsx',
   },
   '/o/:org/people': {
@@ -602,6 +619,15 @@ const SUB_PAGES: Readonly<
   // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters
   '/o/:org/pulls/all': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
   '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  // the merged pull requests whose reviews or fixes are pending (ADR-1153), which the open list never holds
+  '/o/:org/pulls/obligations': {
+    landing: '/o/:org/pulls',
+    module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
+  },
+  '/o/:org/w/:wg/pulls/obligations': {
+    landing: '/o/:org/w/:wg/pulls',
+    module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
+  },
   // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
   '/o/:org/milestones/all': {
     landing: '/o/:org/milestones',
@@ -619,10 +645,9 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/milestones/:milestone',
     module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
   },
-  // ADR-1035: every watched repository, the watched list of the manage page and one repository's pull requests
+  // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
-  '/o/:org/repos/manage': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ManageScreen.tsx' },
-  '/o/:org/repos/:watch': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
+  '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
 };
 
 function sources(dir: string): string[] {

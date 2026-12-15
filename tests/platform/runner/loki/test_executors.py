@@ -146,6 +146,36 @@ def test_only_sessions_on_anthropic_read_logs(store_dsn: str) -> None:
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize(
+    ("program", "access_kind"),
+    [("codex-app-server", "api_key"), ("codex-app-server", "subscription"), (None, "subscription")],
+)
+def test_a_session_of_another_program_counts_as_outside_whatever_its_access_kind(
+    store_dsn: str, program: str | None, access_kind: str
+) -> None:
+    """The second program's access kinds have the first program's names (owner decision of 2026-12-14): a session of
+    it never counts as Anthropic, and a session whose program is not recorded yet fails closed."""
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        seen = serve(env.hub, [(200, {"outcome": "ok", "result": RESULT})])
+        await add_session(env, 2, model_access=access_kind, agent_program=program)
+        failed = await _fails(env, op_env)
+        assert (failed.code, failed.message) == ("rights_denied", access.TASK_NOT_ANTHROPIC)
+        assert seen == []
+
+    run(store_dsn, body)
+
+
+def test_the_first_programs_sessions_still_read_logs(store_dsn: str) -> None:
+    async def body(env: Env, op_env: OpEnv) -> None:
+        serve(env.hub, [(200, {"outcome": "ok", "result": RESULT})])
+        await add_session(env, 2, model_access="api_key", agent_program="claude-code")
+        await add_session(env, 3, state="stopped", model_access="api_key", agent_program="codex-app-server")
+        assert await query(operation_context(env, op_env, PARAMS)) == RESULT  # an ended session does not count
+
+    run(store_dsn, body)
+
+
 def test_a_resuming_session_of_the_task_counts_as_outside(store_dsn: str) -> None:
     async def body(env: Env, op_env: OpEnv) -> None:
         await add_session(env, 2, state="resuming", model_access="subscription")

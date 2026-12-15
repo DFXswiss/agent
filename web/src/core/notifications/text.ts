@@ -39,6 +39,11 @@
 // | `host.waiting` | "A session of task Y wants your laptop – switch the laptop bridge on" (ADR-904 stage S4b) |
 //   `{operation}` |
 // | `message.direct` | "New message from Z in X" (ADR-1050 C5; the target is the conversation with Z) | `{from, message}` |
+// | `pr.conflict_unfixable` | "Task Y: a merge conflict could not be fixed automatically: <reason> – its pull requests
+//   show the next step" (ADR-1088 section 8; without a known reason the sentence without it) | `{order_id, pull_id,
+//   reason}` |
+// | `model.access_none` | "No subscription of X is usable until 21:40 – sessions on them wait" (to its admins, once per
+//   outage; without a known release: "… for an unknown time") | `{until}` |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -61,6 +66,7 @@ import {
   SUBSCRIPTION_KIND,
 } from '../store/slices/notifications';
 import { ASSIGNED } from '../store/slices/attention';
+import { AUTO_FIX_REASONS } from '../store/slices/pulls';
 import type { StoreState } from '../store/store';
 import { boardPath } from '../whiteboards/location';
 import { DIRECT_MESSAGES } from '../work/features';
@@ -107,6 +113,18 @@ export interface Message {
   readonly reason?: string;
   /** The access kinds of a `model.switched` the UI names as `from` and `to`, and the release it formats as `time`. */
   readonly switched?: ModelSwitched;
+  /** Unix ms of the release a `model.access_none` names, which the UI formats as `time`. */
+  readonly until?: number;
+}
+
+/** No subscription of the organization is usable until the release, or for an unknown time (to its admins, once per
+ *  outage); the hub's detail is `{until}` (null when unknown) and its target the organization's home. */
+export const ACCESS_NONE_KIND = 'model.access_none';
+
+/** The release a `model.access_none` row names (its detail), null without one. */
+export function accessNoneUntil(row: Pick<NotificationRow, 'detail'>): number | null {
+  const at = Date.parse(detailText(row, 'until'));
+  return Number.isFinite(at) ? at : null;
 }
 
 /** The access kinds a switch names: those of `model_access` and `operator` (an operator subscription, ADR-081). */
@@ -159,6 +177,10 @@ export const HOST_WAITING_KIND = 'host.waiting';
 
 /** A direct message from another member of the organization (ADR-1050 C5); the hub's detail is `{from, message}`. */
 export const DIRECT_KIND = 'message.direct';
+
+/** The hub could not order the fix of a merge conflict (ADR-1088 section 8, feature `auto_fix_conflicts`); the hub's
+ *  detail is `{order_id, pull_id, reason}`. */
+export const CONFLICT_UNFIXABLE_KIND = 'pr.conflict_unfixable';
 
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
@@ -248,12 +270,29 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       const check = detailText(row, 'blocker') === 'human_check';
       return { key: `notifications.text.subscription.${check ? 'check' : 'login'}`, params: {} };
     }
+    case CONFLICT_UNFIXABLE_KIND: {
+      // the reason the hub could not order the fix (ADR-1088 section 8); the step stands on the pull request's row
+      const reason = detailText(row, 'reason');
+      if (!(AUTO_FIX_REASONS as readonly string[]).includes(reason)) {
+        return { key: 'notifications.text.pr.conflict_unfixable', params: { task, org } };
+      }
+      return {
+        key: 'notifications.text.pr.conflict_unfixable.reason',
+        params: { task, org },
+        reason: `notifications.conflict-fix.${reason}`,
+      };
+    }
     case 'model.switched': {
       const switched = switchedOf(row);
       if (switched === null) return { key: 'notifications.text.model.switched', params: { task, org } };
       const key =
         switched.until === null ? 'notifications.text.model.switched.to' : 'notifications.text.model.switched.until';
       return { key, params: { task, org }, switched };
+    }
+    case ACCESS_NONE_KIND: {
+      const until = accessNoneUntil(row);
+      if (until === null) return { key: 'notifications.text.model.access_none', params: { org } };
+      return { key: 'notifications.text.model.access_none.until', params: { org }, until };
     }
     case MONITOR_KIND: {
       const event = detailText(row, 'event');

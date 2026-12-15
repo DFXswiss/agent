@@ -6,16 +6,24 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
 from agent_hub.errors import HubError
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.transitions import SESSION_FAILURE_REASONS, TransitionRefused, apply
+from agent_hub.sessions.taskstate import Actor, TaskRow
+from agent_hub.sessions.transitions import (
+    SESSION_FAILURE_REASONS,
+    SessionRow,
+    Step,
+    TransitionRefused,
+    apply,
+    record_all,
+)
 from agent_hub.stream import publish
 from agent_hub.stream.publish import MemoryPublisher, Published
 from tests.platform.contracts.harness import CONTRACTS
@@ -238,6 +246,17 @@ def test_a_hub_internal_caller_reports_without_device(desk: Desk) -> None:
     ]
     assert audit_rows(desk, "session.stopped")[0][0] == "hub"
     assert desk.task(task)["state"] == "idle"
+
+
+def test_a_session_takes_one_transition_per_batch() -> None:
+    """`record_all` stores each step's transition after the session's newest in one statement, which a second step of
+    the same session in the same call could not see: such a call is refused before anything is written."""
+    session = SessionRow(UUID(new_id()), UUID(new_id()), None, "idle")
+    task = TaskRow(session.task_id, UUID(new_id()), UUID(new_id()), UUID(new_id()), "closed", None)
+    now = datetime.now(UTC)
+    step = Step(task, session, "stopping", None, now, now)
+    with pytest.raises(ValueError, match="one transition per call"):
+        record_all(cast(Any, None), [step, step], actor=Actor("hub"), effects=Effects())
 
 
 def test_failure_reasons_equal_the_contract() -> None:

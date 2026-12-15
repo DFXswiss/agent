@@ -14,7 +14,9 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `stored_pulls`: the state fields of the stored pull requests of a repository (with base, head and `counted`, and
   the facts, class and `merge_ready` the derivation reads and wrote), for the reconciliation's comparison.
 - `write_pull`: one pull request in full, with its checks, its A38 reviews, the computed state (merge state, CI,
-  reviews, class, `counted`, `merge_ready`, `release`) and its change rows.
+  reviews, class, `counted`, `merge_ready`, `release`) and its change rows; for a new pull request or a changed title
+  also the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the repository's claim
+  lock taken before the row's (`tasks.lock_claims`), so it never waits for a task's close that waits for its row.
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
 CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
@@ -31,7 +33,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.pulls import a38_reviews, derive, rules
+from agent_hub.pulls import a38_reviews, derive, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
 
@@ -390,7 +392,10 @@ def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
 
 
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
-    """One pull request in full (module docstring); `cause` is `read` or `reconcile`."""
+    """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
+    title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
+    taken before the row's (`tasks.lock_claims`)."""
+    tasks.lock_claims(connection, repo.id)
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
     found = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in pull.comments]
@@ -473,6 +478,8 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
             *(Jsonb(values[name]) if name == "ci_counts" else values[name] for name in _COLUMNS),
         ),
     )
+    if before is None or before["title"] != pull.title:
+        tasks.link_title(connection, org_id=repo.org_id, pull=(repo.id, pull.number), title=pull.title, now=now)
     values["review"] = _review_text(first.result, derived.review1_on_head, second.result, derived.review2_on_head)
     changes = _changes(before, values)
     for kind, old, new in changes:

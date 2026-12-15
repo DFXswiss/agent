@@ -864,6 +864,93 @@ Migration `20261214231626_insert_vacuum_routing_tables` sets `autovacuum_vacuum_
 They are the second and third hub tables with storage parameters, after `hub.context_chunk` (addendum of 2026-12-08); they are storage parameters only, taken under a SHARE UPDATE EXCLUSIVE lock for the moment of the change, which blocks no read and no write.
 Nothing is deleted or rewritten (E-66).
 
+## Addendum B 2026-12-14: the archives receive only what the hub must keep
+
+The owner's decision B of 2026-12-14, verbatim: „der hub speichert alles was der hub bekommt, nicht was local passiert“; „diese Dinge löschen“; „wir müssen aufhören dumme sachen zu speichern, dann reicht die platte locker“.
+It amends [E-66](../KONZEPT.md#e-66) ([KONZEPT, amendment B of 2026-12-14](../KONZEPT.md#e-66)) and narrows the full drop of the addendum above.
+Not needed: checkpoint chunks superseded within the same session, outbox receipts (`dfx_key_state` included), request nonces, metric samples that have a rollup.
+Kept: the last checkpoint of each session, attachments, rollups, metric samples without a rollup for 90 days.
+
+**Why.**
+The archives grew by about 8.8 GB a day, measured on 2026-12-12 at 09:30 UTC ([measurement](../measurements/hub-db-size-2026-12-12.md) section 1) and on 2026-12-14 at 10:05 UTC (addendum above).
+`hub.context_chunk_removed` grew from 29 GB to 45 GB (about 7.9 GB a day), `metric_sample_removed` from 0.8 GB to 1758 MB (about 0.47 GB a day).
+`request_nonce_removed` grew from 0.7 GB to 1188 MB (about 0.24 GB a day), `outbox_receipt_removed` from 0.45 GB to 781 MB (about 0.16 GB a day).
+Nothing reads an archive but the org export (`agent_hub.backup.tables`).
+
+**The change.**
+Hub migration `20261214164822_narrow_archives` changes the AFTER DELETE triggers of `20261210092541_removed_archives`, which `20261214151831_restore_archives` (DFXswiss/agent#1182) created again wherever the drop had removed them:
+
+- `context_chunk`: a chunk is copied unless its object is a complete context checkpoint of a session that a newer complete context checkpoint of the same session supersedes, live or archived.
+  This is the predicate of the class `checkpoint-superseded` of `agent-hub storage-cleanup` (`agent_hub.storage.classes.SUPERSEDED`, DFXswiss/agent#1127), inverted.
+  The trigger becomes a deferred constraint trigger: the predicate needs the object in `context_object_removed`, so the decision waits for the commit, whatever the order of the deletes and of the AFTER triggers of a cascade.
+  Cost per deleted chunk: a live successor is looked up by task, session and ID through the existing index `context_object_task (task_id, session_id, id DESC) WHERE state = 'complete'`, an archived one through `context_object_removed_session`; both are index lookups, so the cost does not grow with the live table.
+  The task condition is exact: the hub writes an object's `task_id` and `session_id` from the session's own row (`contexts.store.own_session`) and changes neither later, so all objects of a session carry its one task.
+  Without it the live lookup read every live object of the hub once per deleted chunk (no index starts with `session_id`).
+  Measured on PostgreSQL 16 with 40,100 live objects: deleting 2,001 superseded checkpoints of one session in one transaction took 6.95 s in its COMMIT with the lookup by session and 0.06 s with the lookup by task; `test_narrowed_archives.py::test_a_live_successor_is_found_through_the_task_index` pins the index lookup in the trigger and in the class.
+  On DEV and STG a live older checkpoint whose newer one went while the chunk archive was dropped is not archived later either: the newer one's metadata in `context_object_removed` supersedes it.
+- `metric_sample`: a sample is copied unless the rollup of its 5-minute bucket took it in: it counts for a rollup (`agent_hub.monitoring.rollup.ran`) and its `received_at` is at most `received_through` of that bucket's live rollup.
+  `metric_rollup.received_through` is a new column: the rollup pass sets it to the newest `received_at` of the samples it took in, under the pass's late-commit bound, and a rollup written before the column (NULL) counts as not known.
+  The bound: `received_through` is at most the start of the pass minus `LATE_COMMIT_SECONDS` (300 s, the assumption the pass's cursor already makes), because `received_at` is the start of the inserting transaction, not its commit (`agent_hub.monitoring.rollup.TAKEN_IN_THROUGH`).
+  A sample whose transaction started before the newest sample a pass read but committed after that pass is therefore not counted as taken in, and is copied if its bucket became final meanwhile.
+  A work VM sample that did not run, a sample that arrived after its bucket's rollup became final (also after a stalled pass) and a sample of a bucket without a rollup are copied; the class `sample-unrolled-expired` of #1127 keeps them 90 days.
+- `metric_rollup`: every rollup is copied as before, now with `received_through`.
+- `outbox_receipt`, `request_nonce`: the trigger and its function are dropped; the archive and its rows stay for the classes `receipt-archive` and `nonce-archive` of #1127.
+- `attachment_object`, `attachment_chunk`, `context_object`: unchanged.
+
+**Where this meets E-66.**
+E-66 forbids deleting data the hub receives that is informative or useful.
+None of the four classes is such data.
+A superseded checkpoint is a local intermediate state of its session, whose successor holds the conversation it continues.
+A receipt records only that and when an item arrived, while what the item changed is in its own rows; a repeated `dfx_key_state` announcement leaves no other trace, which the decision accepts.
+A nonce only guards the replay check for 600 s, and a sample a rollup took in is summed up in that rollup.
+The last checkpoint of each session, logs, uploads, the metadata of every removed object, attachments, rollups, samples without a rollup, `hub.row_history`, the events and the audit stay under E-66.
+No audit row is changed or removed, and `audit verify` is not affected.
+
+**Stored rows.**
+This migration deletes no stored row.
+The rows archived until then were deleted on production at 03:40 UTC on 2026-12-15 by `20261215011719_empty_six_archives` (DFXswiss/agent#1256, merged and released, the owner's decision of 2026-12-15, addendum 2026-12-15 below); rows archived later go by hand with `agent-hub storage-cleanup` of #1127 after the owner's approval.
+The class `sample-archive` judges an archived sample against the rollup that was live when the sample was pruned, as the trigger judges it at its delete: the sample counts as taken in only when it counts for a rollup and its `received_at` is at most `received_through` of that rollup.
+That rollup is the first rollup of the sample's bucket archived at or after the sample (`removed_at`), else the live rollup of the bucket (Review 1 of 19c61ecb).
+A rollup built after the sample was pruned never takes it in, archived or live (Review 2 of c8c4d73d): the class asks `received_through <= removed_at - LATE_COMMIT_SECONDS` of that rollup.
+A later rollup of the bucket (the pass builds one for a later sample of a bucket that had none, or after it pruned the old one at 90 days, for a sample whose time the device chose) took in a sample committed after the prune, so its `received_through` is later than that bound.
+Before decision B the class counted every sample received within 6 h of its bucket's start, also one that arrived after a stalled pass had made the rollup final.
+A rollup written before the column has no `received_through`, so its archived samples are not in `sample-archive` and go only through `sample-unrolled-expired`: archived samples whose rollup predates the column stay up to 90 days.
+
+**Database states.**
+A fresh database runs the drop `20261214104832_drop_unneeded_archives`, the restore `20261214151831_restore_archives`, this migration and `20261215011719_empty_six_archives` (DFXswiss/agent#1256), in that order.
+Production's release of 2026-12-15 recorded the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`, DFXswiss/agent#1224) and applied the restore, which changed nothing there.
+A later release of 2026-12-15 applied `20261215011719_empty_six_archives` on production at 03:40 UTC, without this migration: the six archives were emptied, and their full-copy triggers refill them until the release that carries this migration.
+`20261215011719_empty_six_archives` is applied on DEV, STG and production; this migration's ID is the older one, so it arrives late everywhere, and `agent-hub migrate` applies it after the newer applied ID (ADR-504 section 3).
+On DEV and STG, where the drop ran before the restore existed, the restore created the archives again, empty.
+Arriving late, this migration narrows the copy triggers and deletes none of the rows the full-copy triggers took since the emptying; `test_narrowed_archives.py::test_a_late_narrowing_keeps_what_the_archives_took_since_the_emptying` probes that on a database of production's shape (the append-only guard stays enabled always, a second run is `unchanged`).
+A fresh database applies it before the emptying; both orders end in the same state: the emptying truncates only archive tables and leaves the copy triggers as it finds them, and this migration deletes no row and changes only the copy triggers, the archive functions, one column and two indexes.
+`test_narrowed_archives.py::test_both_orders_with_the_emptying_end_in_the_same_state` compares the catalog, the trigger functions and the rows of the two.
+Tests apply the whole chain to a database of production's shape (archives, full-copy triggers, rows), to one whose drop was recorded by hand and to one that ran the drop before.
+
+**Order.**
+`agent-hub migrate` checks a `requires` line only against the files and applies an older pending ID after a newer applied one (ADR-504 section 3), so a restore applied after this migration would bring the full-copy triggers back.
+This migration therefore refuses to run unless the restore is applied; it is never applied before the restore, and the restore is never applied after it.
+The migration is idempotent: each step reads the catalog first, and a second run takes no lock on a live table.
+
+**Locks.**
+No live table is rewritten or scanned; replacing a trigger function takes no table lock; adding the column without a default and replacing the triggers of `context_chunk`, `outbox_receipt` and `request_nonce` hold the ACCESS EXCLUSIVE lock of their table for the catalog change within the runner's `lock_timeout`.
+Two indexes on `context_object_removed` (`id`, and `session_id, id` of complete context checkpoints) let the trigger find an object and its successors without reading the whole archive; building them scans only that archive.
+They are built last, after the lock on `context_chunk`, in the order a pruning delete of `context_object` takes the two (its cascade before its archive trigger), so the migration cannot deadlock with such a delete.
+
+**Expected.**
+Before, the archives grew by about 8.8 GB a day (measured 2026-12-12 to 2026-12-14; `context_chunk_removed` took 50 GB from 2026-12-10 to 2026-12-15).
+Production's archives were emptied at 03:40 UTC on 2026-12-15 (`20261215011719_empty_six_archives`, addendum 2026-12-15) and refill with the full-copy triggers until this migration is released: measured on production in the night of 2026-12-15, 20 minutes after the emptying, `hub.context_chunk_removed` held 54 MB again (about 3.9 GB a day at night).
+Once this migration is applied, only these still move into them: (a) the chunks of the last checkpoint of a session, when that checkpoint is deleted (logs and uploads alike), and (b) the samples no rollup took in; every rollup and attachment chunk as before (the rollup archive was empty on 2026-12-15, so is the attachment chunk archive).
+Receipts and nonces add nothing.
+(a): the live `context_chunk` file was 28 GB on 2026-12-14, of which 8.5 to 25 GB slack (measurement report section 2.1), so 3 to 19.5 GB of live chunks (the 19.5 GB measured on 2026-12-08, the 3 GB assumed, both in the measurement report).
+If all of them turn over within the 30-day retention of closed tasks, that is about 0.1 to 0.65 GB a day (estimate); a task that goes on in a new session deletes its previous session's last checkpoint earlier, which this bound does not hold.
+(b): the sample archive grew by about 0.47 GB a day for all samples (measured); the share without a rollup is not measured, so 0 to 0.47 GB a day (estimate); before the release the dry runs of `sample-archive` against `sample-unrolled-expired` measure it.
+GB a day remain: about 0.1 to 1.1, estimate.
+After the release a read-only measurement replaces it: the JSON line `{"measure": "growth", ...}` of `agent-hub storage-cleanup --measure` (`agent_hub.storage.measure.growth`: per archive and UTC day of the last 14 days `[day, rows, bytes]`, counted by `removed_at`, bytes the stored size of the rows).
+With it, `SELECT pg_total_relation_size('hub.context_chunk_removed');` taken twice some hours apart gives the growth of the file with TOAST and indexes.
+One session of 14 commits in 5 hours archived 421 MB before and archives one checkpoint now.
+This migration removes no row itself (**Database states** for the rows already archived).
+
 ## Addendum 2026-12-15: the rows of the six archives are deleted
 
 The owner's decision of 2026-12-15, verbatim: „löschen“.

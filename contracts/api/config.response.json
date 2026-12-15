@@ -187,6 +187,10 @@
           "type": "boolean",
           "description": "ADR-1050 (contracts/changes/DIRECT-MESSAGES.md): the routes /v1/direct-messages... exist; absent from a hub older than the feature, which a client reads as off"
         },
+        "auto_fix_conflicts": {
+          "type": "boolean",
+          "description": "ADR-1088 (contracts/changes/PR-AUTO-FIX.md): the hub orders the fix of a merge conflict as priority 1; the routes /v1/orgs/{org}/pulls/auto-fix, /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix and /v1/device/fix-orders and every auto_fix field exist; absent from a hub older than the feature, which a client reads as off"
+        },
         "milestones": {
           "type": "boolean",
           "description": "ADR-1049 (contracts/changes/MILESTONES.md): the routes /v1/orgs/{org}/milestones..., the sealed kinds milestone.profile and milestone.item and the operation types milestone.* exist; absent from a hub older than the feature, which a client reads as off"
@@ -201,7 +205,7 @@
         },
         "start_net_free": {
           "type": "boolean",
-          "description": "contracts/changes/START-NET-FREE.md: the start page of the web client shows the net free figure of the subscription DFX Workspace and its course instead of the situation view; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "contracts/changes/START-NET-FREE.md: the start page of the web client shows the net free figure of the subscription DFX Workspace, its course and the hub's numbers per situation without a single task instead of the situation view; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "task_glance": {
           "type": "boolean",

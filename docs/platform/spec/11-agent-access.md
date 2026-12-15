@@ -861,7 +861,15 @@ commands and options as `agent-platform <group> --help` lists them):
     Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`).
     The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6)
 - Command: `diagnose [--task <id>]`
-  - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists
+  - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists;
+    a running task is `session_start_stuck` while its newest session has waited more than ten minutes in its start,
+    and `prompt_undelivered` while its queue (`GET /v1/tasks/{task}/queue`) holds a prompt for a session that runs no turn (`idle`, `suspended` or `resuming`, by the row's `session_id` among the task's sessions)
+    that the hub marks `undelivered` for the reason `not_taken` or `session_paused`,
+    or that has waited more than two minutes while its device is online and its session does not hold its prompts on purpose -
+    a follow-up behind a running turn (`session_working`), an offline device (`device_offline`),
+    a session that holds its prompts on purpose (its `state_reason` `model_quota_exhausted`, `credit_exhausted` or `budget_exceeded`,
+    or a model-quota wait the task's attention record names with the reason `quota_wait` or `quota_choice` and the session as `ref_id` - the hub's `wait_until`, which the session rows do not carry -,
+    which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -, else `task_running`
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
   - Effect: the task's model: `models` prints the hub's one list (`GET /v1/orgs/{org}/models`; without `--org` the only organization, else `org_ambiguous`): the default of the settings, every model of the list with label, `model_id`, its `provider_family` as the hub names it (null when the hub names none or a malformed one;
     ADR-1027 §4), `retires`, context window, output limit, list prices and per access (`subscription`, `operator`, `api_key`, `platform`) whether it offers the model now and why not (`not_offered`, `no_access`, `quota_used_up` with `until`, `not_preferred` when the access preference does not use that access, `dfx_setting` when the fallback settings bar that DFX access, each also as a sentence;
@@ -882,6 +890,22 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: `usage --task` (ADR-477): what the task consumed (`GET /v1/tasks/{task}/consumption`) plus the work VM and Mac runtime and the test runs and jobs with their waiting and run time from the task's sealed events (`machines`;
     a run's cores and memory from the hub's `sizes`), the reserved capacity as the hub's `vcpu` and `memory` quantities of the USD equivalent (`total.equivalent.resources`), and the USD equivalent at market prices; per session also the Claude subscriptions that served it, named as in `session show` (ADR-103 §5);
     `--order` by a consumption figure lists the largest first with the six figures per row (`core_time` and `memory_peak` null when never measured, last).
+    The category `stalled` (DFXswiss/agent#1258, `agent_platform.stalled`) is found by the person's own client, never by a device or the hub (ADR-820):
+    an `idle` task whose main session is `idle` or `suspended`, whose attention record names the situation `result` or `merge` (or no record),
+    that has no `human.question`, `human.approval` or `person.request` that is not final, no question the hub keeps open and no task captured by its `person.request` that is not closed,
+    and either an own operation that is not final (`operation`) or a newest main-session text whose last three lines announce further own work
+    (`announced`, English and German phrases such as "I'll continue once", "waiting for", "ich warte auf",
+    and "once ... finishes" or "sobald ... fertig" only in a sentence with a first-person subject - I, we, ich, wir -, so "Auto-merge merges it once Review 2 passes." is none;
+    a wait on the reader, where "once", "when", "after", "then", "sobald", "wenn", "nachdem" or "dann" is followed by you or your -
+    du, dich, dir, dein..., euch, euer..., and Sie, Ihnen, Ihr... only capitalised; a lowercase ihr or sie also means its, their or they and is not the reader -, is none either).
+    A subagent is no reason: an idle task never has a working subagent, and one left over idle is no further own work.
+    Only `--overview stalled` of `task overview` and `task list` checks for it and lists that category alone
+    (the hub is asked for `idle` tasks only, nothing of `stalled` is sent to it; a saved view does not take it);
+    a plain list or overview makes no extra read and carries no `stalled` field.
+    Each listed row carries `stalled` `{reason, said?, next}` with the next step `agent-platform task prompt --task <id> --text 'continue'`, the answer `stalled` (the count) and `stalled_complete`:
+    false when a candidate was left unchecked - more than 20 candidates, checked in the list's order (`--order`, newest activity first by default),
+    or a read of its check that the hub refused or answered badly (404, 429, 5xx, `response_invalid`), which never fails the list.
+    Every other category is unchanged.
     Tasks sealed and opened on the user's computer like the web client (`task.meta` with the derived title and `prompt` under the workgroup's current epoch, signed by the identity; reading runs the reader checks and opens with the user's own workgroup key; `--text -` reads stdin;
     the chat includes the work VM runs and states and the guest's `session.error` events, and folds the `waiting` status events of held operations into one card per reason and addressee (`for_user`, else the task owner) with its state and, for that person, the next step:
     `github connect`, or for a repository the connection does not reach (`github_access`, KOR-65) the `action` and the link (`url`) of the one step (install the GitHub App, request an organisation's approval, authorise SSO, create a token, open the repository) (ADR-066); `show` gives the task's runtime;
@@ -889,7 +913,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `model-consent`: the task may continue on DFX access while its owner's own subscription is used up (`POST /v1/tasks/{task}/model-consent`, the card `quota_choice`, ADR-081 §5)
 - Command: `pr list --wg|--task|--org [--all] [--no-status] [--fresh] [--wait]`, `pr show <url|owner/name#n> [--wg] [--no-status] [--fresh] [--wait]`, `pr who <url|owner/name#n>` (ADR-930), `pr responsible <url|owner/name#n>` (PR-LIST-OPEN:
   the responsible task - the one whose session created or adopted it, else a device's link, else a person's link - with number, title and link, and the responsible person - its assignee, else who opened it, the first signed `task.meta` author that is a person or an agent account resolved to its person, else `person_error` instead of an unknown person - and the other tasks below it,
-  from the one read of `GET /v1/me/pr-involvement`, never a device or GitHub; `linked: false` when no task of a readable workgroup is linked), `pr link <url> --task`, `pr unlink <url> [--wg]`, `pr fix-conflicts <url> [--task] [--wg] [--anyway] [--wait]` (KOR-48, ADR-084)
+  from the one read of `GET /v1/me/pr-involvement`, never a device or GitHub; `linked: false` when no task of a readable workgroup is linked), `pr link <url> --task`, `pr unlink <url> [--wg]`, `pr fix-conflicts <url> [--task] [--wg] [--anyway] [--wait]` (KOR-48, ADR-084), `pr auto-fix <url> [on|off] [--wg]` (ADR-1088)
   - Effect: pull requests linked to tasks like the web client (`agent_platform/pulls.py`, `pullstate.py`): the index rows (`GET /v1/workgroups/{wg}/pr-links`, paged; `list` asks only for the open ones, `state=open`, and `--all` for every link - contracts/changes/PR-LIST-OPEN.md;
     `list` names its tasks from the list's `titles` - the newest stored title of each listed task, verified once and then taken from `titles.json` of the tool's state while that event is unchanged (`--fresh` verifies again;
     a hub without `titles`: every title event of the workgroup, `--task` only its own) -, answers from the hub's stored state alone and reads through a device only with `--fresh`:
@@ -905,7 +929,19 @@ commands and options as `agent-platform <group> --help` lists them):
     `show` reads the pull request of a kept `conflict` through a device as well, because `fixable` needs the pull request itself), otherwise and with `--fresh` the fresh state through the device request `github.pull_status` (only such a read gives `pull` with `migrations`, ADR-386) (`state_source: device`;
     the device the hub prefers, `GET /v1/me/devices?purpose=pull_status`: the task's device first - for `show` the linked task's, without a link the task that took part first, never merely the newest -, then a device serving the workgroup, online first;
     a central executor assigned to the workgroup that takes device requests, online or not, takes the place of a platform device, also where none was preferred, while a device of an organization that would be preferred keeps its place (ADR-538 step P1, 03-api.md §4.1); E-58; 50 pull requests per request; `mergeable: null` is `checking` and asked once more after 10 s;
-    a failed read is `status_error` of the links of that request only, in `list` and `show`); `fix-conflicts` sends the fixed platform instruction v1 (the same text as `web/src/core/pulls/instruction.ts`, a test compares both) as an ordinary prompt to the linked task, only for a conflict (`mergeable: false`, the head in the same repository) unless `--anyway`
+    a failed read is `status_error` of the links of that request only, in `list` and `show`); `fix-conflicts` sends the fixed platform instruction v2 without its reason line (ADR-1088 section 9, from `agent_runner.github.fix_instruction`) as an ordinary prompt to the linked task,
+    only for a conflict (`mergeable: false`, the head in the same repository) unless `--anyway` (the same text as `web/src/core/pulls/instruction.ts`, a test compares both);
+    while the hub has `auto_fix_conflicts` on (`features` of `GET /v1/config`, `agent_platform/autofix.py`), `list` and `show` read the auto-fix of the pull requests of the opened links by repository and number, per organization of the links;
+    the read is `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<n>` (`#` as `%23`, 1 to 50 times, `org:member`), whose items name each pull request in lower case in the order asked;
+    every opened link then carries its pull request's `auto_fix` (`setting`, `effective`, `state`, `reason`, `last_ordered_at`, `order`, `step`), `auto_fix_line` and `auto_fix_step`, null for one the hub's central state does not hold, for a locked link and while the feature is off;
+    `show` carries the same three fields for the pull request itself;
+    an `auto_fix` of another form is null and counted as `auto_fix_unverified`, an answer that names other pull requests is `response_invalid`, and a read that fails is `auto_fix_error` with its code and never fails the command;
+    `auto_fix_step` is the step that unblocks a blocked state, `{reason, text, url}`: the reason of the hub's `step {reason, url}` (else of the state), the tool's fixed text of that reason and the hub's link in the clear as it is (for a fork the GitHub App's install link);
+    no read names anything to the hub for the hub to read GitHub, because the hub reads GitHub itself;
+    `auto-fix` names the pull request in each organization of its links (`pulls`, each `{org_id, pull, auto_fix, auto_fix_line, auto_fix_step}`, with the found `links`): without a setting by the read, with `on` or `off` by `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}` (a person with `wg:write` on the workgroup of the pull request's newest task link, an admin of the organization while no task is linked, a session `forbidden`);
+    a pull request the hub's central state holds in no organization of its links (a read with `auto_fix` null, or `404`) is `hub_refused` `auto_fix_not_kept`, an answer of another form `response_invalid`, and a pull request without a link `pr_not_linked`;
+    while the feature is off it ends as `hub_refused` `auto_fix_conflicts_off` before any other request;
+    `task follow` asks for the chat kind `pr.fix_instruction` only while the feature is on and gives each such event its `line` ("agent.dfx.swiss sent the instruction 'fix merge conflicts' (priority 1) for owner/name#n: head ..., base ... at ...", null for a body of another form)
 - Command: `session show|stop|interrupt|terminal|workvm --session`
   - Effect: a session with transitions, usage, VM and children, its runtime and whether the hub reaches its device, a stop or interrupt that has not taken effect in time with its reason (`undelivered_control`, CONTROL-DELIVERY), why it runs on its subscription (`subscriptions.decision`, ADR-818 §8:
     the hub's newest decision - the chosen subscription named as `subscriptions list` names it, its figure "net free" as `subscriptions summary` writes it, the other candidates with their figure or the reason they were excluded, and `text`, the line of the session's page;

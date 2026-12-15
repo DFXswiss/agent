@@ -18,9 +18,22 @@ import pytest
 
 from agent_guest.control import ControlContext
 from agent_runner.model.catalog import load_catalog
-from agent_runner.model.provision import owner_credential, platform_credential, withdrawn_credential
+from agent_runner.model.provision import OPENAI, owner_credential, platform_credential, withdrawn_credential
 from tests.platform.guest.conftest import SESSION_ID, SESSION_TOKEN
-from tests.platform.guest.gateway.conftest import KINDS, SECRETS, Api, Started, journal_bodies, messages
+from tests.platform.guest.gateway.conftest import (
+    KINDS,
+    PROGRAM_ACCOUNT,
+    PROGRAM_KINDS,
+    PROGRAM_MODEL,
+    PROGRAM_ROUTE,
+    SECRETS,
+    Api,
+    ResponsesUpstream,
+    Started,
+    journal_bodies,
+    messages,
+    responses_body,
+)
 
 MESSAGES = "/model/v1/messages"
 CATALOG = load_catalog(None)
@@ -52,10 +65,44 @@ def usage_records(context: ControlContext, count: int) -> list[dict[str, Any]]:
 StartDouble = Callable[..., Started]
 
 
-@pytest.mark.parametrize("kind", ["api_key", "platform", "subscription"])
+def program_body_for(kind: str, upstream: str) -> dict[str, Any]:
+    """The body the runner builds for the second program's own record (`model.provision`, family `openai`)."""
+    access, secret, _path = PROGRAM_KINDS[kind]
+    return owner_credential(
+        kind=access,
+        secret=secret,
+        upstream=upstream,
+        catalog=CATALOG,
+        family=OPENAI,
+        models=[{"model_id": PROGRAM_MODEL, "context_window": 400_000}],
+        account=PROGRAM_ACCOUNT if access == "subscription" else None,
+    )
+
+
+@pytest.mark.parametrize("kind", ["api_key", "platform", "subscription", *sorted(PROGRAM_KINDS)])
 def test_each_kind_reaches_the_double_with_its_header(
-    kind: str, start_double: StartDouble, control_client: Any, api: Api, context: ControlContext
+    *,
+    kind: str,
+    start_double: StartDouble,
+    control_client: Any,
+    api: Api,
+    context: ControlContext,
+    request: pytest.FixtureRequest,
 ) -> None:
+    if kind in PROGRAM_KINDS:  # the second program's direct path (owner decision of 2026-12-14)
+        request.getfixturevalue("second_program")
+        upstream: ResponsesUpstream = request.getfixturevalue("responses_upstream")(kind)
+        provision(control_client, program_body_for(kind, upstream.url))
+        answer = api.request("POST", PROGRAM_ROUTE, responses_body())
+        assert answer.status == 200, answer.body
+        assert upstream.ok, upstream.seen
+        [usage] = usage_records(context, 1)
+        assert (usage["model"], usage["context_window_tokens"]) == (PROGRAM_MODEL, 400_000)
+        seen = json.dumps([(path, body.decode()) for path, _lines, body in upstream.seen])
+        text = seen + json.dumps(journal_bodies(context, "usage")) + answer.body.decode()
+        for secret in (*SECRETS, SESSION_TOKEN, PROGRAM_ACCOUNT):
+            assert secret not in text
+        return
     started = start_double(kind)
     provision(control_client, body_for(kind, started.url))
     model = "deepseek/deepseek-v4.1-flash-1017" if kind == "platform" else "claude-sonnet-5-5"

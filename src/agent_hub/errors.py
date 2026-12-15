@@ -165,6 +165,13 @@ class HubError(Exception):
         self.headers = dict(headers or {})
 
 
+def busy() -> HubError:
+    """The refusal of a request that finds a row or lock it needs held by another transaction and does not wait behind
+    it: `503 unavailable` with `Retry-After: 1`; the request changed nothing and is sent again (the workflow of a
+    status change, `agent_hub.workflows.status`; a pull request's auto-fix rows, `agent_hub.autofix.store.hold`)."""
+    return HubError("unavailable", headers={"Retry-After": "1"})
+
+
 def error_body(code: str, detail: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The compact error body."""
     body: dict[str, Any] = {"error": code}
