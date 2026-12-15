@@ -241,13 +241,13 @@ _OBLIGATION = (
 _BY_LINKS = (
     "o.id IN (SELECT m.id FROM hub.merge_obligation m JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id,"
     " epoch, tag) ON m.wg_id = k.wg_id AND m.epoch = k.epoch AND m.tag = k.tag UNION ALL SELECT s.obligation_id"
-    " FROM hub.merge_obligation_step s JOIN unnest(%s::int[], %s::text[]) AS k(epoch, tag) ON s.epoch = k.epoch"
-    " AND s.tag = k.tag WHERE s.kind = 'linked')"
+    " FROM hub.merge_obligation_step s JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id, epoch, tag)"
+    " ON s.epoch = k.epoch AND s.tag = k.tag JOIN hub.merge_obligation m ON m.id = s.obligation_id"
+    " AND m.wg_id = k.wg_id WHERE s.kind = 'linked')"
 )
-"""The obligations of a set of links, their own (`merge_obligation (wg_id, epoch, tag)`) or attached (the index
-`merge_obligation_step_link`): two index lookups per link instead of a test of every obligation of the workgroup
-(ADR-1191). An attached link matches by `(epoch, tag)` alone; `find_links` keeps only the obligations of the asked
-workgroups."""
+"""The obligations of a set of links, their own (`merge_obligation (wg_id, epoch, tag)`) or attached in the link's
+workgroup (the index `merge_obligation_step_link`, then the obligation's primary key): index lookups per link instead
+of a test of every obligation of the workgroup (ADR-1191)."""
 _STEPS = (
     "SELECT obligation_id, seq, kind, source, review1, review2, epoch, tag, number, at FROM hub.merge_obligation_step"
     " WHERE obligation_id = ANY(%s) ORDER BY obligation_id, seq"
@@ -308,13 +308,11 @@ def find_links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Obligat
         return {}
     ordered = sorted(wanted)
     wgs, epochs, tags = [key[0] for key in ordered], [key[1] for key in ordered], [key[2] for key in ordered]
-    rows = connection.execute(_OBLIGATION.format(where=_BY_LINKS), (wgs, epochs, tags, epochs, tags)).fetchall()
+    rows = connection.execute(_OBLIGATION.format(where=_BY_LINKS), (wgs, epochs, tags, wgs, epochs, tags)).fetchall()
     found: dict[Key, Obligation] = {}
     for built in _built_all(connection, rows):
-        # every obligation the statement finds has a link of the set by `(epoch, tag)`: its own or the attached one
-        key = (built.wg_id, *cast(tuple[int, str], built.link))
-        if key in wanted:
-            found.setdefault(key, built)
+        # every obligation the statement finds has a link of the set in its own workgroup: its own or the attached one
+        found.setdefault((built.wg_id, *cast(tuple[int, str], built.link)), built)
     return found
 
 

@@ -815,6 +815,67 @@ def test_a_pull_request_of_another_repository_or_task_stays_apart(checkpoints: C
     )
 
 
+def test_two_merges_of_one_core_repository_in_one_report_each_open_their_own(checkpoints: Checkpoints) -> None:
+    """Two links of one task, both merged in one report naming pull requests of the same core repository of its
+    organization: the report looks the repository up once and each link opens its own obligation, which names its
+    pull request."""
+    task, session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
+    assert link(checkpoints, session, tag=OTHER)[0] == 200
+    status, body = report(
+        checkpoints,
+        merged(session, review2="missing", pull={"repo": REPO, "number": 7}),
+        merged(session, review2="missing", tag=OTHER, pull={"repo": REPO, "number": 8}),
+    )
+    assert status == 200
+    assert [entry["obligation"]["state"] for entry in body["items"]] == ["review", "review"]
+    assert body["items"][0]["obligation"]["id"] != body["items"][1]["obligation"]["id"]
+    assert sorted(kept(checkpoints), key=str) == sorted([(task, 1, TAG, repo, 7), (task, 1, OTHER, repo, 8)], key=str)
+
+
+def test_an_obligation_of_another_workgroup_never_answers_for_the_same_tag(checkpoints: Checkpoints) -> None:
+    """Links of two workgroups may share `(epoch, tag)`: an obligation of workgroup A that attached its link
+    (`linked`) is no obligation of the link of workgroup B, neither in a report nor in the list."""
+    task, session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    foreign, foreign_wg = new_id(), new_id()
+    desk.execute(
+        "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, repo_id, number, opened_at)"
+        " VALUES (%s, %s, %s, %s, %s, 9, %s)",
+        foreign,
+        org_of(checkpoints, task),
+        foreign_wg,
+        new_id(),
+        repo,
+        now,
+    )
+    desk.execute(
+        "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, source, review1, review2)"
+        " VALUES (%s, 1, %s, 'facts', 'hub', 'ok', 'missing')",
+        foreign,
+        now,
+    )
+    desk.execute(
+        "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, epoch, tag)"
+        " VALUES (%s, 2, %s, 'linked', 1, %s)",
+        foreign,
+        now,
+        TAG,
+    )
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    status, body = report(checkpoints, merged(session))
+    assert (status, body["items"]) == (200, [answer(TAG, task, "completed")])
+    assert [entry["obligation"] for entry in listed(checkpoints)] == [None]
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert obligations.find(connection, UUID(str(checkpoints.scene.wg)), 1, TAG) is None
+        found = obligations.find(connection, UUID(str(foreign_wg)), 1, TAG)
+    assert found is not None
+    assert str(found.id) == str(foreign)
+
+
 def merged_pull(number: int, comments: tuple[Comment, ...], at: datetime) -> Pull:
     """A pull request into develop merged at `at` with `comments`, as the reader's GraphQL read parses it."""
     return Pull(
