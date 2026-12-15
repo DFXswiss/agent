@@ -51,7 +51,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import core_repos, derive, frames, rules, store
+from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
@@ -186,6 +186,7 @@ class Reader:
         )
         with transaction(context.pool) as connection:
             store.set_read_failure(connection, repo, failure, context.clock())
+        metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
     async def reconcile(self, context: Any, repo: store.Repo) -> bool:
         """Read every page of a repository's open pull requests (module docstring); True when an answer changed."""

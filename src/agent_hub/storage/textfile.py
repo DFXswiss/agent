@@ -30,9 +30,12 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_app_events_missing` | gauge | `app` (webhook events the App does not send, ADR-1051) |
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
 | `agent_hub_pulls_read_seconds` | histogram | `route` (a read of the core pull requests, ADR-1137 section 7) |
+| `agent_hub_pulls_read_failures_total` | counter | `code` (a failed read of the hub's pull reader, ADR-1316 P5) |
 
 The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
 for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
+The alert rule `agent-hub-pulls-read-failing` fires while the pull reader fails more than 5 times within 15 minutes, for
+15 minutes (ADR-1316 P5; the counter `agent_hub.pulls.metrics.READ_FAILURES`, cumulative in the hub process).
 
 The alert rule `agent-hub-github-budget-low` fires while less than 30 % of a GitHub budget is left more than 15
 minutes before its reset, `agent-hub-github-budget-person-held` (critical) while a read or a write - a step a person
@@ -320,6 +323,6 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             budgets=budget_store.views(connection, now),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
-            pulls_reads=pull_metrics.READ_SECONDS.lines(),
+            pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
         ),
     )

@@ -5,7 +5,8 @@ around it) under its label `route` (`summary`, `pulls`, `pull`, `changes`, and `
 ADR-1035 amendment 1). The histogram lives in the hub process,
 like the counters of a Prometheus client: cumulative since the start, per bucket, with `_sum` and `_count`. The job
 `storage.textfile` writes it into `agent_hub.prom` every minute (`agent_hub.storage.textfile.render`), and the alert
-rule `agent-hub-pulls-read-slow` fires while the p95 of a route stays above 100 ms.
+rule `agent-hub-pulls-read-slow` fires while the p95 of a route stays above 100 ms. The counter
+`agent_hub_pulls_read_failures_total{code}` (`Failures`, ADR-1316 P5) counts the reader's failed reads.
 """
 
 from __future__ import annotations
@@ -62,3 +63,48 @@ class Histogram:
 
 READ_SECONDS = Histogram()
 """The histogram of the hub process (module docstring)."""
+
+FAILURES_NAME = "agent_hub_pulls_read_failures_total"
+FAILURE_CODES = (
+    "unauthorized",
+    "forbidden",
+    "not_found",
+    "rate_limited",
+    "unavailable",
+    "timeout",
+    "unreachable",
+    "invalid_answer",
+    "refused",
+)
+"""The codes of a failed read of the reader (`agent_hub.pulls.store.FAILURES`, the same closed list)."""
+
+
+class Failures:
+    """The counter `agent_hub_pulls_read_failures_total{code}` (ADR-1316 P5): every read of the hub's pull reader
+    GitHub refused or that did not reach it, by the App client's code, counted when the reader records it
+    (`agent_hub.pulls.reader`); cumulative since the start of the hub process, written by the job `storage.textfile`,
+    and the alert rule `agent-hub-pulls-read-failing` fires while failures keep coming. Thread-safe."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._counts = dict.fromkeys(FAILURE_CODES, 0)
+
+    def count(self, code: str) -> None:
+        """Count one failed read; a code outside `FAILURE_CODES` counts as `invalid_answer`, as the reader records
+        it."""
+        with self._lock:
+            self._counts[code if code in self._counts else "invalid_answer"] += 1
+
+    def lines(self) -> list[str]:
+        """The counter in the Prometheus text format: every code, also one without a failure yet."""
+        with self._lock:
+            counts = dict(self._counts)
+        return [
+            f"# HELP {FAILURES_NAME} Failed reads of the hub's pull reader (ADR-1316 P5), by code.",
+            f"# TYPE {FAILURES_NAME} counter",
+            *(f'{FAILURES_NAME}{{code="{code}"}} {counts[code]}' for code in FAILURE_CODES),
+        ]
+
+
+READ_FAILURES = Failures()
+"""The counter of the hub process (`Failures`)."""

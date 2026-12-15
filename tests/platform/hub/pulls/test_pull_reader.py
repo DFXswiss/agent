@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
-from agent_hub.pulls import core_repos, jobs, reader, store, sync
+from agent_hub.pulls import core_repos, jobs, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -703,9 +703,14 @@ def test_a_failed_read_is_recorded_with_githubs_code_and_message(scene: Scene) -
     scene.run()
     scene.github.answers.append(rate_refusal(502, "Server Error"))
     scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "comment")
+    counted = 'agent_hub_pulls_read_failures_total{code="unavailable"}'
+    before = next(line for line in metrics.READ_FAILURES.lines() if line.startswith(counted))
     scene.run(3)
     at = AT
     assert scene.one(FAILURE, NAME) == ("unavailable", 502, "Server Error", at, 4990, RESET)
+    # counted for the alert `agent-hub-pulls-read-failing` once it is recorded
+    after = next(line for line in metrics.READ_FAILURES.lines() if line.startswith(counted))
+    assert int(after.split()[-1]) == int(before.split()[-1]) + 1
     scene.github.answers.append(
         httpx.Response(
             200,

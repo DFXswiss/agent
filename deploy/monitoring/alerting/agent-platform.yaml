@@ -121,6 +121,12 @@
 # the core pull requests (agent_hub_pulls_read_seconds of agent_hub.prom, by
 # route) is above 100 ms (ADR-1137 section 7: every answer within 100 ms).
 #
+# agent-hub-pulls-read-failing (warning, 15m). The hub's pull reader had more
+# than 5 failed reads within 15 minutes (agent_hub_pulls_read_failures_total
+# of agent_hub.prom, by code; ADR-1316 P5, incident of 2026-12-15): auto-merge
+# of the core repositories waits read_throttled or read_failed meanwhile. The
+# repository's row (hub.core_repo.read_failure*) names GitHub's words.
+#
 # agent-hub-database-growth (warning, 60m). The hub database grew by more than
 # 2 GiB within 24 hours (agent_hub_database_bytes against its own value of 24
 # hours earlier: two samples, no state in the hub; task 01a2699c). After
@@ -807,6 +813,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [0.1] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-pulls-read-failing
+        title: Agent hub's pull reader keeps failing
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 15m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub's reader of the core pull requests failed more than 5 times within 15 minutes
+          description: >-
+            agent_hub_pulls_read_failures_total grew by more than 5 within 15
+            minutes, for 15 minutes (ADR-1316 P5). Auto-merge of the core
+            repositories waits read_throttled or read_failed meanwhile; the
+            reason and GitHub's words stand on hub.core_repo.read_failure* and
+            on the link (pr show).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_hub_pulls_read_failures_total[15m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [5] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

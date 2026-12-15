@@ -33,6 +33,7 @@ RULE_UIDS = (
     "agent-runner-hub-disconnected",
     "agent-hub-database-per-task",
     "agent-hub-pulls-read-slow",
+    "agent-hub-pulls-read-failing",
     "agent-hub-database-growth",
     "agent-hub-data-volume-warning",
     "agent-hub-data-volume-critical",

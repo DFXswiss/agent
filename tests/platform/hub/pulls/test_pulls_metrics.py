@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from agent_hub.pulls import metrics
+from agent_hub.pulls import metrics, store
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 
@@ -42,6 +42,28 @@ def test_the_process_histogram_has_every_route_and_the_bound_of_100_ms() -> None
     assert metrics.READ_SECONDS.name == "agent_hub_pulls_read_seconds"
     assert metrics.READ_SECONDS.routes == ("summary", "pulls", "pull", "changes", "ignores")
     assert 0.1 in metrics.READ_SECONDS.buckets
+
+
+def test_failed_reads_are_counted_by_code() -> None:
+    """ADR-1316 P5: `agent_hub_pulls_read_failures_total{code}`, every code of the reader's record with zero first, a
+    code outside them as `invalid_answer` (as `store.set_read_failure` records it)."""
+    counter = metrics.Failures()
+    for code in ("rate_limited", "rate_limited", "unavailable", "something_else"):
+        counter.count(code)
+    lines = counter.lines()
+    assert lines[:2] == [
+        "# HELP agent_hub_pulls_read_failures_total Failed reads of the hub's pull reader (ADR-1316 P5), by code.",
+        "# TYPE agent_hub_pulls_read_failures_total counter",
+    ]
+    assert 'agent_hub_pulls_read_failures_total{code="rate_limited"} 2' in lines
+    assert 'agent_hub_pulls_read_failures_total{code="unavailable"} 1' in lines
+    assert 'agent_hub_pulls_read_failures_total{code="invalid_answer"} 1' in lines
+    assert 'agent_hub_pulls_read_failures_total{code="timeout"} 0' in lines
+    assert len(lines) == 2 + len(metrics.FAILURE_CODES)
+
+
+def test_the_counted_codes_are_the_recorded_ones() -> None:
+    assert frozenset(metrics.FAILURE_CODES) == store.FAILURES
 
 
 def test_the_textfile_carries_the_histogram() -> None:
