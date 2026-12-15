@@ -1168,7 +1168,7 @@
         },
         "memory_free_mib": {
           "$ref": "#/$defs/count",
-          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib: the smaller of the really free RAM and the room the promise leaves (contracts/changes/CAPACITY-STATE.md; a runner before it reported this less memory_queued_mib, DEVICE-CPU.md)"
+          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib: on a measured host the really free RAM less the VMs still settling, within the device's count of VMs; without a measurement the smaller of that and the room the promise leaves (contracts/changes/CAPACITY-STATE.md, ADR-364 addendum of 2026-12-15; a runner before it reported this less memory_queued_mib, DEVICE-CPU.md)"
         },
         "memory_measured_free_mib": {
           "$ref": "#/$defs/count",

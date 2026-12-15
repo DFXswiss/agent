@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-01)
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): the free sizes of step F2 are replaced by the size tables of the device classes (M6: 1, 2, 4, 8 or 12 cores; M5: 1, 2, 4, 8 or 16), `standard`, `large` and `xlarge` stay no shorthand of an input;
 the session VM takes the cores of its workgroup and the pools take `VM_POOL_CPUS`, which replace `VM_CPUS` and `VM_MEMORY_MIB`; every VM has 15 GiB disk per core in place of `VM_DISK_GIB` and the named disks; `WORKVM_MAX_SIZE` becomes `WORKVM_MAX_CPUS`; admission and capacity are unchanged.
+Amended by the [addendum of 2026-12-15](#addendum-2026-12-15-while-the-memory-is-measured-the-measured-room-alone-decides): while the host's memory is measured, the bound of §3.3 holds back nothing.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no
@@ -469,3 +470,29 @@ Every device list now serves them from the scheduler's own rule (`Capacity.field
 `session_limit`.
 A runner that does not report its free memory is judged by its VM slots as before; its reason is now
 named (`slots`) where the web client used to name none (CAPACITY-STATE names it in the badge as well).
+
+## Addendum (2026-12-15): while the memory is measured, the measured room alone decides
+
+Owner's direction of 2026-12-15: the host is used up to its real limit, not below it, with a sane reserve.
+On dfx26001 (32 GiB) work VMs waited more than an hour with `free_mib=5286 need_mib=8400` (86,886 such wait lines since 2026-12-07) while macOS reported 85 % of its memory free (`memory_pressure`; 13 GiB free pages, three workgroup VMs running, no work VM).
+The bound of §3.3 counted the configured sizes of the VMs; guest memory is allocated lazily, so on a small device the promise used up twice the RAM above the reserve long before the host was short.
+
+1. While the host's memory is measured (`vm.capacity.compute` with a plausible `vm_stat` reading), the room is the hard floor of §3.2: physical RAM less what the host really uses, the host reserve, the clones in flight and the VMs still settling.
+   A VM settles while it boots, for the window a booting VM already holds its core in (`START_S`, 30 s, item SE-04; no window of its own, E-76): its guest has not touched its memory yet, so it counts with its whole memory and host share beside the reading, and admissions in a row do not all see the same room.
+   The device's admission keeps the starts (`Admission.started`, `Admission.settle`, `Admission.settling_mib`): workgroup VMs cloned or restarted, a warm pool VM handed to a session (`Pool.take`) and a new warm pool VM (`Pool.fill_one`).
+   It keeps those of work, browser, test and CI VMs as well, a new VM and a stopped one started again alike, and a work VM handed over from its warm pool.
+   Each entry carries its VM's id and counts only while that VM holds its memory: a VM deleted or stopped within the window gives its entry up at once.
+   The warm pool entries of the work VMs, which start without it, settle while they boot (`workvm.records.settling_mib`).
+   Not covered: the macOS VMs of the Mac area, which do not start through the admission, and the VMs started before a restart of the daemon (the list lives in its memory); both count by the measurement alone.
+   The bound of the configured sizes (§3.3) holds back nothing then; `promised_mib` and `promise_max_mib` stay in the heartbeat as figures, and the hub names the reason `promised` no more while the RAM is really free.
+2. A measured host keeps a count ceiling: never more VMs than `vm.capacity.max_vms`, the bound of §3.3 counted in VMs of 2 GiB with their host share, for which the daemon's open files are sized (`files.need`, HOT-61).
+   The work VM slot accounts (`workvm.accounts.slot_count`) stay as they are; they allow twice as many work VMs of 4 cores as the RAM holds at their full size.
+3. What idle VMs give back (`RECLAIM`) counts on a measured host by their configured size, at most what the host really uses; stopping a VM frees only its real use, so after they gave way a workgroup VM's start reads the room again and is refused with `memory` when it is still short (`VmManager._room_given`).
+4. Without a measurement the promise is the use, as before: the room never passes the bound of §3.3.
+5. The protection while VMs run stays §4: the pressure pass lets idle work VMs give way while the really free memory is under the reserve, and nothing running is ended.
+   The pass judges the memory really free without the VMs still settling (`Deps.real_free_memory_mib`): their memory is in the reading as far as their guests touched it, so they hold back new starts but never stop an idle VM.
+   The worst case of §4 (VMs with running work that all grow at once) is capped by the count ceiling and the VMs' sizes, no longer by the bound of §3.3; macOS then compresses and swaps.
+   The fleet alert `fleet-host-swap-in-use` of DFXServer/server pages on a swap level above 1 GiB only under a kernel memory shortage (DFXServer/server#4165), so such a case pages and the designed use of compressor and swap does not.
+6. A refusal of the admission names `disk_free_gib` only when the caller measured the disk; a work VM's admission passes none (its disk quota is ADR-1085), and the wait log no longer reads `disk_free_gib=0` for it.
+
+The alternative "Real use only, no bound" (Alternatives considered) is taken for a measured host in this form: the bound of the configured sizes refused real work on a host that had the memory free, which is the restriction the owner ruled out; the settling VMs and the count ceiling keep the worst case finite.
