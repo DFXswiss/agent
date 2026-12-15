@@ -919,6 +919,35 @@ def test_a_failed_image_build_stays_the_red_line_when_the_quota_is_missing_too(d
     assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
 
 
+def test_a_host_part_red_after_a_failed_image_build_is_named_on_its_own_line(device: FakeDevice) -> None:
+    with_workvms(device)
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.image_rc["image"] = 1
+    device.workvm_rc = 1
+    assert main(device, "images", "--commit", NEW) == 4
+    assert device.lines[-2:] == [
+        "release.host state=red reason=workvm_install",
+        "release.red phase=images reason=image_golden_failed exit=4",
+    ]
+
+
+def test_a_worse_host_red_after_a_failed_image_build_is_the_red_line(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.image_rc["image"] = 1
+
+    def broken(_device: Any, _sha: str) -> str:
+        raise ru.Red("claude_broken", ru.EXIT_BROKEN)
+
+    monkeypatch.setattr(ru, "claude_code", broken)
+    assert main(device, "images", "--commit", NEW) == ru.EXIT_BROKEN
+    assert device.lines[-1] == f"release.red phase=images reason=claude_broken exit={ru.EXIT_BROKEN}"
+    assert "release.host state=red reason=claude_broken" not in device.lines
+
+
 def test_mounted_reads_the_device_of_a_path_and_its_parent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert ru.System().mounted(Path("/dev"))  # a file system of its own on Linux and macOS
     assert not ru.mounted(tmp_path)

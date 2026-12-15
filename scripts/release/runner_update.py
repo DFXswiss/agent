@@ -1193,14 +1193,19 @@ def images(device: Device, sha: str) -> None:
 def images_and_host(device: Device, sha: str, *, planned: bool) -> None:
     """`images`, then `host` - also after a failed image build (exit 4): the host parts do not depend on the images,
     so a failed golden never leaves the work VM installation or Claude Code behind the switched runner. The build's
-    failure is reported after them (also when a host part is red as well: the build's failure is the line)."""
+    failure is reported after them. A host part red with exit 4 as well is named on its own line (`release.host
+    state=red reason=<reason>`) and the build's failure stays the red line; a host red with another exit code wins."""
     try:
         images(device, sha)
     except Red as failed:
         if failed.code != EXIT_IMAGES:
             raise
-        with contextlib.suppress(Red):
+        try:
             host(device, sha, planned=planned)
+        except Red as part:
+            if part.code != EXIT_IMAGES:
+                raise  # a worse red wins
+            device.system.out(f"release.host state=red reason={part.reason}")
         raise
     host(device, sha, planned=planned)
 

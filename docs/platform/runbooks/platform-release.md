@@ -258,7 +258,9 @@ daemon's settings name; an image built or activated by hand ([golden-image-relea
 the record wrong - remove its entry, and the next release builds it.
 After the images, `images` takes the host parts
 along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
-call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|quota_missing|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
+call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them;
+a host part that is red there with exit 4 as well is named on its own line `release.host state=red reason=<reason>`, a host red with another exit code is the red line instead)
+(`release.host workvm=<installed|current|quota_missing|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
 `workvm install --runner-account <account> --quota-gib <AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB>` as root with the
 daemon's settings and the command of `current`, when the device has work VMs (below) and the installation's
 own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists
@@ -463,7 +465,7 @@ The daily backup and the organization exports
   - Meaning: the daemon did not stop, could not be started again, or the way back failed
   - Action: look at the device: `launchctl print system/swiss.dfx.agent-runner`, the links, the store (`pg.before-release` is the store before the switch), `/var/log/agent-runner-release.log`; a drain left behind ends with `operations resume` or after 20 minutes
 - Line: `reason=image_golden_failed` / `image_workvm_failed`
-  - Meaning: a build failed; the lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters), which name the error also of a build refused before its first Lima step
+  - Meaning: a build failed; the lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters), which name the error also of a build refused before its first Lima step; a line `release.host state=red reason=<reason>` before it names a host part that failed as well
   - Action: the runner keeps the ready golden; the `output` lines, `image.log` (written only for a failed Lima step), [golden-image-release.md](golden-image-release.md)
 - Line: `reason=workvm_quota_missing` (exit 4)
   - Meaning: the volume of the slot homes is mounted at `/var/agent-workvm`, but the daemon's settings lack `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, so `workvm install` did not run; the work image was built
