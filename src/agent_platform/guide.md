@@ -2183,6 +2183,8 @@ agent-platform costs overview --org <org_id> --period 30d --all-people --people-
 agent-platform costs person --org <org_id> --user <user_id> --sort number_desc --models-sort tokens_desc   # the hub orders
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
+agent-platform monitoring --org <org_id> --capacity --range 24h      # free device capacity over time, per device
+agent-platform monitoring --org <org_id> --runner-usage --range 7d   # runner capacity per person (core-seconds)
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window

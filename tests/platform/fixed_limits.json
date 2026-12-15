@@ -2116,6 +2116,23 @@
    "CHANGES_MAX": "answer",
    "PULLS_MAX": "answer"
   },
+  "src/agent_hub/pulls/a38_reviews.py": {
+   "DEFECTS_MAX": "integer"
+  },
+  "src/agent_hub/pulls/graphql.py": {
+   "GITHUB_ID_MAX": "integer",
+   "MAX_BRANCH_BYTES": "external",
+   "MAX_LOGIN_BYTES": "size",
+   "MAX_NAME_BYTES": "size",
+   "MAX_TITLE_CHARS": "size",
+   "NUMBER_MAX": "integer"
+  },
+  "src/agent_hub/pulls/ignores.py": {
+   "IGNORE_MAX": "open"
+  },
+  "src/agent_hub/pulls/store.py": {
+   "MAX_VALUE_BYTES": "size"
+  },
   "src/agent_hub/pulls/routes.py": {
    "NUMBER_MAX": "integer"
   },
@@ -4126,6 +4143,13 @@
   },
   "contracts/api/pulls-changes.response.json": {
    "/properties/changes/maxItems": "answer"
+  },
+  "contracts/api/pulls-ignores-add.request.json": {
+   "/properties/number/maximum": "integer"
+  },
+  "contracts/api/pulls-ignores.response.json": {
+   "/properties/ignores/items/properties/number/maximum": "integer",
+   "/properties/ignores/maxItems": "open"
   },
   "contracts/api/pulls.response.json": {
    "/properties/pulls/items/properties/number/maximum": "integer",

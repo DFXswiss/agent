@@ -897,6 +897,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/devices (the one card of a device with its VMs, sessions and work VMs below it, ADR-760), screens/monitoring (warnings, the unassigned VMs and sessions)
   - Command: `monitoring --org --entity-kind --entity-id --metric --range`
   - State: done
+- Action: device-capacity
+  - Screen: screens/monitoring (the chart of the free device capacity over time, in total and per device; feature `device_capacity_charts`)
+  - Command: `monitoring --org --capacity --range`
+  - State: done
+- Action: runner-usage
+  - Screen: screens/monitoring (who used how much runner capacity, core-seconds per person with the total; feature `device_capacity_charts`)
+  - Command: `monitoring --org --runner-usage --range`
+  - State: done
 - Action: job-timeline
   - Screen: task-tabs/ci (the job of an ended check), chat cards `test.run` and `workvm.run` (the memory and CPU timeline of an ended job; JOB-TIMELINE)
   - Command: `test show --session|--task`
@@ -1355,6 +1363,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: monitoring
 - Route: `GET /v1/monitoring/job`
   - Actions: test-runs, job-timeline
+- Route: `GET /v1/monitoring/capacity`
+  - Actions: device-capacity
+- Route: `GET /v1/monitoring/runner-usage`
+  - Actions: runner-usage
 - Route: `GET /v1/community`
   - Actions: community-read
 - Route: `POST /v1/community/join`
