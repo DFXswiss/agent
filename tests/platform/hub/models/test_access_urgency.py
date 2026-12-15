@@ -12,6 +12,7 @@ import json
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -29,7 +30,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
-from agent_hub.urgency import rule, store
+from agent_hub.urgency import jobs, rule, store
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     FABLE,
@@ -508,6 +509,103 @@ def test_switched_off_nothing_is_held_and_an_open_hold_ends(keys: Keys) -> None:
     assert _audits(keys, held)[-1][1]["free_percent"] is None
 
 
+def test_switched_off_a_decision_reads_nothing_of_the_rule(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1148 section 9 point 2 (ADR-1191 section 6): with the switch off a decision adds no work of the rule - no
+    statement of `agent_hub.urgency` (no open hold, no kept figure, no verdict) and no read of the rights profile -,
+    for a placement, a decision made again for several sessions and a look of the periodic review alike."""
+    record = _low(keys)
+    sessions = [_obeying(keys) for _ in range(2)]
+    _off(keys)
+    asked: list[str] = []
+
+    def refused(name: str) -> Any:
+        def call(*_args: Any, **_kwargs: Any) -> Any:
+            asked.append(name)
+            raise AssertionError(f"{name} while the switch is off")
+
+        return call
+
+    for owner, name in (
+        (store, "open_hold"),
+        (store, "open_holds"),
+        (rule, "judge"),
+        (rule, "kept_figure"),
+        (access, "_orchestrator"),
+    ):
+        monkeypatch.setattr(owner, name, refused(name))
+    monkeypatch.setattr(rule.Kept, "__call__", refused("Kept"))
+    assert [_placed(keys, session) for session in sessions] == [Order("subscription", SHARED, record)] * 2
+    _later(keys, 1)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        access.decide_again(connection, sessions, _now(keys), trigger=access.TIMER, effects=Effects())  # type: ignore[arg-type]
+        assert not access.changes(connection, sessions[0], _now(keys))
+    assert asked == []
+    assert all(_holds(keys, session) == [] for session in sessions)
+
+
+def test_switched_off_the_job_ends_a_hold_and_releases_its_session(keys: Keys) -> None:
+    """ADR-1148 section 9 point 2: a hold left from a time the switch was on is ended by the job `urgency.sweep` while
+    the switch is off (cause `switch_off`, audited), and the job decides again for its session at once: the walk's
+    order without a wait, the session's wait cleared. The next pass finds nothing to end."""
+    record = _low(keys)
+    session = _obeying(keys)
+    _placed(keys, session)
+    assert _holds(keys, session) == [("normal", None, None)]
+    _off(keys)
+    off = SimpleNamespace(
+        config=replace(keys.hub.config, features=Switches("stg")), clock=keys.hub.clock, pool=keys.hub.pool
+    )
+    released_at = _later(keys, 1)
+    assert jobs.sweep(off) == 1
+    assert _holds(keys, session) == [("normal", released_at, "switch_off")]
+    assert _audits(keys, session)[-1] == (
+        "session.urgency_released",
+        {"cause": "switch_off", "free_percent": None, "held_seconds": 60},
+    )
+    assert _current(keys, session)[1:5] == ("subscription", SHARED, record, None)
+    assert _current(keys, session)[5]["reason"] is None
+    assert _waits(keys, session) == (None, False)
+    assert jobs.sweep(off) == 0
+
+
+def test_a_pass_reads_the_open_holds_once_and_the_profile_only_below_a_threshold(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1148 section 4 point 1 (ADR-1191 section 6): with the switch on, a decision made again for several sessions
+    reads the open holds of all of them in one statement, and the rights profile (whether a session is the hosted
+    orchestrator after all) only for a session the rule holds - the figure (5 %) is below the threshold of `normal`
+    (6 %), not below the one of `high` (3 %)."""
+    record = _low(keys)
+    below = [_obeying(keys) for _ in range(2)]
+    above = _obeying(keys)
+    _task(keys, above, urgency="high")
+    sessions = [*below, above]
+    for session in sessions:
+        _placed(keys, session)
+    statements: list[list[str]] = []
+    profiles: list[str] = []
+    real_holds, real_profile = store.open_holds, access._orchestrator
+
+    def holds_counted(connection: Any, wanted: Any) -> Any:
+        statements.append(sorted(str(session) for session in wanted))
+        return real_holds(connection, wanted)
+
+    def profile_counted(connection: Any, facts: access.Facts) -> bool:
+        profiles.append(str(facts.session))
+        return real_profile(connection, facts)
+
+    monkeypatch.setattr(store, "open_holds", holds_counted)
+    monkeypatch.setattr(access, "_orchestrator", profile_counted)
+    _later(keys, 16)  # the next look of the held sessions is due: each is decided and recorded again
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        access.decide_again(connection, sessions, _now(keys), trigger=access.TIMER, effects=Effects())  # type: ignore[arg-type]
+    assert statements == [sorted(sessions)]
+    assert sorted(profiles) == sorted(below)
+    assert all(_holds(keys, session) == [("normal", None, None)] for session in below)
+    assert _holds(keys, above) == []
+    assert _current(keys, above)[1:5] == ("subscription", SHARED, record, None)
+
+
 def test_sessions_the_rule_never_holds(keys: Keys) -> None:
     """A subagent, the hosted orchestrator (also without an organization whose subscriptions serve it), a runner
     that does not obey and an `urgent` task: the walk's order."""
@@ -579,6 +677,7 @@ def test_without_a_platform_reader_the_figure_has_no_token_files(keys: Keys) -> 
         assert made is not None
         assert made(connection) is None
         assert access._once(bare) is made
+    assert verdict is not None
     assert verdict.hold
     assert order == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
 
