@@ -1016,6 +1016,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("dispatched", T),  # 20261214182732_auto_merge_finished
         ("method", T),  # 20261214182732_auto_merge_finished
         ("readied", T),  # 20261214182732_auto_merge_finished
+        ("told_key", T),  # 20261214182732_auto_merge_finished
     ],
     "log_query": [
         ("operation_id", U),

@@ -6,7 +6,7 @@
 -- is never repeated for the same head. `method` is the merge method of the attempt the hub ordered (`merge` or
 -- `squash`, chosen from the methods GitHub allows on the base); it is kept with the attempt so the assignment hands the
 -- same method to the device until the outcome is taken. `readied` is the head key of the head whose draft the hub
--- ordered the device to mark ready for review, at most once per head. Additive: all three default to null, and the
+-- ordered the device to mark ready for review, at most once per head. Additive: all four default to null, and the
 -- previous hub code starts on this schema and ignores the columns. The check of `method` names only its values, not the
 -- state it goes with: the previous hub code moves a row out of `merging` without clearing a column it does not know, so
 -- a check bound to `merging` would refuse its write after a rollback.
@@ -21,6 +21,11 @@ ALTER TABLE hub.auto_merge_state ADD CONSTRAINT auto_merge_state_method
   CHECK (method IS NULL OR method IN ('merge', 'squash'));
 ALTER TABLE hub.auto_merge_state ADD COLUMN readied text
   CHECK (length(readied) = 43 AND readied ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$');
+-- `told_key` is the head key, a space and the waiting reason the task was last told of: kept apart from `reason`,
+-- because a reason may become one to tell while it stays (a pending check that fails), so each is told once.
+ALTER TABLE hub.auto_merge_state ADD COLUMN told_key text
+  CHECK (length(told_key) BETWEEN 45 AND 80 AND substr(told_key, 44, 1) = ' '
+    AND left(told_key, 43) ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$' AND substr(told_key, 45) ~ '^[a-z_]+$');
 ALTER TABLE hub.auto_merge_state DROP CONSTRAINT auto_merge_state_reason_check;
 ALTER TABLE hub.auto_merge_state ADD CONSTRAINT auto_merge_state_reason_check
   CHECK (reason IN ('workgroup_off', 'no_merge_account', 'unread', 'closed', 'draft', 'fork', 'release_base',

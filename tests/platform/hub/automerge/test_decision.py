@@ -358,6 +358,20 @@ def test_only_an_admin_of_the_organization_switches_the_workgroup(checkpoints: C
     assert switch(checkpoints, identity=identity)[0] == 403
 
 
+def test_the_shown_default_put_without_a_row_writes_and_audits_nothing(checkpoints: Checkpoints) -> None:
+    """03-api.md: the same values again change nothing - also the default shown without a row (on, no account)."""
+    desk = checkpoints.outbox.desk
+    scene(checkpoints)
+    default = {"enabled": True, "identity_id": None, "set_by": None, "set_at": None}
+    assert switch(checkpoints, identity=None) == (200, default)
+    assert desk.rows("SELECT count(*) FROM hub.auto_merge_release") == [(0,)]
+    assert audit_rows(desk, store.AUDIT_RELEASE) == []
+    # off without a row differs from the default: written and audited
+    status, off = switch(checkpoints, enabled=False)
+    assert (status, off["enabled"], off["identity_id"]) == (200, False, None)
+    assert len(audit_rows(desk, store.AUDIT_RELEASE)) == 1
+
+
 def test_a_person_sets_the_link(checkpoints: Checkpoints) -> None:
     scene_, desk = checkpoints.scene, checkpoints.outbox.desk
     task, _session = scene(checkpoints)
@@ -1734,6 +1748,55 @@ def test_what_is_not_told(checkpoints: Checkpoints, changes: dict[str, Any]) -> 
     by_default(checkpoints)
     [found] = full(checkpoints, merge_item(facts(**changes)))
     assert found["tell"] is None
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reason"),
+    [
+        # (a) a pending check fails on the same head: the reason `checks` stays
+        ({"checks": "pending"}, {"checks": "failure"}, "checks"),
+        # (b) the gate red only for the missing light checks (not told), then a light check really fails
+        (
+            {"guard": "failure", "guard_source": "approval", "light_missing": True, "red_checks": False},
+            {"guard": "failure", "guard_source": "approval", "light_missing": True, "red_checks": True},
+            "guard",
+        ),
+        # (c) the gate red before both reviews were clean, then the reviews become clean
+        (
+            {"guard": "failure", "guard_source": "approval", "review2": "missing"},
+            {"guard": "failure", "guard_source": "approval"},
+            "guard",
+        ),
+    ],
+)
+def test_a_reason_that_becomes_one_to_tell_while_it_stays_is_told_once(
+    checkpoints: Checkpoints, before: dict[str, Any], after: dict[str, Any], reason: str
+) -> None:
+    """Review 1 finding on 6148ec1: the tell came only with a new head or reason, so a reason that stayed while the
+    facts made it one to tell was never told. What the task was told is kept apart (`told_key`): told once, then never
+    again for the same head and reason."""
+    desk = checkpoints.outbox.desk
+    by_default(checkpoints)
+    [first] = full(checkpoints, merge_item(facts(**before)))
+    assert (first["reason"], first["tell"]) == (reason, None)
+    assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(None,)]
+    [told] = full(checkpoints, merge_item(facts(**after, facts_key=OTHER_FACTS)))
+    assert told["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD}
+    assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(f"{HEAD} {reason}",)]
+    [again] = full(checkpoints, merge_item(facts(**after, facts_key=THIRD_FACTS)))
+    assert again["tell"] is None
+    # audited once per head and reason, as before: the tell does not add a second waiting event
+    assert [event for event in events(checkpoints) if event[0] == "waiting"] == [("waiting", reason, None)]
+
+
+def test_the_same_reason_is_told_again_only_for_a_new_head(checkpoints: Checkpoints) -> None:
+    by_default(checkpoints)
+    red = facts(checks="failure")
+    assert full(checkpoints, merge_item(red))[0]["tell"]["head_key"] == HEAD
+    assert full(checkpoints, merge_item({**red, "facts_key": OTHER_FACTS}))[0]["tell"] is None
+    [newer] = full(checkpoints, merge_item({**red, "head_key": NEW_HEAD}))
+    assert newer["tell"] == {"event": "waiting", "reason": "checks", "code": None, "head_key": NEW_HEAD}
+    assert checkpoints.outbox.desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(f"{NEW_HEAD} checks",)]
 
 
 def test_missing_light_checks_are_started_once_per_head_and_the_head_merges_once_green(
