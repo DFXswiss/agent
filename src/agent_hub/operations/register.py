@@ -18,10 +18,10 @@ registration runs in one transaction:
    device). An operation ID that exists already is a repetition: with the same content (session, task, workgroup,
    type, `requested_at`, dedupe slot, params event, local check and its error code) the original decision is
    answered again with `"replayed": true`, otherwise `409 id_conflict`.
-4. The task row is locked (lock order of `agent_hub.sessions.taskstate`). Only behind the gate of ADR-631
-   (`AGENT_HUB_CAPACITY_MOVE`, the argument `capacity_move`), while the task moves off a device short of
-   room (a release mark of one of its sessions is open, or its main session is `stopping` with
-   `device_short` and no person asked to stop it, `session.control` `stop`), the registration is refused with
+4. The task row is locked (lock order of `agent_hub.sessions.taskstate`). While the task moves off a device short of
+   room (ADR-631, no gate since ADR-1284: a release mark of one of its sessions is open, or its main session is
+   `stopping` with `device_short` and no person asked to stop it, `session.control` `stop`), the registration is
+   refused with
    `503 unavailable` (`detail.reason` `device_short`, `Retry-After`) and nothing is stored: the runner registers it
    again (`agent_hub.capacity.marks.refuse_operation`). After a person's stop operations are accepted. Then the checks
    run in the order of 03-api.md section 8.3; the first that fails decides:
@@ -99,11 +99,11 @@ registration runs in one transaction:
    orchestrator session (so its runner never starts the child with the parent's computed profile), the child's
    effective profile (`child_profile`, null for every right, in the device's form, `profiles.device_state.device_json`);
    `child_elsewhere: true` when the hub placed
-   the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`).
+   the child on another device than the requesting one (ADR-631 section 7).
    The child's device is decided before the decision is written (`children.child_device`): when the task's model is
    chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
    device is updated or the model cleared - the request is `denied` with `model_not_allowed` (`CHILD_MODEL_REFUSAL`),
-   no child is created and none is placed on another device, whatever the switch (ADR-641 section 2 as amended). The
+   no child is created and none is placed on another device (ADR-641 section 2 as amended). The
    hub decides the model access of the child in the same transaction, for the model the registration names
    (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
    announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
@@ -817,7 +817,6 @@ def _child_placement(
     decision: tuple[str, str | None],
     *,
     now: datetime,
-    capacity_move: bool,
 ) -> tuple[str, str | None, UUID | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
@@ -831,7 +830,6 @@ def _child_placement(
         task,
         parent,
         now,
-        capacity_move=capacity_move,
         requested_model=_requested(connection, task, parent, request)["requested_model"],
     )
     if device is None:
@@ -978,13 +976,11 @@ def register(
     root_key: bytes,
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
     online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
-    capacity_move: bool = False,
     switches: Switches = OFF,
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
-    presence window of a central executor (routing, step 4); `capacity_move` is the gate
-    of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): only with it on does a moving task refuse a registration, and may a child
-    start on another device (`agent_hub.operations.children`). `switches` are the hub's features: the types
+    presence window of a central executor (routing, step 4); a moving task refuses a registration and a child may
+    start on another device (ADR-631, `agent_hub.operations.children`). `switches` are the hub's features: the types
     of a feature that is off are unknown (H3), and with `work_management` on, the task an accepted
     `person.request` captures gets its watchers
     (`agent_hub.tasks.requests.create`)."""
@@ -1028,7 +1024,7 @@ def register(
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task = cast(TaskRow, lock_task(connection, session.task_id))
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
-    marks.refuse_operation(connection, task.id, gate=capacity_move)
+    marks.refuse_operation(connection, task.id)
     state_row = cast(
         tuple[str],
         connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,)).fetchone(),
@@ -1052,7 +1048,7 @@ def register(
         connection, request, task, device, decision=(state, error_code), switches=switches, now=now
     )
     state, error_code, device_of_child = _child_placement(
-        connection, request, task, parent, (state, error_code), now=now, capacity_move=capacity_move
+        connection, request, task, parent, (state, error_code), now=now
     )
     executor = _write_decision(
         connection,
