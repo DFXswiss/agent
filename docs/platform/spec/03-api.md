@@ -2525,16 +2525,17 @@ While the feature is off no row of these kinds is
 written; rows stored before stay listed with their `detail`.
 
 Push notifications (installable web app, extends ADR-020): after the commit, every published row of the kinds
-`task.idle`, `task.failed`, `task.attention` (categories `needs_decision` and `blocked`), `task.reply`,
-`host.waiting` (ADR-904 stage S4b; variant `laptop`), `message.direct` (ADR-1050; variant `message`, `url` `/notifications`, neither sender nor text) and
-`model.access_none` (to the organization's admins, once per outage; variant `no_access`, `url` `/notifications`) is also sent
+`task.idle`, `task.failed`, `task.attention` (categories `needs_decision` and `blocked`), `task.reply` and
+`message.direct` (ADR-1050; variant `message`, `url` `/notifications`, neither sender nor text) is also sent
 to each push subscription of its recipient (`agent_hub.push.sender`), as standard Web Push: payload encrypted for the
 browser (RFC 8291, `aes128gcm`), VAPID authorization with the hub's push key (RFC 8292), `TTL` one day, `Urgency` high
-for a task that waits for its person, failed or is blocked, and for a session that waits for the owner's laptop.
+for a task that waits for its person, failed or is blocked.
 The payload holds no content: `{v, kind, variant, url, tag,
 notification_id, lang, unread}` – `variant` one of `done`, `failed`, `answer`, `decision`, `assigned`, `blocked`,
-`reply`, `laptop`, `message`, `no_access`, which the service worker turns into a fixed sentence in `lang`; `url` the in-app path `/o/<org>/t/<task>`
+`reply`, `message`, which the service worker turns into a fixed sentence in `lang`; `url` the in-app path `/o/<org>/t/<task>`
 (else `/notifications`); `tag` `<kind>:<task>`; `unread` the recipient's unread count (app badge).
+The kind `host.waiting` (ADR-904 stage S4b) is pushed the same way as the variant `laptop`, with `Urgency` high: a session waits for the owner's laptop.
+The kind `model.access_none` (to the organization's admins, once per outage) is pushed the same way as the variant `no_access`, with the `url` `/notifications`.
 A push service that
 answers 404 or 410 no longer knows the subscription: it is deleted (its row stays in `row_history` with the endpoint
 only as `endpoint_sha256` and without its keys, E-66).

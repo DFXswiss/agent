@@ -513,7 +513,7 @@ def test_a_file_on_two_devices_is_judged_by_its_newest_reading(keys: Keys) -> No
 def test_an_outage_seen_only_later_is_told_by_the_periodic_job(keys: Keys) -> None:
     """2026-12-15, Review 2 and Review 1 at f23a538: the organization's subscriptions run out only after the session's
     order was made - the other device reports its file used up later. The waiting order stays as it is, so neither a
-    reading nor the periodic job decides again for it; the job's check per organization (`occasions.outages`) tells
+    reading nor the periodic job decides again for it; the job's check per organization (`occasions.outage`) tells
     the admins all the same, once, however many passes follow."""
     _platform(keys)
     keys.bill.platform(keys.issuer)
@@ -554,7 +554,7 @@ def test_a_decision_and_the_periodic_check_side_by_side_tell_once(keys: Keys) ->
 
         def check() -> None:
             with keys.hub.pool.connection() as other, other.transaction():
-                second.append(occasions.outages(other, keys.hub.clock(), verified))
+                second.append(occasions.outage(other, org, keys.hub.clock(), verified))
 
         racing = threading.Thread(target=check)
         racing.start()
@@ -587,9 +587,10 @@ def test_the_notice_takes_the_audit_lock_before_the_lock_of_its_organization(key
     release = keys.hub.clock() + timedelta(hours=1)
     _used_up(keys, release)
     assert _decide(keys, _session(keys, keys.device), keys.hub.clock(), applied=True) is not None
+    keys.execute("DELETE FROM hub.notification WHERE kind = 'model.access_none'")  # test setup only: a new outage
     with keys.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
         recorded = _Recorded(connection)
-        rules.no_access_rule(recorded, UUID(keys.org), release, keys.hub.clock())  # type: ignore[arg-type]
+        assert rules.no_access_rule(recorded, UUID(keys.org), release, keys.hub.clock())  # type: ignore[arg-type]
         locks = [index for index, query in enumerate(recorded.statements) if "pg_advisory_xact_lock" in query]
         assert len(locks) == 2
         assert recorded.statements[locks[0]].count("%s") == 1  # the audit chain: one key
@@ -601,17 +602,38 @@ def test_the_notice_takes_the_audit_lock_before_the_lock_of_its_organization(key
         assert held[0] == 2
 
 
-def test_a_failed_check_of_the_outages_stops_no_pass(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The check per organization of a pass fails (a database error): it is logged, the pass ends as before and tells
-    nobody."""
+def test_a_failed_check_of_one_organization_stops_no_other(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 at cdac50d: the pass checks each organization in a short transaction of its own - the check of one
+    organization fails (a database error), it is logged, and the next organization is still told."""
     _platform(keys)
-    _used_up(keys, keys.hub.clock() + timedelta(hours=1))
+    release = keys.hub.clock() + timedelta(hours=1)
+    _used_up(keys, release)
     assert _decide(keys, _session(keys, keys.device), keys.hub.clock(), applied=True) is not None
-    keys.execute("DELETE FROM hub.notification WHERE kind = 'model.access_none'")  # test setup only
+    keys.execute("DELETE FROM hub.notification WHERE kind = 'model.access_none'")  # test setup only: a new outage
+    broken = UUID("0193002d-0000-7000-8000-000000000001")
+    real = access.org_outage
 
-    def failing(*_args: Any) -> Outage | None:
-        raise RuntimeError("down")
+    def failing(connection: Any, org: UUID, now: datetime, platform: Any) -> Outage | None:
+        if org == broken:
+            raise RuntimeError("down")
+        return real(connection, org, now, platform)
 
+    monkeypatch.setattr(occasions, "waiting_orgs", lambda _connection: [broken, UUID(keys.org)])
     monkeypatch.setattr(access, "org_outage", failing)
     assert occasions.review(keys.hub) >= 0
-    assert _notices(keys) == []
+    assert _notices(keys) == [(admin, keys.org, format_time(release)) for admin in _admins(keys)]
+
+
+def test_an_organization_whose_admins_were_told_takes_no_lock(keys: Keys) -> None:
+    """Review 2 at cdac50d: the periodic job asks every organization with a waiting session in every pass; once its
+    admins were told of the outage, the rule takes neither the lock of the audit chain nor the organization's - a look
+    without locks holds up no placement."""
+    _platform(keys)
+    release = keys.hub.clock() + timedelta(hours=1)
+    _used_up(keys, release)
+    assert _decide(keys, _session(keys, keys.device), keys.hub.clock(), applied=True) is not None
+    assert _notices(keys)  # told
+    with keys.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        recorded = _Recorded(connection)
+        assert rules.no_access_rule(recorded, UUID(keys.org), release, keys.hub.clock()) == []  # type: ignore[arg-type]
+        assert not [query for query in recorded.statements if "pg_advisory_xact_lock" in query]

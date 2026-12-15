@@ -129,7 +129,8 @@ other; the release an order names for the access it leaves stays the true one. W
 subscription of the organization is used up as a whole or exhausted or blocked by a limit the hub keeps
 (`org_outage`, decided from the organization's state alone, never from one session's model, family or device), its
 admins are told once per outage that none of them is usable until the earliest true release, or for an unknown time
-(`_outage`, `agent_hub.notifications.rules.no_access_rule`).
+(`_outage`, `agent_hub.notifications.rules.no_access_rule`); the periodic job asks the same for every organization
+with a waiting session, whose order may stay as it is (`agent_hub.models.occasions.outage`).
 
 **Within the organization's subscriptions the most free quota wins** (ADR-818 sections 3 and 4; `candidates`,
 `choose`). Candidates are the further subscriptions the one rule releases for the organization
@@ -1490,7 +1491,7 @@ def decide(
         bind(connection, facts, order, catalog)
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects)
     # also for an order that stays as it is, when a decision is made for it all the same; a waiting order the periodic
-    # job does not decide again is covered by its own check per organization (`agent_hub.models.occasions.outages`);
+    # job does not decide again is covered by its own check per organization (`agent_hub.models.occasions.outage`);
     # either way the notice of an outage is written once (`rules._TOLD`)
     found += _outage(connection, facts, order, reader, verified or (lambda held: platform_state(held, root_key)))
     if notices is not None:

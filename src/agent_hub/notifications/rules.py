@@ -67,13 +67,14 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   while the owner reads the task's workgroup. It names no command, path
   or parameter; written in the admitting transaction and sent after its commit (also as a push notification).
 - `model.access_none` (`no_access_rule`, 2026-12-14): to every admin of an organization when the hub's access decision
-  orders a session a wait while every subscription of the organization (its further subscriptions and the token files
-  of its pool) is used up as a whole or exhausted or blocked by a limit the hub keeps
+  orders a session a wait, or the periodic job finds a session of the organization waiting
+  (`agent_hub.models.occasions.outage`), while every subscription of the organization (its further subscriptions and
+  the token files of its pool) is used up as a whole or exhausted or blocked by a limit the hub keeps
   (`agent_hub.models.access.org_outage`, the organization's state alone) - `ref` the earliest true release, none while
   one of them has no known release (a time of the next try is no release). Once per outage: not again for an
   admin while no session of the organization got an order on one of its subscriptions without a wait since the
-  earlier row, so many waiting sessions and every next try notify once; written in the deciding transaction and sent
-  after its commit (also as a push notification).
+  earlier row, so many waiting sessions and every next try notify once; written in the deciding transaction or the
+  job's transaction of that organization and sent after its commit (also as a push notification).
 - `message.direct` (`direct_message_rule`, ADR-1050 C5): to the recipient person of a new direct message, inside the
   transaction that stores it (`agent_hub.directmessages.store`); `ref` = `<sender person>:<message>`.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
@@ -564,23 +565,33 @@ its own organization and end none of the organization whose subscriptions it use
 def no_access_rule(connection: Connection, org_id: UUID, until: datetime | None, now: datetime) -> list[Notification]:
     """`model.access_none` to every admin of the organization (module docstring): once per outage, read or not;
     `ref` the true release `until`, none while nobody knows it."""
-    written: list[Notification] = []
-    ref = None if until is None else format_time(until)
+    if not _untold(connection, org_id):
+        return []  # every admin was told of this outage: a look without locks, nothing is held up
     # one writer of the organization's notice at a time (a decision and the periodic job's check run side by side):
-    # the second sees the first's row once it commits (`_TOLD`). The lock of the audit chain comes first, as in every
-    # placing transaction (a decision that reached `pool` holds it already; a waiting decision that did not - the
-    # second program's own step - and the job take it here), so every transaction takes them in one order: audit,
-    # then the organization's notice; nothing takes a lock after it (`_write` only inserts)
+    # the second sees the first's row once it commits and looks again under the locks. The lock of the audit chain
+    # comes first, as in every placing transaction (a decision that reached `pool` holds it already; a waiting
+    # decision that did not - the second program's own step - and the job take it here), so every transaction takes
+    # them in one order: audit, then the organization's notice; nothing takes a lock after it (`_write` only inserts)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (NOTICE_LOCK, str(org_id)))
+    ref = None if until is None else format_time(until)
+    written: list[Notification] = []
+    for admin in _untold(connection, org_id):
+        written += _write(connection, admin, MODEL_ACCESS_NONE, now, org_id=org_id, ref=ref)
+    return written
+
+
+def _untold(connection: Connection, org_id: UUID) -> list[UUID]:
+    """The admins of the organization not told of its current outage yet (`_SERVED`, `_TOLD`)."""
     served = connection.execute(_SERVED, (org_id,)).fetchone()
     # read once for all admins; never served: every earlier notice belongs to this outage
     since = datetime.min.replace(tzinfo=UTC) if served is None else served[0]
+    found = []
     for (admin,) in connection.execute(_ADMINS, (org_id,)).fetchall():
         told = {"admin": admin, "kind": MODEL_ACCESS_NONE, "org": org_id, "since": since}
         if connection.execute(_TOLD, told).fetchone() is None:
-            written += _write(connection, admin, MODEL_ACCESS_NONE, now, org_id=org_id, ref=ref)
-    return written
+            found.append(admin)
+    return found
 
 
 TASK_REPLY = "task.reply"

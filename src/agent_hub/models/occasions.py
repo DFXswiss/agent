@@ -40,9 +40,10 @@ after the lock of the audit chain):
   first looks at each without any lock (`access.changes`: no task row, no lock of the audit chain, no
   `ACCESS_LOCK`) and decides again - under the locks, in a short transaction of its own - only for a session whose
   order would change; the platform log is verified once per pass (`access.platform_once`). A session that fails is
-  logged and does not stop the others. Each pass then asks, once per organization with a waiting session, whether
-  its subscriptions as a whole are out and tells the admins once per outage (`outages`): a waiting order that stays
-  decides nothing again, so no decision would write that notice.
+  logged and does not stop the others. Each pass then asks, once per organization with a waiting session and in a
+  short transaction of its own, whether its subscriptions as a whole are out and tells the admins once per outage
+  (`outage`): a waiting order that stays decides nothing again, so no decision would write that notice; an
+  organization that fails is logged and does not stop the others.
 
 Each binds the hub configuration the decision needs (`agent_hub.scheduler.settings.bind`: the platform root key and
 the model catalog), so an occasion decides in a hub process that placed no session yet. Every function decides
@@ -342,13 +343,18 @@ def review(context: Any) -> int:
                 continue
             effects.flush()
             publish_rows(notices, context.pool)
-        told = list[Notification]()
-        try:
-            with connection.transaction():
-                told = outages(connection, context.clock(), verified)
-        except Exception as error:
-            LOG.warning("access.review_outage_failed error=%s", type(error).__name__)
-        publish_rows(told, context.pool)
+        with connection.transaction():
+            orgs = waiting_orgs(connection)
+        for org in orgs:
+            # one short transaction per organization, as per session: a failure stops no other organization, and the
+            # locks of a notice are held only while that organization's admins are told
+            try:
+                with connection.transaction():
+                    told = outage(connection, org, context.clock(), verified)
+            except Exception as error:
+                LOG.warning("access.review_outage_failed org=%s error=%s", org, type(error).__name__)
+                continue
+            publish_rows(told, context.pool)
     return len(due)
 
 
@@ -359,16 +365,17 @@ _WAITS_ORGS = (
 """The organizations with a live session that waits (bounded by the sessions the devices run)."""
 
 
-def outages(connection: Connection, now: datetime, verified: access.Verified) -> list[Notification]:
-    """The notice of an outage for every organization with a waiting session whose subscriptions as a whole are out
-    (`access.org_outage`, `agent_hub.notifications.rules.no_access_rule`, once per outage): asked in each pass of the
-    periodic job, whatever the decisions of its sessions - a waiting order that stays as it is decides nothing again,
-    and the subscriptions of the organization may run out only after it was made (a device that reports its reading
-    later), so the admins are told within `REVIEW_SECONDS`. The rows are published after the caller's commit."""
-    platform = verified(connection)
-    told: list[Notification] = []
-    for (org,) in connection.execute(_WAITS_ORGS).fetchall():
-        found = access.org_outage(connection, org, now, platform)
-        if found is not None:
-            told += rules.no_access_rule(connection, org, found.until, now)
-    return told
+def waiting_orgs(connection: Connection) -> list[UUID]:
+    """The organizations with a live session that waits (`_WAITS_ORGS`)."""
+    return _sessions(connection, _WAITS_ORGS)
+
+
+def outage(connection: Connection, org: UUID, now: datetime, verified: access.Verified) -> list[Notification]:
+    """The notice of an outage of one organization with a waiting session whose subscriptions as a whole are out
+    (`access.org_outage`, `agent_hub.notifications.rules.no_access_rule`, once per outage): asked for each such
+    organization in each pass of the periodic job, whatever the decisions of its sessions - a waiting order that stays
+    as it is decides nothing again, and the subscriptions of the organization may run out only after it was made (a
+    device that reports its reading later), so the admins are told within `REVIEW_SECONDS`. The rule takes its locks
+    only when an admin is not told yet. The rows are published after the caller's commit."""
+    found = access.org_outage(connection, org, now, verified(connection))
+    return [] if found is None else rules.no_access_rule(connection, org, found.until, now)
