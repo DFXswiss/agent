@@ -22,9 +22,10 @@ import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/c
 import { T0 } from '../core/log/world';
 import {
   account,
-  answer,
+  asked,
   figure,
   headline,
+  hubLines,
   iso,
   part,
   preview,
@@ -108,9 +109,38 @@ const course = (target: string, free: number | null) => {
   };
 };
 
-/** The figures of the one subscription: net 8.1 % free (for Fable 15 %), its course for the window asked for, and the
- *  preview of the next 7 days with its milestones (50 % now, 75 % and 100 % in 3 hours), which "My subscriptions" shows
- *  as "When free again". */
+/** Where a line of a preview first reaches 50, 75 and 100 %, as the hub's `milestones` gives them: null for a line
+ *  without any value. */
+const milestonesOf = (x: readonly number[], values: readonly (number | null)[]) =>
+  values.every((value) => value === null)
+    ? null
+    : [50, 75, 100].map((mark) => {
+        const index = values.findIndex((value) => value !== null && value >= mark);
+        return { mark, at: index < 0 ? null : iso(x[index]!) };
+      });
+
+/** The chart's preview as long as its range (`ahead`), which every read with a course asks for and the hub then always
+ *  sends (`preview(..., ahead)`): measured, `free` now and 100 % from the reset in 3 hours on when that lies inside it;
+ *  without a figure the lines of `rows` without a value and without milestones, as `hubLines` gives them. */
+const ahead = (target: string, free: number | null, rows = [account(SUB)]) => {
+  const query = new URLSearchParams(target.split('?')[1]);
+  if (!query.has('ahead')) return null;
+  const length = Number(query.get('ahead')) * 1000;
+  if (free === null) return preview(NOW, hubLines(NOW, rows), undefined, length);
+  const recovers = length > 3 * 3_600_000;
+  const x = recovers ? [NOW, NOW + 3 * 3_600_000, NOW + length] : [NOW, NOW + length];
+  const values = recovers ? [free, 100, 100] : [free, free];
+  return preview(
+    NOW,
+    [{ category: 'workspace', provider: 'claude', values, milestones: milestonesOf(x, values), held: [] }],
+    x,
+    length,
+  );
+};
+
+/** The figures of the one subscription: net 8.1 % free (for Fable 15 %), its course and the chart's preview for the
+ *  window asked for, and the preview of the next 7 days with its milestones (50 % now, 75 % and 100 % in 3 hours), which
+ *  "My subscriptions" shows as "When free again". */
 const measured = (free: number, target: string) =>
   variant(NOW, [account(SUB, { measured_at: iso(NOW - 5 * 60_000), state: 'usable', figure: figure(free, true) })], {
     sections: [
@@ -132,14 +162,36 @@ const measured = (free: number, target: string) =>
         ],
       },
     ]),
+    ahead: ahead(target, free),
     history: course(target, free),
   });
 
 /** The figures of the hub: `measured`, or without a headline a subscription without a reading yet, as the hub gives it -
  *  no figure, its part left out as `unmeasured`, so "DFX Workspace" has no headline (`assertHubAnswer` refuses a
- *  headline of null beside a part with a figure), and its course the same steps without a value. */
+ *  headline of null beside a part with a figure), and its course and the chart's preview the same steps without a
+ *  value. */
 const figures = (free: number, target: string, withHeadline = true) =>
-  withHeadline ? measured(free, target) : variant(NOW, [account(SUB)], { history: course(target, null) });
+  withHeadline
+    ? measured(free, target)
+    : variant(NOW, [account(SUB)], { ahead: ahead(target, null), history: course(target, null) });
+
+/** The figures of a user without a subscription: no section and no line, and for a read with a course its steps and
+ *  the chart's preview without a line. */
+const none = (target: string) => {
+  const steps = course(target, null);
+  return variant(NOW, [], { ahead: ahead(target, null, []), history: steps === null ? null : { ...steps, lines: [] } });
+};
+
+/** The hub's answer to a read of the summary with the variant of `of` (8.1 % free, for Fable 15 %): only the variant
+ *  asked for (`variant`, the other one null; both without it), and `owner_requests` in every answer - none here, no
+ *  subscription asks its owner for anything. */
+const summaryOf = (target: string, of: (free: number) => ReturnType<typeof variant>) => {
+  const only = new URLSearchParams(target.split('?')[1]).get('variant');
+  const general = only === 'fable' ? null : of(8.1);
+  const fable = only === 'general' ? null : of(15);
+  const found = asked(NOW, [], general ?? fable!, fable ?? general!);
+  return { ...found, general, fable };
+};
 
 /** A user with one subscription of their own; the hub's summary as `figures` gives it. */
 async function world(options: { headline?: boolean; on?: boolean } = {}): Promise<CredWorld> {
@@ -167,9 +219,7 @@ async function world(options: { headline?: boolean; on?: boolean } = {}): Promis
     { id: SUB },
   );
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
-  t.client.on(SUMMARY, (_body, target) =>
-    answer(NOW, figures(8.1, target, options.headline ?? true), figures(15, target, options.headline ?? true)),
-  );
+  t.client.on(SUMMARY, (_body, target) => summaryOf(target, (free) => figures(free, target, options.headline ?? true)));
   t.client.on(ACROSS, () => ({
     total: COUNTERS,
     orgs: [{ org_id: t.org, summary: COUNTERS }],
@@ -282,7 +332,7 @@ describe('the start page of net free', () => {
   it('shows a user without a subscription the empty text of "My subscriptions" and the overview of the tasks', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
-    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
+    t.client.on(SUMMARY, (_body, target) => summaryOf(target, () => none(target)));
     start(t);
     expect(await screen.findByTestId('home.netfree.empty')).toHaveTextContent(
       'No subscription yet. Add one and the platform logs it in and measures it for you.',
