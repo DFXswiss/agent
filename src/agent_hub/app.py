@@ -20,6 +20,7 @@ pool it opened.
 from __future__ import annotations
 
 import asyncio
+import gc
 import re
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -108,6 +109,18 @@ def _configure_registries(config: HubConfig) -> None:
     event_store.configure(config.features.off_kinds())
 
 
+def freeze_start_heap() -> None:
+    """Collect once, then move every object the start built into the permanent generation (`gc.freeze`), right before
+    the hub serves (ADR-1300).
+
+    Those objects - modules, the routes, the models and their validators, the registries - live as long as the process.
+    Each full collection of the collector walks every object of the oldest generation, so these alone made each one
+    take tens of milliseconds, and it runs inside whichever request allocated at that moment. Frozen, they are no
+    longer walked; what the hub allocates while it serves is collected as before."""
+    gc.collect()
+    gc.freeze()
+
+
 def create_app(
     config: HubConfig,
     *,
@@ -118,8 +131,10 @@ def create_app(
     jobs: Iterable[Job] | None = None,
     run_jobs: bool = True,
     read_log_window: float = READ_WINDOW_SECONDS,
+    freeze_heap: bool = False,
 ) -> FastAPI:
-    """The hub app; the defaults discover every extension point (tests pass their own)."""
+    """The hub app; the defaults discover every extension point (tests pass their own). With `freeze_heap` (the
+    served hub, `agent_hub.cli.build_server`) the start ends with `freeze_start_heap`."""
     key_resolvers = dict(merge_mappings(KEY_RESOLVERS) if resolvers is None else resolvers)
     check_resolvers(key_resolvers)
     job_list = check_jobs(concat_sequences(JOBS) if jobs is None else jobs)
@@ -162,6 +177,8 @@ def create_app(
         await stream.start()
         if run_jobs:
             runner.start()
+        if freeze_heap:
+            freeze_start_heap()
         try:
             yield
         finally:
