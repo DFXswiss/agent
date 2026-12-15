@@ -1489,8 +1489,9 @@ def decide(
         record(connection, facts, order, reader.candidates, trigger=trigger, former=former, since=judged.since)
         bind(connection, facts, order, catalog)
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects)
-    # also for an order that stays as it is: the organization's subscriptions may be out only now (a device that
-    # reported its reading later), and the notice of the outage is written once all the same (`rules._TOLD`)
+    # also for an order that stays as it is, when a decision is made for it all the same; a waiting order the periodic
+    # job does not decide again is covered by its own check per organization (`agent_hub.models.occasions.outages`);
+    # either way the notice of an outage is written once (`rules._TOLD`)
     found += _outage(connection, facts, order, reader, verified or (lambda held: platform_state(held, root_key)))
     if notices is not None:
         notices.extend(found)

@@ -364,7 +364,8 @@ def test_the_periodic_job_frees_the_sessions_of_one_release_at_their_own_times(k
         elapsed = keys.hub.clock() - release
         free = [session for session in sessions if _current(keys, session)[4] is None]
         assert sorted(free) == sorted(session for session in sessions if access.offset(session) <= elapsed)
-        freed += [session for session in free if session not in freed]
+        # sessions freed within one step of 5 s are ordered by their offsets as well (Review 1 at f23a538)
+        freed += sorted((session for session in free if session not in freed), key=access.offset)
         keys.hub.clock.advance(5)
     assert freed == sorted(sessions, key=access.offset)
 
@@ -508,24 +509,44 @@ def test_a_file_on_two_devices_is_judged_by_its_newest_reading(keys: Keys) -> No
     assert _notices(keys) == [(admin, keys.org, format_time(release)) for admin in _admins(keys)]
 
 
-def test_an_outage_seen_only_later_is_told_with_an_order_that_stays(keys: Keys) -> None:
-    """2026-12-15, Review 2: the organization's subscriptions run out only after the session's order was made - the
-    other device reports its file used up later -, and the decision made again keeps the order as it is: the notice is
-    written all the same, once."""
+def test_an_outage_seen_only_later_is_told_by_the_periodic_job(keys: Keys) -> None:
+    """2026-12-15, Review 2 and Review 1 at f23a538: the organization's subscriptions run out only after the session's
+    order was made - the other device reports its file used up later. The waiting order stays as it is, so neither a
+    reading nor the periodic job decides again for it; the job's check per organization (`occasions.outages`) tells
+    the admins all the same, once, however many passes follow."""
     _platform(keys)
     keys.bill.platform(keys.issuer)
-    release = T0 + timedelta(hours=1)
+    now = keys.hub.clock()
+    release = now + timedelta(hours=1)
     _used_up(keys, release)
-    _files(keys, keys.issuer, _subscription("max-01", "usable", fetched_at=format_time(T0)))
+    _files(keys, keys.issuer, _subscription("max-01", "usable", fetched_at=format_time(now)))
     session = _session(keys, keys.device)
-    order = _decide(keys, session, T0, applied=True)
+    order = _decide(keys, session, now, applied=True)
     assert order is not None
     assert order.wait_until is not None
     assert _notices(keys) == []  # the organization's other file is free: no outage
     seq = _current(keys, session)[0]
     full = window("five_hour", 100, format_time(release))
-    _files(keys, keys.issuer, _subscription("max-01", "usable", windows=[full], fetched_at=format_time(T0)))
-    for minutes in (1, 2):
-        _decide(keys, session, T0 + timedelta(minutes=minutes), again=True)
+    _files(keys, keys.issuer, _subscription("max-01", "usable", windows=[full], fetched_at=format_time(now)))
+    occasions.read(keys.hub, ["operator:max-01"], keys.hub.clock())
+    for _ in range(3):
+        occasions.review(keys.hub)
+        keys.hub.clock.advance(60)
     assert _current(keys, session)[0] == seq  # the order stays as it is
     assert _notices(keys) == [(admin, keys.org, format_time(release)) for admin in _admins(keys)]
+
+
+def test_a_failed_check_of_the_outages_stops_no_pass(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The check per organization of a pass fails (a database error): it is logged, the pass ends as before and tells
+    nobody."""
+    _platform(keys)
+    _used_up(keys, keys.hub.clock() + timedelta(hours=1))
+    assert _decide(keys, _session(keys, keys.device), keys.hub.clock(), applied=True) is not None
+    keys.execute("DELETE FROM hub.notification WHERE kind = 'model.access_none'")  # test setup only
+
+    def failing(*_args: Any) -> Outage | None:
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(access, "org_outage", failing)
+    assert occasions.review(keys.hub) >= 0
+    assert _notices(keys) == []
