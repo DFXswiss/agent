@@ -296,9 +296,10 @@ export function HomeScreen() {
  * organization and the others where the others have some (`tileScope`, worded without the tile, which this page has
  * not), else the hub's number of the situation's tasks here, which "Show all {n}" named (nothing while the counters are
  * unknown); for "Needs a decision" the link to the user's subscriptions that need their owner with the hub's number of
- * them, which the situation's link on the tasks counts beside the tasks and this list does not list (their one place is
- * "My subscriptions", rule E-61); then the other organizations with tasks of the situation and the hub's number of each
- * (`ElsewhereList` of the start page's overview), each a link to the same situation there – nothing while there is none.
+ * them, which the number "Needs a decision" of the start page counts beside the tasks and this list does not list
+ * (their one place is "My subscriptions", rule E-61); then the other organizations with tasks of the situation and the
+ * hub's number of each (`ElsewhereList` of the start page's overview), each a link to the same situation there –
+ * nothing while there is none.
  */
 function SituationScope({ org, show }: { readonly org: string; readonly show: Tile }) {
   const { t, locale } = useI18n();
@@ -371,7 +372,8 @@ export function HomeSituationScreen() {
       back={back}
       // what the situation means, its numbers here and elsewhere and the other organizations with tasks of it, which the
       // start page named at its list and beside its tiles: here while the start page of net free is on (ADR-1189),
-      // whose page names none of them
+      // whose page names only the number of each situation over every organization (and what the situations behind
+      // "More situations" mean)
       {...(netFree && {
         intro: (
           <>

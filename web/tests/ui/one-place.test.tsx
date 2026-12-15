@@ -215,7 +215,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     ],
     reason:
       "the other organizations with tasks of a situation and the hub's number of each: beside the tiles of the start " +
-      'page, and on the sub-page of the situation while the start page of net free shows no tile (ADR-1189) - one ' +
+      'page, and on the sub-page of the situation while the start page of net free shows the numbers of the ' +
+      'situations without the other organizations (ADR-1189) - one ' +
       'component, the same counters, never both at once; likewise the other organizations with open tasks of the ' +
       'view by person, on the sub-page of every person while the start page of net free is on',
   },

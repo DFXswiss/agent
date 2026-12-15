@@ -199,7 +199,7 @@ The hub is operated as exactly one process
     The hub also refuses its fields in existing routes with `400 request_invalid` and the field's pointer, and leaves its fields out of its answers.
     Which environment has a feature on is the file's line and nowhere else: switching a feature on or off in an environment is a change of exactly that one line in a pull request (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), so this document names the switches, never their positions.
     `cost_monitoring` is the switch of the two routes of §4.11b (ADR-1010 §6).
-    `start_net_free` is the switch of the start page of the web client that shows the net free figure of "DFX Workspace" and its course (contracts/changes/START-NET-FREE.md); no route of the hub is behind it.
+    `start_net_free` is the switch of the start page of the web client that shows the net free figure of "DFX Workspace", its course and the numbers of the situations without a single task (contracts/changes/START-NET-FREE.md); no route of the hub is behind it.
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `GET /v1/public/vm-offers` **(rule E-84 point 8, ADR-1085 D14)**

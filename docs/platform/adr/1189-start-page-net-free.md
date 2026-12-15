@@ -56,7 +56,8 @@ While the switch is off, `/o/:org` is the situation view of 06-web.md §4.0 as b
 
 ### 2. One source of the figure
 
-The figure and the course are the hub's (rule E-58, CONTRIBUTING.md "The frontend shows what the database holds"): the page reads exactly what "My subscriptions" reads, `GET /v1/me/subscriptions` and `GET /v1/me/subscriptions/summary` with the window of the chosen range, and computes nothing.
+The figure and the course are the hub's (rule E-58, CONTRIBUTING.md "The frontend shows what the database holds"): for them the page reads exactly what "My subscriptions" reads, `GET /v1/me/subscriptions` and `GET /v1/me/subscriptions/summary` with the window of the chosen range, and computes nothing.
+The numbers of the situations come from the counters of the situation view (section 9).
 Both pages use the same components of `web/src/ui/subscriptions/NetFree.tsx`: `useSubscriptionsRead` (the reads, the load state, the sign-in of a locked session), `useFreeFigure` (the figure) and `NetFreeChart` (the chart below its controls).
 So the two places show the same number from the same answer, and a change of the figure or the chart changes both.
 
@@ -64,6 +65,7 @@ So the two places show the same number from the same answer, and a change of the
 
 The page discloses nothing new: it shows to a user what "My subscriptions" shows to the same user, the user's own subscriptions and the shared ones the hub lists for them, with the same rights.
 It shows nothing about the organization of the route; the figure is the user's, the same in every organization.
+The numbers of the situations are those the situation view shows to the same user, counted by the hub over every organization of the user (section 9).
 Only for the address `?new=1` it uses the organization's state the app already holds (its verified log, no further request) to choose the workgroup of "New task" (section 5).
 The states are those of "My subscriptions":
 

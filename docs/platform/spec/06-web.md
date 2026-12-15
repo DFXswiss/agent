@@ -1325,7 +1325,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   second); works fully on a phone (single column, controls
   ≥ 44 px).
 - **Start page of net free** ([ADR-1189](../adr/1189-start-page-net-free.md); the owner, 2026-12-14: „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“).
-  While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` and nothing of the situation view above.
+  While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` instead of the situation view above.
+  Of the situation view only its summary stands there, as numbers without a single task (item 4).
   The page shows, in this order, and nothing else (the owner's tidy-up of 2026-12-15: no visible heading, no link to "My subscriptions", no milestones "When free again", the overview of the tasks back):
   1. the heading "Home" for screen readers only (`sr-only`), the page's one heading of level 1;
   2. one compact row (`home.netfree.chart.head`, wrapping where the width ends): the summary `home.netfree.overview` in its inline form with one figure, "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`), beside the range and "Preview" of the chart, whose controls keep their 44 px;
