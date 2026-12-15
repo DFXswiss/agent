@@ -1,4 +1,4 @@
--- 20261215092422_urgency_figure: the figure of an organization per variant as the hub last computed it for the urgency hold (ADR-1148 section 7)
+-- 20261215092422_urgency_figure: the figure of an organization per variant as the hub last computed it for the urgency hold (ADR-1148 section 6 point 5)
 -- requires: 20261214121724_urgency_hold
 --
 -- One row per organization and variant (`general`, `fable`; `agent_hub.urgency.store.keep_figures`): the figure of

@@ -598,7 +598,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "urgency_figure": (
             "latest",
             "one per organization and variant, the figure the hub last computed for the holds by urgency, replaced by a"
-            " newer computation (ADR-1148 section 7)",
+            " newer computation (ADR-1148 section 6 point 5)",
         ),
         "urgency_hold": (
             "record",
