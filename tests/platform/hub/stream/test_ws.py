@@ -327,7 +327,8 @@ def test_the_proposed_hardware_name_is_kept_until_a_new_one_comes(hub: HubHarnes
     key = hub.keys.device()
     device = key.principal.principal_id
     assert device is not None
-    assert _name_hint(hub, device) is None
+    # the test device was inserted as a Mac mini M6 that had reported its hardware (`HubHarness.keys`, ADR-1085 D15)
+    assert _name_hint(hub, device) == "Mac mini M6"
     for header, expected in (
         ("Mac%20Studio%20M5%20Ultra", "Mac Studio M5 Ultra"),
         (None, "Mac Studio M5 Ultra"),  # no header: the stored proposal stays

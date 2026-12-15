@@ -303,6 +303,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'WindowedList (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
+  'src/ui/screens/task/glance/GlancePulls.tsx': {
+    count: 1,
+    reason:
+      'the stages of one pull request: the branches of its release flow after its base (closed list of ' +
+      'src/agent_hub/pulls/core_repos.json, at most three); its pull requests are an OverviewList and the ' +
+      'WindowedList task.glance.pulls',
+  },
   'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:

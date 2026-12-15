@@ -142,6 +142,7 @@
       "/o/:org/milestones/:milestone/items",
       "/monitors",
       "/monitors/all",
+      "/o/:org/t/:task/pulls",
       "/offers"
     ]
   },

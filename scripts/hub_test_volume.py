@@ -123,6 +123,7 @@ COUNTS: dict[str, int] = {
     "vault_items": 24,
     "direct_messages": 40,
     "monitors": 120,
+    "core_pulls": 120,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -132,7 +133,9 @@ the items of the joined user's personal vault collection (ADR-904 S1e), more tha
 of its full list show; they are sealed under the user's credential key, which this process never holds, so the user's
 own side writes them (`web/e2e/volume/fixtures.ts` `ownVaultItems`) - the seed only names the count.
 `direct_messages`: the long messages of the founder to a joined user (ADR-1050), one conversation of more than ten
-messages, written when the user has joined (`joined`), since they are sealed to the user's key."""
+messages, written when the user has joined (`joined`), since they are sealed to the user's key.
+`core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
+glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred."""
 FLEET_ONLINE = 3
 """How many of the further devices of the fleet are online (the volume device itself stays offline)."""
 FLEET_SAMPLE_SECONDS = 20.0
@@ -471,6 +474,8 @@ class Seeder:
         lap("log queries")
         self.monitors(org, tasks, counts["monitors"])
         lap("monitors")
+        self.core_pulls(org, tasks[0], counts["core_pulls"])
+        lap("core pulls")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -1135,6 +1140,55 @@ class Seeder:
                         (task, start + timedelta(minutes=index)) for index, task in enumerate(tasks[2 : 2 + count])
                     )
                 ],
+            )
+
+    def core_pulls(self, org: Org, task: str, count: int) -> None:
+        """`count` pull requests of a core repository linked to the big task (TASK-GLANCE; the glance lists at most
+        100): every third one merged with its stages on `staging` (reached) and `main` (outstanding), the others open,
+        as the pull reader of ADR-1137 and the job `glance.stages` write them - rows without content, inserted directly
+        like the tasks themselves."""
+        start = now() - timedelta(days=1)
+        repo = str(uuid7())
+        sha = "a" * 40
+        pulls: list[tuple[Any, ...]] = []
+        links: list[tuple[Any, ...]] = []
+        stages: list[tuple[Any, ...]] = []
+        for number in range(1, count + 1):
+            at = start + timedelta(minutes=number)
+            merged = number % 3 == 0
+            pulls.append(
+                (
+                    str(uuid7()), org.id, repo, number, f"Volume pull request {number}", "volume", False,
+                    "merged" if merged else "open", f"feature-{number}", sha, at, at, at if merged else None,
+                    at if merged else None, "waiting",
+                )
+            )  # fmt: skip
+            links.append((str(uuid7()), org.id, repo, number, task, str(uuid7()), at))
+            if merged:
+                stages.append((str(uuid7()), org.id, repo, number, "staging", "reached", "ancestor", at, sha, at))
+                stages.append((str(uuid7()), org.id, repo, number, "main", "outstanding", None, None, None, at))
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
+                " VALUES (%s, %s, 'dfxswiss/agent', %s, 'ok', 60)",
+                (repo, org.id, start),
+            )
+            cursor.executemany(
+                "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
+                " head_sha, created_at, updated_at, merged_at, closed_at, class, counted, merge_ready, release,"
+                " read_at, written_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'develop', %s, %s, %s, %s, %s, %s, %s,"
+                " true, false, false, %s, 'reconcile')",
+                [(*pull, start) for pull in pulls],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, 'created', 'operation', %s)",
+                links,
+            )
+            cursor.executemany(
+                "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
+                " carrier_sha, checked_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                stages,
             )
 
     def platform_invites(self, count: int) -> None:
