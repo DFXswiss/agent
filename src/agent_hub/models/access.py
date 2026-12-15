@@ -1048,13 +1048,16 @@ Verified = Callable[[Connection], PlatformState | None]
 
 class Pass:
     """What the decisions of one pass or request read once, however many sessions they decide for (ADR-1191 section 4):
-    the verified platform state (`read`, called at the first ask) and the organizations' kept figures of the urgency
-    rule (`figures`, `urgency.rule.Kept`: one indexed read per organization, no computation). A `Verified`."""
+    the verified platform state (`read`, called at the first ask), the organizations' kept figures of the urgency
+    rule (`figures`, `urgency.rule.Kept`: one indexed read per organization, no computation) and the open holds of the
+    sessions it decides for (`holds`, `urgency.store.Holds`: one statement for the sessions the pass names). A
+    `Verified`."""
 
     def __init__(self, read: Verified) -> None:
         self._read = read
         self._found: list[PlatformState | None] = []
         self.figures = urgency.Kept()
+        self.holds = urgency_store.Holds()
 
     def __call__(self, connection: Connection) -> PlatformState | None:
         if not self._found:
@@ -1673,18 +1676,19 @@ def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
 ) -> urgency.Subject:
     """The session as the rule of the hold by urgency judges it (ADR-1148 section 2), with the order the walk gave
     it: its source, whether it waits of its own, and the variant of the figure by the model it runs on a subscription
-    (`Reader.model`, as `Scope.family` ranks the candidates). Whether it is the hosted orchestrator is asked only for an
-    order on the organization's subscriptions, the only one the rule could hold. `raised_from`: the urgency before the
-    raise this decision is made for (ADR-1148 section 3 point 3), None for every other look."""
+    (`Reader.model`, as `Scope.family` ranks the candidates); it reads nothing. `hosted` is the hosted orchestrator an
+    organization's subscriptions serve (`pool_org`); whether it is the hosted orchestrator without one is asked by the
+    rule itself, only for a session it would otherwise hold (`_over`). `raised_from`: the urgency before the raise this
+    decision is made for (ADR-1148 section 3 point 3), None for every other look."""
+    del connection  # the session's rights profile is read by the rule only where it matters (`_over`)
     assert facts.task is not None  # `SESSION` joins the task
     model = reader.model()
-    pooled = order.source in urgency.POOLED
     return urgency.Subject(
         session=facts.session,
         task=facts.task,
         org=reader.org,
         depth=facts.depth,
-        hosted=hosted is not None or (pooled and _orchestrator(connection, facts)),
+        hosted=hosted is not None,
         obeys=facts.obeys,
         urgency=facts.urgency,
         fable=model is not None and quotas.model_family(model) == quotas.FABLE,
@@ -1711,14 +1715,34 @@ def _once(facts: Facts) -> Pass:
 
 
 def _over(
-    connection: Connection, facts: Facts, subject: urgency.Subject, order: Order
-) -> tuple[Order, urgency.Verdict]:
+    connection: Connection,
+    facts: Facts,
+    subject: urgency.Subject,
+    order: Order,
+    current: Sequence[Any] | None = None,
+) -> tuple[Order, urgency.Verdict | None]:
     """The rule of the hold by urgency laid over the walk's order (ADR-1148 section 4 point 1): a held order keeps the
     walk's access (kind, source, key) and waits until the hub's next look, without the choice of DFX access - a hold
-    never moves a session to another access; every other order stays as the walk gave it. While the feature is off
-    nothing is held (an open hold ends, `switch_off`)."""
+    never moves a session to another access; every other order stays as the walk gave it.
+
+    While the feature is off the rule adds nothing to a decision (ADR-1148 section 9 point 2, ADR-1191 section 6): no
+    statement, no verdict (None). Only a current order that is still held (`CURRENT`, its reason `urgency_hold`) is
+    judged then, which reads its open hold and ends it (`switch_off`); every other open hold the job `urgency.sweep`
+    ends while the switch is off. While it is on, the open hold and the kept figure come from the decision's pass (one
+    statement each per pass, `Pass.holds`, `Pass.figures`), and the rights profile is read only for a session the rule
+    would otherwise hold (`_orchestrator`)."""
+    on = urgency.enabled()
+    if not on and (current is None or current[REASON_AT] != urgency.REASON):
+        return order, None
     once = _once(facts)
-    verdict = urgency.judge(connection, subject, on=urgency.enabled(), figure=once.figures)
+    verdict = urgency.judge(
+        connection,
+        subject,
+        on=on,
+        figure=once.figures,
+        held=once.holds,
+        orchestrator=lambda: _orchestrator(connection, facts),
+    )
     if not verdict.hold:
         return order, verdict
     return Order(order.kind, order.source, order.key, wait_until=verdict.until, reason=urgency.REASON), verdict
@@ -1756,7 +1780,7 @@ def _judge(
     walked = fixed or _program_order(connection, facts) or _walked(connection, facts, reader, hosted, runs)
     # the hold by urgency over the walk's order, judged on the true times (`Facts.waiting` is without the offset)
     subject = _subject(connection, facts, reader, hosted, walked, raised_from)
-    order, verdict = _over(connection, facts, subject, walked)
+    order, verdict = _over(connection, facts, subject, walked, current)
     # every wait - also the one of the second program's own step and the next look of a hold - is spread once, as
     # `facts_of` takes the offset off; an order fixed without a walk is not
     order = order if fixed is not None else spread(facts.session, order)
@@ -1764,8 +1788,8 @@ def _judge(
         return Judged(order, reader, since, holds=True, changed=False)
     waits = _spreading(facts)
     if current is not None and order.wait_until is None and waits is not None:
-        ends = verdict.opened is not None and not verdict.hold
-        if ends and verdict.cause != urgency.URGENCY:
+        ends = verdict is not None and verdict.opened is not None and not verdict.hold
+        if ends and verdict is not None and verdict.cause != urgency.URGENCY:
             # a hold the look ends while the session still waits for its own offset (`spread`): it stays held - its
             # order, its reason and its open row - until the session is really released, at the first look past the
             # offset; a raise of the urgency ends it at once, without the offset (ADR-1148 section 3 point 3)
@@ -1774,7 +1798,7 @@ def _judge(
             # the release has passed, the session's own offset has not: it waits on as ordered (`spread`)
             order = Order(current[0], current[1], current[2], waits, current[3]["dfx_choice"])
     decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
-    changed = current is None or tuple(current) != decided or verdict.differs
+    changed = current is None or tuple(current[:REASON_AT]) != decided or (verdict is not None and verdict.differs)
     return Judged(order, reader, since, holds=False, changed=changed, subject=subject, verdict=verdict)
 
 
@@ -2055,8 +2079,11 @@ def _written(
     return moves.stayed(connection, task, session, former.access, cause, now=facts.now)
 
 
-CURRENT = "SELECT kind, source, key, wait, applied FROM hub.session_access WHERE session_id = %s"
-"""The current order of a session as far as a new decision is compared with it."""
+CURRENT = "SELECT kind, source, key, wait, applied, cause->>'reason' FROM hub.session_access WHERE session_id = %s"
+"""The current order of a session as far as a new decision is compared with it (`(kind, source, key, wait,
+applied)`), and the reason it names (`REASON_AT`; only the rule of the hold by urgency reads it, `_over`)."""
+REASON_AT = 5
+"""The place of the order's reason in a row of `CURRENT`, after the five columns a decision compares."""
 
 
 def decide_placed(
@@ -2111,8 +2138,11 @@ def decide_again(
     asked = sorted(set(sessions))
     # every task row first, in one order, before the first decision takes the lock of the audit chain
     lock_tasks(connection, asked)
-    # one pass for all of them: the platform state and each organization's figure are read once (ADR-1191 section 4)
+    # one pass for all of them: the platform state and each organization's figure are read once (ADR-1191 section 4),
+    # and the open holds of all of them in one statement at the first ask - after the task rows are locked, so a hold
+    # read before (a look of `changes`) is read again
     verified = _pass(verified, known.root_key)
+    verified.holds.expect(asked)
     for session in asked:
         decide(
             connection,

@@ -5,7 +5,9 @@ organization with a live main session on its subscriptions (`figures`, `store.li
 computed in a transaction that locks nothing, stored in one short upsert of its own. The decisions of the rule
 (`agent_hub.urgency.rule.Kept`), `GET /v1/tasks/{task}` and `GET /v1/me/subscriptions/summary` read that figure, at most
 about a minute old, and compute none (ADR-1191 section 4). The end runs whatever the feature switch says: a hold kept
-while the feature was on still ends with its session."""
+while the feature was on still ends with its session. While the switch is off the job also ends the open holds of live
+sessions (cause `switch_off`) and decides again for their sessions (`switched_off`), so no decision reads anything of
+the rule while the switch is off."""
 
 from __future__ import annotations
 
@@ -37,10 +39,29 @@ def figures(context: Any) -> int:
             return store.keep_figures(connection, computed, now)
 
 
+def switched_off(context: Any) -> int:
+    """While the switch is off, end the open holds of live sessions (cause `switch_off`, `store.end_switched_off`) and
+    then decide again for those sessions through the path of every reported fact (`occasions.reported`, a transaction
+    of its own that locks the task rows first): the decision finds no hold, gives the walk's order, clears the
+    session's wait and derives the task again. A decision no longer meets such a hold, so it reads nothing of the rule
+    while the switch is off (ADR-1148 section 9 point 2). How many holds ended; none while the switch is on."""
+    if context.config.features.enabled(URGENCY_QUOTA_PAUSE):
+        return 0
+    from agent_hub.models import access, occasions  # noqa: PLC0415 - the decision of the access imports this area
+
+    now = context.clock()
+    with context.pool.connection() as connection, connection.transaction():
+        sessions = store.end_switched_off(connection, now)
+    if sessions:
+        occasions.reported(context, sorted(set(sessions)), now, trigger=access.TIMER)
+    return len(sessions)
+
+
 def sweep(context: Any) -> int:
     """One pass; the number of holds it ended (logged when there were some)."""
     with context.pool.connection() as connection, connection.transaction():
         ended = store.end_ended(connection, context.clock())
+    ended += switched_off(context)
     if ended:
         LOG.info("urgency.sweep ended=%d", ended)
     figures(context)

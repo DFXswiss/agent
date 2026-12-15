@@ -80,6 +80,8 @@ it every 60 s): an older one is no figure - nothing is held by it, and an open h
 
 Figure = Callable[[Connection, UUID, datetime, bool], "OrgFigure | None"]
 """How the rule reads the figure of an organization: `(connection, org, now, fable)`."""
+Held = Callable[[Connection, UUID], "OpenHold | None"]
+"""How the rule reads the open hold of a session: `(connection, session)`."""
 
 KEPT = "SELECT variant, free_percent, measured_at FROM hub.urgency_figure WHERE org_id = %s AND computed_at > %s"
 """The kept figures of an organization computed within `STALE` (the primary key of `hub.urgency_figure`)."""
@@ -256,14 +258,19 @@ def judge(
     *,
     on: bool,
     figure: Figure = kept_figure,
+    held: Held | None = None,
+    orchestrator: Callable[[], bool] | None = None,
 ) -> Verdict:
     """The verdict of the rule for `subject` (module docstring); it reads and writes nothing else. `on`: the feature
     is on; `figure`: how the kept figure is read (`kept_figure`, or the `Kept` of the decision's pass; a test may give
-    its own)."""
+    its own); `held`: how the open hold of the session is read (`store.open_hold`, or the `store.Holds` of the
+    decision's pass); `orchestrator`: whether the session is the hosted orchestrator after all (section 2 point 4),
+    asked only for a session the rule would otherwise hold or keep holding - the figure is below the threshold, or an
+    open hold stands - so a session far from a hold costs no lookup of its rights profile (ADR-1191 section 6)."""
     from agent_hub.models.access import recheck  # noqa: PLC0415 - the decision of the access imports this module
     from agent_hub.urgency.store import open_hold  # noqa: PLC0415 - the store imports this module
 
-    opened = open_hold(connection, subject.session)
+    opened = (held or open_hold)(connection, subject.session)
     cause = _fixed(subject, on)
     threshold = THRESHOLDS.get(subject.urgency)
     if cause is not None or threshold is None:
@@ -278,4 +285,7 @@ def judge(
             return _verdict(subject, opened, cause=released, **read)
     elif found.free_percent >= threshold:
         return _verdict(subject, opened, **read)
+    if orchestrator is not None and orchestrator():
+        # the hosted orchestrator is never held (section 2 point 4); an open hold ends as for any session out of scope
+        return _verdict(subject, opened, cause=None if opened is None else ACCESS, **read)
     return _verdict(subject, opened, hold=True, until=recheck(subject.now, HOLD_NEXT, subject.waiting), **read)

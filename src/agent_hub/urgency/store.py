@@ -2,12 +2,13 @@
 `20261214121724_urgency_hold`.
 
 - `open_hold` reads the open hold of a session, `held_sessions` which of several sessions have one (the attention
-  derivation); `record` writes what a verdict of `agent_hub.urgency.rule.judge`
+  derivation), `Holds` the open holds of the sessions of one pass of decisions in one statement; `record` writes what a verdict of `agent_hub.urgency.rule.judge`
   changes - a new row with the audit `session.urgency_held` and the log line `urgency.held`, or the end of the open row
   with the audit `session.urgency_released` and the log line `urgency.released` (actor `hub`, with the task and the
   session; logger `agent_hub.scheduler`, beside `access.chosen`). The caller holds the task's row lock and writes in
   the transaction that records the order (`agent_hub.models.access.decide`, section 6 point 4).
-- `end_ended` ends the open holds of sessions that ended (cause `ended`; the job `urgency.sweep`).
+- `end_ended` ends the open holds of sessions that ended (cause `ended`; the job `urgency.sweep`), `end_switched_off`
+  those of live sessions while the switch is off (cause `switch_off`; the same job).
 - `open_counts` (the open holds of live sessions) and `totals` (every hold so far), per urgency, for the hub's
   textfile (`agent_hub_urgency_holds`, `agent_hub_urgency_holds_total`, section 8 point 3).
 - `task_hold` is the open hold of a task for `GET /v1/tasks/{task}` (section 7 point 2), `summary_holds` the line of
@@ -91,6 +92,44 @@ def held_sessions(connection: Connection, sessions: Sequence[UUID]) -> set[UUID]
         "SELECT session_id FROM hub.urgency_hold WHERE session_id = ANY(%s) AND released_at IS NULL", (list(sessions),)
     ).fetchall()
     return {UUID(str(row[0])) for row in rows}
+
+
+def open_holds(connection: Connection, sessions: Sequence[UUID]) -> dict[UUID, OpenHold]:
+    """The open holds of `sessions` by session: one statement for all of them on the partial unique index of the open
+    hold (`Holds`)."""
+    rows = connection.execute(
+        f"SELECT {COLUMNS} FROM hub.urgency_hold WHERE session_id = ANY(%s) AND released_at IS NULL", (list(sessions),)
+    ).fetchall()
+    return {UUID(str(row[1])): _hold(row) for row in rows}
+
+
+class Holds:
+    """The open holds of the sessions of one pass of decisions (`agent_hub.models.access.Pass`, ADR-1148 section 4
+    point 1): the sessions a pass will decide for are named first (`expect`, no statement), and the first ask reads
+    the open holds of all of them in one statement (`open_holds`), however many sessions the pass decides for; a
+    session the pass did not name is read with the next ask. Naming a session again drops what was read of it, so a
+    decision made under the task's row lock reads its hold again after the lock (`access.decide_again`). Nothing is
+    read while no decision asks - the switch off (section 9 point 2). A `rule.Held` (`judge`'s `held`)."""
+
+    def __init__(self) -> None:
+        self._found: dict[UUID, OpenHold | None] = {}
+        self._pending: list[UUID] = []
+
+    def expect(self, sessions: Sequence[UUID | str]) -> None:
+        """Name the sessions the pass will decide for; what was read of them before is read again at the next ask."""
+        named = [UUID(str(session)) for session in sessions]
+        for session in named:
+            self._found.pop(session, None)
+        self._pending = [*self._pending, *named]
+
+    def __call__(self, connection: Connection, session: UUID | str) -> OpenHold | None:
+        key = UUID(str(session))
+        if key not in self._found:
+            wanted = sorted({key, *(named for named in self._pending if named not in self._found)})
+            found = open_holds(connection, wanted)
+            self._found.update({named: found.get(named) for named in wanted})
+            self._pending = []
+        return self._found[key]
 
 
 def percent_text(value: float) -> str:
@@ -196,15 +235,39 @@ def end_ended(connection: Connection, now: datetime) -> int:
     read without a lock, then the task rows are locked, in the order of their IDs, before the first audit row takes the
     lock of the audit chain; a hold the periodic review released in between (`_end`) is not counted."""
     found = [_hold(row) for row in connection.execute(ENDED, (list(ENDED_STATES),)).fetchall()]
+    return len(_end_all(connection, found, cause=rule.ENDED, now=now))
+
+
+def _end_all(connection: Connection, found: Sequence[OpenHold], *, cause: str, now: datetime) -> list[OpenHold]:
+    """End the holds `found` (in the order of their tasks and IDs) with `cause` and no figure; the ones ended here. The
+    task rows are locked first, in that order, before the first audit row takes the lock of the audit chain; a hold
+    another transaction ended in between (`_end`) is left out."""
     tasks: dict[UUID, TaskRow] = {}
     for opened in found:
         if opened.task_id not in tasks:
             locked = lock_task(connection, opened.task_id)
             assert locked is not None  # the hub never deletes a task
             tasks[opened.task_id] = locked
-    return sum(
-        _end(connection, tasks[opened.task_id], opened, cause=rule.ENDED, free=None, now=now) for opened in found
-    )
+    return [
+        opened for opened in found if _end(connection, tasks[opened.task_id], opened, cause=cause, free=None, now=now)
+    ]
+
+
+LIVE_HELD = (
+    f"SELECT {', '.join(f'h.{name.strip()}' for name in COLUMNS.split(','))} FROM hub.urgency_hold h"
+    " JOIN hub.session s ON s.id = h.session_id WHERE h.released_at IS NULL AND s.state <> ALL(%s)"
+    " ORDER BY h.task_id, h.id"
+)
+"""The open holds of live sessions (the partial index of the open holds), in the order of their tasks and IDs."""
+
+
+def end_switched_off(connection: Connection, now: datetime) -> list[UUID]:
+    """End the open holds of live sessions while the switch is off (cause `switch_off`, no figure; section 9 point 2),
+    as `end_ended` does; the sessions whose hold ended here. Their orders still wait as held: the job decides again for
+    these sessions afterwards (`agent_hub.urgency.jobs.sweep`), and that decision, which finds no hold, gives the
+    walk's order, clears the session's wait and derives the task again."""
+    found = [_hold(row) for row in connection.execute(LIVE_HELD, (list(ENDED_STATES),)).fetchall()]
+    return [opened.session_id for opened in _end_all(connection, found, cause=rule.SWITCH_OFF, now=now)]
 
 
 LIVE_OPEN = (

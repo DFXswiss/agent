@@ -309,8 +309,9 @@ def read(context: Any, keys: Sequence[str], now: datetime, *, trigger: str = acc
     bound.bind(context.config)
     with context.pool.connection() as connection, connection.transaction():
         found = unserved(connection, keys, context.config)
-        # one pass for the looks: the platform state and each organization's figure are read once
+        # one pass for the looks: the platform state, each organization's figure and the open holds are read once
         verified = access.platform_once(context.config.platform_root_key)
+        verified.holds.expect(found)
         asked = [session for session in found if access.changes(connection, session, now, verified)]
     return reported(context, asked, now, trigger=trigger) if asked else []
 
@@ -323,6 +324,8 @@ def review(context: Any) -> int:
         with connection.transaction():
             now = context.clock()
             due = sorted({*_sessions(connection, _DUE, now), *limits.undecided(connection, now)})
+        # the looks read the open holds of all of them in one statement, only when the rule asks (ADR-1148 section 4)
+        verified.holds.expect(due)
         for session in due:
             effects, notices = Effects(), list[Notification]()
             try:
