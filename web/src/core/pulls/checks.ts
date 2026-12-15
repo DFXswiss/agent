@@ -36,8 +36,7 @@ export type MigrationStatus = 'passed' | 'failed' | 'pending';
  * `not_configured` without the hub's GitHub App. The row is then the hub's last read (REVIEW.md E-88: a state names the
  * cause of a read that did not happen; twin of `pullstate._reader_words`). */
 export type HubReader =
-  | { readonly state: 'throttled'; readonly reset_at: string | null }
-  | { readonly state: 'not_configured' };
+  { readonly state: 'throttled'; readonly reset_at: string | null } | { readonly state: 'not_configured' };
 
 /** The state of one pull request as the view shows it. */
 export interface PullState {

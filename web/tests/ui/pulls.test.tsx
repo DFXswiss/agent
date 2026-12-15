@@ -642,7 +642,9 @@ describe('row variants', () => {
     expect(line(refs[0]!)).toHaveTextContent(
       `GitHub's budget of the hub's reader is used up until ${time}: this is the hub's last read.`,
     );
-    expect(line(refs[1]!)).toHaveTextContent("GitHub's budget of the hub's reader is used up: this is the hub's last read.");
+    expect(line(refs[1]!)).toHaveTextContent(
+      "GitHub's budget of the hub's reader is used up: this is the hub's last read.",
+    );
     expect(line(refs[2]!)).toHaveAttribute('data-reader', 'not_configured');
     expect(line(refs[2]!)).toHaveTextContent("The hub has no GitHub App to read with: this is the hub's last read.");
     expect(within(item(refs[3]!)).queryByTestId('pulls.reader')).toBeNull();

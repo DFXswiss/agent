@@ -163,7 +163,8 @@ describe('readStatuses', () => {
     w.client.on(`GET /v1/orgs/${w.org}/pulls/summary`, () => ({
       repos: Object.entries(repos).map(([repo, reader]) => ({ repo, read_error: null, reader })),
     }));
-    for (const repo of ['c/d', 'e/f', 'g/h', 'i/j']) w.client.on(`GET /v1/orgs/${w.org}/pulls/${repo}/1`, () => row(repo, 1));
+    for (const repo of ['c/d', 'e/f', 'g/h', 'i/j'])
+      w.client.on(`GET /v1/orgs/${w.org}/pulls/${repo}/1`, () => row(repo, 1));
     for (const repo of ['k/l', 'm/n'])
       w.client.on(`GET /v1/orgs/${w.org}/pulls/${repo}/1`, () => {
         throw new HubError('not_found', 404);

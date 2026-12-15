@@ -132,11 +132,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the responsible person of one pull-request link: the members of the org (its membership, ' +
       'complete by design like the person of a task in TicketForm; PR-AGE-RESPONSIBLE)',
   },
-  'src/ui/pulls/PullRow.tsx': {
-    count: 3,
-    reason:
-      'late migrations, findings and overlapping pull requests of one migration check (one per migration file, at most 20 each: MIGRATION_LIST_MAX, HOT-54, ADR-504)',
-  },
   'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
     count: 1,
     reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
