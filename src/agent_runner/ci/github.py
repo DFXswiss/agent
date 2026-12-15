@@ -201,9 +201,9 @@ ISSUE_URL = re.compile(r"/issues/([1-9][0-9]{0,9})$")
 
 
 VENDOR_NAMES = "vendor_names"
+"""The reason of a write the GitHub client refused for a vendor or model name of AI (ADR-657)."""
 READY_NOT_PERMITTED = "ready_not_permitted"
 """The kind of a write the GitHub client refused for want of a permit of the Ready rule (ADR-1298)."""
-"""The reason of a write the GitHub client refused for a vendor or model name of AI (ADR-657)."""
 
 
 class GitHubUnavailable(Exception):

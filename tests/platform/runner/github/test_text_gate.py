@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, review_once, text_gate
+from agent_runner.github import identity, ops, review_once, text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
@@ -425,6 +425,28 @@ def test_an_identity_that_cannot_be_opened_is_not_connected(store_dsn: str) -> N
         finally:
             identity.CURRENT.reset(token)
         assert failed.value.code == "github_not_connected"
+        assert github.seen == []
+
+    with_github(store_dsn, github, body)
+
+
+def test_the_ready_rule_refuses_an_identity_that_cannot_be_opened(store_dsn: str) -> None:
+    """`text_gate.ready_checked` on its own (ADR-1298): `draft` false with an identity that no longer opens refuses
+    `github_not_connected` before anything is read - never a pass (fail closed)."""
+    github = GitHub()
+
+    async def body(env: Env) -> None:
+        gone = identity.Resolved(
+            identity_id=uuid7(), owner=ALICE, owner_kind="user", primary=True, source="own", acting_user=ALICE
+        )
+        token = identity.CURRENT.set(gone)
+        try:
+            request = precheck_request(env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": False})
+            with pytest.raises(CheckFailed) as failed:
+                await text_gate.ready_checked(request)
+        finally:
+            identity.CURRENT.reset(token)
+        assert (failed.value.code, failed.value.message) == ("github_not_connected", ops.NOT_CONNECTED)
         assert github.seen == []
 
     with_github(store_dsn, github, body)

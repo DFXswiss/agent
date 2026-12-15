@@ -475,6 +475,13 @@ READY_HIDDEN = 'mutation { # "\n markPullRequestReadyForReview(input: {pullReque
 """The Ready mutation after a comment with a quote: still found on the raw text."""
 
 
+def test_the_ids_of_a_graphql_ready_request() -> None:
+    """Every text of the variables at any depth - also inside lists and tuples - and every string literal of the query."""
+    body = {"query": INLINE, "variables": {"a": ["PR_2", ("PR_3", {"b": "PR_4"})], "n": 1}}
+    found = ready_shapes.shape("POST", "/graphql", body)
+    assert found == ready_shapes.Shape("graphql", frozenset({"PR_1", "PR_2", "PR_3", "PR_4"}))
+
+
 def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
     failed = ops.failure(ReadyRefused(ready_shapes.MESSAGE))
     assert (failed.code, failed.message, failed.retryable) == ("rights_denied", ready_shapes.MESSAGE, False)
@@ -576,6 +583,11 @@ def test_a_permit_lets_exactly_its_pull_request_through() -> None:
         assert ready_shapes.refusal("PATCH", "/repos/o/r/pulls/8", {"draft": False}) == ready_shapes.MESSAGE
         # the same pull request by the repository's ID is a path no permit names
         assert ready_shapes.refusal("PATCH", "/repositories/9/pulls/7", {"draft": False}) == ready_shapes.MESSAGE
+        # ids in a list of the variables, at any depth: every one must be permitted
+        listed = {"query": pull_update.TO_READY, "variables": {"input": {"ids": ["PR_1", "PR_2"]}}}
+        assert ready_shapes.refusal("POST", "/graphql", listed) == ready_shapes.MESSAGE
+        assert ready_shapes.refusal("POST", "/graphql", {**listed, "variables": {"ids": ("PR_1",)}}) is None
+        assert ready_shapes.refusal("POST", "/graphql", {**listed, "variables": {"ids": [["PR_1"], "PR_2"]}})
         assert ready_shapes.refusal("POST", "/repos/o/r/pulls", {"title": "t"}) == ready_shapes.MESSAGE
     finally:
         ready_shapes.PERMIT.reset(token)
@@ -676,6 +688,15 @@ def test_a_web_request_never_takes_a_pull_request_out_of_draft(params: dict[str,
 def test_other_web_requests_pass_the_ready_check(params: dict[str, Any]) -> None:
     web.check(params)
     assert web.ready_refusal(params) is None
+
+
+def test_a_web_request_whose_address_does_not_read_is_refused() -> None:
+    """`check` refuses an address out of form first (`params_invalid`); `ready_refusal` on its own refuses it too."""
+    params = web_params("POST", "http://api.github.com/repos/o/r/pulls", json.dumps({"draft": True}))
+    with pytest.raises(CheckFailed) as failed:
+        web.check(params)
+    assert failed.value.code == "params_invalid"
+    assert web.ready_refusal(params) == ready_shapes.MESSAGE
 
 
 def test_the_hubs_reader_never_sends_the_mutation() -> None:

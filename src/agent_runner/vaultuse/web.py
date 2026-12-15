@@ -234,8 +234,8 @@ def ready_refusal(params: Mapping[str, Any]) -> str | None:
     from agent_runner.github.review_once import web_texts  # noqa: PLC0415
 
     found = target(params["url"])
-    if found is None:
-        return None
+    if found is None:  # `check` refuses such an address first; called on its own, it refuses too (fail closed)
+        return ready_shapes.MESSAGE
     path, query = found.path.partition("?")[0], urlsplit(str(params["url"])).query
     body, method = str(params.get("body", "")), str(params.get("method", "GET"))
     texts = web_texts(body, query)
