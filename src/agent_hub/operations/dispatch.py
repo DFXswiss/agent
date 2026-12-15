@@ -29,8 +29,10 @@ the tag the hub matched (`dispatch_pull: {tag}` of the answer), also on a repeti
 dispatch whose answer names one of the tags it reported (`agent_runner.github.dispatch_facts`, `decision_missing`
 otherwise).
 
-The match is one indexed lookup per registration (`decide`, ADR-1191): `register` computes the `Decision` once and
-reuses it for the refusal and for the answer; a repetition looks it up once more only when it was accepted.
+The match is one statement per registration (`decide`, ADR-1191): at most `MAX_TAGS` probes of the primary key of
+`hub.pr_link`, so its time does not grow with the links of the workgroup or the task; `register` computes the
+`Decision` once and reuses it for the refusal and for the answer, and a repetition looks it up once more only when it
+was accepted (`tests/platform/hub/operations/test_dispatch_volume.py` measures it at a volume like production's).
 
 A device that names false facts is not caught here, since the hub cannot see the parameters; a device that names none
 is refused. A tag is keyed with the workgroup's current epoch: a link registered under an earlier epoch does not match
@@ -82,13 +84,15 @@ class Decision:
 
 def matched(connection: Connection, facts: DispatchFacts, *, wg_id: UUID, task_id: UUID) -> str | None:
     """The first tag of `facts` (in the order of the tags) that is a link of the task in its workgroup under the
-    facts' epoch, None when none is: one lookup by the primary key of `hub.pr_link` (`wg_id`, `epoch`, `tag`)."""
+    facts' epoch, None when none is: one statement that probes the primary key of `hub.pr_link` (`wg_id`, `epoch`,
+    `tag`) once per tag - at most `MAX_TAGS` probes, whatever the number of links of the workgroup or the task."""
     if not facts.tags:
         return None
     row = connection.execute(
-        "SELECT tag FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND task_id = %s AND tag = ANY(%s)"
-        " ORDER BY array_position(%s, tag) LIMIT 1",
-        (wg_id, facts.epoch, task_id, facts.tags, facts.tags),
+        "SELECT link.tag FROM unnest(%s::text[]) WITH ORDINALITY AS given (tag, position)"
+        " JOIN hub.pr_link AS link ON link.wg_id = %s AND link.epoch = %s AND link.tag = given.tag"
+        " WHERE link.task_id = %s ORDER BY given.position LIMIT 1",
+        (facts.tags, wg_id, facts.epoch, task_id),
     ).fetchone()
     return None if row is None else str(row[0])
 
