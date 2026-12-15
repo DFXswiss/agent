@@ -1523,8 +1523,9 @@ async def answered(
     and what the answer tells the task (`tell`) is handed to the link's session as a notice of the platform
     (`_told`, with the `deliverer` of the round) - with the device's own notice of a start GitHub refused because the
     repository has no such workflow (`automerge.NO_WORKFLOW`), of a start that failed otherwise
-    (`automerge.NOT_DISPATCHED`) and of a draft it could not mark ready (`automerge.NOT_READY`); the hub's `readied` is
-    handed only when the device marked the draft ready in this round."""
+    (`automerge.NOT_DISPATCHED`), of a draft it could not mark ready (`automerge.NOT_READY`) and of one its Ready rule
+    refused (`automerge.READY_REFUSED`, ADR-1298); the hub's `readied` is handed only when the device marked the draft
+    ready in this round."""
     sent = {key: item for item in items if (key := _notice_key(item)) is not None}
     merging = {link.report_key: link for link in links if link.merging and not link.local_only}
     taken: list[str] = []
@@ -1563,9 +1564,9 @@ async def _carried_orders(
     env: SessionEnv, orders: list[tuple[Link, Any]], carry: Any, tells: list[tuple[Link, object]]
 ) -> set[tuple[str, int, str]]:
     """Carry out each order of one kind (`automerge.ready`, `automerge.dispatch`) with its link's order; a link whose
-    order is out of form carries out nothing. The device's own notices of a failed call (`automerge.NOT_READY`,
-    `automerge.NO_WORKFLOW`, `automerge.NOT_DISPATCHED`) are added to `tells`; the report keys of the links whose order
-    went through are returned."""
+    order is out of form carries out nothing. The device's own notices of a failed call or a refusal of its Ready rule
+    (`automerge.NOT_READY`, `automerge.READY_REFUSED`, `automerge.NO_WORKFLOW`, `automerge.NOT_DISPATCHED`) are added
+    to `tells`; the report keys of the links whose order went through are returned."""
     done: set[tuple[str, int, str]] = set()
     for link, wanted in orders:
         order = automerge.order_of(link.auto_merge)

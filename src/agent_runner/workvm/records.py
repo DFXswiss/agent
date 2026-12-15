@@ -26,6 +26,7 @@ from psycopg.rows import dict_row
 
 from agent_runner import vm_size
 from agent_runner.errors import RunnerError
+from agent_runner.vm.capacity import vm_footprint_mib
 
 COLUMNS = (
     "id, lima_name, slot, scope, task_id::text AS task_id, session_id::text AS session_id,"
@@ -241,6 +242,20 @@ class Pooled:
 
 
 POOL_COLUMNS = "lima_name, slot, image, memory_mib, state, created_at"
+
+
+def settling_mib(pooled: Sequence[Pooled]) -> int:
+    """The memory and host share of the warm pool entries that still boot (`starting`; `vm.capacity.Usage`): the pool
+    refill starts no VM through `admission.Admission.started`, so its booting entries are counted here, and a measured
+    host takes them off its room (ADR-364 addendum of 2026-12-15). The VMs started for a request settle in the
+    admission (`Admission.settling_mib`)."""
+    return sum(vm_footprint_mib(entry.memory_mib) for entry in pooled if entry.state == "starting")
+
+
+def memory_keys(live: Sequence[WorkVm], pooled: Sequence[Pooled]) -> frozenset[str]:
+    """The keys of the work VMs that hold their memory (`live`, states of `MEMORY_STATES`) and of the pool entries
+    (their Lima names): a settling entry of the device's admission counts only for them (`vm.capacity.Usage.keys`)."""
+    return frozenset(vm.id for vm in live) | frozenset(entry.lima_name for entry in pooled)
 
 
 async def pool(db: Any) -> list[Pooled]:

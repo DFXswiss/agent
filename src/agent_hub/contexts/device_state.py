@@ -29,35 +29,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_hub.contexts.exclude import EXCLUDE
 from agent_hub.device.state import Section, StateRequest
+
+__all__ = ["API", "EXCLUDE", "SECTION", "provide"]
+"""`EXCLUDE` stays a name of this module (mypy's strict mode exports only what `__all__` names)."""
 
 API = 2
 """2 (ADR-072 addendum 2026-12-12): the hub also knows the restore outcome of a checkpoint without workspace - audit
 `session.context_restored` with `workspace` `git` or `git_unsaved` and `unsaved` (`agent_hub.contexts.outbox`); a runner
-names it so only to a hub of at least this `api` (`agent_runner.contexts.restore.knows_git_states`)."""
-EXCLUDE: Mapping[str, Any] = {
-    "screenshot_dirs": [".browser/screenshots", ".workvm/screenshots"],
-    "download_dir": ".browser/downloads",
-    "picture_suffixes": [
-        ".apng",
-        ".avif",
-        ".bmp",
-        ".gif",
-        ".heic",
-        ".heif",
-        ".ico",
-        ".jpeg",
-        ".jpg",
-        ".png",
-        ".svg",
-        ".tif",
-        ".tiff",
-        ".webp",
-    ],
-    "screenshot_tools": ["browser_screenshot", "workvm_browse"],
-    "image_placeholder": "[image not stored: the hub stores no pictures]",
-}
-"""The rule of what an export into the hub's storage leaves out (module docstring)."""
+names it so only to a hub of at least this `api` (`agent_runner.contexts.restore.knows_git_states`). The rule `EXCLUDE`
+is `agent_hub.contexts.exclude.EXCLUDE`, a module that imports nothing, so the guest's tests read it without the hub's
+database stack."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

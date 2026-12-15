@@ -31,6 +31,7 @@ from agent_hub.device.keys import key_id_of
 from agent_hub.log.entries import entry_hash, sign_log_entry, sign_platform_entry
 from tests.platform.hub.conftest import (
     CURRENT_RUNNER_FEATURES,
+    CURRENT_RUNNER_VERSION,
     HubHarness,
     SignedClient,
     SigningKey,
@@ -165,10 +166,11 @@ class Fleet:
         return response
 
     def org_device(self, draft: OrgDraft, wgs: dict[str, str] | None = None) -> Actor:
-        """An enrolled org device of the draft's org."""
+        """An enrolled org device of the draft's org, whose runner is the one of this release (KONZEPT E-89)."""
         device = new_device()
         response = self.enroll_org(draft, device, self.org_invite(draft, wgs))
         assert response.status_code == 200, response.text
+        self.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", CURRENT_RUNNER_VERSION, device.id)
         return device
 
     # --- platform devices ---
@@ -225,7 +227,12 @@ class Fleet:
         found = self.platform_invite()
         response = self.enroll_platform(device, found)
         assert response.status_code == 200, response.text
-        self.execute("UPDATE hub.device SET features = %s WHERE id = %s", CURRENT_RUNNER_FEATURES, device.id)
+        self.execute(
+            "UPDATE hub.device SET features = %s, runner_version = %s WHERE id = %s",
+            CURRENT_RUNNER_FEATURES,
+            CURRENT_RUNNER_VERSION,
+            device.id,
+        )
         return device, self.certify(device, found)
 
     # --- rows ---
