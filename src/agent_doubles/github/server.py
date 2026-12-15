@@ -2446,7 +2446,7 @@ class _Handler(DoubleHandler):
         body = call.json_body()
         branch = body.get("ref")
         sha = repo.branch(branch) if isinstance(branch, str) else None
-        if sha is None:
+        if not isinstance(branch, str) or sha is None:
             raise unprocessable(f"No ref found for: {branch}")
         files = repo.objects.files(repo.tree_of(sha))
         path = f".github/workflows/{workflow}"
