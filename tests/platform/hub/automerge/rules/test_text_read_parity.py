@@ -1,0 +1,137 @@
+"""Parity of the backbone's call `text.keeps` (`agent_hub.automerge.rules.text_read`, ADR-1316 P5 piece 4) with the
+device's original (`agent_runner.github.automerge.text_keeps` over `agent_runner.github.pull_text`): the device reads a
+double of GitHub, the hub reads the same answers through a double of the backbone's `read.GitHubRead`, and both must
+give the same fact `wording` - for every `CONTRIBUTING.md`, pull request and file list of `test_text_parity.py`, the
+places GitHub keeps `CONTRIBUTING.md`, answers out of form and reads that fail. A `read.HOLDING` code is the one place
+they differ on purpose: the hub re-raises it, the device read a failing value."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import itertools
+from typing import Any
+
+import pytest
+
+from agent_hub.automerge.rules import text, text_read
+from agent_hub.pulls.github_app import GitHubAppError
+from agent_runner.github import automerge as device
+from agent_runner.github.client import GitHubError
+
+from .fake_github import FakeGitHub
+from .test_text_parity import CONTRIBUTING_TEXTS, GOOD, PULLS, TITLE, entry
+
+CODES = {"invalid_response": "invalid_answer"}
+"""The device client's kinds that the hub's App client names otherwise."""
+
+
+class Fake(FakeGitHub):
+    """`FakeGitHub` whose paged lists may fail too (an exception in place of the list)."""
+
+    async def items(
+        self, path: str, *, key: str | None = None, max_pages: int = 100, query: dict[str, str] | None = None
+    ) -> list[Any]:
+        found: Any = self.lists.get(path, [])
+        if isinstance(found, Exception):
+            raise found
+        return list(found)
+
+
+class Read:
+    """The backbone's `read.GitHubRead` over the answers of a `Fake` (a `GitHubError` is a `GitHubAppError` of the
+    same code, with its status)."""
+
+    def __init__(self, fake: Fake) -> None:
+        self.fake = fake
+
+    @staticmethod
+    def _error(error: GitHubError) -> GitHubAppError:
+        return GitHubAppError(CODES.get(error.kind, error.kind), error.status)
+
+    async def get(self, path: str, params: Any = None) -> Any:
+        try:
+            return (await self.fake.request("GET", path)).data
+        except GitHubError as error:
+            raise self._error(error) from None
+
+    async def items(self, path: str, *, key: str | None = None, params: Any = None, max_pages: int = 10) -> list[Any]:
+        try:
+            return await self.fake.items(path)
+        except GitHubError as error:
+            raise self._error(error) from None
+
+    async def file(self, repo: str, path: str, ref: str) -> str | None:  # pragma: no cover - `keeps` reads no file
+        raise AssertionError(path)
+
+
+def contents(text_: str) -> dict[str, Any]:
+    return {"encoding": "base64", "content": base64.b64encode(text_.encode()).decode("ascii")}
+
+
+def world(contributing: Any, files: Any, *, path: str = "CONTRIBUTING.md") -> Fake:
+    answers: dict[str, Any] = {}
+    if contributing is not None:
+        answers[f"/repos/o/r/contents/{path}"] = contributing
+    return Fake(answers=answers, lists={"/repos/o/r/pulls/1/files": files})
+
+
+def agree(fake: Fake, pull: dict[str, Any]) -> bool:
+    expected = asyncio.run(device.text_keeps(fake, "o/r", 1, pull))  # type: ignore[arg-type]
+    found = asyncio.run(text.keeps(Read(fake), "o/r", 1, pull))
+    assert found == expected, (pull, fake.answers, fake.lists)
+    return found
+
+
+FILE_LISTS: list[Any] = [[entry("a.md")], [entry("a.py")], ["x"], [], GitHubError("invalid_response")]
+
+
+@pytest.mark.parametrize("contributing", CONTRIBUTING_TEXTS)
+def test_the_wording_agrees(contributing: str | None) -> None:
+    found = None if contributing is None else contents(contributing)
+    for pull, files in itertools.product([*PULLS, {"title": TITLE, "body": GOOD, "changed_files": "x"}], FILE_LISTS):
+        for path in ("CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md"):
+            agree(world(found, files, path=path), {**pull, "base": pull.get("base", {"ref": "develop"})})
+        agree(world(found, files), {key: value for key, value in pull.items() if key != "base"})
+
+
+def test_a_good_text_keeps_the_rule() -> None:
+    contributing = contents(CONTRIBUTING_TEXTS[2] or "")
+    assert agree(world(contributing, [entry("a.py")]), {"title": TITLE, "body": GOOD, "changed_files": 1}) is True
+    assert agree(world(contributing, [entry("a.py")]), {"title": "x", "body": GOOD, "changed_files": 1}) is False
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"encoding": "base64"},
+        {"content": 5},
+        "not an object",
+        {"content": "!!!not base64"},
+        {"content": base64.b64encode(b"\xff\xfe no utf-8").decode("ascii")},
+        GitHubError("unreachable"),
+        GitHubError("server_error", status=502),
+    ],
+)
+def test_an_odd_contributing_answer_agrees(answer: Any) -> None:
+    agree(world(answer, [entry("a.py")]), {"title": TITLE, "body": GOOD, "changed_files": 1, "base": {"ref": "x"}})
+
+
+@pytest.mark.parametrize("held", ["contributing", "files"])
+def test_a_held_read_is_raised(held: str) -> None:
+    contributing = contents(CONTRIBUTING_TEXTS[2] or "")
+    fake = world(GitHubError("rate_limited") if held == "contributing" else contributing, GitHubError("rate_limited"))
+    pull = {"title": TITLE, "body": GOOD, "changed_files": 1}
+    assert asyncio.run(device.text_keeps(fake, "o/r", 1, pull)) is False  # type: ignore[arg-type]
+    with pytest.raises(GitHubAppError) as raised:
+        asyncio.run(text.keeps(Read(fake), "o/r", 1, pull))
+    assert raised.value.code == "rate_limited"
+
+
+def test_a_file_list_that_fails_otherwise_holds_the_wording() -> None:
+    """Only a list cut at the page cap (an answer out of form without a status) is no list; any other failure of the
+    read fails it, and `keeps` is false, as on the device."""
+    fake = world(contents(CONTRIBUTING_TEXTS[2] or ""), GitHubError("invalid_response", status=500))
+    with pytest.raises(GitHubAppError):
+        asyncio.run(text_read.files(Read(fake), "o/r", 1, 1))
+    assert agree(fake, {"title": TITLE, "body": GOOD, "changed_files": 1}) is False

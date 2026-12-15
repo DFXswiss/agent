@@ -85,6 +85,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 REVIEW_MARK = "A38-REVIEW:v1"
 """What marks an A38 review comment, as the guard reads it (`agent_cli.a38_review.looks_like_review`)."""
@@ -1285,3 +1286,12 @@ def message(broken: list[Broken], *, lead: str = "") -> str:
     text = f"comment_rules={','.join(codes)}: {lead}" + " ".join(item.text for item in broken)
     text = "".join(char if " " <= char <= "~" else "?" for char in text)
     return text if len(text) <= MESSAGE_LIMIT else text[: MESSAGE_LIMIT - 3] + "..."
+
+
+async def keeps(read: Any, repo: str, number: int, pull: Mapping[str, Any]) -> bool:
+    """The backbone's call (`agent_hub.automerge.rules.__init__`): the fact `wording` - whether the pull request's title
+    and text keep the binding rule of its repository, read through the backbone's `read.GitHubRead`
+    (`text_read.keeps`, which imports this module)."""
+    from agent_hub.automerge.rules import text_read  # noqa: PLC0415 - `text_read` builds on this module
+
+    return await text_read.keeps(read, repo, number, pull)

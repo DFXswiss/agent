@@ -22,7 +22,8 @@ re-raised:
   none of the workgroup's rules). Which repositories the gate holds is a setting of the device's CI controller
   (`ci.tasks.gated`, spec 16 section 18.5, off by default) with the app account it names (`ci.tasks.checks_login`);
   the hub holds neither, so without `gated` (and `login`) the gate holds nothing and the call is true, as the device
-  answered for a repository it does not gate.
+  answered for a repository it does not gate. The backbone calls it so (the device's default); nothing is lost: the
+  device's own check right before the merge call, under the merge lock, still runs the gate of a repository it gates.
 """
 
 from __future__ import annotations
