@@ -25,9 +25,15 @@ def figures(context: Any) -> int:
     while the switch is off, when nothing is computed."""
     if not context.config.features.enabled(URGENCY_QUOTA_PAUSE):
         return 0
-    with context.pool.connection() as connection, connection.transaction():
-        platform = platform_state(connection, context.config.platform_root_key)
-        return store.keep_figures(connection, context.clock(), platform)
+    now = context.clock()
+    with context.pool.connection() as connection:
+        # compute first, locking nothing; then one short upsert, so a request that begins a hold meanwhile never waits
+        # for the rest of the pass (ADR-1191 section 3)
+        with connection.transaction():
+            platform = platform_state(connection, context.config.platform_root_key)
+            computed = store.held_figures(connection, now, platform)
+        with connection.transaction():
+            return store.keep_figures(connection, computed, now)
 
 
 def sweep(context: Any) -> int:
