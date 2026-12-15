@@ -517,7 +517,7 @@ _DATA_URL_TEXT_RE = re.compile(_DATA_URL)
 _DATA_URL_RE = re.compile(_DATA_URL.encode())
 """A data URL of a picture in base64, the first program's rule (ADR-072 addendum 2026-12-12 point 2): the bare mark
 ``data:image/`` - prose about data URLs, an inline SVG that is no base64 - is no picture."""
-_PICTURE_RUN =rb"(?:iVBORw0KGgo|/9j/|R0lGOD|UklGR)[A-Za-z0-9+/]{32,}={0,2}"
+_PICTURE_RUN = rb"(?:iVBORw0KGgo|/9j/|R0lGOD|UklGR)[A-Za-z0-9+/]{32,}={0,2}"
 _PICTURE_RUN_RE = re.compile(_PICTURE_RUN)
 _PICTURE_RUN_TEXT_RE = re.compile(_PICTURE_RUN.decode())
 """Base64 of a picture in any text - a truncated text preview of an oversized result, a field no rule names - with at
