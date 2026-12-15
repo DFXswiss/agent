@@ -71,6 +71,42 @@ def test_a_hostile_shape_is_answered_as_the_guard_answers(shape: str) -> None:
     assert hub.declaration_reasons(body) == guard_reasons(body)
 
 
+LANES_SECONDS = 0.05
+"""The bound of the many-lanes shape: a tenth of SECONDS. Its quadratic form took some 0.12 s on a fast machine and
+0.4 s on a slower one; the linear one takes some 5 ms."""
+
+
+def many_lanes(size: int = COMMENT_MAX, lanes: int = 1200) -> str:
+    """The fixture `first-head64.txt` whose block declares `lanes` passing lanes, filled to `size` characters with
+    empty visible lines (Review 2 of #1166): `_title_model` asks for each visible line whether its lane passed."""
+    body = FIXTURE.read_text(encoding="utf-8")
+    start = body.index('"lanes":[') + len('"lanes":[')
+    end = body.index("]}\n```", start)
+    declared = ",".join(f'{{"id":"l{index}","result":"pass"}}' for index in range(lanes))
+    body = body[:start] + declared + body[end:]
+    found = body.replace("Set aside: none\n", "Set aside: none\n" + "\n" * (size - len(body)), 1)
+    assert len(found) == size
+    return found
+
+
+def test_many_lanes_are_answered_as_the_guard_answers() -> None:
+    for body in (many_lanes(6000, 100), many_lanes(8000, 2)):
+        assert hub.read_comment(body) == guard_answer(body)
+        assert hub.declaration_reasons(body) == guard_reasons(body)
+        assert hub._title_model(body) == guard._title_model(body)
+
+
+@pytest.mark.timing
+def test_a_comment_of_many_lanes_and_lines_is_read_in_well_under_a_second() -> None:
+    body = many_lanes()
+    assert body.count("\n") > 27_000
+    started = time.perf_counter()
+    answer = hub.read_comment(body)
+    elapsed = time.perf_counter() - started
+    assert answer is not None
+    assert elapsed < LANES_SECONDS, f"many lanes: {elapsed:.3f} s"
+
+
 def _text(rng: random.Random, pieces: tuple[str, ...], count: int) -> str:
     return "".join(rng.choice(pieces) for _ in range(rng.randrange(count)))
 
