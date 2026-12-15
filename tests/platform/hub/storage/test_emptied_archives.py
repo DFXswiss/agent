@@ -1,16 +1,13 @@
 """U-HUB-storage: the owner's decision of 2026-12-15 („löschen“, ADR-111 addendum 2026-12-15): migration `EMPTIED_BY`
-deletes every row of the six archives once and leaves them empty, with the catalog of their tables as
-`20261210092541_removed_archives` made them.
+empties each of the six archives that holds rows, once, by TRUNCATE, and leaves an empty one untouched.
 
-- production as it is (the drop `20261214104832` recorded without running, `20261214151831_restore_archives` applied,
-  the archives full, full-copy triggers): after `agent-hub migrate` the six archives are empty, their old files hold no
-  byte, their tables have the catalog of a fresh database; the object archives and every other table keep their rows
-  and their files; the copy triggers on the live tables and their functions are as the migration found them - with
-  `20261214164822_narrow_archives` (#1215) applied before, pending in the same run, or not present at all;
-- DEV and STG (the drop ran, the restore applied, the archives filled again): the rows taken since go too;
-- a fresh database: the six archives empty with the same catalog; a second run changes nothing;
-- a run that fails after this migration rolls it back: every archive row is still there;
-- an archive with a column the migration does not know stops it before anything changes.
+- production as it is (the drop `20261214104832` recorded without running, `20261214151831_restore_archives`
+  applied, the archives full, full-copy triggers): the six archives are empty, their old files hold no byte, their
+  catalog equals a fresh database's, the append-only guard refuses DELETE and TRUNCATE as before; the object archives
+  and every other table keep their rows and files; the copy triggers on the live tables are as the migration found
+  them - with `20261214164822_narrow_archives` (#1215) applied before, pending in the same run, or not present;
+- DEV and STG: archives that collected rows since the restore are emptied; empty ones are not touched (same files);
+- a fresh database: nothing changes; a second run is `unchanged`; a run that fails after it keeps every row.
 """
 
 from __future__ import annotations
@@ -25,12 +22,11 @@ from psycopg import sql
 
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
-from agent_hub.storage.history import ARCHIVES_EMPTIED_BY
 from tests.platform.hub.backup.support import fresh_database
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-EMPTIED_BY = ARCHIVES_EMPTIED_BY
+EMPTIED_BY = "20261215011719_empty_six_archives"
 DROP = "20261214104832_drop_unneeded_archives"
 RESTORE = "20261214151831_restore_archives"
 CREATED_BY = "20261210092541_removed_archives"
@@ -54,11 +50,8 @@ def has_narrow() -> bool:
 def directory(target: Path, *, leave_out: set[str]) -> Path:
     """The package migrations in `target` without `leave_out` and without every migration that requires one of them."""
     out = set(leave_out)
-    while True:
-        more = out | {item.stem for item in load_migrations() if out & set(item.requires)}
-        if more == out:
-            break
-        out = more
+    while more := {item.stem for item in load_migrations() if out & set(item.requires)} - out:
+        out |= more
     target.mkdir()
     for path in sorted(MIGRATIONS.glob("*.sql")):
         if path.stem not in out:
@@ -76,8 +69,8 @@ def named(rows: list[tuple[Any, ...]], db: HubDatabase) -> list[tuple[Any, ...]]
 
 
 def tables(connection: Connection, db: HubDatabase) -> dict[str, list[tuple[Any, ...]]]:
-    """The catalog of the six archive TABLES: columns (with identity and default), indexes, their own triggers with
-    their state, owner and grants."""
+    """The catalog of the six archive tables: columns (with identity and default), indexes, their own triggers with
+    their state (`A`: enabled always), owner and grants."""
     columns = connection.execute(
         "SELECT c.relname::text, a.attnum, a.attname::text, format_type(a.atttypid, a.atttypmod), a.attnotnull,"
         " a.attidentity::text, pg_get_expr(d.adbin, d.adrelid) FROM pg_attribute a"
@@ -197,16 +190,38 @@ def production(db: HubDatabase, tmp_path: Path, *, pending: set[str]) -> None:
     released = directory(tmp_path / "released", leave_out={EMPTIED_BY, *pending})
     assert run_migrate(db.migrate_env(), directory=released)[1] == 0
     with db.connect(db.owner_role, autocommit=True) as owner:
-        assert owner.execute("SELECT count(*) FROM hub.schema_version WHERE version = 20261214104832").fetchone() == (
-            1,
-        )
+        recorded = owner.execute("SELECT count(*) FROM hub.schema_version WHERE version = 20261214104832").fetchone()
+        assert recorded == (1,)
         assert counts(owner, ARCHIVES)["context_chunk_removed"] == 2, "the release kept the archive rows"
+
+
+def dev_and_stg(db: HubDatabase, tmp_path: Path) -> None:
+    """DEV and STG: the drop ran before the restore existed, then the restore created the archives again, empty."""
+    before = directory(tmp_path / "before", leave_out={DROP, RESTORE, EMPTIED_BY, NARROW})
+    assert run_migrate(db.migrate_env(), directory=before)[1] == 0
+    fill(db, (*ARCHIVES, *OBJECT_ARCHIVES))
+    dropped = directory(tmp_path / "dropped", leave_out={RESTORE, EMPTIED_BY, NARROW})
+    assert run_migrate(db.migrate_env(), directory=dropped)[1] == 0
+    restored = directory(tmp_path / "restored", leave_out={EMPTIED_BY})
+    assert run_migrate(db.migrate_env(), directory=restored)[1] == 0
+
+
+def assert_guarded(connection: Connection) -> None:
+    """The append-only guard refuses DELETE and TRUNCATE on every archive, also for the owner (a row is put in each
+    first, so the row trigger fires; everything is rolled back)."""
+    with connection.transaction(force_rollback=True):
+        for table in ARCHIVES:
+            connection.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", table)))
+        for statement in ("DELETE FROM {}", "TRUNCATE {}"):
+            for table in ARCHIVES:
+                with pytest.raises(psycopg.errors.RaiseException), connection.transaction():
+                    connection.execute(sql.SQL(statement).format(sql.Identifier("hub", table)))
 
 
 @pytest.fixture(scope="module")
 def reference(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    """The catalog of a fresh database migrated with every file but `EMPTIED_BY`: the six tables as the migrations
-    before it made them (also with `received_through` of the narrowing where it is present), and the copy triggers."""
+    """The catalog of a fresh database migrated with every file but `EMPTIED_BY`: the six tables and the copy
+    triggers as the migrations before it made them (with the narrowing where it is present)."""
     before = directory(tmp_path_factory.mktemp("reference") / "migrations", leave_out={EMPTIED_BY})
     with fresh_database() as db:
         assert run_migrate(db.migrate_env(), directory=before)[1] == 0
@@ -215,7 +230,7 @@ def reference(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
             return {"tables": tables(owner, db), "live": live(owner, db)}
 
 
-def test_the_migration_requires_the_chain_it_follows() -> None:
+def test_the_migration_follows_the_chain() -> None:
     emptied = migration(EMPTIED_BY)
     assert {CREATED_BY, DROP, RESTORE} <= set(emptied.requires)
     assert emptied.version > migration(RESTORE).version
@@ -251,10 +266,7 @@ def test_production_loses_the_archive_rows_and_keeps_everything_else(
         if not pending:
             assert live(owner, hub_db) == found_live  # the copy triggers as the migration found them
         assert set(old).isdisjoint(archive_files(owner))
-        applied = owner.execute(
-            "SELECT count(*) FROM hub.schema_version WHERE version = %s", (migration(EMPTIED_BY).version,)
-        ).fetchone()
-        assert applied == (1,)
+        assert_guarded(owner)
     assert bytes_on_disk(hub_db, old) == 0
     # a delete after the migration is archived exactly as the copy trigger present says
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
@@ -265,19 +277,29 @@ def test_production_loses_the_archive_rows_and_keeps_everything_else(
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
 
 
+def test_dev_and_stg_with_empty_archives_are_not_touched(
+    hub_db: HubDatabase, tmp_path: Path, reference: dict[str, Any]
+) -> None:
+    dev_and_stg(hub_db, tmp_path)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        before = every_table(owner)
+        assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        after = every_table(owner)
+        assert {name: after[name] for name in before if name != "schema_version"} == {
+            name: value for name, value in before.items() if name != "schema_version"
+        }  # the same files: an empty archive is not truncated
+        assert tables(owner, hub_db) == reference["tables"]
+
+
 def test_dev_and_stg_lose_the_rows_taken_since_the_restore(
     hub_db: HubDatabase, tmp_path: Path, reference: dict[str, Any]
 ) -> None:
-    before = directory(tmp_path / "before", leave_out={DROP, RESTORE, EMPTIED_BY, NARROW})
-    assert run_migrate(hub_db.migrate_env(), directory=before)[1] == 0
-    fill(hub_db, (*ARCHIVES, *OBJECT_ARCHIVES))
-    dropped = directory(tmp_path / "dropped", leave_out={RESTORE, EMPTIED_BY, NARROW})  # the drop ran (#1133)
-    assert run_migrate(hub_db.migrate_env(), directory=dropped)[1] == 0
-    restored = directory(tmp_path / "restored", leave_out={EMPTIED_BY})
-    assert run_migrate(hub_db.migrate_env(), directory=restored)[1] == 0
+    dev_and_stg(hub_db, tmp_path)
     fill(hub_db, ARCHIVES)  # filled again since the restore
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        assert counts(owner, ARCHIVES)["metric_sample_removed"] == 1
         assert counts(owner, OBJECT_ARCHIVES) == dict.fromkeys(OBJECT_ARCHIVES, 1)
         found_live = live(owner, hub_db)
     count = len(load_migrations())
@@ -287,18 +309,19 @@ def test_dev_and_stg_lose_the_rows_taken_since_the_restore(
         assert counts(owner, OBJECT_ARCHIVES) == dict.fromkeys(OBJECT_ARCHIVES, 1)
         assert tables(owner, hub_db) == reference["tables"]
         assert live(owner, hub_db) == found_live
+        assert_guarded(owner)
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
 
 
-def test_a_fresh_database_has_the_six_archives_empty(migrated_db: HubDatabase, reference: dict[str, Any]) -> None:
+def test_a_fresh_database_has_the_catalog_of_before(migrated_db: HubDatabase, reference: dict[str, Any]) -> None:
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
         assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
         assert tables(owner, migrated_db) == reference["tables"]
         assert live(owner, migrated_db) == reference["live"]
 
 
-def test_a_failed_release_keeps_every_archive_row(hub_db: HubDatabase, tmp_path: Path) -> None:
-    """One transaction: a migration after this one fails, and the drops and creates are rolled back with it."""
+def test_a_failed_run_keeps_every_archive_row(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """One transaction: a migration after this one fails, and the truncates are rolled back with it."""
     production(hub_db, tmp_path, pending=set())
     failing = directory(tmp_path / "failing", leave_out=set())
     (failing / "29991231235959_fails.sql").write_text(
@@ -310,17 +333,7 @@ def test_a_failed_release_keeps_every_archive_row(hub_db: HubDatabase, tmp_path:
         assert counts(owner, ARCHIVES)["context_chunk_removed"] == 2
         assert counts(owner, ARCHIVES)["request_nonce_removed"] == 1
         version = migration(EMPTIED_BY).version
-        assert owner.execute("SELECT count(*) FROM hub.schema_version WHERE version = %s", (version,)).fetchone() == (
-            0,
-        )
+        recorded = owner.execute("SELECT count(*) FROM hub.schema_version WHERE version = %s", (version,)).fetchone()
+        assert recorded == (0,)
     previous = directory(tmp_path / "previous", leave_out={EMPTIED_BY})
     assert run_migrate(hub_db.migrate_env(), directory=previous)[0].startswith("unchanged")
-
-
-def test_an_unknown_column_stops_the_migration_before_anything_changes(hub_db: HubDatabase, tmp_path: Path) -> None:
-    production(hub_db, tmp_path, pending=set())
-    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        owner.execute("ALTER TABLE hub.request_nonce_removed ADD COLUMN later integer NULL")
-    assert run_migrate(hub_db.migrate_env()) == ("failed migrate", 1)
-    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        assert counts(owner, ARCHIVES)["context_chunk_removed"] == 2
