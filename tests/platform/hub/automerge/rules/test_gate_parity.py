@@ -1,0 +1,219 @@
+"""Parity of the hub's merge gate of agent CI (`agent_hub.automerge.rules.gate`, ADR-1316 P5) with the device's original
+(`agent_runner.github.merge._decide` with the gate and none of the workgroup's rules, as `automerge.gate_passes` calls
+it, and the functions it calls), as ADR-1137 section 5 does for `pulls.a38_reviews`: the original reads the head, its
+checks and the definition from a double of GitHub, the copy gets the same answers, and both must name the same
+refusal."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import random
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_hub.automerge.rules import gate
+from agent_runner import vm_size as device_vm_size
+from agent_runner.ci import definition as device_definition
+from agent_runner.github import automerge as device_automerge
+from agent_runner.github import merge as device_merge
+from agent_runner.operations import settings as workgroup_settings
+
+from .fake_github import FakeGitHub, contents
+
+REPO, NUMBER, HEAD = "o/r", 7, "a" * 40
+LOGIN = "dfx-agent[bot]"
+OLD_NAME = next(iter(device_vm_size.OLD_NAMES))
+"""A former size name of the class sold, which a check may still name instead of `cpus`."""
+
+
+def definition(*checks: object) -> bytes:
+    return json.dumps({"checks": list(checks)}).encode()
+
+
+def check(name: object, **changes: Any) -> dict[str, Any]:
+    return {"name": name, "command": "make test", "cpus": 4, **changes}
+
+
+DEFINITIONS: list[bytes | None] = [
+    None,
+    b"not json",
+    b"[]",
+    json.dumps({"checks": []}).encode(),
+    json.dumps({"checks": "x"}).encode(),
+    json.dumps({"checks": [check(f"c{i}") for i in range(21)]}).encode(),
+    b" " * 65537,
+    definition(check("lint", kind="light"), check("e2e", kind="heavy")),
+    definition(check("lint", kind="light")),
+    definition(check("e2e")),
+    definition(check("lint", kind="light"), check("lint")),
+    definition({"name": "lint", "command": "make", "size": OLD_NAME}),
+    definition({"name": "lint", "command": "make", "size": "huge"}),
+    definition({"name": "lint", "command": "make", "size": 4}),
+    definition(check("lint", size=OLD_NAME)),
+    definition(check("lint", cpus=3)),
+    definition(check("lint", cpus=True)),
+    definition({"name": "lint", "command": "x"}),
+    definition(check("ci")),
+    definition(check("Lint")),
+    definition(check(5)),
+    definition(check("lint", command="")),
+    definition(check("lint", command="a\x00b")),
+    definition(check("lint", timeout_seconds=10)),
+    definition(check("lint", timeout_seconds=True)),
+    definition(check("lint", timeout_seconds=600)),
+    definition(check("lint", cwd="/abs")),
+    definition(check("lint", cwd="a/../b")),
+    definition(check("lint", cwd="sub dir")),
+    definition(check("lint", cwd="sub")),
+    definition(check("lint", kind="medium")),
+    definition(check("lint", extra=1)),
+    definition("not a check"),
+]
+CONTEXTS = ("agent/lint", "agent/e2e", "agent/ci", "agent/migrations", "other/ci")
+STATES = ("success", "failure", "pending", "error")
+CREATORS = (LOGIN, "someone", None)
+RUN_FORMS = (("completed", "success"), ("completed", "failure"), ("completed", "timed_out"), ("completed", "cancelled"),
+             ("completed", "neutral"), ("in_progress", None))  # fmt: skip
+
+
+def scenario(rng: random.Random, raw: bytes | None) -> FakeGitHub:
+    """One head: its pull request, a few statuses and check runs stamped with the definition's digest, another one or
+    none, and the definition on the base."""
+    version = device_definition.version_of(raw)
+    stamps = (f"[{version}] ", "[0123456789ab] ", "", "free text")
+    statuses = [
+        {
+            "context": rng.choice(CONTEXTS),
+            "state": rng.choice(STATES),
+            "description": rng.choice(stamps) + "result",
+            "creator": None if (who := rng.choice(CREATORS)) is None else {"login": who},
+        }
+        for _ in range(rng.randint(0, 5))
+    ]
+    runs = []
+    for ident in rng.sample(range(1, 50), rng.randint(0, 4)):
+        status, conclusion = rng.choice(RUN_FORMS)
+        runs.append(
+            {
+                "id": ident,
+                "name": rng.choice((*CONTEXTS, "lint", "build")),
+                "status": status,
+                "conclusion": conclusion,
+                "app": rng.choice(({"slug": "dfx-agent"}, {"slug": "other"}, None)),
+                "external_id": rng.choice((version, "0123456789ab", "", None)),
+            }
+        )
+    combined = [{"context": item["context"], "state": item["state"]} for item in statuses]
+    answers: dict[str, Any] = {
+        f"/repos/{REPO}/pulls/{NUMBER}": {
+            "state": "open",
+            "merged": False,
+            "draft": False,
+            "title": "t",
+            "head": {"sha": HEAD, "ref": "feat", "repo": {"full_name": REPO}},
+            "base": {"ref": "develop"},
+        },
+        f"/repos/{REPO}/commits/{HEAD}/status": {"sha": HEAD, "statuses": combined, "total_count": len(combined)},
+    }
+    if raw is not None:
+        answers[f"/repos/{REPO}/contents/.agent/ci.json"] = contents(raw)
+    return FakeGitHub(
+        answers=answers,
+        lists={
+            f"/repos/{REPO}/commits/{HEAD}/check-runs": runs,
+            f"/repos/{REPO}/commits/{HEAD}/check-runs?all": runs,
+            f"/repos/{REPO}/commits/{HEAD}/statuses": statuses,
+        },
+    )
+
+
+def device_refusal(client: FakeGitHub, login: str | None) -> str | None:
+    """The sentence `merge._decide` refuses with as `automerge.gate_passes` calls it, None when the head may merge."""
+    settings = replace(
+        workgroup_settings.DEFAULTS,
+        merge_criteria=workgroup_settings.MergeCriteria(),
+        separate_duties=False,
+        protected_branches=(),
+    )
+    target: Any = SimpleNamespace(repo=REPO, number=NUMBER, task_id="t", wg_id="w")
+
+    async def run() -> str | None:
+        try:
+            await device_merge._decide(
+                client,  # type: ignore[arg-type]
+                pool=None,
+                session=device_automerge.merger_session(target),
+                settings=settings,
+                params={"repo": REPO, "number": NUMBER, "head_sha": HEAD},
+                failure=device_automerge.Refusal,
+                gate=device_merge.Gate(login),
+            )
+        except device_automerge.Refusal as refused:
+            return str(refused)
+        return None
+
+    return asyncio.run(run())
+
+
+def hub_refusal(client: FakeGitHub, login: str | None, raw: bytes | None) -> str | None:
+    lists = client.lists
+    status = client.answers[f"/repos/{REPO}/commits/{HEAD}/status"]
+    runs = [
+        {"name": item["name"], "status": item["status"], "conclusion": item["conclusion"]}
+        for item in lists[f"/repos/{REPO}/commits/{HEAD}/check-runs"]
+    ]
+    found = tuple(gate.status_of(item) for item in lists[f"/repos/{REPO}/commits/{HEAD}/statuses"])
+    found += gate.app_runs_of(lists[f"/repos/{REPO}/commits/{HEAD}/check-runs?all"])
+    return gate.refusal(runs, status["statuses"], found, login, raw)
+
+
+@pytest.mark.parametrize("raw", DEFINITIONS)
+def test_the_gate_refuses_alike(raw: bytes | None) -> None:
+    rng = random.Random(len(raw or b"") * 31 + 7)
+    for _ in range(60):
+        client = scenario(rng, raw)
+        for login in (LOGIN, None):
+            assert hub_refusal(client, login, raw) == device_refusal(client, login), (raw, client)
+
+
+@pytest.mark.parametrize("raw", DEFINITIONS)
+def test_the_definition_reads_alike(raw: bytes | None) -> None:
+    client = FakeGitHub(answers={} if raw is None else {f"/repos/{REPO}/contents/.agent/ci.json": contents(raw)})
+    expected = asyncio.run(device_merge.required_checks(client, REPO, "develop"))  # type: ignore[arg-type]
+    assert gate.required_checks_of(raw) == expected
+    assert gate.version_of(raw) == device_definition.version_of(raw)
+
+
+def test_the_statuses_of_a_head_agree() -> None:
+    rng = random.Random(11)
+    for raw in DEFINITIONS[:9]:
+        for _ in range(40):
+            client = scenario(rng, raw)
+            path = f"/repos/{REPO}/commits/{HEAD}"
+            device_found = asyncio.run(device_merge.statuses_of(client, REPO, HEAD))  # type: ignore[arg-type]
+            device_found += asyncio.run(device_merge.app_runs_of(client, REPO, HEAD))  # type: ignore[arg-type]
+            found = tuple(gate.status_of(item) for item in client.lists[f"{path}/statuses"])
+            found += gate.app_runs_of(client.lists[f"{path}/check-runs?all"])
+            assert [tuple(vars(item).values()) for item in found] == [
+                tuple(vars(item).values()) for item in device_found
+            ]
+            version = gate.version_of(raw)
+            ported = tuple(device_merge.Status(*vars(item).values()) for item in found)
+            for login in (LOGIN, "someone"):
+                for name in ("ran_of", "green_of", "earlier_of", "failed_earlier"):
+                    assert getattr(gate, name)(found, login, version) == getattr(device_merge, name)(
+                        ported, login, version
+                    ), name
+                contexts = frozenset(CONTEXTS[:3])
+                assert gate.own_states(found, login, contexts) == device_merge.own_states(ported, login, contexts)
+
+
+def test_odd_run_ids_and_stamps_agree() -> None:
+    for run in ({"id": True}, {"id": "7"}, {}, {"id": 3}):
+        assert gate.newest_first(run) == device_merge._newest_first(run)
+    for text in ("[0123456789ab] x", "[0123456789AB] x", "x [0123456789ab] ", "[0123456789ab]x", ""):
+        assert gate.version_in(text) == device_definition.version_in(text)
