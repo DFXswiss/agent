@@ -903,11 +903,8 @@ The final pre-transition read uses the same wait when it is unknown.
 This feature changes readiness only; it creates no
 review approvals and never bypasses review requirements, branch protection or
 human merge.
-Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it
-merges by default (owner decision of 2026-12-14) every linked pull request no
-person set `off` (the opt-out), only on a head whose A38 verdict is `success` and
-whose Review 1 and Review 2 are clean, and never a release pull request or a
-protected path.
+Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it merges by default (owner decision of 2026-12-14) every linked pull request no person set `off` (the opt-out), only on a head whose Review 1 and Review 2 are clean and whose A38 verdict is `success`, and never a release pull request or a protected path.
+In a repository whose guard is removed (`a38.guard_removed`) the A38 verdict is the gate's check run `agent/approval`: one that is posted must be `success`, and a missing one holds nothing there, because the hub checks Review 1 and Review 2 itself.
 
 The first successful approve of a current-head or merge-commit run in a guard invocation POSTs a new visible
 EN/DE comment (`PR-GUARD:CI-AUTH:v1`).

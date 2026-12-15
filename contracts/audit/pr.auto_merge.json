@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/pr.auto_merge.json",
   "title": "audit detail pr.auto_merge",
-  "description": "detail of audit rows with action pr.auto_merge: the hub ordered a merge of a pull-request link, or an attempt ended (merged, refused with its code, outdated), or the hub stopped auto-merge of the link after three refusals of one head, or a candidate waits for a condition the task was not told of yet (event waiting: a new head or another first missing condition, or facts that became unread, attempt null, reason the condition or unread), or the hub ordered the start of the light checks of a head that has none (event dispatched, once per head, attempt null, reason the first missing condition) (ADR-695 section 10 points 4 and 6, owner decision of 2026-12-14); actor the watching device, the link's tag is target_id (target_kind pr_link). The facts the hub decided on are flat (flags, states and the count of approvals; never a key, a name or a path), absent when the report carried none. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action pr.auto_merge: the hub ordered a merge of a pull-request link, or an attempt ended (merged, refused with its code, outdated), or the hub stopped auto-merge of the link after three refusals of one head, or a candidate waits for a condition the task was not told of yet (event waiting: a new head or another first missing condition, or facts that became unread, attempt null, reason the condition or unread), or the hub ordered the start of the light checks of a head that has none (event dispatched, once per head, attempt null, reason the first missing condition), or the hub ordered a finished draft marked ready for review (event readied, once per head, attempt null, reason the first missing condition) (ADR-695 section 10 points 4 and 6, owner decision of 2026-12-14); actor the watching device, the link's tag is target_id (target_kind pr_link). The facts the hub decided on are flat (flags, states and the count of approvals; never a key, a name or a path), absent when the report carried none. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "epoch": {
@@ -224,7 +224,8 @@
     "light_missing": {
       "description": "owner decision of 2026-12-14: a workflow the repository requires has no run on the head; absent when the device did not report it",
       "type": "boolean"
-    },    "merge_method": {
+    },
+    "merge_method": {
       "description": "owner decision of 2026-12-14: the merge method the hub orders on these facts (null when GitHub allows neither merge nor squash on the base); absent when the device did not measure the methods",
       "anyOf": [
         {
