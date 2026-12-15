@@ -280,6 +280,22 @@ A page opened inside the app shows its content within 100 ms in the volume gate,
 A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
 
+## Every hub call within 100 ms
+
+Owner rule of 2026-12-14 ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md)), in the owner's words:
+
+> es ist ganz simple, ein api call bei agent hub darf nie länger brauchen als 100ms, alle api calls oder datenbank sachen die einen längere verarbeitungszeit benötigen müssen umgebaut werden, alles was länger als 100ms zum antworten braucht ist verboten und muss repariert werden, bitte sicherstellen dass das als regel im projekt verankert wird und das es korrekt umgesetzt wird
+
+- No API call of the hub takes longer than 100 ms, and no database statement behind it either.
+- The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or, when the client leaves first, to the end of the hub's work on the request; receiving the body and every wait inside the hub count (ADR-1191 section 2).
+  It is taken per route and for every single request; a percentile is a reporting aid, never the bound.
+- Work that needs longer is rebuilt so that the call answers within the bound (ADR-1191 section 4); the bound is never raised.
+- Only the owner exempts a call; until the owner decides, the calls ADR-1191 section 5 lists by name are open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
+  Being listed there is no exemption.
+- A call over the bound is a bug, fixed in a pull request of its own with the figures before and after, never behind a feature switch.
+- Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
+- The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
+
 ## Complete test coverage is mandatory
 
 This rule is binding for every pull request and every contributor.

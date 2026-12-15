@@ -2439,8 +2439,11 @@ Deltas of different subscriptions are not merged.
   with the reason `device_restart` (a `working` one through `idle`, the only way the hub's state machine leads to
   `suspended`); one in `agent_starting` or `prompt_delivering` fails `device_shutdown` like an interrupted start –
   after the VM reconciliation at the start and in every reconcile.
-  The next prompt of a suspended one, or one that
-  already waits, resumes it like any suspended session (its VM is started again, `--resume`).
+  Such a session is not resumed on its VM: once the VM runs again, the guest finds its pane gone, reports it `failed` with `agent_exited` and refuses every resume of it (`state_conflict`); the runner passes that report on unchanged.
+  The hub decides what follows: a turn the stop cut off is started again by the hub's attempt (ADR-371, addendum of 2026-12-04), a prompt that waits goes to that attempt, and a session whose turn had ended leaves the task waiting like an idle task (ADR-076, addendum of 2026-12-14).
+  Its next prompt, or a conflict notice of the hub's pull request watch, then starts a new main session restored from the task's newest context checkpoint (ADR-072).
+  A due run of the task's monitor starts one as well (ADR-940 section 3), unless a person stopped the session or the monitor itself had started it.
+  No other wake-up starts one yet; the addendum lists the kinds that are open.
 - Task closed → all sessions `stopping` → `stopped`; then the device removes what the task left on it (§6.8,
   ADR-776).
 - What of an ended session stays on the guest (ADR-539, since the full disks of 2026-12-03): the directories, harness
@@ -2938,6 +2941,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   authorised control requests); typing into the pane is no longer forbidden (KONZEPT E-52, §5.4); the person's keys
   reach the pane only through the window's `tmux attach` over SSH (ADR-544, §11.3b), no other API carries keys.
   Latency target pane → browser p95 < 1 s.
+  The chain holds calls of the hub (the outbox push, the live channel); its percentile above 100 ms is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - History: all chunks are kept as events (full history); the web client replays them (`06-web.md`).
 
 ## 8. Harness
@@ -4092,6 +4096,7 @@ It ends `ended` (the check passed or was
 given up, the login or the browser session ended), `idle` (120 s without a record of the viewer), `closed`,
 `unpaired` (120 s), `timeout`, `broken` or `unreachable`; `workvm-vnc stop` on every path; final
 `{step:"done", reason}`.
+The hub's remote screen channels, which wait up to 120 s for the other end of the tunnel (`unpaired`), are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 The password and the key are never logged.
 
 ### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-56)
@@ -4120,6 +4125,7 @@ The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
 upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device
 joins `GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`).
+The hub's terminal channels, which wait up to 120 s for their other end, are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 Only then it runs
 `agent-guest-attach.sh sshd SESSION ACCESS KEY` in the VM - one `sshd -i` for this connection (its privilege separation
 directory `/run/sshd` made when missing), the forced command `tmux attach` to the session's pane, read-only for `read`

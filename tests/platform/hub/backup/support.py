@@ -440,6 +440,17 @@ class Estate:
                 (new_id(), org, core_repo, self.task, now),
             ),
             (
+                # the stage the merged pull request reached and the pull request that reverted it (TASK-GLANCE)
+                "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
+                " carrier_sha, checked_at) VALUES (%s, %s, %s, 7, 'staging', 'reached', 'ancestor', %s, %s, %s)",
+                (new_id(), org, core_repo, now, "c" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_pull_revert (id, org_id, repo_id, number, by_number, found_at)"
+                " VALUES (%s, %s, %s, 7, 8, %s)",
+                (new_id(), org, core_repo, now),
+            ),
+            (
                 # the core pull request merged without Review 1: the task's merge obligation and its first step
                 # (ADR-1153)
                 "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, repo_id, number, opened_at)"

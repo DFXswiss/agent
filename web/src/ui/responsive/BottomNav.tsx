@@ -33,14 +33,15 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
   const dot = links.some((link) => !BAR_IDS.includes(link.id) && link.count > 0);
   const moreCurrent = links.some((link) => !BAR_IDS.includes(link.id) && link.current) || pathname === '/security';
   const base = `/o/${encodeURIComponent(org)}`;
-  // the badge of a bar entry comes from its discovered entry (Home's count of decisions, KOR-39)
+  // the badge of a bar entry comes from its discovered entry (Home's count of decisions, KOR-39; the same count on Tasks
+  // while the start page of net free is on, ADR-1189)
   const badge = (id: string) => entries.find((entry) => entry.id === id)?.Badge;
   // the bar's Tasks is the category "Tasks": current on each of its pages, as the category in the desktop navigation
   const work = links.some((link) => link.id === 'work' && link.current);
   const items = [
     { id: 'home', icon: 'home', to: base, label: t('home.nav'), Badge: badge('home') },
     { id: 'orchestrator', icon: 'orchestrator', to: '/orchestrator', label: t('orchestratornav.nav') },
-    { id: 'tasks', icon: 'tasks', to: `${base}/tasks`, label: t('shell.tasks'), current: work },
+    { id: 'tasks', icon: 'tasks', to: `${base}/tasks`, label: t('shell.tasks'), current: work, Badge: badge('tasks') },
     { id: 'notifications', icon: 'notifications', to: '/notifications', label: t('shell.notifications') },
   ];
   return (

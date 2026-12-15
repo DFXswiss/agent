@@ -197,14 +197,13 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
    `SessionService.vms_stopped`
    (task `guestlink` after `vms_lost`, and at the end of every reconcile) moves it to `suspended` with the reason
    `device_restart` (a free reason code of `session_transition`, no contract change).
-   The deliverer's next round
-   resumes it like any suspended session: the session's own VM is started again and the agent continues with
-   `--resume`, or another VM restores the newest checkpoint; a prompt that already waits is then delivered.
+   It is not resumed on its own VM: once that VM runs again, the guest reports the session `failed` with `agent_exited` (its pane is gone) and refuses every resume of it, and the runner passes that report on unchanged.
+   The hub decides what follows: a turn the stop cut off gets the hub's attempt (ADR-371, addendum of 2026-12-04), which also takes a prompt that waits, and a session whose turn had ended leaves the task waiting until its next prompt or a conflict notice of its pull request starts a new main session restored from the newest checkpoint (ADR-076, addendum of 2026-12-14).
+   A due run of the task's monitor starts one as well while the mode `monitor` is on (ADR-940 section 3), unless a person stopped the session or the monitor itself had started it.
    Sessions
    with a running start or stop task, child sessions (the subagent area owns them) and sessions in a deleted VM
    (`vms_lost`, ADR-087 section 3.7) are left alone.
-   A session without a Claude session ID yet is resumed without
-   `--resume` (`prompts.resume`), like any suspended one.
+   A session without a Claude session ID yet is treated the same way.
 
 6. **Tests.**
    Real PostgreSQL throughout: the cluster durability with a real `initdb` cluster (set once, checked at

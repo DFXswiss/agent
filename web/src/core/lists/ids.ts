@@ -39,6 +39,8 @@ export const LIST_IDS = [
   'community.messages',
   'pulls',
   'task.pulls',
+  // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
+  'task.glance.pulls',
   // the history of a task (ADR-455 section 1)
   'task.history',
   // the links of a task (ADR-455 section 4, at most 1000)

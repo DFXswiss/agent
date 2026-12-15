@@ -11,13 +11,19 @@ Every `PASS_SECONDS`, while the feature `task_glance` is on, one hub process (an
    asks again before every pull request; budget at `TAKE`): the
    `TAKE` due pull requests of a listed repository without a read error that need it most - merged, into a branch of
    its flow that has a later branch, merged within `HORIZON`, and linked to a task (a `hub.core_pull_task` row or a
-   title with a task prefix). A pull request is due while it has no stage row; while a stage is not reached and its
-   branch's head moved (`hub.core_branch.head_sha` differs from `branch_sha`, the head the check saw; a row without
-   one, after a check GitHub answered no head for, never counts as moved), the only way an `outstanding` stage can
-   change; or while a stage is `unknown` and was checked `RECHECK` ago (an `outstanding` one only when the hub knows
-   no head of its branch or its check saw none). The order is the need, so no pull request starves behind newer
-   ones: never checked first (the newest merge first), then a moved branch head, then the oldest check of a stage
-   not reached.
+   title with a task prefix). A pull request is due while it has no stage row; while a stage is not reached and
+   something it was decided on changed since its check: its branch's head moved (`hub.core_branch.head_sha` differs
+   from `branch_sha`, the head the check saw; a row without one, after a check GitHub answered no head for, never
+   counts as moved), or the hub stored the merge of a release pull request into its branch, merged after the pull
+   request, at or after the check (a `merged` row of `hub.core_pull_change`: the check may have seen the branch head
+   of a squash- or rebase-merged release before the hub stored that release as merged, so the release was not among
+   the candidates of `stages.decide`; `STORE_SLACK` before the check still counts, since a change row carries the time
+   its hand-off started, not the time it was committed). These are the only ways an `outstanding` stage can change,
+   and each happens once per release, so they cost no more than the releases. A stage is also due while it is
+   `unknown` and was checked `RECHECK` ago (an `outstanding` one only when the hub knows no head of its branch or its
+   check saw none).
+   The order is the need, so no pull request starves behind newer ones: never checked first (the newest merge first),
+   then a moved branch head or a newly stored release, then the oldest check of a stage not reached.
    Its merge commit is asked once and kept in its rows; `agent_hub.glance.stages.decide` decides every later branch,
    and the rows of `hub.core_pull_stage` are written (a re-check that changes only its time and the head it saw
    keeps no version: bump columns of `hub.keep_row()`).
@@ -64,6 +70,11 @@ commit once, then per later branch one comparison and one for a carrying release
 about 25 points and the job at most 24 * 25 = 600 points an hour: with the pull reader's 4,320 points at 120 pushes an
 hour (ADR-1137 section 3) 4,920 of the 5,000, and nothing at all while the guard is not `ok` (`run_pass`)."""
 RECHECK = timedelta(minutes=30)
+STORE_SLACK = timedelta(minutes=1)
+"""How long before a stage's check a stored release merge still makes it due (module docstring, point 2): the `at` of a
+change row is the hand-off's time, taken when its transaction starts, so a merge committed after the check read the
+releases can carry a time a little before the check's. One minute covers that transaction and costs at most one more
+check of the stage per release, since the passes are `PASS_SECONDS` apart."""
 HORIZON = timedelta(days=90)
 LOCK_KEY = 1175_0001
 HOLDING = frozenset({"throttled", "rate_limited"})
@@ -139,8 +150,14 @@ _DUE = (
     " CROSS JOIN LATERAL (SELECT count(s.id) AS checked,"
     # a stage not reached whose branch head moved since the head its check saw (a release may have carried the
     # change); a row without a seen head (a failed check) never counts as moved
-    " COALESCE(bool_or(s.state <> 'reached' AND s.branch_sha IS NOT NULL AND b.head_sha IS NOT NULL"
-    " AND b.head_sha <> s.branch_sha), false) AS moved,"
+    " COALESCE(bool_or(s.state <> 'reached' AND ((s.branch_sha IS NOT NULL AND b.head_sha IS NOT NULL"
+    " AND b.head_sha <> s.branch_sha)"
+    # or one whose check may not have known a release into its branch: the hub stored the release's merge at or
+    # after the check (index `core_pull_change_merged`)
+    " OR EXISTS (SELECT 1 FROM hub.core_pull r JOIN hub.core_pull_change c ON c.repo_id = r.repo_id"
+    " AND c.number = r.number AND c.kind = 'merged' AND c.at + %(slack)s >= s.checked_at"
+    " WHERE r.repo_id = s.repo_id AND r.state = 'merged' AND r.release AND r.base = s.branch"
+    " AND r.merged_at >= p.merged_at))), false) AS moved,"
     # an unknown stage, or an outstanding one whose head the hub or its last check does not know, checked `RECHECK` ago
     " COALESCE(bool_or(s.checked_at <= %(due)s AND (s.state = 'unknown'"
     " OR (s.state = 'outstanding' AND (b.head_sha IS NULL OR s.branch_sha IS NULL)))), false) AS stale,"
@@ -160,7 +177,8 @@ _DUE = (
 
 def due(connection: Connection, now: datetime, found: Mapping[str, tuple[str, ...]], take: int = TAKE) -> list[Due]:
     """The pull requests to check now (module docstring, point 2), in the order of their need: never checked (the
-    newest merge first), then those whose branch head moved since the check, then the oldest check first."""
+    newest merge first), then those whose branch head moved or whose branch got a newly stored release since the
+    check, then the oldest check first."""
     repos: dict[UUID, tuple[UUID, str, tuple[str, ...]]] = {}
     keys: list[str] = []
     for repo_id, org_id, full_name, alias in connection.execute(_REPOS).fetchall():
@@ -169,7 +187,7 @@ def due(connection: Connection, now: datetime, found: Mapping[str, tuple[str, ..
         keys += [f"{repo_id}:{branch}" for branch in flow[:-1]]
     if not keys:
         return []
-    params = {"horizon": now - HORIZON, "keys": keys, "due": now - RECHECK, "take": take}
+    params = {"horizon": now - HORIZON, "keys": keys, "due": now - RECHECK, "take": take, "slack": STORE_SLACK}
     return [
         Due(repos[repo_id][0], repo_id, repos[repo_id][1], int(number), str(base), merged_at, repos[repo_id][2])
         for repo_id, number, base, merged_at in connection.execute(_DUE, params).fetchall()

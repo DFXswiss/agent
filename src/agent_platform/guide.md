@@ -593,7 +593,7 @@ agent-platform task overview --overview no-agent   # open tasks: working | waiti
 ```
 
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
-tells them at once (notification, "Waiting for me" on the start page) and they answer on the task's whiteboard or
+tells them at once (notification, "Waiting for me" on "Tasks") and they answer on the task's whiteboard or
 complete the task.
 Read the answer here; never use GitHub comments to reach a person – GitHub carries only review
 findings and decisions about the content of a pull request.
@@ -1993,6 +1993,7 @@ agent-platform credentials release-dfx-debug --wg <wg_id>        # only the rele
 The debug sign-in of the DFX API (ADR-110, rule E-31): `--address` is the address of a wallet with the Debug role,
 the signature of the API's sign-in message comes from stdin only, never from the command line; `--api-url` is the
 API's base URL with its version (`https` only).
+Use a wallet whose role is exactly Debug: while the API requires a YubiKey proof for staff roles (switch `hardwareKeyLogin`), the signature of a Support, Compliance, Admin or SuperAdmin wallet gives only an Account token, and the platform holds no YubiKey, so `dfx.debug` answers `upstream_error`.
 The record is sealed under your user's credential key like every credential: the hub, the
 sessions and the VMs never see address, signature or token.
 `--release` (repeatable, workgroup IDs) releases it; a new
@@ -2551,6 +2552,9 @@ agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answ
 agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or --decline
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
+
+While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), its situation view,
+tiles and numbers are reached from "Tasks" instead.
 
 `blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
 session waits only while no subscription it may use is usable).
