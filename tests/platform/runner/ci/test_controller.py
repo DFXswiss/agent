@@ -187,6 +187,14 @@ class FakeGitHub:
         self.reviewed: set[str] = set()
         """Heads whose Review 1 comment GitHub's comments show (posted on another device)."""
         self.reviews: list[tuple[int, str]] = []
+        self.dispatch_runs: set[str] = set()
+        """Heads with a run of a dispatch (the gate dispatched their light checks, ADR-1145)."""
+        self.gates: list[tuple[int, str]] = []
+        """Every start of the gate of GitHub Actions: `(number, ref)`."""
+        self.gate_outcome = "dispatched"
+        self.due = True
+        """Whether the comment's gate cannot have started the light checks (`AppGitHub.gate_due`)."""
+        self.due_asked: list[tuple[int, str, bool]] = []
 
     def _fail(self, call: str) -> None:
         failing = self.fail.get(call)
@@ -206,6 +214,20 @@ class FakeGitHub:
         self._fail("first_review")
         self.reviews.append((number, sha))
         return sha in self.reviewed
+
+    async def gate_started(self, repository: Repository, sha: str) -> bool:
+        self._fail("gate_started")
+        return sha in self.dispatch_runs
+
+    async def gate_due(self, repository: Repository, number: int, sha: str, draft: bool) -> bool:
+        self._fail("gate_due")
+        self.due_asked.append((number, sha, draft))
+        return self.due
+
+    async def dispatch_gate(self, repository: Repository, number: int, ref: str) -> str:
+        self._fail("dispatch_gate")
+        self.gates.append((number, ref))
+        return self.gate_outcome
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int:
         self._fail("archive")

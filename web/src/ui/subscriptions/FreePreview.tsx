@@ -10,7 +10,8 @@
 // holds at the start of the preview, "not within 7 days" for one it does not reach in the preview (the hub's
 // `milestones` of each line, `core/subscriptions/summary.ts`). A line without a figure has none. Each line is a small
 // table named by the line, with the colour and the dashes of its line in the chart. The tables are closed behind the
-// line "When free again – without further use" (a `Disclosure`, owner 2026-12-11, ADR-796 section 8).
+// line "When free again – without further use" (a `Disclosure`, owner 2026-12-11, ADR-796 section 8), on "My
+// subscriptions" only: the start page of net free shows the chart without them (`compact`, owner 2026-12-15).
 //
 // The subscriptions that do not recover without an action (`PreviewHeld`, the hub's `held` of each line, 2026-12-12):
 // one sentence per line below the chart, never folded, with their count and reasons - they count at "now" and are left
@@ -39,6 +40,7 @@ export function ChartWithPreview({
   now,
   info,
   axis,
+  compact = false,
 }: {
   readonly title: string;
   readonly data: ChartData;
@@ -54,6 +56,9 @@ export function ChartWithPreview({
   readonly info: ReactNode;
   /** The time axis the chart below shares while the switch is off (`useCourse`); with the preview, its `span`. */
   readonly axis?: ChartAxis | undefined;
+  /** The form of the start page of net free (ADR-1189): no milestones "When free again" (they stay on "My
+   *  subscriptions") and the control "Data table" out of sight until it has the keyboard focus (`Chart.quietTable`). */
+  readonly compact?: boolean;
 }) {
   const { t, locale, percent } = useTexts();
   const units = useUnits();
@@ -65,6 +70,7 @@ export function ChartWithPreview({
         id="subscriptions-free"
         title={title}
         info={info}
+        quietTable={compact}
         data={data}
         labels={labels}
         format={percent}
@@ -88,7 +94,7 @@ export function ChartWithPreview({
         }
       />
       {held !== null && <PreviewHeld preview={held} labels={labels} />}
-      {marks !== null && <PreviewMilestones preview={marks} labels={labels} now={now} />}
+      {marks !== null && !compact && <PreviewMilestones preview={marks} labels={labels} now={now} />}
     </>
   );
 }

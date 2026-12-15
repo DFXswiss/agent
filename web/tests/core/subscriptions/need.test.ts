@@ -11,6 +11,7 @@ import {
   loginPath,
   need,
   needStatus,
+  ownerAsks,
   ownerRequests,
   type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
@@ -136,7 +137,11 @@ describe('the need of a subscription', () => {
       row('e', 'login_needed', 20),
       row('f', 'login_needed', 0, { need: null }),
     ];
-    expect(ownerRequests(rows).map((found) => found.key)).toEqual(['f', 'a', 'b', 'e']);
+    // an older hub names none: the statuses that ask
+    expect(ownerRequests(rows, null).map((found) => found.key)).toEqual(['f', 'a', 'b', 'e']);
+    // else exactly the rows the hub names (`owner_requests`), whatever their status, the longest waiting first
+    expect(ownerRequests(rows, ['b', 'c', 'gone']).map((found) => found.key)).toEqual(['c', 'b']);
+    expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
     expect(loginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions?login=a%20b');
     expect(loginPath({ key: 'own', source: 'record', primary: true })).toBe(
       '/subscriptions/access#settings-credentials',

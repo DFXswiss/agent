@@ -103,6 +103,10 @@ V4 = "6f1c1a52-3b5e-4c8f-9a0d-2d6c1e7b9f10"
         ("skills.failed", "skills", None),
         ("host.waiting", ID, {"operation": ID}),
         ("host.waiting", "x", None),
+        # 2026-12-14: the release until which no subscription of the organization is usable, none when unknown
+        ("model.access_none", "2026-12-14T21:40:00.000Z", {"until": "2026-12-14T21:40:00.000Z"}),
+        ("model.access_none", "x", None),
+        ("model.access_none", None, {"until": None}),
         # ADR-1050 C5: the sender person and the message
         ("message.direct", f"{ORG}:{ID}", {"from": ORG, "message": ID}),
         ("message.direct", f"{V4}:{ID}", None),
@@ -159,6 +163,7 @@ ORG_TARGET = {"kind": "org", "org": ORG}
         ("rotation.required", (ORG, None, None), None, {"kind": "members", "org": ORG}),
         ("device.needed", (ORG, WG, None), WG, {"kind": "devices", "org": ORG}),
         ("org.admitted", (ORG, None, None), ID, ORG_TARGET),
+        ("model.access_none", (ORG, None, None), "2026-12-14T21:40:00.000Z", ORG_TARGET),
         # the settings section of the row's organization, which the client makes active first (ADR-433)
         ("skills.failed", (ORG, WG, TASK), "skills::symlink", {"kind": "org_skills", "org": ORG}),
         # ADR-1050 C5: the conversation with the sender; a reference of another form opens the org's home

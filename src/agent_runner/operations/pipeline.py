@@ -140,7 +140,7 @@ from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
-from agent_runner.github import identity, label_ci, ops, quota, reach
+from agent_runner.github import identity, label_ci, ops, quota, reach, review_once
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import orders, policy
@@ -161,6 +161,7 @@ from agent_runner.operations.extensions import (
     message_text,
     prechecks,
 )
+from agent_runner.operations.failures import hub_reason
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import check as profile_check
@@ -928,6 +929,12 @@ class Pipeline:
 
     # -- registration --------------------------------------------------------------------------------------------
 
+    def _github_api_url(self) -> str | None:
+        """The GitHub API the runner's own client is configured for (`config.github_api_url`), whose host the review
+        facts of a `web.request` count as GitHub's (`review_once.github_hosts`); None for a context without one."""
+        found = getattr(getattr(self.env.context, "config", None), "github_api_url", None)
+        return found if isinstance(found, str) else None
+
     async def _prepare(
         self, op: Operation, deadline: float, error: dict[str, Any] | None, checked: dict[str, Any]
     ) -> Operation | None:
@@ -946,7 +953,9 @@ class Pipeline:
                         extra=checked.get("dedupe", {}),
                         attribution=checked.get("data", {}),
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
+                        review_facts=review_once.hub_takes_facts(self.env.desired),
                         mac_facts=register.hub_books_macs(self.env.desired),
+                        github_api_url=self._github_api_url(),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1113,13 +1122,27 @@ class Pipeline:
             answer = {"operation_id": op.id, "status": "failed", "error": error}
             return await self._final(op, "failed", answer, error_code=code, retryable=False, event=False)
         assert decision.error_code is not None
-        error = {"code": decision.error_code}
-        if decision.state == "rejected" and local is not None:
-            error = clean_error(local)
-        elif decision.error_code == "limit_exceeded" and op.type == subagent_store.OP_TYPE:
-            error["message"] = subagent_limits.denied_message(subagent_limits.of(self.env.desired))
+        local_rejection = decision.state == "rejected" and local is not None
+        error = clean_error(local) if local_rejection else self._refusal(op, decision)  # type: ignore[arg-type]
         answer = {"operation_id": op.id, "status": decision.state, "error": error}
         return await self._final(op, decision.state, answer, error_code=decision.error_code, retryable=None)
+
+    def _refusal(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
+        """The error object of a refusal the hub decided, which it answers with its code only: every refusal names its
+        reason - from the facts of the pre-check where they tell it (the missing fact of the label `ci`, ADR-983; the
+        existing review comment, ADR-1145; the subagent limits), else the reason of the code (`failures.hub_reason`)."""
+        code = str(decision.error_code)
+        data = (op.checked or {}).get("data") or {}
+        repo, number = op.params.get("repo"), op.params.get("number")
+        if code == "limit_exceeded" and op.type == subagent_store.OP_TYPE:
+            text = subagent_limits.denied_message(subagent_limits.of(self.env.desired))
+        elif code == review_once.CODE:
+            text = review_once.message(data.get(review_once.DATA), repo, number)
+        elif code == label_ci.CODE:
+            text = label_ci.message(op.type, data.get(label_ci.DATA), data.get(label_ci.DETAIL), repo, number)
+        else:
+            text = hub_reason(op.type, decision.state, code)
+        return {"code": code, "message": text}
 
     async def _contradicted(self, op: Operation, decision: register.Decision, error: dict[str, Any]) -> Operation:
         """The hub accepted (or found a duplicate for) an operation registered as rejected: the hub is not trusted

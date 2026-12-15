@@ -443,6 +443,12 @@ agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "�
 # exist already (its answer was lost), and the repetition then answers it (`existing: true`) instead of a second one
 agent-platform task show --task <task_id>                        # the task and its chat, decrypted here
 agent-platform task prompt --task <task_id> --text "…"           # a further prompt to its session
+# the same as `task start --text` on a started task: an idle or paused session takes it (resumed when paused), an ended
+# one is followed by a new session that takes it; never send it again because no answer came yet - `diagnose --task`
+# names a prompt an idle or paused session has not taken (prompt_undelivered; one that waits behind a running turn is
+# no finding, nor one a session holds on purpose in a model-quota wait - its state reason or the task's attention
+# record quota_wait/quota_choice - or a credit or budget stop) and the platform moves it
+# on after five minutes
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
 agent-platform task create --wg <wg_id> --text "…" --attach attachments/<event_id>/1-photo.jpg   # pass a file on
 agent-platform task prompt --task <task_id> --text "…" --attach <other_task_id>:attachments/<event_id>/2-report.pdf
@@ -587,6 +593,17 @@ agent-platform topic list --org <org_id>
 agent-platform topic create --org <org_id> --name "Payments"
 agent-platform task overview --status todo --urgency high --order urgency
 agent-platform task overview --overview no-agent   # open tasks: working | waiting (a question) | no-agent
+agent-platform task overview --overview stalled    # idle tasks whose agent announced further work of its own
+# `stalled` is read here in the task's chat (the hub cannot), only with `--overview stalled` (task overview and task
+# list; a plain list reads nothing more and carries no `stalled` fields): an idle task that waits for no person and
+# whose last answer ends with its own announcement - "I'll continue once ...", "waiting for ...", "ich warte auf ...",
+# or "once ... passes" / "sobald ... fertig" in a sentence with "I", "we", "ich" or "wir" ("Auto-merge merges it once
+# Review 2 passes." is none; "I'll pick it up when you are ready" or "sobald du/Sie ..." waits on you and is none -
+# a lowercase "ihr"/"sie" is "its"/"their"/"they", not you) - or that left an
+# operation running, carries `stalled` {reason, said, next} (a subagent left over idle is no reason);
+# its next step is `agent-platform task prompt --task <task_id> --text 'continue'`; at most 20 tasks are checked per
+# list, in the list's order (`--order`, newest activity first by default); `stalled_complete` is false when one was
+# left out or a read of its check failed (the list itself never fails for it)
 # the task dashboard: every task you may read in all organizations (or --org / --wg), with the counters per status
 # and urgency (counts, over several organizations summed by the hub); the same filters, --search and --order work
 # for task list --wg|--org
@@ -707,6 +724,28 @@ agent-platform task hierarchy --task SEC-12 --type subtask --parent SEC-3   # --
 agent-platform task children --task SEC-3                            # the children with the hub's progress
 agent-platform task key --key SEC-12                                  # the task a key names, also a former key
 # refused with hub_refused/conflict reason hierarchy: a parent not one level above, a sub-task without a parent
+```
+
+Boards and the rank (ADR-906 §3, behind the same switch).
+Every task has a rank, one order of its organization that
+the backlog, a board column and the children of a task follow; `task rank` moves tasks before or after another one.
+The rank itself is the hub's: the answers show the order (`position`), never a rank.
+A topic without a board has a computed one, `default-<topic_id>`, with one column per status of its workflow.
+A
+board's columns name statuses by category code (`todo`, `inProgress`, `completed`) for the default status of a
+category, else by status ID; names and quick filters are encrypted here.
+
+```sh
+agent-platform board list --org <org_id> --topic <topic_id>           # the boards, or the computed default board
+agent-platform board show --org <org_id> --board <board_id>           # columns, statuses, limits, quick filters
+agent-platform board view --org <org_id> --board default-<topic_id>   # columns, counts, WIP marks, cards by rank
+agent-platform board view --org <org_id> --board <board_id> --column <column_id>   # every card of one column
+agent-platform board save --org <org_id> --topic <topic_id> --name Team --columns '[{"name":"To do","statuses":"todo,inProgress"},{"name":"Done","statuses":"completed"}]'
+agent-platform board save --org <org_id> --board <board_id> --swimlane assignee   # admins; a column left out is archived
+agent-platform board archive --org <org_id> --board <board_id>        # the topic keeps its other boards
+agent-platform board unarchive --org <org_id> --board <board_id>
+agent-platform task rank --task SEC-12 --before SEC-3                 # --task repeated: several, in their new order
+# refused with hub_refused/conflict reason rank: no room in the gap now; run it again
 ```
 
 `task show` prints the fields of the task's topic and its labels.
@@ -1160,30 +1199,31 @@ agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_i
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
+agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 ```
 
-**Repositories** (ADR-1035, while the hub has `repo_overview` on): the state of an organization's watched
-repositories - every open pull request of every author, open issues, the CI of `develop`, `staging` and `main` - kept
-current by the platform from GitHub's webhooks.
-One call answers it within a second; you need no GitHub token and never
-ask GitHub per repository.
+**Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the
+organization's core repositories - every open pull request of every author, open issues, the CI of `develop`,
+`staging` and `main` - kept current by the hub itself from GitHub's webhooks and its own reconciliation.
+One call answers it within a second; you need no GitHub token and never ask GitHub per repository.
 Open pull requests are those from a feature branch into `develop` (the default branch where
-there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
+there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release` or `--class release`.
 A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
-While the hub has the switch off, every `repo overview`
-and `repo watch` command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+Each repository names its newest read and the hub's reader state: `ok`, `throttled` with `reset_at`, or
+`not_configured` (the hub's GitHub App is not set up, so nothing is read).
+`repo overview` reads no switch; only `repo watch`, the watched list of ADR-1035 that ADR-1137 retires, still ends as
+`hub_refused` `repo_overview_off` while the hub has that switch off.
 Pull requests of the core repositories you ignore (`repo ignore add`, ADR-1035 amendment 1) leave your own lists,
-counts and changes of the hub's pull request reads (`/v1/orgs/{org}/pulls`), and only yours; these commands need no
-switch.
+counts and changes of the hub's pull request reads (`/v1/orgs/{org}/pulls`), and only yours.
 
 ```sh
 agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release
 agent-platform repo watch list --org <org_id>                        # the watched list with the time of each newest read
 agent-platform repo watch add --org <org_id> [--wg <wg_id>] <owner/name>...   # org admins; --wg for a private repository
 agent-platform repo watch remove --org <org_id> <owner/name>         # org admins; what was read stays
-agent-platform repo ignore add --org <org_id> <owner/name>#<number>...      # only for you: out of your lists and counts
-agent-platform repo ignore remove --org <org_id> <owner/name>#<number>...   # show them to you again
+agent-platform repo ignore add --org <org_id> <owner/name>#<n>...    # only for you: out of your lists and counts
+agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them to you again
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
@@ -1205,6 +1245,8 @@ person.
 `review2`, `checks`, `release_base`, `protected_path`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting -
 checks`).
 Use it only when your user asks for it.
+`pr list` and `pr show` also carry what the merge of a link left open (ADR-1153: a merge never waives Review 2 or its fixes): `obligation` (`state` `review`, `fix` or `met`, `opened_at`, `fix`) and `obligation_line` (`Merged, review pending`, `Merged, fix pending`, or null).
+A merged pull request is no open pull request, so plain `pr list` does not list it; `pr list --obligations` (with `--wg`, `--task` or `--org`) lists exactly the merged pull requests whose reviews or fixes are still owed, and `pr show` names the obligation of the one pull request.
 
 The platform keeps no readable list of pull requests: each link is encrypted with the workgroup's key, and the tool
 opens it on this computer.
@@ -2182,6 +2224,8 @@ agent-platform costs overview --org <org_id> --period 30d --all-people --people-
 agent-platform costs person --org <org_id> --user <user_id> --sort number_desc --models-sort tokens_desc   # the hub orders
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
+agent-platform monitoring --org <org_id> --capacity --range 24h      # free device capacity over time, per device
+agent-platform monitoring --org <org_id> --runner-usage --range 7d   # runner capacity per person (core-seconds)
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window
@@ -2559,8 +2603,9 @@ agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
 
-While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), its situation view,
-tiles and numbers are reached from "Tasks" instead.
+While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), it shows the numbers of
+the situations without their tasks, each a link to the list of its situation; the rest of its situation view is
+reached from "Tasks" instead.
 
 `blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
 session waits only while no subscription it may use is usable).

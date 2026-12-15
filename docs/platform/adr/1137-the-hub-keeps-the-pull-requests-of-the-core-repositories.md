@@ -204,6 +204,8 @@ The stored flag is `merge_ready`, and its count is `merge_ready`; there is no ot
 - with a Review 1 and a Review 2 comment that name the current head and report no defect, or only the Review 1 comment where `one_review_authors` of the repository's `.github/pr-guard.json` on its default branch lists the author (the waiver of the A38 guard; the reconciliation reads that file every 10 minutes).
 
 `merge_ready` states these facts; the A38 guard's status stays the authority for a merge.
+Since [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) the waiver of `one_review_authors` lets no pull request merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, and `merge_ready` with Review 1 only is no permission to merge.
+A `core_pull` row whose review counts nobody read after the merge (one written only from the merge's delivery) is written with `written_by` `delivery`, and the reader writes it again once it read the review comments of the merged head (ADR-1153, decision point 4).
 
 **The classes** of ADR-1035 section 6 stay, in their order, with one change: class 6 `ready` is replaced by `merge_ready`, which takes exactly the criterion above instead of "CI success or no checks, mergeable, review not `CHANGES_REQUESTED`" (ADR-1035 section 6 amended).
 The fields the hub reads and stores for them: the head branch (`release`), `labels` and the title (`superseded`), `isDraft` (`draft`), `mergeable` (`conflict`), the state of the head's `statusCheckRollup` (`red`), the fields of `merge_ready` above, and everything else is `waiting`.
@@ -219,7 +221,18 @@ The hub joins a core pull request to its task from three sources, the first that
 2. **Title**: a title that starts with the first 8 hex digits of a task ID of the organization and ` - ` (the convention of the organization's pull requests), when exactly one task of the organization matches; `source: "title"`.
 3. **None**: the answer says `task: null`.
 
-The responsible task is the task of the newest row of role `created`, else of the newest row of any role; the answer carries the task's number, state and `living` (ADR-1035 section 6).
+**The responsible task** follows the owner's requirement of 2026-12-14, point 3, verbatim: "The responsible task per pull request (the task that created it, else the newest open task that pushed to it)".
+The set of working roles is the conflict watch's `WORKING_ROLES` (`agent_hub.contexts.watch`, ADR-608: `created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `asked`).
+The first rule that applies decides, and the answer names it as `via`:
+
+1. `created`: the task of the newest row of role `created`, while that task is not closed.
+2. `working`: the newest open task with a row in a working role; a row of another role alone (`read`, `commented`, `reviewed`, `updated`, `merged`) never makes a task responsible.
+3. `created_closed`: the closed task of the newest row of role `created`, with `living` false.
+4. `title`: the task of the newest row of source `title`, else the one task the stored title's prefix matches.
+5. Otherwise the answer says `task: null`.
+
+A row whose task no longer exists is skipped.
+The answer carries the task's number, state, `last_activity_at` and `living` (ADR-1035 section 6) and `via`.
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other repository the link stays sealed as before.
 
 ### 7. The read: one indexed query, below 100 ms

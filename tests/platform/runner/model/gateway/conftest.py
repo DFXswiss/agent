@@ -26,7 +26,12 @@ from tests.platform.guest.conftest import (  # noqa: F401  (fixtures)
     session,
     short_tmp,
 )
-from tests.platform.guest.gateway.conftest import api, start_double  # noqa: F401  (fixtures)
+from tests.platform.guest.gateway.conftest import (  # noqa: F401  (fixtures)
+    api,
+    responses_upstream,
+    second_program,
+    start_double,
+)
 
 
 @pytest.fixture(autouse=True)

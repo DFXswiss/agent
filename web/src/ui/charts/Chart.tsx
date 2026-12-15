@@ -1,6 +1,7 @@
 // One chart of the monitoring screen (06-web.md section 9.1): the uPlot chart (lazy chunk) on wide screens, a sparkline
 // on phones (section 12.1), "No data" for a series without values, and the "Data table" toggle with the accessible
-// table of all buckets. With a preview (`ChartPreview`, ADR-091 section 3d) all three show it.
+// table of all buckets. With a preview (`ChartPreview`, ADR-091 section 3d) all three show it. A page may keep the
+// toggle out of sight until it has the keyboard focus (`quietTable`).
 import '../../core/i18n/lazy/monitoring';
 import { lazy, type ReactNode, Suspense, useEffect, useId, useState } from 'react';
 import { hasData } from '../../core/monitoring/series';
@@ -29,11 +30,16 @@ export function useChartCode(): void {
 
 export function Chart({
   info,
+  quietTable = false,
   ...props
 }: ChartProps & {
   readonly id: string;
   /** The (i) of the chart beside its title. */
   readonly info?: ReactNode;
+  /** The control "Data table" takes no visible space until it has the keyboard focus (a screen reader and the Tab key
+   *  reach it as always) or the table is open (then it stays visible, so the mouse closes it again): the start page of
+   *  net free (ADR-1189). */
+  readonly quietTable?: boolean;
 }) {
   const { t } = useI18n();
   const wide = useWide();
@@ -56,7 +62,7 @@ export function Chart({
         </span>
         <button
           type="button"
-          className="min-h-11 rounded px-2 text-sm text-blue-800 underline"
+          className={`min-h-11 rounded px-2 text-sm text-blue-800 underline${quietTable && !table ? ' sr-only focus:not-sr-only' : ''}`}
           aria-pressed={table}
           onClick={() => setTable((shown) => !shown)}
           data-testid="monitoring.chart.table-toggle"

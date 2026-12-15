@@ -447,8 +447,13 @@ CORE_PULL_TABLES = (
     # reverts of a merged core pull request
     "core_pull_revert",
     "core_pull_stage",
+    # ADR-1035 amendment 1 (migration `20261214222314_core_pull_ignore`): the pull requests a person ignores, each by
+    # its row of `hub.core_pull` (bound to a listed core repository through that row)
+    "core_pull_ignore",
 )
-"""The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-up."""
+"""The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
+BOUND_BY_PULL = frozenset({"core_pull_ignore"})
+"""The tables of `CORE_PULL_TABLES` that reference `hub.core_pull` instead of `hub.core_repo`."""
 
 
 def test_no_pull_request_table(ops: Ops) -> None:
@@ -487,7 +492,12 @@ def test_no_pull_request_table(ops: Ops) -> None:
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
         " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_repo'::regclass"
     )
-    assert sorted(name for (name,) in bound) == sorted(set(CORE_PULL_TABLES) - {"core_repo"})
+    assert sorted(name for (name,) in bound) == sorted(set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL)
+    by_pull = ops.desk.rows(
+        "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
+        " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_pull'::regclass"
+    )
+    assert {name for (name,) in by_pull} >= BOUND_BY_PULL
     owned = ops.desk.rows(
         "SELECT table_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name LIKE 'core\\_%%'"
         " AND column_name = 'org_id' AND is_nullable = 'NO'"

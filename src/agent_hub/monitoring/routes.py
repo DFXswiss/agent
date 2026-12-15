@@ -38,9 +38,7 @@ def _capacity(context: HubContext, user: UUID, org: str | None, range_id: str | 
     org_id = capacity.parse_org(org)
     window = capacity.parse_window(range_id, now)
     with context.pool.connection() as connection:
-        return capacity.capacity(
-            connection, org_id, user, window, now=now, online_seconds=context.config.device_online_seconds
-        )
+        return capacity.capacity(connection, org_id, user, window)
 
 
 def _runner_usage(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> dict[str, Any]:
@@ -139,8 +137,8 @@ async def get_capacity(
 
 def _capacity_response(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> JSONResponse:
     """The answer written as JSON at once: it holds only JSON values (strings, numbers, null, lists and objects), and
-    the generic conversion of FastAPI took 17 ms of a 90-day answer of 50 devices (18 000 points), a third of its bound
-    of 50 ms (CONTRIBUTING.md, "Every page within 100 ms")."""
+    the generic conversion of FastAPI took 17 ms of a 90-day answer of 50 devices (18 000 points), a sixth of the bound
+    of 100 ms for every single request (CONTRIBUTING.md, "Every hub call within 100 ms")."""
     return JSONResponse(_capacity(context, user, org, range_id))
 
 

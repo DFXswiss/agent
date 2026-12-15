@@ -29,7 +29,18 @@ OPUS = "claude-opus-5-5"
 UPSTREAM_KEY = "test-api-key-not-real-0123456789abcdef"
 ROUTER_KEY = "test-router-key-not-real-0123456789abcdef"
 OAUTH_TOKEN = "test-oauth-token-not-real-0123456789abcdef"
-SECRETS = (UPSTREAM_KEY, ROUTER_KEY, OAUTH_TOKEN, SESSION_TOKEN)
+PROGRAM_KEY = "test-program-key-not-real-0123456789abcdef"
+PROGRAM_TOKEN = "test-program-token-not-real-0123456789abcdef"
+PROGRAM_ACCOUNT = "acct-test-not-real-1"
+PROGRAM_MODEL = "gpt-5.2-codex"
+PROGRAM_ROUTE = "/model/openai/v1/responses"
+PROGRAM_KINDS: dict[str, tuple[str, str, str]] = {
+    "openai_api_key": ("api_key", PROGRAM_KEY, "/v1/responses"),
+    "openai_subscription": ("subscription", PROGRAM_TOKEN, "/responses"),
+}
+"""The second program's direct form (owner decision of 2026-12-14) per owner record: (access, secret, the path the
+provider gets - the backend of a login takes `/responses`, `agent_guest.relay_gateway`)."""
+SECRETS = (UPSTREAM_KEY, ROUTER_KEY, OAUTH_TOKEN, SESSION_TOKEN, PROGRAM_KEY, PROGRAM_TOKEN)
 HOLD_COST = 0.002
 """The cost the raw upstream's ``hold`` answer reports in its final ``message_delta``."""
 # Guest access kind -> (double access kind, upstream token, auth header, auth value, model).
@@ -97,6 +108,8 @@ def credential_body(
     providers: list[str] | None = None,
     extra: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
+    if kind in PROGRAM_KINDS:
+        return program_credential_body(kind, upstream, models=models, budget=budget)
     _, _, header, value, model = KINDS[kind]
     body: dict[str, Any] = {
         "upstream_base_url": upstream,
@@ -114,6 +127,130 @@ def credential_body(
     if providers is not None:
         body["provider_allowlist"] = providers
     return body
+
+
+def program_credential_body(
+    kind: str,
+    upstream: str,
+    *,
+    models: Mapping[str, int] | None = None,
+    budget: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """The direct form the runner provisions for the second program (`agent_runner.model.provision.owner_credential`
+    with the family `openai`)."""
+    access, secret, _path = PROGRAM_KINDS[kind]
+    body: dict[str, Any] = {
+        "upstream_base_url": upstream,
+        "auth_header": "authorization",
+        "auth_value": f"Bearer {secret}",
+        "extra_headers": [] if access == "api_key" else [{"name": "chatgpt-account-id", "value": PROGRAM_ACCOUNT}],
+        "wire": "openai-responses",
+        "access": access,
+        "models_allowed": [
+            {"model_id": name, "context_window": window}
+            for name, window in (models if models is not None else {PROGRAM_MODEL: 400_000}).items()
+        ],
+    }
+    if budget is not None:
+        body["budget"] = budget
+    return body
+
+
+def responses_body(model: str = PROGRAM_MODEL) -> dict[str, Any]:
+    """A request of the second program on its route (no tool: it cannot make the agent act)."""
+    return {"model": model, "store": False, "stream": True, "input": "Say hello."}
+
+
+RESPONSES_USAGE = {
+    "input_tokens": 12,
+    "input_tokens_details": {"cached_tokens": 2},
+    "output_tokens": 5,
+    "output_tokens_details": {"reasoning_tokens": 1},
+}
+
+
+class ResponsesUpstream:
+    """The provider of the second program (a Responses endpoint): answers only a request that carries exactly the
+    injected credential - `Authorization: Bearer <secret>`, and for a login exactly one `chatgpt-account-id` of the
+    login - and no session token; `ok` turns False on any other request, as the model double's `state.ok` does."""
+
+    def __init__(self, kind: str) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: PLC0415
+
+        self.access, self.secret, self.path = PROGRAM_KINDS[kind]
+        self.seen: list[tuple[str, list[tuple[str, str]], bytes]] = []
+        self.ok = True
+        self.answer = (
+            b'data: {"type":"response.created"}\n\n'
+            + b"data: "
+            + json.dumps({"type": "response.completed", "response": {"usage": RESPONSES_USAGE}}).encode()
+            + b"\n\n"
+        )
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                lines = [(name.lower(), value) for name, value in self.headers.items()]
+                owner.seen.append((self.path, lines, body))
+                if not owner.accepts(self.path, lines):
+                    owner.ok = False
+                    self.send_response(401)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(owner.answer)))
+                self.send_header("x-request-id", "req_program_1")
+                self.end_headers()
+                self.wfile.write(owner.answer)
+
+            def log_message(self, format: str, *args: Any) -> None:
+                del format, args
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def accepts(self, path: str, lines: list[tuple[str, str]]) -> bool:
+        auth = [value for name, value in lines if name in ("authorization", "x-api-key", "x-goog-api-key")]
+        account = [value for name, value in lines if name == "chatgpt-account-id"]
+        wanted = [] if self.access == "api_key" else [PROGRAM_ACCOUNT]
+        sessions = [value for _name, value in lines if SESSION_TOKEN in value]
+        return path == self.path and auth == [f"Bearer {self.secret}"] and account == wanted and not sessions
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def responses_upstream() -> Iterator[Callable[[str], ResponsesUpstream]]:
+    started: list[ResponsesUpstream] = []
+
+    def start(kind: str) -> ResponsesUpstream:
+        found = ResponsesUpstream(kind)
+        started.append(found)
+        return found
+
+    yield start
+    for found in started:
+        found.close()
+
+
+@pytest.fixture
+def second_program(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> str:
+    """The working session runs the second program (the meta the credential route reads, `sessions.session_program`):
+    the route takes the program's direct form only for such a session."""
+    meta = tmp_path / "second-program-meta"
+    meta.mkdir()
+    (meta / f"{SESSION_ID}.json").write_text(json.dumps({"program": "codex-app-server"}), encoding="utf-8")
+    monkeypatch.setattr(sessions, "paths_of", lambda _context: sessions.Paths(meta_dir=str(meta)))
+    return "codex-app-server"
 
 
 @pytest.fixture(autouse=True)

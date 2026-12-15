@@ -66,7 +66,7 @@ def place(
         effects.hint(decision.device_id, START_HINT, {"session_id": str(session_id)})
         LOG.info("scheduler.placed session=%s device=%s %s", session_id, decision.device_id, decision.detail)
         # the hub decides the model access of the session it places (ADR-818 section 1)
-        access.decide_placed(connection, session_id, now, trigger=access.START)
+        access.decide_placed(connection, session_id, now, trigger=access.START, effects=effects)
     else:
         reason = decision.reason
         if reason == LOAD_UNKNOWN and task.state_reason != reason:

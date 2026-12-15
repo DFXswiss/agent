@@ -17,16 +17,19 @@ from agent_runner.github.client import GitHubOptions
 from agent_runner.operations.extensions import CheckFailed, PrecheckResult
 from agent_runner.operations.settings import MergeCriteria
 
+from . import light_answers
 from .conftest import REPO
+from .light_answers import base
 from .run10_kit import R10, MockDouble, known_user, refused, run10
 
 HEAD = "a" * 40
-PULL = {"state": "open", "merged": False, "draft": False, "head": {"sha": HEAD}, "base": {"ref": "main"}}
+PULL = {"state": "open", "merged": False, "draft": False, "head": {"sha": HEAD}, "base": base("main", "main", REPO)}
 MERGE = {"repo": REPO, "number": 1, "head_sha": HEAD}
 
 
 def mock(**answers: tuple[int, Any]) -> Callable[[httpx.Request], httpx.Response]:
-    """Answers by the last path part (`pull`, `merge`, `reviews`, `runs`, `status`)."""
+    """Answers by the last path part (`pull`, `merge`, `reviews`, `runs`, `status`); the other reads of the light-check
+    rule find a green light check on the head (`light_answers`)."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -38,8 +41,11 @@ def mock(**answers: tuple[int, Any]) -> Callable[[httpx.Request], httpx.Response
             ("status", "/status"),
         ):
             if path.endswith(suffix):
-                status, body = answers.get(key, (200, PULL if key == "pull" else {}))
+                status, body = answers.get(key, (200, PULL if key == "pull" else light_answers.answer(path) or {}))
                 return httpx.Response(status, json=body)
+        light = light_answers.answer(path)
+        if light is not None:
+            return httpx.Response(200, json=light)
         if path.endswith(f"/repos/{REPO}"):
             return httpx.Response(200, json={"full_name": REPO, "default_branch": "main", "private": True})
         return httpx.Response(404, json={})
