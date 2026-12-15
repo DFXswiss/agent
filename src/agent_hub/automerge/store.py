@@ -501,6 +501,29 @@ def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, s
     return {(epoch, tag): view(link) for (_wg, epoch, tag), link in found.items()}
 
 
+WAITING_JOINS = (
+    " JOIN hub.task wt ON wt.id = {link}.task_id"
+    " LEFT JOIN hub.pr_link_auto_merge ws"
+    " ON ws.wg_id = {link}.wg_id AND ws.epoch = {link}.epoch AND ws.tag = {link}.tag"
+    " LEFT JOIN hub.auto_merge_state wa"
+    " ON wa.wg_id = {link}.wg_id AND wa.epoch = {link}.epoch AND wa.tag = {link}.tag"
+)
+"""The rows `WAITING_SQL` decides by, joined to the link `hub.pr_link {link}` as `_LINKS` joins them: its task `wt`, its
+setting `ws` and its stored state `wa`."""
+WAITING_SQL = (
+    f"(wt.state <> 'closed' AND COALESCE(ws.setting, '{INHERIT}') <> '{OFF}'"
+    f" AND (wa.state IS NULL OR wa.state = '{WAITING}'))"
+)
+"""SQL that holds exactly when `view` shows `waiting` for an open link of `hub.pr_link {link}` (no outcome and no kept
+watch state `merged`, so not `ended`) with `WAITING_JOINS`: the task open and the setting not `off` (else `gone`: the
+setting `on`, or `inherit` with or without the task's mode - `Link.wanted` or `Link.by_class`), and no stored state
+(a candidate shows `waiting`/`unread`, a link the workgroup holds `waiting` with its `blocker`) or a stored `waiting`;
+a stored `merging` (`outcome_pending`), `merged` or `stopped` (`done`) shows itself. Neither the workgroup's switch
+nor its merge account nor the task's mode changes whether it shows `waiting`, only its reason.
+`agent_hub.contexts.store.open_counts` counts the open links of a workgroup by it in one aggregate (ADR-1191 section
+6), so the figure never reads `view` of every open link; a test compares it with `view` link by link."""
+
+
 def assignment(link: Link) -> dict[str, Any] | None:
     """The `auto_merge` of an assignment item, None for a link that is no candidate and whose outcome is not pending;
     the attempt only for a candidate no person's setting restarted since (`may_carry_out`), else the pending attempt's
