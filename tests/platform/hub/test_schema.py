@@ -3195,6 +3195,7 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
                 "milestone.at_risk",  # ADR-1049, migration 20261212151830_milestones
                 "milestone.overdue",
                 "milestone.reached",
+                "model.access_none",  # 2026-12-14, migration 20261214221240_model_access_none
             ],
         ),
         ("task_watcher", "source", ["manual", "creator", "assignee", "mention", "rule"]),
