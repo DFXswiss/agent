@@ -162,8 +162,8 @@ events (ADR-057) stays.
   repeated only the event's metadata (kind, scope, position, size), which the stored event holds as well.
   The measurement of 2026-12-12 found them to be most of the 157,000 `event.append` rows of the workgroup DFX on that
   day.
-  On the whole production hub, in the 24 hours before the measurement of 2026-12-15, they were 207,341 rows, about
-  94 % of all `event.append` rows: 112,327 `workvm.run`, 40,933 `operation.params`, 40,827 `operation.result` and
+  In the 24 hours before 2026-12-15, measured on the production hub, they were 207,341 rows, about 94 % of all
+  `event.append` rows: 112,327 `workvm.run`, 40,933 `operation.params`, 40,827 `operation.result` and
   13,254 `workvm.state`.
   The records of an operation name the operation's task and session, so the job counts them in the row of that
   session and author device.

@@ -49,11 +49,12 @@ def test_the_job_is_registered() -> None:
 
 def test_work_vm_and_operation_records_are_counted_in_the_batch_not_audited_each(scene: Scene) -> None:
     """ADR-063 section 4, addendum of 2026-12-15 (owner decision): `workvm.run`, `workvm.state`, `operation.params`
-    and `operation.result` get no `event.append` row each (it repeated the event's metadata; 207,341 rows on the whole
-    production hub in the 24 hours before 2026-12-15); the job counts them per session and author. The runner writes an operation's records with the
-    operation's task and session (`agent_runner.operations.register.params_draft`, `pipeline._result_draft`), so they
-    count in the row of that session; only an operation without a session gives a row with session and task empty. A
-    `session.error` keeps its row."""
+    and `operation.result` get no `event.append` row each (it repeated the event's metadata; 207,341 rows in the 24
+    hours before 2026-12-15, measured on the production hub); the job counts them per session and author. The runner
+    writes an operation's records with the operation's task and session
+    (`agent_runner.operations.register.params_draft`, `pipeline._result_draft`), so they count in the row of that
+    session; only an operation without a session gives a row with session and task empty. A `session.error` keeps its
+    row."""
     task, session = scene.start_session()
     operation, unbound = new_id(), new_id()
     run, state, params, result, error, other_params, other_result = scene.append(
