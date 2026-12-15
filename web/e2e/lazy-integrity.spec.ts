@@ -19,12 +19,13 @@ test('a lazily loaded chunk whose bytes were changed is refused and does not run
     await route.fulfill({ response, body });
   });
   await page.goto('/login');
-  await page.getByTestId('shell.footer.security').click();
+  await expect(page.getByTestId('login.submit')).toBeEnabled();
+  await page.getByTestId('login.recover').click();
   await expect.poll(() => served.length).toBeGreaterThan(0);
   await expect.poll(() => errors.some((text) => /integrity/i.test(text))).toBe(true);
   // the refused chunk ends on "page could not be loaded" with a reload, not on an endless spinner
   await expect(page.getByTestId('error.reload')).toBeVisible();
-  await expect(page.getByTestId('security.build-hash')).toHaveCount(0);
+  await expect(page.getByTestId('recover.page')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.dataset.tampered)).toBeUndefined();
   // the link the check went through names the chunk's hash from index.html (a refused file is checked again on the
   // next import, so a second link for it may follow; the first is the one the refusal went through)
