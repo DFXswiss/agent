@@ -39,6 +39,19 @@ def rebuild_org(connection: Connection, org_id: UUID, root_key: bytes) -> None:
     projection.update_org(connection, org_id, log, platform, logs.platform_access(org.id, org.private, platform))
 
 
+def fill_spans(connection: Connection, org_id: UUID, root_key: bytes) -> None:
+    """Write `org_member_span` of one org from its stored log (`projection.project_spans`) under the org row's lock,
+    which every append to the org takes first (`agent_hub.orgs.append`), so no join or removal runs meanwhile; no
+    other projection is touched. The one-time fill of the memberships before migration `20261215074814_org_member_span`
+    (`agent_hub.orgs.jobs.fill_member_spans`)."""
+    org = logs.org_row(connection, org_id, lock=True)
+    if org is None:
+        return
+    # the log up to the org's head, as the appends verify it (and cache it)
+    log = logs.verified_log(connection, org, logs.platform_state(connection, root_key))
+    projection.project_spans(connection, org_id, log)
+
+
 def rebuild_orgs(connection: Connection, config: HubConfig) -> int:
     """Rebuild every org; the number of orgs."""
     ids = [row[0] for row in connection.execute("SELECT id FROM hub.org ORDER BY id")]

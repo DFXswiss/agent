@@ -10,9 +10,11 @@
 -- append-only membership log (`agent-hub rebuild-projections`, `agent_hub.orgs.projections.rebuild_org`).
 --
 -- Back-fill: the newest membership of every member is its `org_member` row, copied here exactly. The earlier
--- memberships of a member that left and joined again before this migration are only in the log: the next
--- `agent-hub rebuild-projections` writes them (it folds the whole log, as for `0011_wg_access_inherited`); nothing is
--- deleted from the log.
+-- memberships of a member that left and joined again before this migration are only in the log, whose entries are
+-- signed texts that SQL does not fold: the job `orgs.fill_member_spans` (`agent_hub.orgs.jobs`) writes them at the
+-- hub's start, before it serves a request, one org after the other with the projection's own code, each under that
+-- org's row lock; `hub.org_member_span_fill` is its cursor (the last org done, `done` once every org is). After it the
+-- table equals what `agent-hub rebuild-projections` writes; no person has to act and nothing is deleted from the log.
 
 CREATE TABLE hub.org_member_span (
   org_id       uuid    NOT NULL,
@@ -29,3 +31,15 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON hub.org_member_span TO {writer};
 
 INSERT INTO hub.org_member_span (org_id, principal_id, kind, joined_seq, removed_seq)
 SELECT org_id, principal_id, kind, joined_seq, removed_seq FROM hub.org_member;
+
+-- the cursor of the one-time fill: one row
+CREATE TABLE hub.org_member_span_fill (
+  id        smallint PRIMARY KEY CHECK (id = 1),
+  after_org uuid     NULL,
+  done      boolean  NOT NULL DEFAULT false
+);
+
+REVOKE ALL ON hub.org_member_span_fill FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE, DELETE ON hub.org_member_span_fill TO {writer};
+
+INSERT INTO hub.org_member_span_fill (id, after_org, done) VALUES (1, NULL, false);

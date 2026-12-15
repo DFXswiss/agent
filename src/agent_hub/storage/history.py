@@ -591,6 +591,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "whiteboard_entry": ("projection", "rebuilt from the whiteboard events (whiteboards/projection.py)"),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
+        "org_member_span_fill": (
+            "seeded",
+            "one row of the migration, the cursor of the one-time fill of the membership spans; restore replaces the"
+            " seeded row",
+        ),
         "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
         "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),
         "scope_head": ("cursor", "the newest seq of a scope"),

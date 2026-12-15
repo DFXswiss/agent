@@ -252,6 +252,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("joined_seq", INT),
         ("removed_seq", INT),
     ],
+    # the cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span)
+    "org_member_span_fill": [("id", SI), ("after_org", U), ("done", BOOL)],
     # `session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)
     "wg": [
         ("id", U),
@@ -2439,6 +2441,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),
     "org_member_span": ("org_id", "principal_id", "joined_seq"),
+    "org_member_span_fill": ("id",),
     "wg_access": ("wg_id", "user_id"),
     "wg_device": ("wg_id", "device_id"),
     "org_device": ("org_id", "device_id"),

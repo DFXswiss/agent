@@ -33,7 +33,7 @@ support release owes after a person left support, `agent_hub.support.store.owed`
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -44,7 +44,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.log import rotation
 from agent_hub.log.platform import PlatformState
-from agent_hub.log.state import DEVICE, USER, OrgState, Scope
+from agent_hub.log.state import DEVICE, USER, OrgState, Principal, Scope
 from agent_hub.log.verify import VerifiedLog
 from agent_hub.support import store as support
 
@@ -86,12 +86,24 @@ MEMBER_KINDS = frozenset({USER, DEVICE})
 """The principal kinds of `org_member` (no agent, module docstring)."""
 
 
-def _members(connection: Connection, org: UUID, before: OrgState | None, after: OrgState, seq: int) -> None:
+def _changes(before: OrgState | None, after: OrgState) -> Iterator[tuple[Principal, Principal | None, str]]:
+    """`(principal, its state before, change)` of every user and device of `after`: `joined` when it became active
+    (join, rejoin, a platform device at its first `device_assign`), `left` when it stopped being active, else `same`."""
     for principal in after.principals.values():
         if principal.kind not in MEMBER_KINDS:
             continue
         old = None if before is None else before.principals.get(principal.id)
         if principal.active and (old is None or not old.active):
+            yield principal, old, "joined"
+        elif old is not None and old.active and not principal.active:
+            yield principal, old, "left"
+        else:
+            yield principal, old, "same"
+
+
+def _members(connection: Connection, org: UUID, before: OrgState | None, after: OrgState, seq: int) -> None:
+    for principal, old, change in _changes(before, after):
+        if change == "joined":
             connection.execute(
                 "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq, removed_seq, consented)"
                 " VALUES (%s, %s, %s, %s, %s, NULL, %s) ON CONFLICT (org_id, principal_id) DO UPDATE"
@@ -99,20 +111,9 @@ def _members(connection: Connection, org: UUID, before: OrgState | None, after: 
                 " consented = EXCLUDED.consented",
                 (org, principal.id, principal.kind, principal.role, seq, principal.consented),
             )
-            # every membership keeps its own span: a rejoin opens a new one, the earlier ones stay
-            connection.execute(
-                "INSERT INTO hub.org_member_span (org_id, principal_id, kind, joined_seq, removed_seq)"
-                " VALUES (%s, %s, %s, %s, NULL)",
-                (org, principal.id, principal.kind, seq),
-            )
-        elif old is not None and old.active and not principal.active:
+        elif change == "left":
             connection.execute(
                 "UPDATE hub.org_member SET removed_seq = %s WHERE org_id = %s AND principal_id = %s",
-                (seq, org, principal.id),
-            )
-            connection.execute(
-                "UPDATE hub.org_member_span SET removed_seq = %s"
-                " WHERE org_id = %s AND principal_id = %s AND removed_seq IS NULL",
                 (seq, org, principal.id),
             )
         elif old is not None and old.role != principal.role:
@@ -120,6 +121,32 @@ def _members(connection: Connection, org: UUID, before: OrgState | None, after: 
                 "UPDATE hub.org_member SET role = %s WHERE org_id = %s AND principal_id = %s",
                 (principal.role, org, principal.id),
             )
+
+
+def _member_spans(connection: Connection, org: UUID, before: OrgState | None, after: OrgState, seq: int) -> None:
+    """Every membership keeps its own span: a join opens one, the removal closes it, a rejoin opens the next one and
+    the earlier ones stay."""
+    for principal, _, change in _changes(before, after):
+        if change == "joined":
+            connection.execute(
+                "INSERT INTO hub.org_member_span (org_id, principal_id, kind, joined_seq, removed_seq)"
+                " VALUES (%s, %s, %s, %s, NULL)",
+                (org, principal.id, principal.kind, seq),
+            )
+        elif change == "left":
+            connection.execute(
+                "UPDATE hub.org_member_span SET removed_seq = %s"
+                " WHERE org_id = %s AND principal_id = %s AND removed_seq IS NULL",
+                (seq, org, principal.id),
+            )
+
+
+def project_spans(connection: Connection, org: UUID, log: VerifiedLog) -> None:
+    """Write `org_member_span` of the org anew from its verified log, as the appends wrote it: the fold of
+    `_member_spans` over every entry (`agent_hub.orgs.projections.fill_spans`). Nothing else is touched."""
+    connection.execute("DELETE FROM hub.org_member_span WHERE org_id = %s", (org,))
+    for seq in range(log.head.seq + 1):
+        _member_spans(connection, org, log.states[seq - 1] if seq > 0 else None, log.states[seq], seq)
 
 
 def _workgroups(connection: Connection, org: UUID, before: OrgState | None, after: OrgState, seq: int) -> None:
@@ -205,6 +232,7 @@ def project_entry(
 ) -> None:
     """Write the projection changes of the entry `seq` (received at `at`)."""
     _members(connection, org, before, after, seq)
+    _member_spans(connection, org, before, after, seq)
     _workgroups(connection, org, before, after, seq)
     _access(connection, before, after, seq)
     _devices(connection, before, after, seq)

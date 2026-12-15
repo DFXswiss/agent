@@ -145,7 +145,11 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Columns: (`org_id`,`principal_id`,`joined_seq`) PK, `kind` text CHECK in (`user`,`device`), `joined_seq` integer, `removed_seq` integer NULL (CHECK `removed_seq > joined_seq`)
   - Notes: every membership of a user or device, one row per join with the entry that ended it; `org_member` keeps only the newest, which a rejoin overwrites.
     The device capacity chart counts a device in the steps of each of its memberships (`08-monitoring.md` §6.3).
-    Written with `org_member` by the projection and rebuilt with it from the log; the migration copied the newest membership of every member from `org_member`, the earlier ones of a member that rejoined before it come with the next `agent-hub rebuild-projections`
+    Written with `org_member` by the projection and rebuilt with it from the log; the migration copied the newest membership of every member from `org_member`.
+    The earlier ones of a member that rejoined before it are written by the one-time job `orgs.fill_member_spans` at the hub's start, before the first request: per org, under its row lock, from its verified log (`agent_hub.orgs.jobs`)
+- Table: `org_member_span_fill`
+  - Columns: `id` smallint PK (= 1), `after_org` uuid NULL, `done` boolean default false
+  - Notes: the cursor of the one-time fill of `org_member_span`: the last org done, `done` once every org is; seeded by migration `20261215074814_org_member_span`, restore replaces the seeded row
 - Table: `wg` [P]
   - Columns: `id` PK, `org_id`, `is_default` bool, `created_seq`, `archived_seq` NULL, `session_vm_cpus` integer (1-16, default 4: the cores of the workgroup's session VM, a size of a class table; migration `20261214082227_session_vm_cpus`, ADR-1085 D5)
 - Table: `wg_access` [P]
@@ -1364,7 +1368,7 @@ turns a delete of the previous hub code into nothing.
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
 - Class: `seeded`
   - Meaning: a migration seeds it; the restore replaces the seeded row
-  - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`
+  - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `org_member_span_fill`, `market_price`
 - Class: `cursor`
   - Meaning: a position
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration)
