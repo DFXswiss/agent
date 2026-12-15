@@ -326,9 +326,21 @@ describe('dedupe', () => {
       workflow: 'Visual.yml',
       ref: `sha256:${await dedupe.sha256Hex('feat/ä')}`,
       head_sha: 'abc',
+      inputs: await dedupe.sha256Hex('{}'),
     });
+    const absent = { repo: base.repo, workflow: base.workflow, ref: base.ref, head_sha: base.head_sha };
+    expect((await dedupe.dedupeFields('github.workflow_dispatch', absent)).inputs).toBe(await dedupe.sha256Hex('{}'));
+    const named = { ...base, inputs: { z: '1', a: 'ä' } };
+    expect((await dedupe.dedupeFields('github.workflow_dispatch', named)).inputs).toBe(
+      await dedupe.sha256Hex('{"a":"ä","z":"1"}'),
+    );
     const without = { repo: base.repo, workflow: base.workflow, ref: base.ref };
     expect(await codeOf(() => dedupe.dedupeFields('github.workflow_dispatch', without))).toBe('header_invalid');
+    for (const bad of [[], { k: 1 }, { k: '\ud800' }]) {
+      expect(await codeOf(() => dedupe.dedupeFields('github.workflow_dispatch', { ...base, inputs: bad }))).toBe(
+        'header_invalid',
+      );
+    }
   });
 });
 

@@ -923,7 +923,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.workflow_dispatch": (
         "repo workflow ref inputs github_identity",
         "run_id html_url workflow ref head_sha note",
-        "repo workflow ref head_sha",
+        "repo workflow ref head_sha inputs",
         600,
     ),
     # contracts/changes/CFP-01.md (ADR-524): deployments to Cloudflare Pages by the device

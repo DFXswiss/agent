@@ -1194,6 +1194,7 @@ def build_dedupe() -> Json:
             "workflow": "visual-update.yml",
             "ref": "refs/heads/feature/x",
             "head_sha": "E" * 40,
+            "inputs": {"update": "alle Bilder, auch ä", "mode": "full"},
         },
     }
     tags = []

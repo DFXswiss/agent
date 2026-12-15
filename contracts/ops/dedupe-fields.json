@@ -224,6 +224,10 @@
         {
           "name": "head_sha",
           "source": "the head commit of the pull request whose branch is params.ref, read at check time, lowercased (a new head is new)"
+        },
+        {
+          "name": "inputs",
+          "source": "sha256_hex of the body JSON of params.inputs (sorted keys, no whitespace, UTF-8), of {} when left out (other inputs are new)"
         }
       ],
       "window_seconds": 600

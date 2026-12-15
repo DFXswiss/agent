@@ -23,9 +23,9 @@ Pre-check `check` (after the identity resolution):
    `rights_denied`, `NO_TRIGGER`). A refusal of these reads that is an access refusal keeps its next step
    (`reach.refusal`).
 
-The dedupe fields are `repo`, `workflow`, `ref` and `head_sha` (read by the pre-check; 10 minutes,
-`contracts/ops/dedupe-fields.json`): a repeated request for the same head within the window is a duplicate, a new head
-a new operation.
+The dedupe fields are `repo`, `workflow`, `ref`, `head_sha` (read by the pre-check) and the digest of `inputs` (10
+minutes, `contracts/ops/dedupe-fields.json`): a repeated request for the same head with the same inputs within the
+window is a duplicate, a new head or other inputs a new operation.
 
 Executor `dispatch`: `POST /repos/{r}/actions/workflows/{workflow}/dispatches` with `ref`, `inputs` (when given) and
 `return_run_details: true`. GitHub answers `200` with `workflow_run_id` and the run's `html_url`; an answer without them

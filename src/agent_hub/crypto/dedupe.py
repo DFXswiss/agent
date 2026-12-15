@@ -17,7 +17,7 @@ the runner (Python) and the web client (TypeScript) produce the same tag for the
 | `review.verdict` | `repo`, `number`, `head_sha`, `session` (KOR-51: one verdict per session and head) |
 | `github.merge` | `repo`, `number`, `head_sha` (KOR-51) |
 | `github.rerun` | `repo`, `run_id`, `run_attempt` (read by the pre-check), `jobs` = `failed` or `all` (ADR-552) |
-| `github.workflow_dispatch` | `repo`, `workflow`, `ref` (a branch), `head_sha` (read by the pre-check; ADR-1259) |
+| `github.workflow_dispatch` | `repo`, `workflow`, `ref`, `head_sha` (pre-check), `inputs` (`_inputs`; ADR-1259) |
 
 Repository names are lowercased, branch names lose a leading `refs/heads/`, SHAs are lowercased. A branch or ref
 name that is not printable ASCII is replaced by `sha256:<hex>` of its UTF-8 bytes (canonical JSON is ASCII-only).
@@ -33,7 +33,15 @@ from collections.abc import Callable, Mapping
 from cryptography.hazmat.primitives import hashes, hmac
 
 from agent_hub.crypto import fields as field_checks
-from agent_hub.crypto.encoding import P, b64u_encode, canonical, is_printable_ascii, require_bytes, require_int
+from agent_hub.crypto.encoding import (
+    P,
+    b64u_encode,
+    body_json,
+    canonical,
+    is_printable_ascii,
+    require_bytes,
+    require_int,
+)
 from agent_hub.crypto.errors import fail
 from agent_hub.crypto.kdf import KEY_BYTES, LABEL_DEDUPE
 
@@ -90,6 +98,15 @@ def _jobs(params: Mapping[str, object]) -> str:
     return "failed" if value else "all"
 
 
+def _inputs(params: Mapping[str, object]) -> str:
+    """sha256_hex of the body JSON of `inputs` (sorted keys, no whitespace, UTF-8; `{}` when left out): a dispatch with
+    other inputs is a new one (ADR-1259). Anything but an object of texts is `header_invalid`."""
+    value = params.get("inputs", {})
+    if not isinstance(value, Mapping) or not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
+        fail("header_invalid")
+    return hashlib.sha256(body_json(dict(value))).hexdigest()
+
+
 _BUILDERS: dict[str, Callable[[Mapping[str, object]], dict[str, object]]] = {
     "github.checkout": lambda p: {"repo": _repo(p), "ref": _sha(p, "ref"), "session": _session(p)},
     "github.create_branch": lambda p: {"repo": _repo(p), "branch": _branch(p, "branch")},
@@ -141,6 +158,7 @@ _BUILDERS: dict[str, Callable[[Mapping[str, object]], dict[str, object]]] = {
         "workflow": _ascii(_text(p, "workflow")),
         "ref": _branch(p, "ref"),
         "head_sha": _sha(p, "head_sha"),
+        "inputs": _inputs(p),
     },
 }
 DEDUPE_TYPES = frozenset(_BUILDERS)

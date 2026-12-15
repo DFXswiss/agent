@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import copy
+import hashlib
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -422,27 +423,39 @@ def test_a_refused_dispatch_fails_with_its_sentence(store_dsn: str, tmp_path: Pa
 
 
 def test_the_profiles_that_allow_a_dispatch() -> None:
-    """Class write, like `github.rerun`: the development role and the coordinating writes of an orchestrator session
-    (ADR-1012 section 2) allow it; read_only, review, merge, security, the analysis and the hosted orchestrator do
-    not."""
+    """Class write: only the development role allows it; read_only, review, merge, security, the analysis, the
+    coordinating writes of an orchestrator session (ADR-1012 section 2, ADR-1259 section 5: a dispatch runs code) and
+    the hosted orchestrator do not."""
     assert profiles.CLASSES["github.workflow_dispatch"] == profiles.WRITE == profiles.CLASSES["github.rerun"]
     for role, classes in profiles.ROLE_CLASSES.items():
         allowed = "github.workflow_dispatch" in profiles.of_classes(classes)
         assert allowed == (role == "development"), role
-    assert "github.workflow_dispatch" in profiles.COORDINATION_WRITES
+    assert "github.workflow_dispatch" not in profiles.COORDINATION_WRITES
+    assert "github.rerun" in profiles.COORDINATION_WRITES
     assert "github.workflow_dispatch" not in profiles.ORCHESTRATOR_OPERATIONS
 
 
-def test_a_dispatch_is_a_duplicate_only_for_the_same_head_within_ten_minutes() -> None:
-    params = {**OWN, "repo": "Octo-Org/Hello", "ref": "refs/heads/feature", "inputs": {"update": "all"}}
-    fields = op_dedupe.fields_for(
+def dispatch_fields(**changes: Any) -> Any:
+    params = {**OWN, "repo": "Octo-Org/Hello", "ref": "refs/heads/feature", **changes}
+    return op_dedupe.fields_for(
         "github.workflow_dispatch",
-        params,
+        {key: value for key, value in params.items() if value is not None},
         session_id="01930005-0000-7000-8000-000000000001",
         task_id="01930004-0000-7000-8000-000000000001",
         idempotency_key=None,
         extra={"head_sha": "B" * 40},
     )
-    assert fields == {"repo": REPO, "workflow": VISUAL, "ref": "feature", "head_sha": "b" * 40}
+
+
+def test_a_dispatch_is_a_duplicate_only_for_the_same_head_and_inputs_within_ten_minutes() -> None:
+    """The coordinator's decision of ADR-1259 section 3: the inputs are a dedupe field, as the digest of their body
+    JSON (sorted keys), `{}` when left out."""
+    fields = dispatch_fields(inputs={"update": "all", "a": "ü"})
+    digest = hashlib.sha256('{"a":"ü","update":"all"}'.encode()).hexdigest()
+    assert fields == {"repo": REPO, "workflow": VISUAL, "ref": "feature", "head_sha": "b" * 40, "inputs": digest}
+    assert dispatch_fields(inputs={"a": "ü", "update": "all"}) == fields  # the order of the names does not count
+    assert dispatch_fields(inputs={"update": "changed"})["inputs"] != digest
+    empty = hashlib.sha256(b"{}").hexdigest()
+    assert dispatch_fields()["inputs"] == dispatch_fields(inputs={})["inputs"] == empty
     assert op_dedupe.WINDOWS["github.workflow_dispatch"] == hub_types.WINDOWS["github.workflow_dispatch"] == 600
     assert "github.workflow_dispatch" in hub_types.OPERATION_TYPES

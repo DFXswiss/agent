@@ -757,7 +757,12 @@ def test_dedupe_fields_normalisation() -> None:
         "workflow": "Visual.yml",
         "ref": "sha256:" + dedupe.sha256_hex("feat/ä"),
         "head_sha": "abc",
+        "inputs": dedupe.sha256_hex("{}"),
     }
+    with_inputs = {**dispatch, "inputs": {"z": "1", "a": "ä"}}
+    assert dedupe.dedupe_fields("github.workflow_dispatch", with_inputs)["inputs"] == dedupe.sha256_hex(
+        '{"a":"ä","z":"1"}'
+    )
     assert {
         "github.checkout",
         "github.create_branch",
@@ -790,6 +795,9 @@ def test_dedupe_refusals() -> None:
         ("github.rerun", {"repo": "a/b", "run_id": 1, "run_attempt": 0}),
         ("github.workflow_dispatch", {"repo": "a/b", "workflow": "v.yml", "ref": "x"}),
         ("github.workflow_dispatch", {"repo": "a/b", "workflow": "", "ref": "x", "head_sha": "abc"}),
+        ("github.workflow_dispatch", {"repo": "a/b", "workflow": "v.yml", "ref": "x", "head_sha": "a", "inputs": []}),
+        ("github.workflow_dispatch", {"repo": "a/b", "workflow": "v.yml", "ref": "x", "head_sha": "a", "inputs": {"k": 1}}),
+        ("github.workflow_dispatch", {"repo": "a/b", "workflow": "v.yml", "ref": "x", "head_sha": "a", "inputs": {"k": "\ud800"}}),
     ]
     for op_type, params in refusals:
         with refused("header_invalid"):

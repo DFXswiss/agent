@@ -4933,7 +4933,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     each `rights_denied` with its sentence; a protected branch of the settings `branch_protected` (ADR-1259).
     Pre-check: `ref` is the head branch of an open pull request of the session's task in `repo` itself - one its `github.create_pull_request` operations opened or found (this device, then the hub's registration of the task's operations), read at GitHub (state `open`, head repository `repo`, head branch `ref`; `rights_denied` otherwise);
     the workflow file exists on the pull request's head commit (`not_found`) and names the trigger `workflow_dispatch` outside a comment (`rights_denied`)
-  - Dedupe fields: repo, workflow, ref, head_sha (the pull request's head commit, read by the pre-check)
+  - Dedupe fields: repo, workflow, ref, head_sha (the pull request's head commit, read by the pre-check), inputs (sha256 of the body JSON of `inputs`, of `{}` when left out)
   - Window: 10 min
   - Result: `{run_id,html_url,workflow,ref,head_sha,note?}`: `POST /actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true`; `run_id` and `html_url` are the run GitHub names, without them (`204`) `run_id` is `null` with `note` and `html_url` the workflow's page; GitHub's `403` without an access step, `409` and `422` ⇒ `rights_denied`.
     The run's status and conclusion: `github.get_job_logs` with `run_id`, or `github.get_checks` with `head_sha`

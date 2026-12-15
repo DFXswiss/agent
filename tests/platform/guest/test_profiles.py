@@ -151,7 +151,6 @@ TASK_ORCHESTRATOR_OPERATIONS = [
     "github.rerun",
     "github.update_issue",
     "github.update_pull_request",
-    "github.workflow_dispatch",
     "human.approval",
     "human.question",
     "review.verdict",

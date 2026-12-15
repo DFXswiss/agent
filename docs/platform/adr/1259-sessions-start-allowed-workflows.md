@@ -45,12 +45,15 @@ The platform has no store of operation policies that an organization edits, so t
    The pull request's head commit is the dispatch's `head_sha`.
 2. The workflow file must exist on that commit (`not_found` otherwise) and name the trigger `workflow_dispatch` outside a comment (`rights_denied` otherwise).
 
-The dedupe fields are `repo`, `workflow`, `ref` and `head_sha` for 10 minutes: the same workflow on the same head is started once in that window, a new head starts it again.
+The dedupe fields are `repo`, `workflow`, `ref`, `head_sha` and `inputs` for 10 minutes: the same workflow on the same head with the same inputs is started once in that window, a new head or other inputs start it again.
+`inputs` is the SHA-256 (hex) of the body JSON of the inputs (sorted keys, no whitespace, UTF-8), of `{}` when they are left out.
+Decision of the coordinator (2026-12-15): the inputs belong to the dedupe fields, because a dispatch with other inputs is another request, while an exact repetition stays a duplicate.
 
 ### 4. The dispatch and its run
 
 The executor posts `POST /repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true`.
 GitHub answers the run's ID and URL since 2026-02-19; an answer without them (`204`) leaves `run_id` `null` with a `note` and the workflow's page as `html_url`.
+Decision of the coordinator (2026-12-15): no bounded search for the run after a `204`, because github.com names the run and only an older GitHub Enterprise Server answers `204`; there the session finds the run with `github.get_checks` on `head_sha`, as the note says.
 GitHub's refusal of the dispatch (`403` that is no access refusal, `409`, `422`, for example an input the workflow does not declare) is `rights_denied`; an access refusal keeps its next step.
 The result is `{run_id, html_url, workflow, ref, head_sha, note?}`.
 
@@ -59,7 +62,10 @@ The run's status and conclusion need no new type: `github.get_job_logs` with `ru
 ### 5. Rights
 
 The type has the class `write`, like `github.rerun`: the role `development` allows it, `read_only`, `review`, `merge`, `security` and the analysis do not.
-The coordinating writes of an orchestrator session (ADR-1012 section 2) name it next to `github.rerun`; the hosted orchestrator (ADR-912) does not get it.
+The coordinating writes of an orchestrator session (ADR-1012 section 2) do not name it, and the hosted orchestrator (ADR-912) does not get it either.
+Decision of the coordinator (2026-12-15), least privilege: a dispatch runs code, and an orchestrator does no work itself but captures tasks, so only the development role dispatches.
+
+An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list pairs web actions with agent-tool commands, and this is an operation of a session (decision of the coordinator, 2026-12-15).
 
 ## Consequences
 
