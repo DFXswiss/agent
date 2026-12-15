@@ -92,7 +92,7 @@ import asyncio
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -537,14 +537,19 @@ _ADMINS = (
     "SELECT principal_id FROM hub.org_member WHERE org_id = %s AND kind = 'user' AND role = 'admin'"
     " AND removed_seq IS NULL ORDER BY principal_id"
 )
+_SERVED = (
+    "SELECT d.decided_at FROM hub.access_decision d WHERE d.org_id = %s AND d.source IN ('shared', 'file')"
+    " AND d.wait IS NULL ORDER BY d.decided_at DESC LIMIT 1"
+)
+"""The newest order of a session of the organization on one of its subscriptions without a wait: one row read
+backwards from the end of the partial index `access_decision_served`, at any size of the log (rule E-87)."""
 _TOLD = (
     "SELECT 1 FROM hub.notification n WHERE n.recipient_id = %(admin)s AND n.kind = %(kind)s AND n.org_id = %(org)s"
-    " AND n.created_at >= COALESCE((SELECT max(d.decided_at) FROM hub.access_decision d WHERE d.org_id = %(org)s"
-    " AND d.source IN ('shared', 'file') AND d.wait IS NULL), '-infinity')"
+    " AND n.created_at >= %(since)s"
 )
 """An earlier notice of the same outage: no session of the organization got an order on one of its subscriptions
-without a wait (`hub.access_decision`, `agent_hub.models.access.record`) since it was written. The candidates of a
-decision (`agent_hub.models.access._shared`, `_files`) read the same whole-subscription rule
+without a wait (`_SERVED`; `hub.access_decision`, `agent_hub.models.access.record`) since it was written. The
+candidates of a decision (`agent_hub.models.access._shared`, `_files`) read the same whole-subscription rule
 (`agent_hub.models.quotas.subscription_state`) and the same limits the hub keeps as the state of the organization
 (`agent_hub.models.access.org_outage`), and a used-up or blocked candidate gives no such order. So while that state
 is an outage no new one is recorded, and the next one marks a moment the organization's subscriptions served again.
@@ -557,8 +562,11 @@ def no_access_rule(connection: Connection, org_id: UUID, until: datetime | None,
     `ref` the true release `until`, none while nobody knows it."""
     written: list[Notification] = []
     ref = None if until is None else format_time(until)
+    served = connection.execute(_SERVED, (org_id,)).fetchone()
+    # read once for all admins; never served: every earlier notice belongs to this outage
+    since = datetime.min.replace(tzinfo=UTC) if served is None else served[0]
     for (admin,) in connection.execute(_ADMINS, (org_id,)).fetchall():
-        told = {"admin": admin, "kind": MODEL_ACCESS_NONE, "org": org_id}
+        told = {"admin": admin, "kind": MODEL_ACCESS_NONE, "org": org_id, "since": since}
         if connection.execute(_TOLD, told).fetchone() is None:
             written += _write(connection, admin, MODEL_ACCESS_NONE, now, org_id=org_id, ref=ref)
     return written

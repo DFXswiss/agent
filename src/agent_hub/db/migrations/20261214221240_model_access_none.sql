@@ -8,11 +8,12 @@
 -- old value. The kind list is not written out: like 20261212145433_host_bridge_apps, this migration reads the kinds the
 -- check admits in the database it runs on and adds `model.access_none` to them, so every kind another migration
 -- admitted before it stays.
--- Two partial indexes keep the check whether a notice of the same outage exists (`rules._TOLD`) within 100 ms at any
--- size of the log (rule E-87, ADR-1191): `access_decision_served` finds the newest order of an organization on one of
--- its subscriptions without a wait from its end, where `access_decision_org` would read back through every waiting
--- decision since then (the log is never pruned, E-66); `notification_access_none` finds an admin's notice of the
--- organization without reading the admin's other notifications.
+-- Two partial indexes keep the check whether a notice of the same outage exists (`rules._SERVED`, `rules._TOLD`)
+-- within 100 ms at any size of the log (rule E-87, ADR-1191): `access_decision_served` gives the newest order of an
+-- organization on one of its subscriptions without a wait as one row read backwards from its end (`ORDER BY
+-- decided_at DESC LIMIT 1`), where `access_decision_org` would read back through every waiting decision since then
+-- (the log is never pruned, E-66); `notification_access_none` finds an admin's notice of the organization without
+-- reading the admin's other notifications.
 -- Additive: the previous hub code starts on this schema.
 
 DO $kinds$
