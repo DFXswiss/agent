@@ -1,9 +1,10 @@
-"""U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each and 500,000
-changes, a reader who ignores 500 of them; the p95 of 200 calls of each read route (the ignore list and the feed with
-`ignored=0` and `ignored=1` included) stays below 100 ms in the hub's process, on a real PostgreSQL. Each call is
-a member's signed request through the hub app, as the route tests make it: the signature and rights check, the worker
-thread, the read audit, the statement and the JSON encoding of the answer are all inside the measured time (the
-client's contract validation of the answer is not, it is no part of the hub)."""
+"""U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each, their task
+links (`timing_links`) and 500,000 changes, a reader who ignores 500 of them; the p95 of 200 calls of each read route
+(the list with `task=none`, the ignore list and the feed with `ignored=0` and `ignored=1` included) stays below 100 ms
+in the hub's process, on a real PostgreSQL. Each call is a member's signed request through the hub app, as the route
+tests make it: the signature and rights check, the worker thread, the read audit, the statement and the JSON encoding
+of the answer are all inside the measured time (the client's contract validation of the answer is not, it is no part
+of the hub)."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from agent_hub.http import limits
 from agent_hub.pulls import read
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 CHANGES, IGNORED = 10, 10
@@ -57,6 +59,7 @@ FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n CROSS JOIN generat
 WHERE r.org_id = %(org)s;
 INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)
 SELECT {V7}, %(org)s, %(user)s, p.id, %(now)s FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number <= {IGNORED};
+{LINKS}
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
   hub.core_pull_ignore;
 """
@@ -66,6 +69,7 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "pulls of one repository and class": ("", {"repo": "dfxswiss/repo-25", "class": "conflict"}),
     "ignored pulls": ("", {"ignored": "1"}),
     "pull": ("/dfxswiss/repo-25/500", {}),
+    "pulls without a task": ("", {"task": "none"}),
     "changes": ("/changes", {}),
     "changes ignored=1": ("/changes", {"ignored": "1"}),
     "ignores": ("/ignores", {}),
@@ -113,6 +117,15 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
     assert {item["class"] for item in call(desk, *ROUTES["pulls of one repository and class"])["pulls"]} == {"conflict"}
     assert len(call(desk, *ROUTES["ignored pulls"], contract=True)["pulls"]) == REPOS * IGNORED
     assert len(call(desk, *ROUTES["pull"], contract=True)["checks"]) == 20
+    none = call(desk, *ROUTES["pulls without a task"], contract=True)
+    assert not none["more"]
+    assert {item["task"] is None for item in none["pulls"]} == {True}
+    assert {(item["repo"], item["number"]) for item in none["pulls"]} == {
+        (f"dfxswiss/repo-{r}", n)
+        for r in range(1, REPOS + 1)
+        for n in range(NO_TASK_EVERY, PULLS + 1, NO_TASK_EVERY)
+        if n % 7 != 6
+    }
     assert len(call(desk, *ROUTES["changes"], contract=True)["changes"]) == read.CHANGES_MAX
     ignored = call(desk, *ROUTES["changes ignored=1"], contract=True)
     assert (len(ignored["changes"]), ignored["more"]) == (read.CHANGES_MAX, True)

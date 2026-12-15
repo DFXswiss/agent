@@ -432,6 +432,7 @@
         "device_short",
         "host_offline",
         "label_forbidden",
+        "review_duplicate",
         "vm_size_invalid"
       ],
       "description": "enums/operation-error-codes.json"

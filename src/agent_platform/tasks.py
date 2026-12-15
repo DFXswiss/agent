@@ -107,7 +107,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import attachments, autofix, customfields, tickets
+from agent_platform import attachments, autofix, customfields, stalled, tickets
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
@@ -906,10 +906,15 @@ class ListQuery:
         return self
 
 
-def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list[dict[str, Any]], bool, dict[str, Any]]:
-    """The task rows of one workgroup for `query` (at most `LIST_LIMIT`, in its order) with their titles, main agents
-    and ticket fields, whether rows were cut off or pages left unread, and what "not unique" could check."""
+def _listed(
+    account: Account, org: str, wg: str, query: ListQuery, checker: stalled.Checker
+) -> tuple[list[dict[str, Any]], bool, dict[str, Any]]:
+    """The task rows of one workgroup for `query` (at most `LIST_LIMIT`, in its order) with their titles, main agents,
+    ticket fields and, for `--overview stalled` only, `stalled` (`checker`), whether rows were cut off or pages left
+    unread, and what "not unique" could check."""
     wanted = query.filters or tickets.Filters()
+    # the category alone: idle rows the checker finds stalled, in the list's order; any other list checks nothing
+    only = wanted.overview == tickets.STALLED
     extra = tickets.list_query(account, org, query.filters) + f"&order={query.order}"
     meta = tickets.ticket_meta(account, org, wg) if wanted.sealed() else None
     custom = tickets.row_filter(account, org, query.filters, strict=True)
@@ -922,13 +927,14 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
         task = str(row.get("task_id"))
         is_open = query.state != "open" or row.get("state") != "closed"
         sealed = meta is None or wanted.matches(meta.get(task, {}))
-        return is_open and sealed and needle in search_text(named.titles.get(task, ""))
+        titled = is_open and sealed and needle in search_text(named.titles.get(task, ""))
+        return titled and (not only or checker.of(org, wg, row) is not None)
 
     def refine(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return cast(tickets.RowFilter, custom).keep(account, org, rows, cast(customfields.Values, values))
 
-    if query.state == "open" or meta is not None or custom is not None or needle:
-        scan = extra + ("&state=closed" if query.state == "closed" else "")
+    if query.state == "open" or meta is not None or custom is not None or needle or only:
+        scan = extra + ("&state=closed" if query.state == "closed" else "&state=idle" if only else "")
         rows, truncated = _scanned_rows(account, wg, keep, scan, None if custom is None else refine)
     else:
         rows, before = _rows(account, wg, {"state": query.state} if query.state else {}, extra)
@@ -951,6 +957,7 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
             **tickets.row_fields(row, topic_names),
             "created_at": row.get("created_at"),
             "last_activity_at": row.get("last_activity_at"),
+            **({stalled.STALLED: found} if only and (found := checker.of(org, wg, row)) is not None else {}),
         }
         for row in rows
         if isinstance(row, dict)
@@ -964,11 +971,15 @@ def task_list(account: Account, wg: str, query: ListQuery | None = None) -> dict
     """The tasks of a workgroup with their verified titles, their main agents (`<name> #<number>`, ADR-095) and their
     ticket fields (ADR-107), filtered by the query (status, urgency, person and topic at the hub, GitHub organisation,
     repository and the title search here on the opened events), in its order; with "not unique" also `complete` and
-    `unchecked` (`tickets.RowFilter`)."""
+    `unchecked` (`tickets.RowFilter`); with `--overview stalled` only the idle tasks whose agent announced further work
+    of its own, each with `stalled`, and the answer counts them (`agent_platform.stalled`)."""
     wanted = (query or ListQuery()).checked()
     org = find_org(account, _id(wg))
-    tasks, truncated, checked = _listed(account, org, wg, wanted)
-    return {"org_id": org, "wg_id": wg, "tasks": tasks, "truncated": truncated, **checked}
+    checker = stalled.Checker(account)
+    tasks, truncated, checked = _listed(account, org, wg, wanted, checker)
+    only = wanted.filters is not None and wanted.filters.overview == tickets.STALLED
+    counted = checker.counts() if only else {}
+    return {"org_id": org, "wg_id": wg, "tasks": tasks, "truncated": truncated, **checked, **counted}
 
 
 def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str, Any]:

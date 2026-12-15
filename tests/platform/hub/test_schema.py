@@ -929,6 +929,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("by_id", U),
     ],
     "dedupe_slot": [("wg_id", U), ("epoch", INT), ("tag", T), ("operation_id", U), ("expires_at", TS)],
+    # ADR-1145, migration 20261214181503_review_claims: one live review comment of a kind per pull request, head and
+    # result
+    "review_claim": [
+        ("operation_id", U),
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("head", T),
+        ("run", T),
+        ("defects", INT),
+        ("blocks_merge", BOOL),
+        ("created_at", TS),
+        ("released_at", TS),
+    ],
     # 2.6
     "whiteboard_entry": [
         ("id", U),
@@ -1299,6 +1313,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("read_at", TS),
         ("written_by", T),
         ("delivery_seq", BI),
+        ("claimed", BOOL),
     ],
     "core_check": [
         ("id", U),
@@ -2671,9 +2686,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # subject of the one hold of a send, also for an insert of the previous hub code (ADR-904 stages S2a and S2b,
     # migration 20261212090949_hold_subjects), and the guard that keeps a retired device retired (ADR-1006, migration
     # 20261212091414_device_retirement), and the hierarchy and keys of tasks (ADR-906 section 2, migration
-    # 20261212172315_issue_types: the level of a type, the guard of a tree, the topic of a sub-task, the next key)
+    # 20261212172315_issue_types: the level of a type, the guard of a tree, the topic of a sub-task, the next key), and
+    # the claim of a core pull request by its links (ADR-1137 section 7, migration 20261214231556_core_pull_claimed)
     assert functions == sorted(
         [
+            ("core_pull_claimed",),
+            ("core_pull_claimed_now",),
             ("device_presence_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
@@ -2774,6 +2792,9 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
         # one open hit per digest of a monitor (ADR-940, migration 20261211141501_monitor)
         ("monitor_hit", "task_id, digest) WHERE (state = 'open'::text"),
+        # one live review comment of a kind per pull request, head and result - defects and, for Review 2, blocks_merge,
+        # a null equal to another (ADR-1145, migration 20261214181503_review_claims)
+        ("review_claim", "wg_id, tag, head, run, defects, blocks_merge) NULLS NOT DISTINCT WHERE (released_at IS NULL"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -2803,6 +2824,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("event", "(received_at)"),
         ("event", "(session_id, scope_seq) WHERE (session_id IS NOT NULL)"),
         ("dedupe_slot", "(wg_id, epoch, tag)"),
+        (
+            "review_claim",
+            "(wg_id, tag, head, run, defects, blocks_merge) NULLS NOT DISTINCT WHERE (released_at IS NULL)",
+        ),
         ("wg", "(org_id) WHERE is_default"),
         ("task_attention", "(org_id, category, since DESC, task_id DESC)"),
         ("task_attention", "(wg_id, category, since)"),
@@ -3289,6 +3314,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "mac_booking_holder",
             "credit_origin",
             "referral_earning",
+            "review_claim",
         ):
             # (and the organization's role models, overwritten by an admin's next change, ADR-1012)
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
@@ -3302,10 +3328,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # task (its trigger refuses a change), the default of a workgroup, overwritten by an admin (ADR-1027), the
             # laptop bridge's switch, releases and requests (ADR-904 stage S4a), the GitHub budgets and webhook words
             # the executors report, replaced by the next report or only added up (ADR-1051,
-            # 20261212160512_github_budgets), the direct messages, whose read time is set once (ADR-1050), the purchased
-            # and other credit of an org, which every settle updates, a referrer's day rows, which only add until they
-            # are booked (ADR-1104), and the bookings of a dedicated Mac with their holders, ended once (ADR-1106):
-            # never removed
+            # 20261212160512_github_budgets), the direct messages, whose read time is set once (ADR-1050), the
+            # purchased and other credit of an org, which every settle updates, a referrer's day rows, which only add
+            # until they are booked (ADR-1104), the bookings of a dedicated Mac with their holders, ended once
+            # (ADR-1106), and the claims of review comments, released once (ADR-1145): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
@@ -3458,6 +3484,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "session_binding_fixed",
         "task_combination_fixed",
         "device_retired_final",
+        "core_pull_claimed",
+        "core_pull_claimed_now",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

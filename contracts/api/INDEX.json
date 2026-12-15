@@ -5856,6 +5856,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/core-repos",
+      "name": "device-core-repos",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-core-repos.request.json",
+      "response": "api/device-core-repos.response.json",
+      "read_resource": "device.core_repos",
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
       "name": "workgroup-pr-involvement",
       "section": "4.6",
