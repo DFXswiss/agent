@@ -79,7 +79,7 @@ AT_1243 = [comment(REVIEWED), comment(HEAD, second=True, comment_id=2)]
 def test_the_refusal_of_1128_at_1243_names_the_missing_review_1_of_the_current_head() -> None:
     facts = read(Client(AT_1243))
     assert facts.registration() == {"requested": True, "present": False, "review1": False}  # the hub refused on it
-    assert facts.detail() == {"head": HEAD, "reviewed": [REVIEWED]}  # Review 2 is no Review 1
+    assert facts.detail() == {"head": HEAD, "reviewed": [REVIEWED], "unwritable": False}  # Review 2 is no Review 1
     text = label_ci.message("github.update_pull_request", facts.registration(), facts.detail(), REPO, 1128)
     assert text.startswith(
         f"Label ci not added: no defect-free Review 1 comment names the current head {HEAD[:12]} of pull request"
@@ -95,7 +95,52 @@ def test_a_review_1_comment_of_the_current_head_lets_ci_through() -> None:
     name it, and the hub accepts them (`hub/operations/test_labels.py`)."""
     facts = read(Client([*AT_1243, comment(HEAD, comment_id=3)]))
     assert facts.registration() == {"requested": True, "present": False, "review1": True}
-    assert facts.detail() == {"head": HEAD, "reviewed": [REVIEWED, HEAD]}
+    assert facts.detail() == {"head": HEAD, "reviewed": [REVIEWED, HEAD], "unwritable": False}
+
+
+def person(head: str, login: str, comment_id: int) -> dict[str, Any]:
+    """A Review 1 comment a person posted (a contributor through a fork has the association CONTRIBUTOR)."""
+    found = comment(head, comment_id=comment_id)
+    return {**found, "user": {"login": login, "type": "User", "id": comment_id}, "author_association": "CONTRIBUTOR"}
+
+
+class Permissions(Client):
+    """The comments, and the poster's permission at GitHub: `writers` may write, everybody else may only read."""
+
+    def __init__(self, comments: list[dict[str, Any]], writers: tuple[str, ...] = ()) -> None:
+        super().__init__(comments)
+        self.writers = writers
+
+    async def request(self, method: str, path: str, **_kw: Any) -> Any:
+        if "/collaborators/" in path:
+            login = path.split("/collaborators/")[1].split("/", maxsplit=1)[0]
+            return SimpleNamespace(data={"permission": "write" if login in self.writers else "read"})
+        return await super().request(method, path)
+
+
+def test_a_review_1_of_the_current_head_by_a_poster_without_write_access_is_named_as_such() -> None:
+    """Review 2 of #1145 at d8af2d57: a defect-free Review 1 of the current head whose poster may not write (a
+    contributor through a fork) was named among the heads the Review 1 comments name, so the refusal said that none
+    names the current head, named that very head, and asked for a Review 1 of it - which `review_once` now refuses as a
+    repetition. Now the refusal says that its poster has no write access."""
+    alone = [person(HEAD, "forker", 4)]
+    for comments, reviewed in ((alone, []), ([comment(REVIEWED), *alone], [REVIEWED])):
+        facts = read(Permissions(comments))
+        assert facts.registration() == {"requested": True, "present": False, "review1": False}
+        assert facts.detail() == {"head": HEAD, "reviewed": reviewed, "unwritable": True}
+        text = label_ci.message("github.update_pull_request", facts.registration(), facts.detail(), REPO, 1128)
+        assert text.startswith(
+            f"Label ci not added: a defect-free Review 1 comment names the current head {HEAD[:12]} of pull request"
+            f" {REPO}#1128, but its poster has no write access to the repository {REPO};"
+        )
+        assert "Post Review 1" not in text
+        assert f"comments name {HEAD[:12]}" not in text
+
+
+def test_a_review_1_of_the_current_head_by_a_writer_counts_after_one_by_a_poster_without_write_access() -> None:
+    facts = read(Permissions([person(HEAD, "forker", 4), person(HEAD, "maintainer", 5)], writers=("maintainer",)))
+    assert facts.registration() == {"requested": True, "present": False, "review1": True}
+    assert facts.detail() == {"head": HEAD, "reviewed": [HEAD], "unwritable": True}
 
 
 @pytest.mark.parametrize(
@@ -134,7 +179,7 @@ def test_a_new_issue_names_no_number() -> None:
 def test_comments_that_do_not_read_leave_the_reason_unknown() -> None:
     facts = read(Client(None))
     assert facts.registration() == {"requested": True, "present": False, "review1": None}
-    assert facts.detail() == {"head": HEAD, "reviewed": None}
+    assert facts.detail() == {"head": HEAD, "reviewed": None, "unwritable": False}
 
 
 def test_every_refusal_of_the_hub_names_its_reason() -> None:

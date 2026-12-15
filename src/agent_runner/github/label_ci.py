@@ -70,14 +70,17 @@ def hub_takes_facts(desired: Mapping[str, Any] | None) -> bool:
 
 @dataclass(frozen=True)
 class Facts:
-    """What the device read (module docstring); `head` and `reviewed` (the heads the defect-free Review 1 comments of
-    the pull request name) stay on this device: they name the reason of a refusal (`message`), never the hub."""
+    """What the device read (module docstring); `head`, `reviewed` (the heads the defect-free Review 1 comments of
+    the pull request name, the current head only from a poster with write access) and `unwritable` (a defect-free
+    Review 1 comment names the current head, but its poster has no write access) stay on this device: they name the
+    reason of a refusal (`message`), never the hub."""
 
     requested: bool
     present: bool | None = None
     review1: bool | None = None
     head: str | None = field(default=None, compare=False)
     reviewed: tuple[str, ...] | None = field(default=None, compare=False)
+    unwritable: bool = field(default=False, compare=False)
 
     def registration(self) -> dict[str, bool | None]:
         """`label_ci` of the registration (`contracts/api/device-operations.request.json`)."""
@@ -85,7 +88,8 @@ class Facts:
 
     def detail(self) -> dict[str, Any]:
         """The facts behind a refusal, kept in the pre-check data (`DETAIL`) for its message."""
-        return {"head": self.head, "reviewed": None if self.reviewed is None else list(self.reviewed)}
+        reviewed = None if self.reviewed is None else list(self.reviewed)
+        return {"head": self.head, "reviewed": reviewed, "unwritable": self.unwritable}
 
 
 # -- Review 1, as the gate reads it ------------------------------------------------------------------------------
@@ -146,31 +150,32 @@ async def _may_write(client: GitHubClient, repo: str, comment: Mapping[str, Any]
     return isinstance(login, str) and bool(login) and await may_write(client, repo, login)
 
 
-async def _review1(client: GitHubClient, repo: str, number: int, head: str) -> bool | None:
-    """A defect-free Review 1 comment of a trusted poster with write access names `head`; None when the comments do not
-    read."""
-    return (await _reviews(client, repo, number, head))[0]
-
-
 async def _reviews(
     client: GitHubClient, repo: str, number: int, head: str
-) -> tuple[bool | None, tuple[str, ...] | None]:
-    """Whether a defect-free Review 1 comment of a trusted poster with write access names `head`, and the heads every
-    defect-free Review 1 comment of a trusted poster names (oldest first, each once; for the message of a refusal);
-    `(None, None)` when the comments do not read."""
+) -> tuple[bool | None, tuple[str, ...] | None, bool]:
+    """Whether a defect-free Review 1 comment of a trusted poster with write access names `head`; the heads the
+    defect-free Review 1 comments of trusted posters name (oldest first, each once; for the message of a refusal) -
+    `head` only from a poster with write access, so a comment of `head` whose poster has none (a contributor through a
+    fork) is never named as a Review 1 of the current head -; and whether such a comment of `head` exists (Review 2 of
+    #1145: the refusal named it as a Review 1 of the current head and asked for one more, which `review_once` refuses
+    as a repetition). `(None, None, False)` when the comments do not read."""
     try:
         comments = await client.items(f"/repos/{repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
     except GitHubError:
-        return None, None
+        return None, None, False
     named: dict[str, None] = {}
+    unwritable = False
     for comment in comments:
         found = review1_head(comment)
         if found is None:
             continue
-        if found == head and await _may_write(client, repo, comment):
-            return True, (*named, head)
+        if found == head:
+            if await _may_write(client, repo, comment):
+                return True, (*named, head), unwritable
+            unwritable = True
+            continue
         named.setdefault(found, None)
-    return False, tuple(named)
+    return False, tuple(named), unwritable
 
 
 async def read_facts(client: GitHubClient, repo: str, number: int, kind: str) -> Facts:
@@ -192,8 +197,8 @@ async def read_facts(client: GitHubClient, repo: str, number: int, kind: str) ->
     head = found.get("sha") if isinstance(found, Mapping) else None
     if not isinstance(head, str) or SHA.fullmatch(head) is None:
         return Facts(requested=True, present=False)
-    review1, reviewed = await _reviews(client, repo, number, head)
-    return Facts(requested=True, present=False, review1=review1, head=head, reviewed=reviewed)
+    review1, reviewed, unwritable = await _reviews(client, repo, number, head)
+    return Facts(requested=True, present=False, review1=review1, head=head, reviewed=reviewed, unwritable=unwritable)
 
 
 RULE = (
@@ -228,6 +233,12 @@ def message(op_type: str, facts: object, detail: object, repo: object, number: o
         )
     elif not isinstance(head, str):
         reason = f"the current head of pull request {repo}#{number} could not be read at GitHub."
+    elif more.get("unwritable") is True:
+        reason = (
+            f"a defect-free Review 1 comment names the current head {head[:12]} of pull request {repo}#{number}, but"
+            f" its poster has no write access to the repository {repo}; only a Review 1 comment of a poster with write"
+            " access (or of the platform App) counts."
+        )
     elif _short(more.get("reviewed")):
         reason = (
             f"no defect-free Review 1 comment names the current head {head[:12]} of pull request {repo}#{number}; the"
