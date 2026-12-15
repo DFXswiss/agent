@@ -1,8 +1,8 @@
 """CLI of the backup area (ADR-027 section 4): `export`, `restore`, `rebuild-projections` (02-data-model.md 1.3, 3).
 
 - `agent-hub export --org <id> [--out <file>]` writes the org's export (`agent_hub.backup.export`) to the file (written
-  with mode 0600 to a partial file next to it and linked to its name when complete; an existing file is never
-  overwritten) or to
+  with mode 0600 to a partial file next to it, written to the disk and linked to its name when complete; an existing
+  file is never overwritten) or to
   stdout, and prints `exported <rows>` (on stderr when the file goes to stdout). It reads as the writer role
   (`AGENT_HUB_DATABASE`, the hub's configuration) and signs with the hub key.
 - `agent-hub export --split --out-dir <dir> [--org <id> ...]` writes one backup of the split form
@@ -12,13 +12,16 @@
   when complete, then the directory itself, which is renamed to `<dir>` only then (and the rename written to the disk)
   and removed on any failure: a directory of that name is always a whole backup, also after a crash of the host; an
   existing `<dir>` is refused (`failed out_exists`), and a partial directory that is gone when it is renamed is `failed
-  partial_gone`. The run holds an exclusive `flock` on its partial directory from its creation to its end, so one run
-  per `<dir>` works at a time: a partial directory of the same `<dir>` (`.<dir name>.<16 hex>.partial`) whose lock is
-  held belongs to a running backup and is refused (`failed running <path>`), never removed; one whose lock is free was
-  left by a killed run and is refused (`failed leftover <path>`) unless `--clean-leftovers` removes exactly those
-  directories, each under its lock. It prints `exported <file> <rows>` per file. `--split` and `--out-dir` go together
-  and exclude `--out`, and `--clean-leftovers` needs `--split` (`failed out_dir`); an org named twice is `failed org`,
-  and without `--split` exactly one `--org` is named (`failed org`).
+  partial_gone`. The run creates its directory as `.<dir name>.<16 hex>.creating`, takes an exclusive `flock` on it,
+  renames it to `.<dir name>.<16 hex>.partial` and holds the lock to its end, so one run per `<dir>` works at a time -
+  for runs on one host and a local file system (a `flock` is not seen by another host on a network file system; the
+  backup directory of the deployment is a local disk of the hub's VM): a `.partial` directory of the same `<dir>` whose
+  lock is held belongs to a running backup and is refused (`failed running <path>`), never removed; one whose lock is
+  free was left by a killed run, as is a `.creating` directory whose lock is free and that is older than
+  `CREATING_STALE_SECONDS`; both are refused (`failed leftover <path>`) unless `--clean-leftovers` removes exactly
+  those directories, each under its lock (`_clear_leftovers`). It prints `exported <file> <rows>` per file. `--split`
+  and `--out-dir` go together and exclude `--out`, and `--clean-leftovers` needs `--split` (`failed out_dir`); an org
+  named twice is `failed org`, and without `--split` exactly one `--org` is named (`failed org`).
 - A database error during an export of either form (a lost connection, a statement the database refuses) is `failed
   database` (exit code 1), never its message; a table lock the export does not get within its lock timeout, or a
   deadlock over one (`agent_hub.backup.export.LOCK_TIMEOUT_MS`), is `failed lock`. The partial file or directory is
@@ -45,11 +48,12 @@ import re
 import secrets
 import shutil
 import sys
+import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, TypeVar
 from uuid import UUID
 
 import psycopg
@@ -72,6 +76,11 @@ DIR_MODE = 0o700
 Clock = Callable[[], datetime]
 Writer = Callable[[psycopg.Connection[Any], BinaryIO], int]
 """One export form: writes its file to the stream with the connection; the number of rows."""
+T = TypeVar("T")  # not the 3.12 form `def f[T]`: the package supports Python 3.11 (CONTRIBUTING.md)
+CREATING_STALE_SECONDS = 3600
+"""After how long a `.creating` directory whose lock is free counts as left by a killed run (`_clear_leftovers`):
+far longer than the moment between its creation and its lock, so only a run stopped that long loses it (and then
+refuses with `failed partial_gone` before it wrote anything)."""
 
 
 def _now() -> datetime:
@@ -95,7 +104,7 @@ def _refused(line: str) -> int:
     return EXIT_REFUSED
 
 
-def _connected[T](config: HubConfig, action: Callable[[psycopg.Connection[Any]], T]) -> T:
+def _connected(config: HubConfig, action: Callable[[psycopg.Connection[Any]], T]) -> T:  # noqa: UP047 - Python 3.11
     """`action` with one connection of the writer role (autocommit: the export opens its own snapshot)."""
     pool = open_pool(config.database, min_size=1, max_size=1, timeout=CONNECT_TIMEOUT_SECONDS, name="agent-hub-export")
     try:
@@ -121,7 +130,9 @@ def _private_file(path: Path) -> BinaryIO:
 
 def _write_file(config: HubConfig, writer: Writer, target: Path) -> int:
     """Write the export to a private partial file next to `target` and link it to `target` when complete: an existing
-    target is refused, also one created meanwhile (the link fails); the partial file is always removed."""
+    target is refused, also one created meanwhile (the link fails); the partial file is always removed. The complete
+    file is written to the disk (`fsync`) before the link and the link before the call ends (`fsync` of the directory),
+    so a crash of the host never leaves `target` with data that is not on the disk."""
     if target.exists():
         raise _Refused("failed out_exists")
     partial = target.with_name(f".{target.name}.{secrets.token_hex(8)}.partial")
@@ -129,21 +140,30 @@ def _write_file(config: HubConfig, writer: Writer, target: Path) -> int:
     try:
         with out:
             count = _connected(config, lambda connection: writer(connection, out))
+            out.flush()
+            os.fsync(out.fileno())
         try:
             os.link(partial, target)
         except FileExistsError:
             raise _Refused("failed out_exists") from None
+        _sync_dir(target.parent)  # the new name of the file
     finally:
         partial.unlink()
     return count
 
 
+CREATING = ".creating"
+"""The suffix of a run's directory from its creation until the run holds its lock (`_write_dir`)."""
+PARTIAL = ".partial"
+"""The suffix of a run's directory while the run holds its lock and writes the files (`_write_dir`)."""
+
+
 def leftovers(target: Path) -> list[Path]:
-    """The partial directories of split backups of `target` next to it, of a running run (its lock held) or left by a
-    killed one (`_clear_leftovers` tells them apart): exactly the names `.<target name>.<16 hex digits>.partial` that
-    `_write_dir` uses, directories only (a symbolic link of such a name is neither followed nor listed), sorted; none
-    when the directory of `target` does not exist."""
-    pattern = re.compile(rf"\.{re.escape(target.name)}\.[0-9a-f]{{16}}\.partial")
+    """The directories of split backups of `target` next to it, of a running run or left by a killed one
+    (`_clear_leftovers` tells them apart): exactly the names `.<target name>.<16 hex digits>.creating` and `.partial`
+    that `_write_dir` uses, directories only (a symbolic link of such a name is neither followed nor listed), sorted;
+    none when the directory of `target` does not exist."""
+    pattern = re.compile(rf"\.{re.escape(target.name)}\.[0-9a-f]{{16}}(\.creating|\.partial)")
     try:
         found = list(target.parent.iterdir())
     except FileNotFoundError:
@@ -163,11 +183,25 @@ def _lock_dir(path: Path) -> int | None:
     return descriptor
 
 
+def _stale(path: Path) -> bool:
+    """The `.creating` directory `path` is older than `CREATING_STALE_SECONDS`."""
+    return time.time() - path.lstat().st_mtime > CREATING_STALE_SECONDS
+
+
 def _clear_leftovers(target: Path, own: Path, *, clean: bool) -> None:
-    """Refuse a partial directory of another run for `target`: one whose lock is held belongs to a running backup
-    (`failed running <path>`, never removed, also with `clean`); one whose lock is free was left by a killed run
-    (`failed leftover <path>`: it can be a whole uncompressed backup on a disk that is short already), or with `clean`
-    it is removed while this run holds its lock. `own` is this run's partial directory."""
+    """Refuse the directories of other runs for `target`, or with `clean` remove those of killed runs.
+
+    Invariant: a directory is removed only while this run holds its exclusive lock, and only when its owner can no
+    longer write into it. A `.partial` directory gets that name only from its owner, after the owner holds the lock
+    (`_write_dir`), so a free lock on it means its owner is gone: it is a leftover (`failed leftover <path>`: it can be
+    a whole uncompressed backup on a disk that is short already), and a held lock means a running backup (`failed
+    running <path>`, never removed, also with `clean`). A `.creating` directory is empty and its owner may be between
+    its creation and its lock: it is a leftover only when its lock is free and it is older than
+    `CREATING_STALE_SECONDS`, and it is removed with `rmdir`, which never removes a directory that holds anything; an
+    owner that resumes after that finds its directory gone when it renames it and refuses (`failed partial_gone`)
+    before it wrote anything. A younger `.creating` directory, or one whose lock is held, is passed over: its run
+    looks for this run's `.partial` directory once it holds its own lock and refuses, so at most one run goes on.
+    `own` is this run's directory (`.partial`, locked)."""
     held: list[tuple[Path, int]] = []
     try:
         for path in leftovers(target):
@@ -177,13 +211,22 @@ def _clear_leftovers(target: Path, own: Path, *, clean: bool) -> None:
                 descriptor = _lock_dir(path)
             except FileNotFoundError:  # its run ended meanwhile and removed it
                 continue
-            if descriptor is None:
+            creating = path.suffix == CREATING
+            if descriptor is None and not creating:
                 raise _Refused(f"failed running {path}")
+            if descriptor is None:  # a starting run holds it: it renames it to `.partial` next
+                continue
+            if creating and not _stale(path):  # its run may be between its creation and its lock
+                os.close(descriptor)
+                continue
             held.append((path, descriptor))
         for path, _descriptor in held:
             if not clean:
                 raise _Refused(f"failed leftover {path}")
-            shutil.rmtree(path)
+            if path.suffix == CREATING:
+                os.rmdir(path)
+            else:
+                shutil.rmtree(path)
     finally:
         for _path, descriptor in held:
             os.close(descriptor)
@@ -228,20 +271,31 @@ def _publish(partial: Path, target: Path) -> None:
 
 def _write_dir(config: HubConfig, orgs: list[UUID], target: Path, *, clean: bool) -> dict[str, int]:
     """Write one split backup into a private partial directory next to `target` and rename it to `target` when every
-    file is complete, so a directory of that name is always a whole backup. The run holds an exclusive lock on its
-    partial directory from its creation to its end and only then looks for other partial directories of `target`
-    (`_clear_leftovers`), so of two runs that start together at most one goes on. Every file and then the partial
-    directory are written to the disk before the rename, and the rename before the run ends, so a crash of the host
-    leaves no complete-looking name with incomplete data. An existing target is refused, and the partial directory of
-    this run is always removed."""
+    file is complete, so a directory of that name is always a whole backup. The run creates its directory empty as
+    `.<name>.<hex>.creating`, takes an exclusive lock on it and only then renames it to `.<name>.<hex>.partial` (the
+    lock stays with the directory), holds the lock to its end and only then looks for the directories of other runs
+    of `target` (`_clear_leftovers`), so a `.partial` directory with a free lock is always a leftover and of two runs
+    that start together at most one goes on. The lock is a `flock`: it holds between processes of one host on a local
+    file system, not between hosts on a network file system. Every file and then the partial directory are written to
+    the disk before the rename to `target`, and that rename before the run ends, so a crash of the host leaves no
+    complete-looking name with incomplete data. An existing target is refused, a directory another process removed
+    before its rename is `failed partial_gone`, and the directory of this run is always removed."""
     if target.exists():
         raise _Refused("failed out_exists")
     signer = config.signer()
-    partial = target.with_name(f".{target.name}.{secrets.token_hex(8)}.partial")
-    os.mkdir(partial, DIR_MODE)
-    lock = os.open(partial, os.O_RDONLY | os.O_DIRECTORY)
+    stem = f".{target.name}.{secrets.token_hex(8)}"
+    creating, partial = target.with_name(stem + CREATING), target.with_name(stem + PARTIAL)
+    os.mkdir(creating, DIR_MODE)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # a new directory of a random name: nobody else holds its lock
+        lock = os.open(creating, os.O_RDONLY | os.O_DIRECTORY)
+    except FileNotFoundError:  # removed by another run as a stale leftover
+        raise _Refused("failed partial_gone") from None
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another run only tries it (`_clear_leftovers`)
+            os.rename(creating, partial)
+        except FileNotFoundError:  # removed by another run as a stale leftover
+            raise _Refused("failed partial_gone") from None
         _clear_leftovers(target, partial, clean=clean)
         written = _connected(
             config,
@@ -254,6 +308,7 @@ def _write_dir(config: HubConfig, orgs: list[UUID], target: Path, *, clean: bool
         _sync_dir(target.parent)  # the new name
     finally:
         shutil.rmtree(partial, ignore_errors=True)
+        shutil.rmtree(creating, ignore_errors=True)
         os.close(lock)
     return written
 

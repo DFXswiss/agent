@@ -81,6 +81,7 @@ The other direction: a statement that already holds an `ACCESS EXCLUSIVE` lock w
 The export waits at most 60 s for each such lock (`LOCK_TIMEOUT_MS` in `src/agent_hub/backup/export.py`, long enough to wait out a short maintenance statement), then it ends with `failed lock`, exit code 1 and nothing written, for both forms.
 A migration that holds a table late in the export's lock order and then asks for one the waiting export already holds is a deadlock: PostgreSQL ends the side whose `deadlock_timeout` (1 s by default) runs out first, normally the export, which started waiting first (`failed lock` after about a second, not after 60 s); it can also end the migration (`failed migrate`, its transaction rolled back).
 Run the backup again after the maintenance statement, or the release again after the backup.
+Do not run `agent-hub storage-reclaim` during a backup: the backup holds `ACCESS SHARE` on every exported table for its whole run, so each `VACUUM FULL` waits its lock timeout (5 s) and skips the table, and the hub's queries on that table queue behind each wait ([hub-storage.md](hub-storage.md)).
 The snapshot holds back the vacuum of every row deleted or updated after it began, for as long as it runs; such rows are cleaned up once it ends.
 The call takes about as long as the per-organization exports it replaces, minus the repeated hub-wide part; a full nightly backup took 64 minutes on 2026-12-10, of which 144 s were the database dump.
 Its memory is bounded as for one export (section 2: blocks of at most 500 rows and about 16 MiB, every line written at once).
@@ -91,10 +92,15 @@ Each complete file and then the partial directory are written to the disk (`fsyn
 Any failure removes the partial directory, and the call ends with `failed <step>` and exit code 1: a full disk is `failed write`, an unknown organization `failed org`, a lost database connection or another database error `failed database`, a table lock the export does not get `failed lock` (also for the self-contained form).
 A hub without any organization has no split backup (`failed org`, nothing written): the platform devices, the platform invitations and the hub's request nonces go only into org files, so a hub-wide file alone would be no whole backup, and the restore refuses one no org file names.
 A killed process leaves at most the hidden partial directory, never `<dir>`.
-One call per `<dir>` runs at a time: a call holds an exclusive `flock` on its partial directory from its creation to its end.
-A partial directory of the same `<dir>` whose lock is held belongs to a running call and is refused with `failed running <path>`, with or without `--clean-leftovers`; nothing is removed.
-A partial directory whose lock is free was left by a killed call: the next call for the same `<dir>` refuses it with `failed leftover <path>`, because it can be a whole uncompressed backup on a disk that is short already.
-With `--clean-leftovers` the call first removes the leftovers of exactly this `<dir>`: directories named `.<dir name>.<16 hex digits>.partial` next to it whose lock is free, each while it holds that lock, nothing else (a symbolic link of such a name is neither followed nor removed).
+One call per `<dir>` runs at a time, for calls on one host and a local file system.
+A call creates its directory empty as `.<dir name>.<16 hex digits>.creating`, takes an exclusive `flock` on it, renames it to `.<dir name>.<16 hex digits>.partial` and holds the lock until its end; only then does it look for other directories of the same `<dir>`.
+A `.partial` directory whose lock is held belongs to a running call and is refused with `failed running <path>`, with or without `--clean-leftovers`; nothing is removed.
+A `.partial` directory whose lock is free was left by a killed call, since a call names it so only once it holds the lock: the next call for the same `<dir>` refuses it with `failed leftover <path>`, because it can be a whole uncompressed backup on a disk that is short already.
+A `.creating` directory is empty and may belong to a call that is just starting: a call ignores it while it is younger than one hour (`CREATING_STALE_SECONDS`) or its lock is held, and treats an older one with a free lock as a leftover (refused, or removed with `rmdir`, which never removes a directory that holds anything).
+A call stopped that long between creating and locking its directory then finds it gone and ends with `failed partial_gone` before it writes anything.
+With `--clean-leftovers` the call first removes the leftovers of exactly this `<dir>`, each while it holds its lock, nothing else (a symbolic link of such a name is neither followed nor removed).
+`flock` holds only between processes of one host: on a network file system (NFS) a call on another host does not see the lock.
+The backup directory of the deployment is a local disk of the hub's VM, so its backups run on one host; do not point `--out-dir` of calls from several hosts at one shared directory.
 An existing `<dir>` is refused (`failed out_exists`), also one that appears during the call and is not empty.
 A partial directory another process removed before its rename is `failed partial_gone`.
 `--split` and `--out-dir` go together and exclude `--out`, and `--clean-leftovers` needs `--split` (`failed out_dir`); an organization named twice is `failed org`, and without `--split` exactly one `--org` is named (`failed org`).
@@ -149,16 +155,18 @@ another order.
 Run `agent-hub export` and `agent-hub audit verify` in a **container of their own** (a one-off
 container of the hub image with the hub's environment and its own memory limit), **never inside the hub's container
 or the memory of the hub process**.
-The split form and `audit verify` run beside the running hub, self-contained exports of several organizations while it
-is stopped (above); a long read inside the hub's container would compete with the live hub for one memory limit, so
-that the OOM killer ends the hub, not only the command.
+The self-contained exports of several organizations run while the hub is stopped (above); `audit verify` may run beside
+the running hub, and a long read inside it would compete with the live hub for one memory limit, so that the OOM
+killer ends the hub, not only the command.
+The split form runs beside the running hub as well (section 1a).
 The commands stream: the export reads each table in blocks of at
 most 500 rows and about 16 MiB of stored data (a single larger row alone), writes and hashes each line at once, and
 `audit verify` reads the chain in the same bounded batches.
 Their memory therefore does not grow with the size of the
 organization or of single rows (the suite measures a peak below 256 MiB for 2 GiB of large events, for ten times the
-number of events, for context checkpoints of 2 MiB chunks, for a long audit chain and for the split form of both;
+number of events, for context checkpoints of 2 MiB chunks and for a long audit chain;
 `tests/platform/hub/backup/test_memory.py`).
+The suite measures the split form with the large events and with the long audit chain the same way.
 Give the container a limit of **at least 512 MiB** (headroom for
 the interpreter and the largest single row); more is not needed when an org grows.
 Write the file to a volume of the

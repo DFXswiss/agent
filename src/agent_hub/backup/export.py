@@ -310,7 +310,8 @@ def _org_file(
 ) -> int:
     """The org's file inside the caller's snapshot: self-contained, or with `hub_wide` without the rows of `HUB_WIDE`
     and with the reference to that hub-wide file of the same snapshot. `tables` None: read after the header, so an
-    unknown org is OrgUnknown before the rules are compared with the schema."""
+    unknown org is OrgUnknown before `export_tables` compares the schema's tables and columns with the rules; a rule
+    table the schema lacks was refused before, by the `LOCK` of `_snapshot` (ValueUnwritable)."""
     body = _Body(out)
     first = header(connection, org, signer.key_id, now)
     if hub_wide is not None:

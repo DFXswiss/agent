@@ -237,6 +237,7 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   Run `--table context_chunk` only in a maintenance window with the hub stopped, or use `--plain`.
 - Each table's lock is awaited at most `--lock-timeout-ms` (default 5000): a busy table is skipped, reported as
   `{"table", "skipped": "lock_timeout"}` and the command exits 1 - run it again for that table.
+- Do not run it during a backup (`agent-hub export`, [export-restore.md](export-restore.md) §1a): the backup holds `ACCESS SHARE` on every exported table for its whole run, so every table is skipped after its lock timeout, and the hub's queries on each table queue behind that wait.
 - One JSON line per table: `{"table", "before", "after", "seconds"}` in bytes with indexes and TOAST.
 - Why not `pg_repack`: ADR-111 §1.
 

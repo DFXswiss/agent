@@ -6,9 +6,11 @@ command `agent-hub export --split --out-dir`."""
 from __future__ import annotations
 
 import errno
+import fcntl
 import hashlib
 import io
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -567,8 +569,9 @@ def test_a_directory_created_during_the_backup_is_kept(
     real_rename = os.rename
 
     def racing_rename(source: Path, destination: Path) -> None:
-        Path(destination).mkdir()
-        (Path(destination) / "other").write_bytes(b"other")
+        if Path(destination) == out:  # not the rename of `.creating` to `.partial`
+            Path(destination).mkdir()
+            (Path(destination) / "other").write_bytes(b"other")
         real_rename(source, destination)
 
     monkeypatch.setattr(os, "rename", racing_rename)
@@ -662,6 +665,176 @@ def test_a_running_backup_is_neither_removed_nor_called_a_leftover(
     assert [path.name for path in tmp_path.iterdir()] == ["exports"]
 
 
+STOP_BEFORE_LOCK = """
+import fcntl
+import sys
+
+from agent_hub.cli import main
+
+real = fcntl.flock
+stopped = []
+
+
+def flock(descriptor, operation):
+    if not stopped and operation == fcntl.LOCK_EX:  # the first lock: the run's own directory
+        stopped.append(True)
+        print("stopped", flush=True)
+        sys.stdin.readline()
+    return real(descriptor, operation)
+
+
+fcntl.flock = flock
+sys.exit(main(sys.argv[1:]))
+"""
+"""`agent-hub` that stops right before it takes the lock of its own directory, until a line arrives on stdin."""
+
+
+def aged(path: Path) -> None:
+    """Make the directory `path` older than `CREATING_STALE_SECONDS`."""
+    old = time.time() - backup_cli.CREATING_STALE_SECONDS - 60
+    os.utime(path, (old, old))
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_starting_run_is_neither_called_a_leftover_nor_removed(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The probe of the gap: run B stops in a process of its own after it created its directory and before it locks
+    it. Run A, without and with `--clean-leftovers`, neither refuses nor removes B's directory and completes. Only
+    once B's directory is older than `CREATING_STALE_SECONDS` is it a leftover (refused, removed with the flag); B,
+    resumed, then finds it gone and ends with `failed partial_gone` without having written anything."""
+    out = tmp_path / "exports"
+    starting = subprocess.Popen(
+        [sys.executable, "-c", STOP_BEFORE_LOCK, "export", "--split", "--out-dir", str(out)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    assert starting.stdout is not None
+    try:
+        assert starting.stdout.readline() == b"stopped\n"
+        (waiting,) = leftovers(out)
+        for flag in ([], ["--clean-leftovers"]):
+            assert main_cli.main(["export", "--split", "--out-dir", str(out), *flag]) == 0
+            assert sorted(path.name for path in out.iterdir()) == sorted(split_backup(estate)[0])
+            shutil.rmtree(out)
+            assert leftovers(out) == [waiting]
+        assert capsys.readouterr().err == ""
+        assert waiting.name.endswith(".creating")
+        aged(waiting)
+        assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
+        assert capsys.readouterr().err == f"failed leftover {waiting}\n"
+        assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 0
+        assert not waiting.exists()
+    finally:
+        _stdout, stderr = starting.communicate(b"\n", timeout=120)
+    assert (starting.returncode, stderr) == (1, b"failed partial_gone\n")
+    assert [path.name for path in tmp_path.iterdir()] == ["exports"]
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_creating_directory_whose_lock_is_held_is_passed_over(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A `.creating` directory whose run holds its lock (between its lock and its rename) is passed over, even when it
+    is old, and never removed."""
+    held = tmp_path / ".exports.0123456789abcdef.creating"
+    held.mkdir()
+    aged(held)
+    descriptor = os.open(held, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "exports"), "--clean-leftovers"]) == 0
+    finally:
+        os.close(descriptor)
+    assert capsys.readouterr().err == ""
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([held.name, "exports"])
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_directory_removed_before_its_run_opens_it_is_partial_gone(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_mkdir = os.mkdir
+
+    def removed_at_once(path: Path, mode: int = 0o777) -> None:
+        real_mkdir(path, mode)
+        if str(path).endswith(".creating"):
+            os.rmdir(path)
+
+    monkeypatch.setattr(os, "mkdir", removed_at_once)
+    assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "exports")]) == 1
+    assert capsys.readouterr().err == "failed partial_gone\n"
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("source_env")
+@pytest.mark.parametrize("split", [True, False])
+def test_a_rewrite_committed_while_the_export_waits_in_its_lock_leaves_every_row(
+    estate: Estate, migrated_db: HubDatabase, tmp_path: Path, capsys: pytest.CaptureFixture[str], split: bool
+) -> None:
+    """A session holds an uncommitted rewrite of `work_log`; the export waits in its `LOCK`; the session commits. The
+    export's snapshot begins only after its locks (`SET` and `LOCK` take none), so it sees the rewritten rows: every
+    row of the org is in the file. A snapshot taken before the `LOCK` would see the table empty."""
+    stored = estate.rows("SELECT count(*) FROM hub.work_log WHERE org_id = %s", estate.org)[0][0]
+    assert stored > 0
+    session = migrated_db.admin(autocommit=False)
+    session.execute("ALTER TABLE hub.work_log ALTER COLUMN seconds TYPE integer USING seconds + 0")
+    committed: list[bool] = []
+
+    def commit_while_the_export_waits() -> None:
+        wait_until(lambda: waits_for_lock(migrated_db, "work_log"))
+        session.commit()
+        committed.append(True)
+
+    thread = threading.Thread(target=commit_while_the_export_waits)
+    thread.start()
+    try:
+        if split:
+            argv = ["export", "--split", "--out-dir", str(tmp_path / "exports")]
+        else:
+            argv = ["export", "--org", estate.org, "--out", str(tmp_path / "org.jsonl")]
+        assert main_cli.main(argv) == 0
+    finally:
+        thread.join(timeout=120)
+        session.rollback()
+        session.close()
+    assert committed == [True]
+    capsys.readouterr()
+    written = tmp_path / "exports" / org_file_name(UUID(estate.org)) if split else tmp_path / "org.jsonl"
+    assert len(rows_of(written.read_bytes(), "work_log")) == stored
+
+
+@pytest.mark.usefixtures("source_env")
+def test_the_self_contained_file_is_on_the_disk_before_its_name_appears(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`fsync` of the complete partial file, then the link to its name, then `fsync` of the directory."""
+    root = os.path.realpath(tmp_path)
+    events: list[tuple[str, ...]] = []
+    real_fsync, real_link = os.fsync, os.link
+
+    def fsync(descriptor: int) -> None:
+        path = os.readlink(f"/proc/self/fd/{descriptor}")
+        if path.startswith(root):
+            events.append(("fsync", path))
+        real_fsync(descriptor)
+
+    def link(source: Path, destination: Path) -> None:
+        events.append(("link", os.path.realpath(source), os.path.realpath(destination)))
+        real_link(source, destination)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "link", link)
+    target = tmp_path / "org.jsonl"
+    assert main_cli.main(["export", "--org", estate.org, "--out", str(target)]) == 0
+    assert capsys.readouterr().out.startswith("exported ")
+    partial = next(event[1] for event in events if event[0] == "link")
+    assert events == [("fsync", partial), ("link", partial, os.path.realpath(target)), ("fsync", root)]
+    assert [path.name for path in tmp_path.iterdir()] == ["org.jsonl"]
+
+
 @pytest.mark.usefixtures("source_env")
 def test_a_partial_directory_another_process_removed_is_no_existing_directory(
     estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
@@ -670,12 +843,15 @@ def test_a_partial_directory_another_process_removed_is_no_existing_directory(
     `failed out_exists`, and nothing of the backup's name exists."""
     real_rename = os.rename
 
+    out = tmp_path / "exports"
+
     def removed_first(source: Path, destination: Path) -> None:
-        subprocess.run(["rm", "-r", str(source)], check=True)
+        if Path(destination) == out:  # the complete partial directory, not `.creating`
+            subprocess.run(["rm", "-r", str(source)], check=True)
         real_rename(source, destination)
 
     monkeypatch.setattr(os, "rename", removed_first)
-    assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "exports")]) == 1
+    assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
     assert capsys.readouterr().err == "failed partial_gone\n"
     assert list(tmp_path.iterdir()) == []
 
@@ -684,11 +860,16 @@ def test_a_partial_directory_another_process_removed_is_no_existing_directory(
 def test_another_rename_error_is_a_failed_write(
     estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    out = tmp_path / "exports"
+    real_rename = os.rename
+
     def cross_device(source: Path, destination: Path) -> None:
-        raise OSError(errno.EXDEV, "cross-device link")
+        if Path(destination) == out:
+            raise OSError(errno.EXDEV, "cross-device link")
+        real_rename(source, destination)
 
     monkeypatch.setattr(os, "rename", cross_device)
-    assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "exports")]) == 1
+    assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
     assert capsys.readouterr().err == "failed write\n"
     assert list(tmp_path.iterdir()) == []
 
@@ -751,8 +932,11 @@ def test_every_file_and_the_directory_are_on_the_disk_before_the_name_appears(
     assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 0
     names = [item.split()[1] for item in capsys.readouterr().out.splitlines()]
     assert len(names) == len(split_backup(estate)[0])
-    partial = next(event[1] for event in events if event[0] == "rename")
+    creating = next(event[1] for event in events if event[0] == "rename")
+    partial = creating.removesuffix(".creating") + ".partial"
+    assert creating.endswith(".creating")
     assert events == [
+        ("rename", creating, partial),  # the lock is taken before (`test_a_starting_run_...`)
         *(("fsync", f"{partial}/{name}") for name in names),
         ("fsync", partial),
         ("rename", partial, os.path.realpath(out)),
