@@ -194,6 +194,10 @@ that limit - it stays local the same way, with the log line `upload_skipped`, so
 session at its first refusal; amended by ADR-776: after the task's close that copy holds the task's wipe, which fails
 loudly as `held_upload` a day after the close), uploads without a new
 chunk for 6 h are removed by a job.
+Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`, ADR-111 addendum B): the chunks
+of a removed checkpoint that a newer complete checkpoint of its session supersedes are deleted without a copy; the last
+checkpoint of each session keeps its chunks in `hub.context_chunk_removed`, and every removed object its row in
+`hub.context_object_removed`.
 Runner: workspace limit `context_workspace_bytes`
 (default 4 GiB), transcript limit `context_transcript_bytes` (default 4 GiB).
 Reaching a limit gives a clear message

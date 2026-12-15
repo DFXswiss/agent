@@ -6,5 +6,6 @@
   "points": [["2026-12-14T11:00:00.000Z", 100.5]],
   "available": [["2026-12-14T11:00:00.000Z", 1]],
   "devices": [],
-  "devices_truncated": false
+  "devices_truncated": false,
+  "device_points": true
 }

@@ -238,6 +238,7 @@ def test_the_central_handlers_join_only_an_installation_with_the_relays_settings
     assert set(found) == expected
     if configured:
         assert found["model.check"] is central_handlers.model_check
+        assert found["model.login"] is central_handlers.model_login  # only the central handler's (`program.login`)
 
 
 @pytest.mark.parametrize("wire", [rf.OPENAI_RESPONSES, rf.GEMINI])

@@ -5,13 +5,8 @@ import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { createStore } from '../../../src/core/store';
 import { setConfig } from '../../../src/core/store/slices/config';
-import {
-  DEVICE_CAPACITY_CHARTS,
-  DEVICE_CAPACITY_ROUTE,
-  deviceCapacityChartsOff,
-  deviceCapacityChartsOn,
-  routeFeature,
-} from '../../../src/core/work/features';
+import { deviceCapacityChartsOn } from '../../../src/core/monitoring/capacity';
+import { DEVICE_CAPACITY_CHARTS, DEVICE_CAPACITY_ROUTE, routeFeature } from '../../../src/core/work/features';
 import { CONFIG } from '../account/hub';
 
 const withSwitch = (value: unknown): PlatformConfig =>
@@ -20,19 +15,13 @@ const withSwitch = (value: unknown): PlatformConfig =>
 describe('the switch of the device capacity charts', () => {
   it('is on only with the hub own true', () => {
     const store = createStore();
-    expect([deviceCapacityChartsOn(store.getState()), deviceCapacityChartsOff(store.getState())]).toEqual([
-      false,
-      true,
-    ]);
+    expect(deviceCapacityChartsOn(store.getState())).toBe(false);
     setConfig(store, withSwitch(true));
-    expect([deviceCapacityChartsOn(store.getState()), deviceCapacityChartsOff(store.getState())]).toEqual([
-      true,
-      false,
-    ]);
+    expect(deviceCapacityChartsOn(store.getState())).toBe(true);
     setConfig(store, withSwitch('true'));
     expect(deviceCapacityChartsOn(store.getState())).toBe(false);
     setConfig(store, CONFIG);
-    expect(deviceCapacityChartsOff(store.getState())).toBe(true);
+    expect(deviceCapacityChartsOn(store.getState())).toBe(false);
   });
 
   it('names its feature in the handle of its route', () => {

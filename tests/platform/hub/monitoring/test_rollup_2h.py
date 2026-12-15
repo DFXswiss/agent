@@ -194,15 +194,23 @@ def h(hours: float) -> datetime:
 
 def test_the_device_plan() -> None:
     raw = window(1, 300, rollup_=False)
-    assert device_plan(raw, NEVER) == Plan(None, (), (raw.start, raw.end))
-    # 24h and 7d: the 5-minute rollups, whatever the back-fill
-    assert device_plan(window(24, 300), NEVER) == Plan(None, ((h(0), h(24)),), None)
-    assert device_plan(window(168, 1800), NEVER) == Plan(None, ((h(0), h(168)),), None)
+    assert device_plan(raw, h(1), NEVER) == Plan(None, (), (raw.start, raw.end))
+    # 24h and 7d: the 5-minute rollups, whatever the back-fill (the rollup pass beyond the window)
+    assert device_plan(window(24, 300), h(30), NEVER) == Plan(None, ((h(0), h(24)),), None)
+    assert device_plan(window(168, 1800), h(168), NEVER) == Plan(None, ((h(0), h(168)),), None)
     # 30d and 90d: the two-hour rollups where complete, the 5-minute rollups before
-    assert device_plan(window(48, 7200), None) == Plan(None, ((h(0), h(48)),), None)
-    assert device_plan(window(48, 7200), NEVER) == Plan((h(0), h(48)), (), None)
-    assert device_plan(window(48, 21_600), h(12)) == Plan((h(12), h(48)), ((h(0), h(12)),), None)
-    assert device_plan(window(48, 7200), h(48)) == Plan(None, ((h(0), h(48)),), None)
+    assert device_plan(window(48, 7200), h(48), None) == Plan(None, ((h(0), h(48)),), None)
+    assert device_plan(window(48, 7200), h(48), NEVER) == Plan((h(0), h(48)), (), None)
+    assert device_plan(window(48, 21_600), h(48), h(12)) == Plan((h(12), h(48)), ((h(0), h(12)),), None)
+    assert device_plan(window(48, 7200), h(48), h(48)) == Plan(None, ((h(0), h(48)),), None)
+    # after the bucket the rollup pass reached: the raw samples as rollups (`tail`); before the first pass all of it
+    assert device_plan(window(24, 300), h(23.75), NEVER) == Plan(
+        None, ((h(0), h(23.75)),), None, None, (h(23.75), h(24))
+    )
+    assert device_plan(window(48, 7200), h(47), NEVER) == Plan(
+        (h(0), h(46)), ((h(46), h(47)),), None, None, (h(47), h(48))
+    )
+    assert device_plan(window(24, 300), None, NEVER) == Plan(None, (), None, None, (h(0), h(24)))
 
 
 def test_the_usage_plan() -> None:

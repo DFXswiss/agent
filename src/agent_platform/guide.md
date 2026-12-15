@@ -2603,8 +2603,9 @@ agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
 
-While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), its situation view,
-tiles and numbers are reached from "Tasks" instead.
+While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), it shows the numbers of
+the situations without their tasks, each a link to the list of its situation; the rest of its situation view is
+reached from "Tasks" instead.
 
 `blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
 session waits only while no subscription it may use is usable).

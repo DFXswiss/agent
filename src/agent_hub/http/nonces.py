@@ -1,9 +1,10 @@
 """The nonce replay store of the signature gate (03-api.md section 1, 02-data-model.md section 2.1 `request_nonce`).
 
 A nonce is accepted once per key ID within the replay window of 600 s (the time window of 120 s refuses anything
-older). Rows older than the window are deleted on every insert (legacy rule) and by the purge job (`http/jobs.py`);
-a deleted row moves to `hub.request_nonce_removed` (rule E-66, migration `20261210092541_removed_archives`), which the
-replay check never reads.
+older). Rows older than the window are deleted on every insert (legacy rule) and by the purge job (`http/jobs.py`),
+without a copy: nothing reads a nonce outside the window (owner's decision B of 2026-12-14, migration
+`20261214164822_narrow_archives` dropped the copy trigger); `hub.request_nonce_removed` keeps the nonces archived
+before, which the replay check never reads.
 """
 
 from __future__ import annotations

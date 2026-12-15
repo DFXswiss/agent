@@ -30,7 +30,17 @@ from agent_guest.gateway_credentials import (
 from agent_guest.server import create_server
 from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID, ControlClient
-from tests.platform.guest.gateway.conftest import DEEPSEEK, OPUS, ROUTER_KEY, credential_body
+from tests.platform.guest.gateway.conftest import (
+    DEEPSEEK,
+    OAUTH_TOKEN,
+    OPUS,
+    PROGRAM_ACCOUNT,
+    PROGRAM_KEY,
+    PROGRAM_TOKEN,
+    ROUTER_KEY,
+    UPSTREAM_KEY,
+    credential_body,
+)
 
 
 def sse(name: str, data: object) -> bytes:
@@ -153,10 +163,22 @@ def test_reserved_headers_match_the_contract(contracts_dir: Path) -> None:
     assert set(index["reserved_headers"]) == RESERVED_HEADERS
 
 
-def test_credential_repr_hides_the_secret() -> None:
-    credential = parse_credential(credential_body("platform", "https://openrouter.example/api/"))
-    assert ROUTER_KEY not in repr(credential)
-    assert repr(credential) == "Credential(access='platform', upstream=https://openrouter.example, auth=<redacted>)"
+@pytest.mark.parametrize(
+    ("kind", "secret", "access"),
+    [
+        ("platform", ROUTER_KEY, "platform"),
+        ("api_key", UPSTREAM_KEY, "api_key"),
+        ("subscription", OAUTH_TOKEN, "subscription"),
+        ("openai_api_key", PROGRAM_KEY, "api_key"),  # the second program's direct form (owner decision of 2026-12-14)
+        ("openai_subscription", PROGRAM_TOKEN, "subscription"),
+    ],
+)
+def test_credential_repr_hides_the_secret(kind: str, secret: str, access: str) -> None:
+    credential = parse_credential(credential_body(kind, "https://openrouter.example/api/"))
+    shown = repr(credential) + str(credential)
+    assert secret not in shown
+    assert PROGRAM_ACCOUNT not in shown  # nor the login's account, an extra header of the provisioning
+    assert repr(credential) == f"Credential(access={access!r}, upstream=https://openrouter.example, auth=<redacted>)"
     assert (credential.base_path, credential.port) == ("/api", None)
 
 
