@@ -782,6 +782,23 @@ class Seeder:
                 ),
                 ("session.status", {"state": "failed", "reason": "oom"}, session, ""),
                 ("session.error", {"code": "recorder_failed"}, session, ""),
+                # the line of the hub's order "fix merge conflicts" (ADR-1088 section 10)
+                (
+                    "pr.fix_instruction",
+                    {
+                        "order_id": str(uuid7()),
+                        "repo": "volume-org/repository-00000",
+                        "number": index + 1,
+                        "head_sha": f"{index:040x}",
+                        "base_ref": "develop",
+                        "base_sha": f"{index + 1:040x}",
+                        "instruction_version": 2,
+                        "priority": 1,
+                        "session_id": session,
+                    },
+                    session,
+                    "",
+                ),
                 (
                     "session.output",
                     {

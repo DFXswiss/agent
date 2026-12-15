@@ -830,6 +830,48 @@ def test_a_rollup_built_after_the_prune_does_not_take_the_sample_in(
         }
 
 
+def test_a_sample_that_does_not_count_builds_no_rollup_that_takes_an_archived_sample_in(
+    store: Store, owner_pool: Pool
+) -> None:
+    """Review 1 of #1279: a counted sample `t` of a work VM's bucket without a rollup is deleted and copied; a counted
+    sample `left` of the same bucket stays raw with an old receipt that no pass will touch (a transaction longer than
+    `LATE_COMMIT_SECONDS`, or the `PRUNE_BATCH` cap); then a sample of the stopped work VM arrives in that bucket. The
+    pass touches a bucket only for a sample that counts (`rollup.ROLLUP`), so it builds no rollup from `left` whose
+    `received_through` lies between `t.received_at` and `t.removed_at` less the late-commit bound, and `sample-archive`
+    keeps the copy of `t`. Before the fix the stopped sample made the pass build that rollup and the class removed it.
+    """
+    [(clock,)] = store.rows("SELECT statement_timestamp()")
+    bucket = bucket_start(clock - timedelta(days=2))
+    workvm, session = "wvm-0e0e0e0e", str(store.session())
+    # the cursor of a pass a minute ago: the next pass touches only what was received after it, less 300 s
+    store.execute(
+        "INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, %s)"
+        " ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through",
+        clock - timedelta(minutes=1),
+    )
+    at = bucket + timedelta(seconds=30)
+    received = clock - timedelta(minutes=20)
+    insert_sample(store.hub, "workvm", workvm, at, str(DEVICE), received_at=received, session_id=session)
+    store.execute("DELETE FROM hub.metric_sample WHERE entity_id = %s", workvm)  # `t`: no rollup, so it is copied
+    [(pruned,)] = store.rows("SELECT removed_seq FROM hub.metric_sample_removed WHERE entity_id = %s", workvm)
+    left = clock - timedelta(minutes=15)  # between `t.received_at` and `t.removed_at` less 300 s, below the cursor
+    insert_sample(
+        store.hub, "workvm", workvm, at + timedelta(seconds=30), str(DEVICE), received_at=left, session_id=session
+    )
+    stopped = at + timedelta(seconds=60)  # received now, after the cursor: it touches the bucket unless only counted do
+    insert_sample(store.hub, "workvm", workvm, stopped, str(DEVICE), session_id=session, state="stopped")
+    with store.hub.pool.connection() as connection:
+        roll_up(connection, clock)  # the bucket is final: both raw samples are pruned
+    assert store.rows("SELECT count(*) FROM hub.metric_rollup WHERE entity_id = %s", workvm) == [(0,)]
+    assert store.rows("SELECT count(*) FROM hub.metric_sample WHERE entity_id = %s", workvm) == [(0,)]
+    archived = {row[0] for row in store.rows("SELECT removed_seq FROM hub.metric_sample_removed")}
+    assert pruned in archived
+    assert len(archived) == 3  # `t`, `left` and the stopped sample: none was taken in
+    done, _ = cleanup.apply(run_of(owner_pool, store, io.StringIO()), ("sample-archive",))
+    assert done["sample-archive"].events == 0
+    assert {row[0] for row in store.rows("SELECT removed_seq FROM hub.metric_sample_removed")} == archived
+
+
 def test_apply_removes_only_the_named_classes_in_batches(
     store: Store, migrated_db: HubDatabase, owner_pool: Pool
 ) -> None:

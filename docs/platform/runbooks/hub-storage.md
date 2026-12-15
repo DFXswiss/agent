@@ -117,8 +117,8 @@ Delete: checkpoint chunks superseded within the same session, outbox receipts in
 nonces, metric samples that have a rollup.
 Keep: the last checkpoint of each session, attachments, rollups, metric samples without a rollup for 90 days.
 Pull request #1182 (task 01a2739a) retired the drop and restored the archives (`20261214151831_restore_archives`);
-migration `20261214164822_narrow_archives` applies the same rule to the rows the hub removes from then on: they are
-not copied into the archives (section 1).
+migration `20261214164822_narrow_archives` applies the same rule to the rows the hub removes from then on.
+They are not copied into the archives (section 1).
 The classes here clean the rows that already sit in the archives, by hand, after the owner's dry-run decision.
 An archive class works on whichever schema the hub has: where a table it reads does not exist (a hub on which the
 drop ran before `20261214151831_restore_archives`), it reports 0 rows and its line names the missing table
@@ -141,13 +141,19 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
   (where `metric_rollup_removed` exists), else the live one -, the sample counts for a rollup (a stopped work VM's does
   not) and was received no later than that rollup's `received_through` (the newest receipt the rollup pass took in
   under its late-commit bound, migration `20261214164822_narrow_archives`).
-  A rollup built after the sample was pruned never takes it in: its `received_through` is later than the sample's
-  `removed_at` less the late-commit bound (300 s), also for a later rollup of the same bucket after the first was pruned
-  at 90 days.
+  A rollup built after the sample was pruned never took it in, and the class leaves it out: its `received_through` is
+  later than the sample's `removed_at` less the late-commit bound (300 s), also for a later rollup of the same bucket
+  after the first was pruned at 90 days.
+  Only a sample that counts touches its bucket for the rollup pass (#1279), so a rollup built after the prune always
+  took in a counted sample received after that bound.
+  A pass starts at the time of a statement it runs once it holds the cursor's lock (#1279), later than the cursor the
+  pass before it left, whatever order the passes got the lock in, so its own cap on `received_through` is later than
+  that bound as well.
   A rollup written before that column has none and counts as not known: its samples are not in this class.
-- `sample-unrolled-expired` (`metric_sample_removed`): archived raw samples no rollup took in as `sample-archive` knows
-  it, taken more than 90 days ago - so the archived samples whose rollup predates `received_through` stay up to 90
-  days.
+- `sample-unrolled-expired` (`metric_sample_removed`): archived raw samples no rollup took in, taken more than 90 days
+  ago.
+  No rollup took in means as `sample-archive` knows it: archived samples whose rollup predates `received_through` stay
+  up to 90 days.
   The owner's "metric samples without a rollup for 90 days" is read as a retention: such a sample is kept 90 days,
   then it goes.
 - `history-queue-jitter` (`row_history`): versions of `device_vm_queue` that changed only the entries' `since`, by less
@@ -416,7 +422,10 @@ There is no operator step.
 
 **The rows go with migration `20261215011719_empty_six_archives`** (the owner's decision of 2026-12-15, verbatim: „löschen“; [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15).
 In the one transaction of `agent-hub migrate`, while the hub is stopped, it empties each of the six archives that holds a row by `TRUNCATE` and leaves an empty one untouched.
-For an archive with rows it disables exactly its trigger `<archive>_no_truncate`, truncates and enables that trigger always again; it fails unless every append-only trigger of the archives is enabled always afterwards.
+For an archive with rows it disables exactly its trigger `<archive>_no_truncate`, truncates and enables that trigger always again.
+Its last step fails if an append-only trigger (`<table>_no_change` or `<table>_no_truncate`) of any `*_removed` table of the schema, the two object archives included, is not enabled always at that point; its last step does not detect a missing trigger.
+The `<archive>_no_truncate` trigger of an archive it empties (one of the six that holds rows) is enabled always by the migration itself, whatever its state before, so of the existing triggers only one it leaves untouched can fail the run: every `<table>_no_change`, and the `<table>_no_truncate` of an empty archive or of an object archive.
+A missing `<archive>_no_truncate` of an archive with rows fails the run at its `DISABLE TRIGGER`, with nothing changed; every other missing trigger passes.
 The table keeps its catalog (columns, identity, index, triggers, owner, grants); the files of the heap, the TOAST table and every index go back to the file system at the commit, without `VACUUM FULL`.
 It locks only an archive with rows (ACCESS EXCLUSIVE) and reads one row of each archive to decide; it does not touch the copy triggers on the live tables, `context_object_removed`, `attachment_object_removed` or any other table.
 
@@ -430,6 +439,17 @@ It locks only an archive with rows (ACCESS EXCLUSIVE) and reads one row of each 
 - A reader that holds a lock on an archive during the migration (for example a backup still running) makes `agent-hub migrate` end with `failed lock` after 60 s (`LOCK_TIMEOUT_MS`), with nothing changed.
 
 Check before the release (read-only, with the new image): `agent-hub migrate --plan --list` lists `20261215011719` as pending; note `SELECT pg_size_pretty(pg_total_relation_size('hub.context_chunk_removed'));`, the same for the other five archives, and `SELECT pg_database_size(current_database());`.
+Check that every `*_removed` table has its two append-only triggers, enabled always, since the migration's last step does not detect a missing one; the query shows `2` for each of the eight archives:
+
+```sql
+SELECT c.relname, count(t.oid) FILTER (WHERE t.tgenabled = 'A') AS enabled_always
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'hub'
+LEFT JOIN pg_trigger t ON t.tgrelid = c.oid AND t.tgname IN (c.relname || '_no_change', c.relname || '_no_truncate')
+WHERE c.relkind = 'r' AND c.relname LIKE '%\_removed' GROUP BY c.relname ORDER BY c.relname;
+```
+
+A table with less holds the release until its trigger is back and enabled always.
+The restore point the release takes before the migration is a physical copy of the whole database on the backup volume, the archives included: before a release that empties them, the backup volume needs free space of at least `pg_database_size(current_database())` (`df -h` of the backup volume).
 
 Check after the release: `agent-hub migrate --plan` shows nothing pending; each of the six archives holds no row right after it (then only what its copy trigger takes) and a few kB; `pg_database_size(current_database())` is about 54.7 GB smaller; `agent-hub audit verify` is green.
 Production applied `20261215011719_empty_six_archives` at 03:40 UTC on 2026-12-15, without `20261214164822_narrow_archives`: the emptied archives refill with the full-copy triggers (before about 8.8 GB a day, measured 2026-12-12 to 2026-12-14; measured on production in the night of 2026-12-15, 20 minutes after the emptying: 54 MB in `context_chunk_removed`, about 3.9 GB a day at night).

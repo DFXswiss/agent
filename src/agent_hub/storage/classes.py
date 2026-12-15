@@ -47,7 +47,8 @@ The classes, in the order a run takes them:
   count for a rollup (`agent_hub.monitoring.rollup.RAN`) and were received no later than that rollup's
   `received_through`, the newest `received_at` the rollup pass took in (migration `20261214164822_narrow_archives`).
   A rollup whose `received_through` is later than the sample's `removed_at` less `LATE_COMMIT_SECONDS` was built after
-  the sample was pruned and never takes it in.
+  the sample was pruned, in the pruning pass itself, or by a pass that committed while the pruning pass waited for the
+  cursor's lock; in each case it took in no archived sample.
   A sample received after its bucket's rollup became final (also after a stalled pass) is not taken in. A rollup
   written before that column has none: whether it took a sample in is not known, so its samples are not in this class.
 - `sample-unrolled-expired`: archived raw samples no rollup took in as `sample-archive` knows it, taken more than
@@ -577,11 +578,17 @@ BUCKET = f"to_timestamp(floor(extract(epoch FROM t.ts) / {BUCKET_SECONDS}) * {BU
 
 _SAME_BUCKET = f"r.entity_kind = t.entity_kind AND r.entity_id = t.entity_id AND r.ts = {BUCKET}"
 _BUILT_BEFORE = f"r.received_through <= t.removed_at - make_interval(secs => {LATE_COMMIT_SECONDS})"
-"""The rollup `r` took in nothing received after the sample `t` was pruned, less the late-commit bound: a rollup built
-after the prune took in a sample committed after it, received after `t.removed_at - LATE_COMMIT_SECONDS` (the pass
-assumes every transaction started before that bound has committed), and its `received_through` is at least the earlier
-of that receipt and its pass's start minus `LATE_COMMIT_SECONDS`, both later than the bound. A rollup the pass wrote
-before the prune ends at that earlier pass's start minus `LATE_COMMIT_SECONDS` at the latest."""
+"""The rollup `r` ends at or below the sample `t`'s `removed_at` less the late-commit bound. A rollup a later pass
+writes is built from the samples live then and never took `t` in; its `received_through` is the earlier of that pass's
+start (`rollup.STARTED`) minus `LATE_COMMIT_SECONDS` and the newest `received_at` of the counted samples it took in.
+That start is read once the pass holds the cursor's lock, so it is later than the cursor the pass before it left,
+whatever order PostgreSQL handed the lock in, and that cursor is the pruning pass's start or later, which is later than
+`t.removed_at` (unless the database's clock stepped back). Only a counted
+sample (`rollup.ran`) received since that cursor less `LATE_COMMIT_SECONDS` touches a bucket (`rollup.ROLLUP`), so
+both terms are later than the bound (#1279). A rollup a pass committed before the pruning pass's transaction began
+ends at that pass's start minus `LATE_COMMIT_SECONDS` at the latest, below the bound; one the pruning pass writes
+itself (or a pass that committed while the pruning pass waited for the cursor's lock) may end above it, but the
+trigger judged the sample against that rollup at its delete and copied it only when the rollup did not take it in."""
 _LIVE_TOOK_IN = (
     f"EXISTS (SELECT 1 FROM hub.metric_rollup r WHERE {_SAME_BUCKET}"
     f" AND r.received_through IS NOT NULL AND t.received_at <= r.received_through AND {_BUILT_BEFORE})"
@@ -593,7 +600,7 @@ _PRUNED_WITH = (
 )
 """Whether the rollup that was live when the archived sample `t` was pruned took it in: the first rollup of its bucket
 removed at or after the sample (NULL when none is archived yet); False for a rollup without `received_through` and for
-one built after the prune (`_BUILT_BEFORE`: then no rollup of the bucket was live at the prune)."""
+one that ends above the bound of `_BUILT_BEFORE`."""
 
 
 def folded(rollups: tuple[str, ...]) -> str:
@@ -603,7 +610,8 @@ def folded(rollups: tuple[str, ...]) -> str:
     archive of rollups in `rollups`) and, when none is archived, the live one (`_LIVE_TOOK_IN`).
     A bucket can have a second rollup over its life (the pass prunes rollups after 90 days, and builds a rollup for a
     later sample of a bucket that had none or whose rollup was pruned, whose `ts` the device chooses); such a rollup was
-    built after `t` was pruned and fails the upper bound, so it never makes `t` taken in.
+    built after `t` was pruned and fails the upper bound, because only a counted sample received after the prune makes
+    the pass build it (`_BUILT_BEFORE`).
     The trigger of migration `20261214164822_narrow_archives` judges the same sample at its delete against the rollup
     live then. A rollup without `received_through` (written before that column) counts as not known: its samples are
     not taken here, `unrolled_expired` takes them."""
