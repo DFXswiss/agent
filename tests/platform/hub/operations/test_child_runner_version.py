@@ -34,15 +34,15 @@ from tests.platform.hub.operations.test_remote_children import _older, _remote_c
 
 
 @pytest.fixture(params=[False, True], ids=["parent-without-capacity-move", "parent-with-capacity-move"])
-def moving(ops: Ops, request: pytest.FixtureRequest) -> bool:
-    """OLD's runner without and with `capacity.move` (ADR-1284 decision 6)."""
-    if not request.param:
-        _older(ops, ops.device)
+def moving(request: pytest.FixtureRequest) -> bool:
+    """OLD's runner without and with `capacity.move` (ADR-1284 decision 6), set by `_old`."""
     return bool(request.param)
 
 
-def _old(ops: Ops, version: int | None = None) -> None:
+def _old(ops: Ops, version: int | None = None, *, moving: bool = True) -> None:
     ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
+    if not moving:
+        _older(ops, ops.device)
 
 
 def _assert_denied(ops: Ops, operation: str, answer: dict[str, Any]) -> None:
@@ -60,7 +60,7 @@ def test_the_refusal_is_a_code_every_runner_reads() -> None:
 
 def test_no_child_on_a_parent_device_below_the_minimum(ops: Ops, moving: bool) -> None:
     _task, parent = _parent_on_old(ops, model=False)
-    _old(ops)
+    _old(ops, moving=moving)
     operation, answer = ops.decide(parent, SUBAGENT)
     if moving:
         # a parent's runner of `capacity.move` takes `child_elsewhere`: the child goes to the compliant device with room
@@ -70,7 +70,7 @@ def test_no_child_on_a_parent_device_below_the_minimum(ops: Ops, moving: bool) -
         operation, answer = ops.decide(parent, SUBAGENT)
     _assert_denied(ops, operation, answer)
     # once OLD's runner meets the minimum, the child starts there again
-    _old(ops, runner_version.MINIMUM)
+    _old(ops, runner_version.MINIMUM, moving=moving)
     _room(ops, ops.scene.other_device)
     updated, _answer = ops.decide(parent, SUBAGENT)
     assert ops.state(updated) == "accepted"
@@ -80,7 +80,7 @@ def test_no_child_on_a_parent_device_below_the_minimum(ops: Ops, moving: bool) -
 def test_a_child_bound_to_a_parent_below_the_minimum_is_refused(ops: Ops, moving: bool) -> None:
     """A child of a test workgroup never leaves its parent's device (ADR-112): below the minimum it is refused."""
     _task, parent = _parent_on_old(ops, model=False)
-    _old(ops)
+    _old(ops, moving=moving)
     ops.desk.execute(
         "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, now())",
         ops.desk.wg,
