@@ -1,0 +1,11 @@
+{
+  "ceiling": 2,
+  "routes": {
+    "agent_runner.github.watch": {
+      "/v1/device/pr-watch": "P3"
+    }
+  },
+  "github": {
+    "agent_runner.github.watch": "P3"
+  }
+}

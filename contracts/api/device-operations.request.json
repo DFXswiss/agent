@@ -138,6 +138,37 @@
           ],
           "additionalProperties": false
         },
+        "merge_release": {
+          "type": "object",
+          "description": "for github.merge, only to a hub with limits.api >= 5 (ADR-695 addendum of 2026-12-14): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - base_release: the base is one of the hub's limits.release_bases (any case; null: not read); head_release: the head is a branch of the same repository named in limits.release_heads (any case; null: not read). The hub refuses the merge with merge_release_base when either is not false, and refuses a github.merge without merge_release with rights_denied (fail closed, with a code every runner knows)",
+          "properties": {
+            "base_release": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "head_release": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "base_release",
+            "head_release"
+          ],
+          "additionalProperties": false
+        },
         "review_once": {
           "type": "object",
           "description": "for the types that can write a review comment (github.comment, web.request), only to a hub with limits.api >= 3 (ADR-1145): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - review: the comment carries the A38 review marker or asks for a38_review (for web.request: the request's body carries the marker; the other facts then stay null); run: first or second, the kind of the new review; head: the head the review's machine block names (else the pull request's current head); defects: the new review's number of defects; blocks_merge: for a second run the boolean blocks_merge of its block (null when it names none, always null for a first run, whose result is its defects alone); posted: the review comments of the same kind the pull request's author already posted for that head, each with its comment ID, its defects (null: its block names none) and its blocks_merge (as above); null where a fact was not read. pull: the pull request as its link tag (null for a comment that is no review and for web.request). The hub refuses a review with review_duplicate when run, head, defects, posted or pull is null, when another accepted operation that has not failed holds the same pull request, head, kind and result (defects, and for a second run blocks_merge), or a posted review has the same result or an unknown number of defects, and refuses such a type without review_once with params_invalid only from a device that announced the feature review.once (fail closed, with a code every runner knows; a runner older than ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 2026-12-15)",
@@ -322,6 +353,36 @@
               "maximum": 10080
             }
           },
+          "additionalProperties": false
+        },
+        "dispatch_pull": {
+          "type": "object",
+          "description": "for a github.workflow_dispatch that passed the local checks, exactly then, only to a hub with limits.api >= 4 (ADR-1259 section 3, rule E-76): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - the workgroup's current epoch and the link tags (crypto.pr_link_tag of repository and number under that epoch's key, as POST /v1/device/pr-links registers them) of every open pull request whose head is the branch ref of the repository itself (empty: none), and the fact workflow. The hub refuses the operation with rights_denied when workflow is changed or new, or no tag is one of its links of the task under that epoch, and refuses the type without dispatch_pull with params_invalid (fail closed)",
+          "properties": {
+            "epoch": {
+              "$ref": "../common.json#/$defs/epoch"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/b64u_32"
+              },
+              "maxItems": 20
+            },
+            "workflow": {
+              "type": "string",
+              "enum": [
+                "same",
+                "changed",
+                "new"
+              ],
+              "description": "the workflow file on the pull requests' head against the file of the same path on the repository's default branch (GitHub's blob SHA of both): same, changed, or new (the default branch has none); absent only when tags is empty (the device read nothing more). The hub refuses changed and new with rights_denied (reason workflow_changed, workflow_new) before it matches the tags, and a missing or unknown value with params_invalid once a tag matches"
+            }
+          },
+          "required": [
+            "epoch",
+            "tags"
+          ],
           "additionalProperties": false
         }
       },

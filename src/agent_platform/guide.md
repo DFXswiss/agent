@@ -1192,6 +1192,7 @@ first.
 
 ```sh
 agent-platform pr list --wg <wg_id>                    # the open ones with the kept state, at once; or --task, --org; --all, --fresh (slow: asks a device)
+agent-platform pr list --wg <wg_id> --by-person        # the open ones older than 24 h per responsible person, as the platform counts them; or --org
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
@@ -1232,9 +1233,11 @@ agent-platform repo ignore list --org <org_id>                       # your igno
 once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
 approval gate's `agent/approval`, a second review without defects, the checks, no
 conflict, the merge criteria).
-It is never on by default and only a person switches it on: for a task with the working
-mode `auto_merge` (`task create --auto-merge`, short for `--mode auto_merge`), or for one pull request with `pr
-auto-merge ... on` (`off` stops it, `inherit` follows the task; the pull request wins).
+Since the owner decision of 2026-12-14 it is on by default: the hub merges every finished pull request into `develop`
+by itself (Review 1 and Review 2 without defects on the head, the checks green, no conflict, a valid pull request
+text), with the method the base allows, and tells the task's session when it merged and why a finished one cannot be
+merged; a person keeps one pull request out with `pr auto-merge ... off` (`inherit` and `on` take it back; the
+working mode `auto_merge`, `task create --auto-merge`, adds nothing more).
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
@@ -1285,6 +1288,15 @@ ADR-386): use `--fresh` to see them for a pull request whose kept state is curre
 `no_device`, `timeout`).
 `pr link` never moves a pull request that is linked already: it reports the task it belongs
 to (`created: false`).
+`pr list --by-person` answers, per workgroup, `stale` (the open pull requests older than 24 hours) and `people`: each
+responsible person (`person_id`, `name` as the member directory shows it, null without one) with `count`, the most
+first, as the platform counts them in one read; the counts add up to `stale`.
+The responsible person of a pull request is the person set for its link, else the task's person, else the task's owner
+(an agent account counts for its person).
+`people` is null while the platform has the feature `pulls_stale_by_person` off (see `features` of the hub's
+configuration) and from an older hub, which sends no breakdown.
+`--by-person` reads no link and no state, so `--task`, `--all`, `--obligations`, `--fresh`, `--no-status` and `--wait`
+are refused with it (`invalid_argument`, `reason: by_person`).
 
 `pr who` answers "who made this pull request" in one read across every workgroup your user reads, without `--wg`:
 `creator` is the task whose session created it (or `adopted` it) with its number, title, state, the creating session
@@ -2248,10 +2260,17 @@ agent-platform costs person --org <org_id> --user <user_id> --period 30d   # one
 agent-platform costs person --org <org_id> --user <user_id> --before <next_before>   # the next page
 agent-platform costs overview --org <org_id> --period 30d --all-people --people-sort real_desc --all-tasks --tasks-sort number_asc
 agent-platform costs person --org <org_id> --user <user_id> --sort number_desc --models-sort tokens_desc   # the hub orders
+agent-platform costs value --org <org_id> --period 30d           # AI value: API value and subscription value, factor
+agent-platform costs value --org <org_id> --period range --from 2026-12-01T00:00:00Z --to 2026-12-08T00:00:00Z --bucket day --all-tasks --tasks-sort subscription_desc
+agent-platform costs value --org <org_id> --all-people --people-sort tokens_desc --models-sort api_asc
+agent-platform costs value-settings --org <org_id>               # admins: the stored prices per tier and tiers
+agent-platform costs value-settings --org <org_id> --price max_20x=200 --price pro=none   # admins: monthly USD per tier
+agent-platform costs value-settings --org <org_id> --tier <subscription_id>=max_20x   # admins: the tier of a subscription
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform monitoring --org <org_id> --capacity --range 24h      # free device capacity over time, per device
 agent-platform monitoring --org <org_id> --runner-usage --range 7d   # runner capacity per person (core-seconds)
+agent-platform monitoring --org <org_id> --runner-hours --range 24h  # used device capacity per hour, by person and kind
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window
@@ -2285,6 +2304,11 @@ the devices counted per step (`available`) and per device its own free percent (
 hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
 device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
 work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
+`monitoring --runner-hours` (while the hub has `start_device_capacity` on) gives per UTC hour of the range everybody's
+core-seconds (`hours`), one line per kind (`kinds`: `session`, `workvm`, `ci`) and the people of the start page's bars
+(`people`: all while at most four used capacity, else the three who used most and `people_rest`, with `people_count`);
+an hour before `complete_from` and an hour not begun by the hub clock (the end of a `30d` or `90d`
+window) have null figures.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
 since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
@@ -2451,6 +2475,28 @@ search by name or title on the hub (it reads neither): filter the printed rows.
 Hours before `recorded_since` are an even spread of earlier totals; egress after `egress_through` is not in yet.
 While
 the hub has the feature off the commands end with `hub_refused`, `reason` `cost_monitoring_off`.
+
+`costs value` is the AI value overview of an organization (ADR-1164), for every member: the tokens of a period valued twice.
+The **API value** (`api`) is what the tokens cost at API list prices (the computed token costs of `costs overview`, without any work-VM compute).
+The **subscription value** (`subscription`) is the subscription cost of the period (per counted subscription its tier's monthly price for the days it was active, a month being 30 days), spread over every token of the period at one price per token.
+Both are comparison values: nothing is charged, and they are never added.
+`labels` names both, `headline` shows both as USD text (display only); every amount, share and order is the hub's, in micro-USD, so the tool shows the same figures as the web page.
+The answer has `totals` (`tokens`, `spread_tokens`, `tasks`, `people`), `api` and `subscription` (each with `value_micro_usd` and `per_million_micro_usd`) and `factor` (the API value divided by the subscription cost; null without tokens or subscription cost).
+`factor_reason` is null when there is a factor, else the hub's code of why there is none, the first that applies: `no_subscriptions` (no subscription counted), `no_priced_subscription` (none has a tier with a price in force while it was active), `subscription_cost_zero` (the priced ones cost 0), `no_tokens` (the period has no tokens).
+`tiers` lists per tier its subscriptions, active days, the monthly price in force at the end of the period and its cost; `unassigned` counts the subscriptions without a tier, left out of the cost.
+A subscription whose tier had no price at any time it was active is left out of the cost too (`tiers_without_price`); a price cleared within the period still counts for the days before.
+Then come `series`, `tasks`, `people` (each with the `name` of the member list), `models`, `limits` (the caps the lists were cut at) and `assumptions` (codes of what the figures assume or leave out).
+`subscriptions` (each counted subscription with its `label`, tier, cost, `owner_id` with the member's `owner_name`, null when the owner is no active member, and `pool`) is in the answer of an admin only.
+A subscription counts when the rule of the shared subscriptions releases it for the organization (a further record whose use names the organization while its owner is an active member of it, or one the operator's pool reaches the organization through), or when it served one of the organization's sessions in the period (`counted_by` `use`, `served` or `both`).
+A use that names the organization while its owner is no active member of it adds nothing: such a record counts only for a period in which it served one of the organization's sessions, and only then can an admin give it a tier.
+A subscription a member may only look at (not released for the organization, never serving one of its sessions) is not counted (`view_only_not_counted`).
+The period options are those of `costs overview`; `--tasks-sort`, `--people-sort` and `--models-sort` take `api`, `subscription` or `tokens` (tasks also `number`, people also `tasks`), each `_desc` or `_asc`, default `api_desc`.
+The sums over all tasks of an organization come from `costs value` and `costs overview`, not from `task list`, which reads per workgroup and stays bound to the workgroups you read; a task you cannot read is listed with `readable: false` and its figures only.
+`costs value-settings` (admins) without options shows the stored settings: the newest price of every tier that has one and the newest tier of every subscription that has one (with `owner_name`).
+With options it sets the monthly price of a tier (`--price TIER=USD`, at most six decimals, `none` for no price from now on) and the tier of a subscription (`--tier SUBSCRIPTION=TIER` or `none`), each repeatable; the tiers are `pro`, `max_5x`, `max_20x`, `team_standard`, `team_premium` and `enterprise`.
+Every change is kept with its time and applies from then on; only a tier's first price also values the days before it, so it counts for the whole period.
+An entry out of form is `invalid_argument`, `reason` `ai_value_setting_invalid`; one the hub refuses is `hub_refused`, `reason` `ai_value_setting_refused`, with the `options` it names; a member who is no admin gets `not_admin` (a write also anyone else of a known organization); reading the settings of an organization you are no member of gets `not_found`.
+While the hub has the AI value off (its own switch, independent of cost monitoring) both commands end with `hub_refused`, `reason` `ai_value_off`.
 
 A used-up subscription is passed over: the next subscription of the organization, then DFX access over OpenRouter
 (`--fallback-platform`, on by default).

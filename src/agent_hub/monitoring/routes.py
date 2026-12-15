@@ -6,12 +6,14 @@ the rights of its session's workgroup; JOB-TIMELINE). Semantics in `agent_hub.mo
 While the feature `device_capacity_charts` is on, also `GET /v1/monitoring/capacity?org=&range=` and
 `GET /v1/monitoring/runner-usage?org=&range=` (`org:member`; the device capacity charts, 08-monitoring.md section 6.3,
 semantics in `agent_hub.monitoring.capacity`): a missing or malformed `org` or `range` is `400 request_invalid` with
-its pointer, checked before the membership; an org the caller is no member of is `404 not_found`.
+its pointer, checked before the membership; an org the caller is no member of is `404 not_found`. While the feature
+`start_device_capacity` is on, also `GET /v1/monitoring/runner-hours?org=&range=` (`org:member`, the same checks; the
+used device capacity per hour, semantics in `agent_hub.monitoring.runner_hours`).
 
 Reads never reveal foreign objects: an unknown, malformed or invisible org, entity or job is `404 not_found`; a
 malformed query parameter of the series or the job is `400 request_invalid` with its pointer. The read log
 (`read.monitoring.overview`, `read.monitoring.series`, `read.monitoring.job`, `read.monitoring.capacity`,
-`read.monitoring.runner_usage`) is written by the pipeline.
+`read.monitoring.runner_usage`, `read.monitoring.runner_hours`) is written by the pipeline.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from agent_hub import features
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.monitoring import capacity, read
+from agent_hub.monitoring import capacity, read, runner_hours
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -140,6 +142,32 @@ def _capacity_response(context: HubContext, user: UUID, org: str | None, range_i
     the generic conversion of FastAPI took 17 ms of a 90-day answer of 50 devices (18 000 points), a sixth of the bound
     of 100 ms for every single request (CONTRIBUTING.md, "Every hub call within 100 ms")."""
     return JSONResponse(_capacity(context, user, org, range_id))
+
+
+def _runner_hours(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> JSONResponse:
+    """The answer written as JSON at once, as `_capacity_response` (a 90-day answer holds some 2 200 hours per line)."""
+    org_id = capacity.parse_org(org)
+    now = context.clock()
+    window = capacity.parse_window(range_id, now)
+    with context.pool.connection() as connection:
+        return JSONResponse(runner_hours.answer(connection, org_id, user, window, now))
+
+
+@router.get(
+    "/v1/monitoring/runner-hours",
+    auth="browser",
+    right="org:member",
+    read_resource="monitoring.runner_hours",
+    feature=features.START_DEVICE_CAPACITY,
+)
+async def get_runner_hours(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str | None = None,
+    range_id: str | None = Query(default=None, alias="range"),
+) -> JSONResponse:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_runner_hours, context, user, org, range_id)
 
 
 @router.get(

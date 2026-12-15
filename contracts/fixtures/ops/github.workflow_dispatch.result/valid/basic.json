@@ -1,0 +1,7 @@
+{
+  "run_id": 49433518364,
+  "html_url": "https://github.com/example-org/example-repo/actions/runs/49433518364",
+  "workflow": "visual-update.yml",
+  "ref": "feature/x",
+  "head_sha": "0123456789abcdef0123456789abcdef01234567"
+}
