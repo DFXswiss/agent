@@ -105,6 +105,10 @@ DEVICE_CAPACITY_CHARTS = "device_capacity_charts"
 """The two charts of the monitoring page (08-monitoring.md section 6.3): the routes `GET /v1/monitoring/capacity` and
 `GET /v1/monitoring/runner-usage` of `agent_hub.monitoring.capacity`. They only read the stored samples and rollups,
 so nothing is recorded behind the switch."""
+AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
+"""The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
+`agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
+ADR-608 works as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -122,6 +126,7 @@ FEATURES = (
     TASK_GLANCE,
     VM_CLASSES,
     DEVICE_CAPACITY_CHARTS,
+    AUTO_FIX_CONFLICTS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -135,6 +140,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
         "task.worklog": WORK_MANAGEMENT,
+        "pr.fix_instruction": AUTO_FIX_CONFLICTS,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

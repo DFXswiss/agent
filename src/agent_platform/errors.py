@@ -555,6 +555,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "the organization counts (`agent-platform costs value --org <org_id>` lists them for an admin), at most 500 "
         "`--tier` in one call. Nothing was changed; correct it and run the command again."
     ),
+    ("hub_refused", "auto_fix_conflicts_off"): (
+        "The auto-fix of merge conflicts is switched off on this hub, or the hub does not have it yet; nothing was "
+        "changed. It is switched per environment by the platform, not by a setting of yours: send the fix by hand with "
+        "`agent-platform pr fix-conflicts <pull>`, and run the command again once it is switched on."
+    ),
+    ("hub_refused", "auto_fix_not_kept"): (
+        "The platform keeps no state of this pull request in this organization (it is not in a core repository), "
+        "so it orders no fix for it; nothing was changed. Send the fix by hand with "
+        "`agent-platform pr fix-conflicts <pull>`."
+    ),
     ("hub_refused", "direct_messages_off"): (
         "Direct messages are switched off on this hub, or the hub does not have them yet; nothing was sent. They are "
         "switched per environment by the platform, not by a setting of yours: write on a whiteboard instead "

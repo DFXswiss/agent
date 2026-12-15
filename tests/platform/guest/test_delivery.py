@@ -950,6 +950,58 @@ def test_a_prompt_registered_again_after_its_refusal_is_queued_again(
     assert tui.submitted == ["Retry me."]
 
 
+FIX_ID = "01a1ee56-5e00-7007-8f1b-340691d99f09"
+FIX_LATER_ID = "01a1ee56-5e00-7007-8f1b-340691d99f0a"
+
+
+def test_a_first_prompt_goes_behind_the_one_in_delivery_and_ahead_of_the_waiting_ones(
+    context: ControlContext, engine: delivery.Delivery
+) -> None:
+    """ADR-1088 section 6: the hub's priority-1 order ("fix merge conflicts") is queued with `first` - behind the prompt
+    the worker delivers now (never interrupted), behind an earlier `first` prompt, ahead of a person's waiting one; a
+    prompt without `first` keeps arrival order; a queue without a worker starts one for the `first` prompt."""
+    started: list[Callable[[], object]] = []
+    engine.spawn = started.append
+    delivered: list[str] = []
+
+    def deliver(session_id: str, prompt_id: str, text: str) -> bool:
+        delivered.append(prompt_id)
+        return True
+
+    engine.deliver = deliver  # type: ignore[method-assign]
+    engine.submit(SESSION_ID, PROMPT_ID, "Typed now.")
+    engine.submit(SESSION_ID, SECOND_ID, "A person waits.")
+    engine.submit(SESSION_ID, FIX_ID, "Fix the conflict.", first=True)
+    engine.submit(SESSION_ID, FIX_LATER_ID, "Fix another.", first=True)
+    engine.submit(SESSION_ID, FIX_ID, "Fix the conflict.", first=True)  # the same prompt is queued once
+    assert [entry[0] for entry in engine._queues[SESSION_ID]] == [PROMPT_ID, FIX_ID, FIX_LATER_ID, SECOND_ID]
+    assert len(started) == 1
+    started[0]()
+    assert delivered == [PROMPT_ID, FIX_ID, FIX_LATER_ID, SECOND_ID]
+    assert engine._queues == {}
+    assert engine._queued == set()
+    assert engine._firsts == set()
+    engine.submit(SESSION_ID, FIX_ID, "Fix the conflict.", first=True)
+    assert len(started) == 2
+    started[1]()
+    assert delivered[-1] == FIX_ID
+
+
+def test_the_prompts_route_passes_first_and_refuses_another_form(
+    context: ControlContext, control_client: ControlClient, engine: delivery.Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put(context, "idle")
+    seen: list[tuple[str, bool]] = []
+    monkeypatch.setattr(engine, "submit", lambda _sid, prompt_id, _text, first=False: seen.append((prompt_id, first)))
+    for prompt_id, extra in ((PROMPT_ID, {}), (SECOND_ID, {"first": True}), (FIX_ID, {"first": False})):
+        body = {"prompt_id": prompt_id, "text": "Over the socket.", **extra}
+        reply = control_client.request("POST", f"/v1/sessions/{SESSION_ID}/prompts", body)
+        assert (reply.status, reply.json()) == (200, {"state": "registered"})
+    assert seen == [(PROMPT_ID, False), (SECOND_ID, True), (FIX_ID, False)]
+    body = {"prompt_id": FIX_LATER_ID, "text": "Over the socket.", "first": "yes"}
+    assert control_client.request("POST", f"/v1/sessions/{SESSION_ID}/prompts", body).status == 400
+
+
 def test_a_closed_delivery_leaves_the_queue(context: ControlContext, engine: delivery.Delivery, tui: FakeTui) -> None:
     put(context, "idle")
     register(context, "Hello.")

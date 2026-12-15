@@ -1080,6 +1080,34 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("restarted", BOOL),  # 20261212055535_auto_merge_restarted
         ("classed", BOOL),  # 20261214104512_auto_merge_classed
     ],
+    # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
+    # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
+    "pr_fix_setting": [("pull_id", U), ("org_id", U), ("setting", T), ("set_by", U), ("set_at", TS)],
+    "pr_fix": [
+        ("id", U),
+        ("pull_id", U),
+        ("org_id", U),
+        ("task_id", U),
+        ("head_sha", T),
+        ("base_sha", T),
+        ("base_ref", T),
+        ("state", T),
+        ("reason", T),
+        ("priority", INT),
+        ("text", T),
+        ("session_id", U),
+        ("started_session_id", U),
+        ("error_code", T),
+        ("ordered_at", TS),
+        ("handed_at", TS),
+        ("taken_at", TS),
+        ("ended_at", TS),
+        ("cleared_at", TS),
+        ("notified_at", TS),
+        ("checked_at", TS),
+        ("settled_at", TS),
+    ],
+    "pr_fix_state": [("pull_id", U), ("org_id", U), ("version", BI), ("decided_at", TS)],
     "log_query": [
         ("operation_id", U),
         ("attempt", INT),
@@ -2664,6 +2692,9 @@ PLAINTEXT_ALLOWED = {
     # 20261211141501_monitor)
     ("monitor", "last_error_code"),
     ("monitor_run", "error_code"),
+    # the refusal of an auto-fix order: an error code of the contract, of the session's operation or the guest
+    # (ADR-1088 section 8, migration 20261214082911_pr_auto_fix)
+    ("pr_fix", "error_code"),
     ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
@@ -2737,6 +2768,10 @@ def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[An
         if name.startswith("core_pull"):
             # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
             # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
+            continue
+        if name.startswith("pr_fix") or name == "pull_id":
+            # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
+            # the core repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
             continue
         assert not re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name), name
 
@@ -2958,6 +2993,20 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC) WHERE (outcome IS NULL)'),
         ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
+        # ADR-1088, migration 20261214082911_pr_auto_fix
+        (
+            "pr_fix",
+            "(pull_id, head_sha, base_sha) WHERE ((cleared_at IS NULL) AND (state <> 'blocked'::text))",
+        ),
+        ("pr_fix", "(pull_id, ordered_at DESC)"),
+        ("pr_fix", "(ordered_at) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text, 'taken'::text]))"),
+        ("pr_fix", "(task_id)"),
+        (
+            "pr_fix",
+            "(task_id) WHERE ((state = ANY (ARRAY['ordered'::text, 'handed'::text, 'taken'::text]))"
+            " AND (settled_at IS NULL))",
+        ),
+        ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -3213,6 +3262,7 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
                 "milestone.at_risk",  # ADR-1049, migration 20261212151830_milestones
                 "milestone.overdue",
                 "milestone.reached",
+                "pr.conflict_unfixable",  # ADR-1088, migration 20261214082911_pr_auto_fix
                 "model.access_none",  # 2026-12-14, migration 20261214221240_model_access_none
             ],
         ),
@@ -3371,6 +3421,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "pr_fix_setting",
+            "pr_fix",
+            "pr_fix_state",
             "monitor_notice",
             "cost_hour",
             "unheld_cost_hour",
