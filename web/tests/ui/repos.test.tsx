@@ -288,6 +288,45 @@ describe('a repository', () => {
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['5']);
   });
 
+  it('drops a further page asked for after the filter changed when the new first page arrived before it', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const held: { first?: () => void; further?: () => void } = {};
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, async (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1] ?? '');
+      if (query.get('after') !== null) {
+        await new Promise<void>((resolve) => (held.further = resolve));
+        return { pulls: [pullRow(4)], more: false, next: null };
+      }
+      if (query.get('ignored') === '1') {
+        await new Promise<void>((resolve) => (held.first = resolve));
+        return { pulls: [pullRow(50, { ignored: true })], more: false, next: null };
+      }
+      return {
+        pulls: [pullRow(1), pullRow(2)],
+        more: true,
+        next: '0190f000-0000-7000-8000-0000000b0002',
+      };
+    });
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    await screen.findAllByTestId('repos.pull');
+    // the new filter's first page is still on its way when "Load more" is clicked on the old list
+    fireEvent.click(screen.getByTestId('repos.repo.ignored'));
+    await waitFor(() => expect(held.first).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(held.further).toBeDefined());
+    await act(async () => {
+      held.first!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['50']);
+    await act(async () => {
+      held.further!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['50']);
+  });
+
   it('ignores and unignores a pull request for the user and reads the page again', async () => {
     const t = await taskWorld();
     const state = serveSummary(t);

@@ -89,16 +89,24 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
     const mine = generation.current;
     const loaded = status.pulls;
     setStatus({ ...status, more: true });
+    // a further page lands only on the list it extends: a first page that arrived meanwhile (a new filter or a live
+    // frame) replaced that list, and the further page is dropped then
+    const extending = (current: PullsStatus): boolean =>
+      generation.current === mine &&
+      shown.current === filter &&
+      current.kind === 'ready' &&
+      current.more &&
+      current.pulls === loaded;
     loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, after: status.next }).then(
       (page) => {
-        if (generation.current === mine && shown.current === filter) {
-          setStatus({ kind: 'ready', pulls: [...loaded, ...page.pulls], next: page.next, more: false });
-        }
+        setStatus((current) =>
+          extending(current)
+            ? { kind: 'ready', pulls: [...loaded, ...page.pulls], next: page.next, more: false }
+            : current,
+        );
       },
       (failure: unknown) => {
-        if (generation.current === mine && shown.current === filter) {
-          setStatus({ kind: 'error', code: sendErrorCode(failure) });
-        }
+        setStatus((current) => (extending(current) ? { kind: 'error', code: sendErrorCode(failure) } : current));
       },
     );
   }, [app, org, repo, cls, author, withoutTask, release, ignored, status, filter]);
