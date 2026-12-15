@@ -59,6 +59,10 @@ on later must already have its history."""
 COST_MONITORING = "cost_monitoring"
 """The cost monitoring of an organization (ADR-1010 section 6): its two routes `GET /v1/orgs/{org}/costs` and
 `GET /v1/orgs/{org}/costs/people/{user}`. The recording of `hub.cost_hour` is not behind it."""
+AI_VALUE = "ai_value"
+"""The AI value overview of an organization (ADR-1164 section 6): its three routes `GET /v1/orgs/{org}/costs/value`,
+`GET /v1/orgs/{org}/costs/value/settings` and `PUT /v1/orgs/{org}/costs/value/settings`. It reads the tables of the
+cost monitoring but does not depend on the switch `cost_monitoring`; its settings tables exist whatever the switch."""
 MULTI_AGENT = "multi_agent"
 """The agent programs, provider families and access kinds of a task (ADR-1027, `agent_hub.agents.combinations`): while
 it is off every task runs as before - no combination is stored or answered, its routes do not exist, no device is
@@ -111,6 +115,7 @@ FEATURES = (
     REPO_OVERVIEW,
     WORKSPACE_USAGE,
     COST_MONITORING,
+    AI_VALUE,
     MULTI_AGENT,
     TASK_HANDLING,
     DIRECT_MESSAGES,

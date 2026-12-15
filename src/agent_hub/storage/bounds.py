@@ -608,6 +608,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "credit_origin": ("latest", "one row per org: its purchased and other credit and its deficit (ADR-1104)"),
         "charge_cover": ("record", "one per settled charge: the parts its credit covered (append-only, ADR-1104)"),
         "referral_paid": ("record", "one per purchase that paid earning runtime deficit (append-only, ADR-1104)"),
+        "subscription_tier_price": (
+            "record",
+            "one per change of an organization's monthly price of a subscription tier (append-only, ADR-1164)",
+        ),
+        "subscription_tier_assignment": (
+            "record",
+            "one per change of the tier an organization's admin gives a subscription (append-only, ADR-1164)",
+        ),
         "referral_earning": (
             "record",
             "one per referrer, invitation and UTC day: the summed earnings and their booking (ADR-1104); every read is"

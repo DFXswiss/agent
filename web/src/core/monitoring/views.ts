@@ -51,6 +51,13 @@ export const VIEW_PATTERNS = {
   'costs.tasks': ['/o/:org/costs/tasks'],
   'costs.models': ['/o/:org/costs/models'],
   'costs.person-models': ['/o/:org/costs/people/:user/models'],
+  // the AI value overview (ADR-1164, 06-web.md section 9.3a)
+  'costs.value': ['/o/:org/costs/value'],
+  'costs.value-tasks': ['/o/:org/costs/value/tasks'],
+  'costs.value-people': ['/o/:org/costs/value/people'],
+  'costs.value-models': ['/o/:org/costs/value/models'],
+  'costs.value-assumptions': ['/o/:org/costs/value/assumptions'],
+  'costs.value-subscriptions': ['/o/:org/costs/value/subscriptions'],
   audit: ['/o/:org/audit'],
   settings: [
     '/settings',
