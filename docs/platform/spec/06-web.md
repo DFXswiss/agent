@@ -413,7 +413,7 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   of information is shown once (§12.3b): the execution devices are named once in security (who holds the keys) and once
   in teams (where the capacity comes from), the access by invitation only in the closing band.
 - **Footer.**
-  As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),
+  As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status),
   Company (Imprint, Privacy Policy, Disclaimer, Terms and Conditions, DFX Services AG) and the address of DFX AG.
   The
   legal entries link the existing DFX pages in the page's language (`docs.dfx.swiss/<de|en>/…`); no legal text is
@@ -4556,6 +4556,8 @@ feature; this package adds no route and no entry of it yet.
 Shows build hash, commit, platform root key fingerprint (SHA-256, grouped hex), hub key ID, and a plain explanation:
 what the hub sees (`04-crypto.md` §7) and what it cannot see; that web E2EE depends on the delivered JavaScript and
 how to compare the build hash with the published one; that execution devices process plaintext of their workgroups.
+The page is reached by its address, from the "More" sheet, from the section security of the landing page (§2.4a) and from the notice of the community composer.
+No page has a footer link to it: the app shell has no footer, and the footer of the landing page holds only the entries of dfx.swiss.
 
 ### 10.6 Installable app and push notifications
 

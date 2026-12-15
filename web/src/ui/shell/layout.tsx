@@ -1,6 +1,6 @@
 // The app shell (registration point `src/ui/shell/layout.tsx`, export `Layout`, see `ui/router.tsx`): skip link,
 // header, navigation, the banners (connection, an orchestrator on another computer, session renewal, recovery
-// reminder), the sub-navigation of the current page's category (`CategoryNav`, ADR-642), the screen and the footer.
+// reminder), the sub-navigation of the current page's category (`CategoryNav`, ADR-642) and the screen.
 // Responsive layout of 06-web.md section 12.1: below `md` a bottom navigation (hidden while the on-screen keyboard is
 // open; the page is then padded by the keyboard's height so a composer can stay above it), from `md` a narrow left
 // column with the icon rail, from `lg` the full left sidebar in that column; from `md` the notices and the screen sit
@@ -25,7 +25,6 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { usePushStart } from '../push/start';
 import { BottomNav } from '../responsive/BottomNav';
-import { Footer } from '../responsive/Footer';
 import { useKeyboardInset } from '../responsive/keyboard';
 import { BlockedOrg } from './BlockedOrg';
 import { CategoryNav } from './CategoryNav';
@@ -118,7 +117,6 @@ export function Layout() {
           {unlocked && block === null && <CategoryNav />}
           {block === null ? <Outlet /> : <BlockedOrg block={block} />}
         </div>
-        <Footer />
       </div>
       {docked && <BottomNav />}
     </div>
