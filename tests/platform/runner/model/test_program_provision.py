@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.config import DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM, DEFAULT_OPENAI_UPSTREAM
+from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
 from agent_runner.model import access, ordered, orders, provision, selection
 from agent_runner.model.selection import load_catalog
 from agent_runner.sessions.desired import Desired, Program
@@ -73,7 +73,7 @@ def test_the_api_key_body_of_the_family_matches_the_contract() -> None:
     body = provision.owner_credential(
         kind="api_key",
         secret=KEY,
-        upstream=DEFAULT_OPENAI_UPSTREAM + "/",
+        upstream=PROGRAM_API_UPSTREAM + "/",
         catalog=load_catalog(None),
         family=provision.OPENAI,
         models=program().models(),
@@ -91,7 +91,7 @@ def test_the_subscription_body_of_the_family_carries_the_account() -> None:
     body = provision.owner_credential(
         kind="subscription",
         secret=TOKEN,
-        upstream=DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM,
+        upstream=PROGRAM_SUBSCRIPTION_UPSTREAM,
         catalog=load_catalog(None),
         family=provision.OPENAI,
         models=program().models(),
@@ -140,10 +140,8 @@ def test_the_secret_and_account_of_the_family_records() -> None:
     assert provision.owner_secret("openai_subscription", {**login, "name": "x"}) == TOKEN
 
 
-def test_the_upstreams_of_the_family_are_settings() -> None:
-    bare = SimpleNamespace(config=None)
-    assert access.upstream_of(bare, provision.OPENAI, "api_key") == DEFAULT_OPENAI_UPSTREAM
-    assert access.upstream_of(bare, provision.OPENAI, "subscription") == DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM
+def test_the_upstreams_of_the_family_are_fixed_in_the_code() -> None:
+    """The second program's upstreams are constants, no device setting (E-76): a configuration never changes them."""
     configured = SimpleNamespace(
         config=SimpleNamespace(
             model_upstream_openai="http://127.0.0.1:7/k",
@@ -151,43 +149,29 @@ def test_the_upstreams_of_the_family_are_settings() -> None:
             model_upstream_anthropic="http://127.0.0.1:7/a",
         )
     )
-    assert access.upstream_of(configured, provision.OPENAI, "api_key") == "http://127.0.0.1:7/k"
-    assert access.upstream_of(configured, provision.OPENAI, "subscription") == "http://127.0.0.1:7/s"
+    for context in (SimpleNamespace(config=None), configured):
+        assert access.upstream_of(context, provision.OPENAI, "api_key") == PROGRAM_API_UPSTREAM
+        assert access.upstream_of(context, provision.OPENAI, "subscription") == PROGRAM_SUBSCRIPTION_UPSTREAM
+    assert PROGRAM_API_UPSTREAM == "https://api.openai.com"
+    assert PROGRAM_SUBSCRIPTION_UPSTREAM == "https://chatgpt.com/backend-api/codex"
     assert access.upstream_of(configured, provision.CLAUDE, "api_key") == "http://127.0.0.1:7/a"
 
 
-def test_the_settings_of_the_direct_path(tmp_path: Path) -> None:
+def test_the_direct_path_has_no_device_setting(tmp_path: Path) -> None:
     from agent_runner import config  # noqa: PLC0415
-
-    base = {"AGENT_RUNNER_HOME": str(tmp_path)}
-    found = config.load_config(base, platform="darwin", require=frozenset())
-    assert found.model_upstream_openai == "https://api.openai.com"
-    assert found.model_upstream_openai_subscription == "https://chatgpt.com/backend-api/codex"
-    assert found.openai_token_url == "https://auth.openai.com/oauth/token"
-    program = "/Library/Application Support/DFXAgentRunner/host/bin/codex"  # the pinned build of the installation
-    assert found.openai_login_argv == (program, "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
-    assert not any("OPENAI" in name for name in config.environment(found))  # defaults are not written
-    changed = config.load_config(
-        {
-            **base,
-            "AGENT_RUNNER_MODEL_UPSTREAM_OPENAI": "https://keys.example",
-            "AGENT_RUNNER_MODEL_UPSTREAM_OPENAI_SUBSCRIPTION": "https://logins.example/codex",
-            "AGENT_RUNNER_OPENAI_LOGIN_ARGV": '["/opt/x/codex", "login", "--device-auth"]',
-            "AGENT_RUNNER_OPENAI_TOKEN_URL": "https://tokens.example/oauth/token",
-        },
-        platform="darwin",
-        require=frozenset(),
-    )
-    assert changed.model_upstream_openai == "https://keys.example"
-    assert changed.openai_login_argv == ("/opt/x/codex", "login", "--device-auth")
-    written = config.environment(changed)
-    assert written["AGENT_RUNNER_MODEL_UPSTREAM_OPENAI_SUBSCRIPTION"] == "https://logins.example/codex"
-    assert written["AGENT_RUNNER_OPENAI_LOGIN_ARGV"] == '["/opt/x/codex", "login", "--device-auth"]'
     from agent_runner.errors import RunnerError  # noqa: PLC0415
 
-    for name, value in (("MODEL_UPSTREAM_OPENAI", "http://keys.example"), ("OPENAI_LOGIN_ARGV", "[]")):
+    assert config.PROGRAM_TOKEN_URL == "https://auth.openai.com/oauth/token"
+    program = "/Library/Application Support/DFXAgentRunner/host/bin/codex"  # the pinned build of the installation
+    assert config.PROGRAM_LOGIN_ARGV == (program, "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
+    base = {"AGENT_RUNNER_HOME": str(tmp_path)}
+    found = config.load_config(base, platform="darwin", require=frozenset())
+    assert not any("OPENAI" in name for name in config.environment(found))
+    former = ("MODEL_UPSTREAM_OPENAI", "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION", "OPENAI_LOGIN_ARGV", "OPENAI_TOKEN_URL")
+    assert not set(former) & set(config.NAMES)
+    for name in former:  # an unknown variable is refused, so no device points the direct path elsewhere
         with pytest.raises(RunnerError):
-            config.load_config({**base, f"AGENT_RUNNER_{name}": value}, platform="darwin", require=frozenset())
+            config.load_config({**base, f"AGENT_RUNNER_{name}": "https://x.example"}, platform="darwin", require=frozenset())
 
 
 def test_the_anthropic_access_kinds_stay_the_first_programs() -> None:
@@ -417,7 +401,7 @@ def test_a_running_session_of_the_program_is_renewed_from_its_familys_record(cac
     assert body is not None
     assert body["wire"] == "openai-responses"
     assert body["extra_headers"] == [{"name": "chatgpt-account-id", "value": ACCOUNT}]
-    assert body["upstream_base_url"] == DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM
+    assert body["upstream_base_url"] == PROGRAM_SUBSCRIPTION_UPSTREAM
     # a deleted record of the family takes the access away (None: withdrawn), the first program's record is not read
     cached["rows"].clear()
     cached["asked"].clear()

@@ -7,7 +7,7 @@ Built like `test_renewal.py` of the first program: the runner's store (`runner.c
 the runner: the program's token endpoint (an `httpx.MockTransport` that answers what the pinned program's token
 endpoint answers, openai/codex tag `rust-v0.166.0`, `codex-rs/login/src/auth/manager.rs` lines 1705-1792) and the hub
 at the sync client's HTTP level (`CredHub` of the credentials kit, with the renewal rule the hub must keep). The record
-kinds of the family are admitted with `with_family_kinds` (the closed list is the hub's side, PR-A/B).
+kinds of the family are in the closed list of credential kinds (`crypto.credential.KINDS`, `common.json`, #1071).
 """
 
 from __future__ import annotations
@@ -22,14 +22,14 @@ from typing import Any, cast
 import httpx
 import pytest
 
-from agent_runner.config import DEFAULT_OPENAI_OAUTH_CLIENT_ID, DEFAULT_OPENAI_TOKEN_URL
+from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
 from agent_runner.quota import program_renewal, renewal
 from agent_runner.sessions.records import time_text
 
-from ..credentials.kit import ALICE, BOB, Env, ck, kit_env, make_record, pid, with_family_kinds
+from ..credentials.kit import ALICE, BOB, Env, ck, kit_env, make_record, pid
 
 NOW = 1_000_000.0
 EXP = 4_102_444_800
@@ -79,9 +79,7 @@ class Endpoint:
         return answer if isinstance(answer, httpx.Response) else answer()
 
 
-def run(dsn: str, monkeypatch: pytest.MonkeyPatch, body: Body) -> None:
-    with_family_kinds(monkeypatch)
-
+def run(dsn: str, body: Body) -> None:
     async def main() -> None:
         async with kit_env(dsn) as env:
             await env.add_ck()
@@ -158,7 +156,7 @@ def test_without_the_write_path_the_provider_is_never_asked(store_dsn: str, monk
         assert await rows(env) == []
         assert not program_renewal.accepted({"subscriptions": {"api": True}})
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_a_due_login_is_stored_before_it_is_written(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -168,10 +166,10 @@ def test_a_due_login_is_stored_before_it_is_written(store_dsn: str, monkeypatch:
         endpoint.answers.append(tokens(access=new))
         await renewer(env, endpoint).tick(desired(ALICE), NOW)
         [request] = endpoint.seen
-        assert str(request.url) == DEFAULT_OPENAI_TOKEN_URL == "https://auth.openai.com/oauth/token"
+        assert str(request.url) == PROGRAM_TOKEN_URL == "https://auth.openai.com/oauth/token"
         assert json.loads(request.content) == {
             "grant_type": "refresh_token",
-            "client_id": DEFAULT_OPENAI_OAUTH_CLIENT_ID,
+            "client_id": PROGRAM_OAUTH_CLIENT_ID,
             "refresh_token": OLD_REFRESH,
         }
         [put] = puts(env)
@@ -193,7 +191,7 @@ def test_a_due_login_is_stored_before_it_is_written(store_dsn: str, monkeypatch:
         assert_no_secret(env)
         assert new not in log
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_a_failed_write_keeps_the_row_and_the_next_tick_writes_it_without_asking_again(
@@ -225,7 +223,7 @@ def test_a_failed_write_keeps_the_row_and_the_next_tick_writes_it_without_asking
         assert ALICE not in found.retry_at
         assert_no_secret(env)
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_a_lost_answer_finds_its_own_renewal_stored_and_the_row_goes(
@@ -247,7 +245,7 @@ def test_a_lost_answer_finds_its_own_renewal_stored_and_the_row_goes(
         assert hub_body(env) == renewed_body()
         assert len(endpoint.seen) == 1
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_a_pending_row_is_sealed_again_after_a_key_rotation(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -272,7 +270,7 @@ def test_a_pending_row_is_sealed_again_after_a_key_rotation(store_dsn: str, monk
         assert await rows(env) == []
         assert len(endpoint.seen) == 1
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_an_epoch_refusal_is_sealed_again_at_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -288,7 +286,7 @@ def test_an_epoch_refusal_is_sealed_again_at_once(store_dsn: str, monkeypatch: p
         assert hub_body(env) == renewed_body()
         assert await rows(env) == []
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_a_conflict_that_kept_the_refresh_token_is_merged_into_the_current_record(
@@ -312,7 +310,7 @@ def test_a_conflict_that_kept_the_refresh_token_is_merged_into_the_current_recor
         assert await rows(env) == []
         assert f"program_renewed owner={ALICE} version=3" in env.log()
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize("change", ["newer_login", "gone"])
@@ -345,7 +343,7 @@ def test_a_newer_login_or_a_gone_record_wins_over_a_pending_renewal(
             assert env.hub.records[(ALICE, KIND)]["header"]["author"] == pid("alice")
             assert env.hub.records[(ALICE, KIND)]["header"]["version"] == 2
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_conflicts_without_end_keep_the_row_for_later(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -362,7 +360,7 @@ def test_conflicts_without_end_keep_the_row_for_later(store_dsn: str, monkeypatc
         assert found.retry_at[ALICE] == NOW + renewal.RETRY_S
         assert f"program_pending_kept owner={ALICE} error=attempts" in env.log()
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_only_the_owners_this_device_measures_are_renewed(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -376,7 +374,7 @@ def test_only_the_owners_this_device_measures_are_renewed(store_dsn: str, monkey
         await found.tick(desired(ALICE), NOW)
         assert len(endpoint.seen) == 1
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize(
@@ -397,7 +395,7 @@ def test_a_login_that_is_not_due_or_not_renewable_is_left_alone(
         assert puts(env) == []
         assert await rows(env) == []
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_a_forced_renewal_renews_a_login_that_is_not_due(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -407,7 +405,7 @@ def test_a_forced_renewal_renews_a_login_that_is_not_due(store_dsn: str, monkeyp
         assert await renewer(env, endpoint).renew(ALICE, NOW, force=True) is True
         assert hub_body(env) == renewed_body()
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_a_missing_record_is_no_failure(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -417,7 +415,7 @@ def test_a_missing_record_is_no_failure(store_dsn: str, monkeypatch: pytest.Monk
         assert endpoint.seen == []
         assert found.retry_at == {}
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize("case", ["hub_refused", "record_refused", "key_missing"])
@@ -438,7 +436,7 @@ def test_a_record_that_cannot_be_read_is_tried_again_later(
         assert found.retry_at[ALICE] == NOW + renewal.RETRY_S
         assert f"program_renew_failed owner={ALICE} stage=record" in env.log()
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_a_dead_login_is_marked_for_a_new_login(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -457,7 +455,7 @@ def test_a_dead_login_is_marked_for_a_new_login(store_dsn: str, monkeypatch: pyt
         assert f"program_relogin owner={ALICE} version=2" in env.log()
         assert_no_secret(env)
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize("case", ["newer_login", "gone", "refused", "conflicts"])
@@ -489,7 +487,7 @@ def test_a_dead_login_is_marked_only_while_the_record_holds_the_refused_token(
         if case == "newer_login":
             assert env.hub.records[(ALICE, KIND)]["header"]["author"] == pid("alice")
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize(
@@ -517,7 +515,7 @@ def test_any_other_answer_is_tried_again_later(
         await found.tick(desired(ALICE), NOW + 1)
         assert len(endpoint.seen) == 1  # not before the retry time
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize("error", [httpx.ConnectError("down"), RuntimeError("broken")])
@@ -539,7 +537,7 @@ def test_a_failing_token_endpoint_is_tried_again_later(
         assert f"program_renew_failed owner={ALICE} error={type(error).__name__}" in env.log()
         assert await rows(env) == []
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_the_renewed_body_of_an_answer() -> None:

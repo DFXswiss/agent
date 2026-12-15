@@ -58,6 +58,7 @@ from websockets.asyncio.client import connect as _ws_connect
 from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from agent_runner import hardware
+from agent_runner.config import PROGRAM_LOGIN_ARGV
 from agent_runner.sync import outbox
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.extensions import ConnectHook, HeartbeatSection
@@ -211,12 +212,11 @@ PROGRAM_LOGIN_KIND = "program.login"
 
 def program_login_ready(context: Any) -> bool:
     """Whether this device runs `program.login`: the login area registers its handler (`login.requests.HANDLERS`) and
-    the program's login command (`OPENAI_LOGIN_ARGV`, by default the pinned build the installation puts on the host)
-    resolves exactly as the login starts it: the absolute pinned build by default, looked up in the daemon's `PATH`
-    only for a different command named without a path (`login.relay.resolved`, the lookup of the doctor check
-    `program_login_cli`). A context without the login settings (no `config`) runs no login."""
-    argv = getattr(getattr(context, "config", None), "openai_login_argv", None)
-    if not argv:
+    the program's login command (`config.PROGRAM_LOGIN_ARGV`, fixed in the code: the absolute path of the pinned build
+    the installation puts on the host, never a device setting and never looked up in the daemon's `PATH`) resolves
+    exactly as the login starts it (`login.relay.resolved`, the lookup of the doctor check `program_login_cli`). A
+    context without the daemon configuration (no `config`) runs no login."""
+    if getattr(context, "config", None) is None:
         return False
     from agent_runner.login import relay  # noqa: PLC0415 - the login area is loaded only when a check is due
     from agent_runner.login import requests as login_requests  # noqa: PLC0415
@@ -224,7 +224,7 @@ def program_login_ready(context: Any) -> bool:
     if PROGRAM_LOGIN_KIND not in login_requests.HANDLERS:
         return False
     env = getattr(getattr(context, "host", None), "env", None) or {}
-    return relay.resolved(tuple(argv), str(env.get("PATH", ""))) is not None
+    return relay.resolved(PROGRAM_LOGIN_ARGV, str(env.get("PATH", ""))) is not None
 
 
 def features(context: Any) -> tuple[str, ...]:

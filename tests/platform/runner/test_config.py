@@ -116,16 +116,13 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 def test_every_name_is_listed_once() -> None:
     # VM_CPUS and VM_MEMORY_MIB became VM_POOL_CPUS, WORKVM_MAX_SIZE became WORKVM_MAX_CPUS, VM_DISK_GIB is retired
-    # (the sizes in cores, ADR-1085); the second agent program's direct path adds four (owner decision of 2026-12-14)
-    assert len(NAMES) == len(set(NAMES)) == 73
+    # (the sizes in cores, ADR-1085)
+    assert len(NAMES) == len(set(NAMES)) == 69
     assert {"RELAY_URL", "RELAY_LISTEN"} <= set(NAMES)  # the central model relay (ADR-538 section 3a)
-    # the direct path of the second agent program (owner decision of 2026-12-14)
-    assert {
-        "MODEL_UPSTREAM_OPENAI",
-        "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION",
-        "OPENAI_LOGIN_ARGV",
-        "OPENAI_TOKEN_URL",
-    } <= set(NAMES)
+    # the direct path of the second agent program has no device setting (E-76): its upstreams, login command and token
+    # endpoint are constants (`PROGRAM_API_UPSTREAM`, `PROGRAM_SUBSCRIPTION_UPSTREAM`, `PROGRAM_LOGIN_ARGV`,
+    # `PROGRAM_TOKEN_URL`)
+    assert not any("OPENAI" in name for name in NAMES)
     assert {"DFX_KEY_MAX_KEYS", "DFX_KEY_MAX_USD_PER_DAY"} <= set(NAMES)  # the issuer's own bounds (ADR-081 section 7)
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
     assert not set(RETIRED_NAMES) & set(NAMES)

@@ -12,8 +12,10 @@ only drives the browser of its mailbox automation - a device-code login has no b
 runs the same way, never with the device's own home or settings. The root body is exactly `{kind:
 "openai_subscription"}`; any other body fails `upstream_error` before anything starts. `program_login`:
 
-1. **Start.** `OPENAI_LOGIN_ARGV` (default `codex -c cli_auth_credentials_store="file" login --device-auth`, the
-   program's device-code login: openai/codex tag `rust-v0.166.0`, `codex-rs/cli/src/main.rs` line 544,
+1. **Start.** `config.PROGRAM_LOGIN_ARGV` (fixed in the code, no device setting: `<payload>/host/bin/codex -c
+   cli_auth_credentials_store="file" login --device-auth`, the absolute path of the pinned build the installation puts
+   on the host, `install.hosttools.ensure_program`; the program's device-code login: openai/codex tag
+   `rust-v0.166.0`, `codex-rs/cli/src/main.rs` line 544,
    `codex-rs/login/src/device_code_auth.rs` lines 150-212) runs in a PTY in `$AGENT_RUNNER_HOME/tmp/login-<request
    id>` (0700) with an environment built from scratch (`relay.login_env`) and its own `CODEX_HOME` below it, so no
    other login of the device is read or written. Within `url_wait` it shows the verification address and a one-time
@@ -48,6 +50,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from agent_runner.config import PROGRAM_LOGIN_ARGV
 from agent_runner.credentials.cache import CredentialUnavailable, put
 from agent_runner.identity import ensure_private_dir
 from agent_runner.login.pty import PtyProcess, SpawnFailed
@@ -237,7 +240,7 @@ async def program_login(flow: Flow) -> None:
     context = flow.context
     config = context.config
     opts = options(context)
-    session = ProgramLogin(config.tmp_dir, flow.id, config.openai_login_argv, context.host.env.get("PATH", ""))
+    session = ProgramLogin(config.tmp_dir, flow.id, PROGRAM_LOGIN_ARGV, context.host.env.get("PATH", ""))
     try:
         url, code = await session.start(opts.url_wait)
         _line(flow, "started kind=openai_subscription")

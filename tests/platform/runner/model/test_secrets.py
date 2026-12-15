@@ -11,8 +11,8 @@ for the secrets' markers.
 The same proof holds for the second agent program's direct path (owner decision of 2026-12-14: its key and its
 subscription login get every protection the first program's credentials have): its sessions run on the owner's
 `openai_api_key` and `openai_subscription`, and the login is renewed at the program's token endpoint
-(`quota.program_renewal`) instead of the first program's quota poll. The record kinds of the family are admitted with
-`with_family_kinds` (the closed list is the hub's side, PR-A/B).
+(`quota.program_renewal`) instead of the first program's quota poll. The record kinds of the family are in the closed
+list of credential kinds (`crypto.credential.KINDS`, `common.json`, #1071).
 """
 
 from __future__ import annotations
@@ -36,7 +36,6 @@ from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
 
-from ..credentials.kit import with_family_kinds
 from ..quota.double import USAGE_PATH, UsageDouble
 from ..sessions.kit import KEY, desired, session_id
 from .kit import (
@@ -135,13 +134,11 @@ async def renew_the_program_login(env: Env) -> None:
 
 @pytest.mark.parametrize("program", [None, SECOND])
 def test_no_secret_leaves_the_gateway_path(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, program: str | None
+    store_dsn: str, program: str | None
 ) -> None:
     secrets = (KEY, API_KEY, TOKEN) if program is None else (KEY, OPENAI_KEY, OPENAI_TOKEN, RENEWED_TOKEN)
     assert all(any(marker in secret for marker in MARKERS) for secret in (*secrets, RENEWED_REFRESH))
     kinds = RECORD_KINDS[program]
-    if program is not None:
-        with_family_kinds(monkeypatch)
 
     async def main() -> None:
         async with model_env(store_dsn) as env:

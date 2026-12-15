@@ -1023,7 +1023,7 @@ def test_a_broken_program_login_on_the_host_is_installed_again(device: FakeDevic
 
 def test_the_program_login_pin_is_the_packages_and_the_goldens() -> None:
     """The script reads the pin the package installs (`lock.json`), whose version is the golden's pin that the doctor
-    checks (`images/versions.json` `codex`), and puts it where the runner's default login command looks; its copies
+    checks (`images/versions.json` `codex`), and puts it where the runner's fixed login command looks; its copies
     of the installer's constants agree with the runner (it cannot import it)."""
     lock = json.loads((ROOT / ru.PROGRAM_LOCK).read_text(encoding="utf-8"))[ru.PROGRAM]
     versions = json.loads((ROOT / "images/versions.json").read_text(encoding="utf-8"))
@@ -1033,7 +1033,7 @@ def test_the_program_login_pin_is_the_packages_and_the_goldens() -> None:
         assert ru.DIGEST.fullmatch(lock[build]["sha256"])
     assert Layout().host_tools == ru.HOST_TOOLS
     assert Layout().program_login() == ru.HOST_TOOLS / "bin" / ru.PROGRAM
-    assert config.DEFAULT_OPENAI_LOGIN_ARGV[0] == str(ru.HOST_TOOLS / "bin" / ru.PROGRAM)
+    assert config.PROGRAM_LOGIN_ARGV[0] == str(ru.HOST_TOOLS / "bin" / ru.PROGRAM)
     assert ru.ARCHITECTURES == hosttools.ARCHITECTURES
     assert ru.MAX_TARBALL == hosttools.MAX_TARBALL
     assert ru.PROGRAM == hosttools.PROGRAM

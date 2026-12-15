@@ -14,12 +14,13 @@ which keeps it in memory only. This module builds that request for every access 
 The second agent program (`codex-app-server`, provider family `openai`) takes the same direct path (owner decision of
 2026-12-14, ADR-1027 and ADR-538 as amended): its records are owner records under `CK` like the first program's
 (`CREDENTIAL_KINDS` per family), and the body names the program's wire (`wire: "openai-responses"`), so the guest
-gateway forwards it only on that program's route (`agent_guest.relay_gateway`):
+gateway forwards it only on that program's route (`agent_guest.relay_gateway`). The upstreams are fixed in the code, no
+device setting (`model.access.UPSTREAMS`):
 
-- `api_key` (the owner's `openai_api_key`): upstream `MODEL_UPSTREAM_OPENAI` (default `https://api.openai.com`, the
+- `api_key` (the owner's `openai_api_key`): upstream `https://api.openai.com` (`config.PROGRAM_API_UPSTREAM`, the
   relay's default of `relay.program_families.UPSTREAMS`), header `Authorization: Bearer <key>`;
 - `subscription` (the owner's `openai_subscription`, the program's device-code login, `login.program_login`): upstream
-  `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION` (default `https://chatgpt.com/backend-api/codex`), header `Authorization:
+  `https://chatgpt.com/backend-api/codex` (`config.PROGRAM_SUBSCRIPTION_UPSTREAM`), header `Authorization:
   Bearer <access token>` and `chatgpt-account-id: <account>` - what the pinned program sends for such a login
   (openai/codex tag `rust-v0.166.0`, `codex-rs/model-provider/src/bearer_auth_provider.rs` lines 34-50, the header
   name `codex-rs/http-client/src/openai_headers.rs` line 3). As for the first program's subscription token, the token

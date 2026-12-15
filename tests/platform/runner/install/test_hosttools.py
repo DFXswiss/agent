@@ -2,7 +2,8 @@
 only the pinned tarball with the right SHA-256, only the regular file `package/claude`, installed 0755 under
 `host/claude-code-<sha12>/` with `host/bin/claude` pointing at it, older copies removed, idempotent; and the second
 agent program (owner decision of 2026-12-14) the same way, only the build of the device's own architecture, into
-`host/codex-<sha12>/codex` with `host/bin/codex`, the absolute default of `OPENAI_LOGIN_ARGV`."""
+`host/codex-<sha12>/codex` with `host/bin/codex`, the absolute path of the runner's fixed login command
+(`config.PROGRAM_LOGIN_ARGV`)."""
 
 from __future__ import annotations
 

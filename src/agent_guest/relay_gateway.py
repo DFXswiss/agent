@@ -87,7 +87,8 @@ def session_token(headers: Message, wire: Wire) -> str | None:
 
 @dataclass(frozen=True)
 class RelayCall:
-    """A checked request of a relay-only family on its way to the relay upstream (step 3)."""
+    """A checked request of a further program's family on its way upstream (step 3): to the central model relay, or
+    in the direct form of a family that has one (the second program) to the provider."""
 
     session_id: str
     wire: Wire
@@ -103,9 +104,13 @@ Forward = Callable[[RelayCall], Response]
 
 
 def not_connected(call: RelayCall) -> Response:
-    """The answer without a relay provisioning (module docstring, step 3)."""
+    """The answer without a provisioning this route can use - neither the relay form nor the direct form of its own
+    wire (module docstring, step 3)."""
     del call
-    message = "Model access of this program runs only through the central model relay, which is not connected."
+    message = (
+        "No model access of this program is connected for this session: neither the central model relay nor a direct"
+        " access for this program."
+    )
     return relay_error(503, UNAVAILABLE, message, DETAIL_RELAY)
 
 

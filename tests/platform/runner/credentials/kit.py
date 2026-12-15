@@ -49,7 +49,6 @@ from agent_runner.sync.outbox import open_item
 from agent_runner.sync.runtime import SyncOptions, SyncRuntime, runtime
 
 from ..reconcile.rig import DEVICE, HUB_URL, ROOT, Clock, PlatformHub, World, device_keys, org_log, pid, standard_world
-from ..sync.fakehub import SCHEMAS
 
 Json = dict[str, Any]
 __all__ = ["DEVICE", "pid"]
@@ -464,25 +463,6 @@ async def kit_env(
             await built.close()
         await pool.close()
     assert hub.violations == [], hub.violations
-
-
-FAMILY_KINDS = ("openai_api_key", "openai_subscription")
-"""The owner record kinds of the second program's family (`model.provision.CREDENTIAL_KINDS`). They are not yet in the
-closed list of record kinds - the spec, `common.json#/$defs/credential_kind`, the hub's records and the crypto copy
-are the hub's side, PR-A/B (`contracts/changes/second-program-direct-access.md`)."""
-
-
-def with_family_kinds(monkeypatch: Any) -> None:
-    """Admit `FAMILY_KINDS` for one test, in the places that close the list: the crypto copy's `KINDS` (the runner's
-    header check, and the kinds `cache.refresh_owner` reads) and the contract's `credential_kind`, which the hub double
-    validates every record against.
-    Everything else stays real - the runner's cache, store and seal; this is the list PR-A/B extends."""
-    from agent_runner.credentials import cache  # noqa: PLC0415
-
-    monkeypatch.setattr(credential_format, "KINDS", credential_format.KINDS | frozenset(FAMILY_KINDS))
-    monkeypatch.setattr(cache, "KINDS", tuple(sorted(credential_format.KINDS)))  # what `refresh_owner` reads
-    found = SCHEMAS.load("common.json")["$defs"]["credential_kind"]
-    monkeypatch.setitem(found, "enum", [*found["enum"], *FAMILY_KINDS])
 
 
 def github_port(offset: int) -> int:

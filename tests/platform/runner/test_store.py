@@ -824,6 +824,43 @@ def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str
     assert rows == {org: 0, wg: 17}
 
 
+def test_the_agent_program_migration_keeps_production_logs_readable_for_the_first_program(
+    runner_dsn: str, tmp_path: Path
+) -> None:
+    """`20261214074500_session_agent_program` (ADR-1027): a session of the first program provisioned before the
+    migration still reads production logs after it (`loki.reads.task_outside`); a session without an access yet keeps
+    no program, and a row written later without one counts as outside (fail closed)."""
+    from agent_runner.loki import reads  # noqa: PLC0415
+    from agent_runner.loki.access import ANTHROPIC_ACCESS  # noqa: PLC0415
+
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20261214074500_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    org, wg, read_task, waiting_task, later_task = uid(), uid(), uid(), uid(), uid()
+    insert = (
+        "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, model_access) VALUES (%s, %s, %s, %s, %s, %s)"
+    )
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute(insert, (uid(), read_task, org, wg, "running", "subscription"))
+        conn.execute(insert, (uid(), waiting_task, org, wg, "requested", None))
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        found = dict(conn.execute("SELECT task_id::text, agent_program FROM runner.session").fetchall())
+        assert found == {read_task: "claude-code", waiting_task: None}
+        conn.execute(insert, (uid(), later_task, org, wg, "running", "subscription"))  # no program written
+
+    async def outside(task: str) -> bool:
+        async with await psycopg.AsyncConnection.connect(runner_dsn) as conn:
+            return await reads.task_outside(conn, task, ANTHROPIC_ACCESS)
+
+    assert asyncio.run(outside(read_task)) is False
+    assert asyncio.run(outside(waiting_task)) is True
+    assert asyncio.run(outside(later_task)) is True
+
+
 def test_mig01_constraints_with_fixtures(runner_dsn: str) -> None:
     migrate(runner_dsn)
     org, wg, wg2, session, task = uid(), uid(), uid(), uid(), uid()

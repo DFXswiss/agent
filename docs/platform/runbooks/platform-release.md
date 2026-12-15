@@ -274,7 +274,7 @@ the doctor fails `program_login_cli` without it), that program's login program: 
 `darwin-x86-64`; the package's pin), downloaded as root, refused unless its SHA-256 is the pin's
 (`program_digest`, nothing installed), installed root-owned 0755 at
 `/Library/Application Support/DFXAgentRunner/host/codex-<sha12>/codex` and linked as `host/bin/codex` (the runner's
-default `OPENAI_LOGIN_ARGV`), when that link does not point at the pin's build or it does not answer `--version` with
+login command, an absolute path fixed in its code and no device setting), when that link does not point at the pin's build or it does not answer `--version` with
 the pin; an architecture without a pinned build is exit 4 (`program_architecture`, `program_not_pinned`).
 A changed `EXTRAS` takes effect with the next
 release that switches the runner.

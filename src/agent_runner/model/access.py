@@ -51,7 +51,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from agent_runner.config import DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM, DEFAULT_OPENAI_UPSTREAM
+from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
 from agent_runner.loki import reads as log_reads
@@ -226,21 +226,21 @@ def upstream_anthropic(context: Any) -> str:
     return value if isinstance(value, str) else DEFAULT_UPSTREAM_ANTHROPIC
 
 
-UPSTREAM_SETTINGS = {
-    (provision.OPENAI, "api_key"): ("model_upstream_openai", DEFAULT_OPENAI_UPSTREAM),
-    (provision.OPENAI, "subscription"): ("model_upstream_openai_subscription", DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM),
+UPSTREAMS = {
+    (provision.OPENAI, "api_key"): PROGRAM_API_UPSTREAM,
+    (provision.OPENAI, "subscription"): PROGRAM_SUBSCRIPTION_UPSTREAM,
 }
-"""`(family, access kind)` -> the daemon setting that names its upstream and the setting's default (`config`)."""
+"""`(family, access kind)` -> the upstream of the second program's own access: fixed in the code, no device setting
+(`config.PROGRAM_API_UPSTREAM`, `config.PROGRAM_SUBSCRIPTION_UPSTREAM`); a test points it at a double by patching
+this table."""
 
 
 def upstream_of(context: Any, family: str, kind: str) -> str:
-    """The upstream of an owner's own access of `family`: `MODEL_UPSTREAM_ANTHROPIC` for the first program,
-    `MODEL_UPSTREAM_OPENAI` / `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION` for the second (`model.provision`)."""
+    """The upstream of an owner's own access of `family`: `MODEL_UPSTREAM_ANTHROPIC` for the first program, the fixed
+    base of `UPSTREAMS` for the second (`model.provision`)."""
     if family == provision.CLAUDE:
         return upstream_anthropic(context)
-    setting, default = UPSTREAM_SETTINGS[(family, kind)]
-    value = getattr(getattr(context, "config", None), setting, None)
-    return value if isinstance(value, str) and value else default
+    return UPSTREAMS[(family, kind)]
 
 
 def key_digest(key: str) -> str:

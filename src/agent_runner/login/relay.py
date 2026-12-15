@@ -113,7 +113,7 @@ def resolve(argv: tuple[str, ...], path: str) -> list[str]:
 
 def resolved(argv: tuple[str, ...] | None, path: str) -> str | None:
     """The program of a login command exactly as `resolve` finds it, None when it is missing or no executable file (or
-    no command is set). The one lookup of the second program's login command (`OPENAI_LOGIN_ARGV`) for both the
+    no command is set). The one lookup of the second program's login command (`config.PROGRAM_LOGIN_ARGV`) for both the
     feature `login.program` of the live channel (`sync.ws.program_login_ready`) and the doctor check
     `program_login_cli`, so the announcement and the check never disagree."""
     if not argv:

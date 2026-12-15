@@ -15,7 +15,8 @@ openai_subscription`:
 2. **Fresh record.** The record is fetched anew (`cache.fetch`). A record that is no renewable login
    (`renewal.renewable`: `kind: "oauth_login"`, `token`, `refresh_token`, `expires_at`; `login.program_login`) or
    whose access token is not due (`renewal.RENEW_BEFORE_S` before `expires_at`, at once with `force`) is left alone.
-3. **Token endpoint, store first.** `POST OPENAI_TOKEN_URL` (default `https://auth.openai.com/oauth/token`) with JSON
+3. **Token endpoint, store first.** `POST https://auth.openai.com/oauth/token` (`config.PROGRAM_TOKEN_URL`, fixed in
+   the code, no device setting) with JSON
    `{grant_type: "refresh_token", client_id, refresh_token}` - the request the pinned program renews with
    (openai/codex tag `rust-v0.166.0`, `codex-rs/login/src/oauth/client.rs` lines 97-112, client ID
    `codex-rs/login/src/auth/manager.rs` line 1794), `renewal.TIMEOUT_S`. Neither request nor answer is logged. A `200`
@@ -49,7 +50,7 @@ from typing import Any
 import httpx
 from psycopg.types.json import Jsonb
 
-from agent_runner.config import DEFAULT_OPENAI_OAUTH_CLIENT_ID, DEFAULT_OPENAI_TOKEN_URL
+from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
 from agent_runner.credentials import cache
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE, TOKEN_RE, claims
 from agent_runner.orgs.db import session as store_session
@@ -196,11 +197,10 @@ class ProgramRenewer:
     async def _exchange(
         self, owner: str, version: int, record: Mapping[str, Any], body: dict[str, Any], now: float
     ) -> bool:
-        config = getattr(self.context, "config", None)
-        url = getattr(config, "openai_token_url", DEFAULT_OPENAI_TOKEN_URL)
+        url = PROGRAM_TOKEN_URL
         request = {
             "grant_type": "refresh_token",
-            "client_id": DEFAULT_OPENAI_OAUTH_CLIENT_ID,
+            "client_id": PROGRAM_OAUTH_CLIENT_ID,
             "refresh_token": body["refresh_token"],
         }
         try:

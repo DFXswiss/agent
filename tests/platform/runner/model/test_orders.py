@@ -858,6 +858,39 @@ def test_a_new_order_of_the_same_kind_moves_the_session_in_place(store_dsn: str,
     case(store_dsn, tmp_path, body)
 
 
+def test_a_renewal_that_follows_an_order_keeps_the_sessions_program(store_dsn: str, tmp_path: Path) -> None:
+    """The renewal path (`gateways.taken` -> `access.remember`) writes the session's agent program like its start: a
+    row without one (an older store) gets it, so the production-log rule (`loki.reads.task_outside`) never counts a
+    session of the first program as outside after a renewal; a program once kept is never replaced."""
+    program_sql = "SELECT agent_program FROM runner.session WHERE id = %s"
+
+    async def program_of(found: FKit, sid: str) -> str | None:
+        async with found.env.pool.connection() as conn:
+            row = await (await conn.execute(program_sql, (sid,))).fetchone()
+        assert row is not None
+        return row[0]
+
+    async def set_program(found: FKit, sid: str, program: str | None) -> None:
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET agent_program = %s WHERE id = %s", (program, sid))
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        assert await program_of(found, sid) == "claude-code"  # the start keeps it
+        await set_program(found, sid, None)
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        await renew(found, sid)
+        assert f"order_access session_id={sid} seq=2 access=operator" in found.log()
+        assert await program_of(found, sid) == "claude-code"
+        await set_program(found, sid, "another-program")
+        found.set_desired(obeying(listed(1, order(3))))
+        await renew(found, sid)
+        assert f"order_access session_id={sid} seq=3 access=subscription" in found.log()
+        assert await program_of(found, sid) == "another-program"
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_a_renewal_speaks_of_the_order_it_carried_out(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

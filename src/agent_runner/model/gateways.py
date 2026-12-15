@@ -372,7 +372,8 @@ async def taken(
     """The session after a renewal (`before`: the stamp its gateway held until then; `read`: the entry and order
     the renewal's target was made for, `read_order` - never read again here). When the renewal provisioned
     the access its order names, the session's row follows: the label and the access key of the ordered access
-    (`access.remember`) whenever they differ from the stored ones - an order of the same kind moves a session in
+    (`access.remember`, with the session's agent program, which a row keeps once) whenever they differ from the stored
+    ones - an order of the same kind moves a session in
     place between the owner's own subscription and a subscription of the organization, which are both `subscription`
     (`_ordered_entry`), and the usage of its requests, the continuation sentence and its next pause name the access
     by that label and key (`model.served`, `model.fallback`) -, and for a gateway that took an access of another
@@ -388,7 +389,10 @@ async def taken(
     assert order.kind == stamp.access
     label, key = str(order.label), ordered.key_of(env, wanted, order)
     if await access.stored_access(env, session) != (label, key):
-        await access.remember(env, session.id, label, key)
+        # the program the session runs, as its start keeps it (`ordered.provide`): kept once, never replaced, so a
+        # renewal never leaves the row without one (`loki.reads.task_outside` counts none as outside)
+        program = getattr(wanted, "agent_program", None) or provision.FIRST_PROGRAM
+        await access.remember(env, session.id, label, key, program=program)
         _line(env, f"order_access session_id={session.id} seq={order.seq} access={label}")
     if stamp.access == session.model_access:
         return session

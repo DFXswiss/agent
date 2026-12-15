@@ -759,37 +759,52 @@ def test_login_ready_resolves_the_login_program_like_the_login_and_the_doctor(tm
     assert ws_module.login_ready(SimpleNamespace(config=replaced, host=host)) is True
 
 
-def program_logins(program: Path | str, **more: Any) -> SimpleNamespace:
-    """The login settings of a daemon whose second program's login command starts `program` (`OPENAI_LOGIN_ARGV`)."""
-    return SimpleNamespace(login_argv=None, openai_login_argv=(str(program), "login", "--device-auth"), **more)
+PROGRAM_LOGINS = SimpleNamespace(login_argv=None, golden_template=None)
+"""A daemon configuration for the second program's login: its command is fixed in the code
+(`config.PROGRAM_LOGIN_ARGV`, no device setting), which `installed` points at the test's double."""
 
 
-def test_login_program_is_announced_only_while_the_programs_login_command_resolves(tmp_path: Path) -> None:
+def installed(monkeypatch: pytest.MonkeyPatch, program: Path) -> Path:
+    """The fixed login command of the second program pointed at `program` (where the installation would put it), for
+    the announcement and for the doctor check."""
+    from agent_runner.doctor import checks  # noqa: PLC0415
+
+    argv = (str(program), "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
+    monkeypatch.setattr(ws_module, "PROGRAM_LOGIN_ARGV", argv)
+    monkeypatch.setattr(checks, "PROGRAM_LOGIN_ARGV", argv)
+    return program
+
+
+def test_login_program_is_announced_only_while_the_programs_login_command_resolves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The owner decision of 2026-12-14 (#1248): the hub sends `program.login` only to a device that announces
     `login.program`, so the runner announces it only while its login area handles the kind and the second program's
     login command resolves as the login would start it - never on a device where every login would end at once."""
+    from agent_runner import config  # noqa: PLC0415
+
     host = SimpleNamespace(env={"PATH": str(tmp_path)})
-    program = tmp_path / "program"
+    # the real command is the absolute path of the installation, never a name looked up in the daemon's `PATH`
+    assert ws_module.PROGRAM_LOGIN_ARGV is config.PROGRAM_LOGIN_ARGV
+    assert Path(ws_module.PROGRAM_LOGIN_ARGV[0]).is_absolute()
+    program = installed(monkeypatch, tmp_path / "program")
     assert ws_module.PROGRAM_LOGIN == "login.program"
-    assert ws_module.program_login_ready(SimpleNamespace()) is False  # no login settings: no login runs here
-    assert ws_module.program_login_ready(SimpleNamespace(config=SimpleNamespace(openai_login_argv=None))) is False
-    assert ws_module.program_login_ready(SimpleNamespace(config=program_logins(program), host=host)) is False
-    assert ws_module.PROGRAM_LOGIN not in ws_module.features(SimpleNamespace(config=program_logins(program), host=host))
+    assert ws_module.program_login_ready(SimpleNamespace()) is False  # no daemon configuration: no login runs here
+    assert ws_module.program_login_ready(SimpleNamespace(config=None, host=host)) is False
+    assert ws_module.program_login_ready(SimpleNamespace(config=PROGRAM_LOGINS, host=host)) is False
+    assert ws_module.PROGRAM_LOGIN not in ws_module.features(SimpleNamespace(config=PROGRAM_LOGINS, host=host))
     program.mkdir()  # a directory has the execute bit, but is no program
-    assert ws_module.program_login_ready(SimpleNamespace(config=program_logins(program), host=host)) is False
+    assert ws_module.program_login_ready(SimpleNamespace(config=PROGRAM_LOGINS, host=host)) is False
     program.rmdir()
     program.write_text("", encoding="utf-8")  # not executable
-    assert ws_module.program_login_ready(SimpleNamespace(config=program_logins(program), host=host)) is False
+    assert ws_module.program_login_ready(SimpleNamespace(config=PROGRAM_LOGINS, host=host)) is False
     program.chmod(0o755)
-    assert ws_module.program_login_ready(SimpleNamespace(config=program_logins(program))) is True  # absolute: no PATH
-    announced = ws_module.features(SimpleNamespace(config=program_logins(program), host=host))
+    assert ws_module.program_login_ready(SimpleNamespace(config=PROGRAM_LOGINS)) is True  # absolute: no PATH
+    announced = ws_module.features(SimpleNamespace(config=PROGRAM_LOGINS, host=host))
     assert announced == (*ws_module.FEATURES, ws_module.PROGRAM_LOGIN, *ws_module.CENTRAL_FEATURES)
-    # a command named without a path is looked up in the daemon's `PATH`, as the login starts it
-    named = SimpleNamespace(config=program_logins("program"), host=host)
-    assert ws_module.program_login_ready(named) is True
-    assert ws_module.program_login_ready(SimpleNamespace(config=program_logins("program"))) is False  # no `PATH`
     # a central executor runs the login itself (`login.program_login`): it announces the feature too
-    central = program_logins(program, relay_url="https://relay.example/relay/v1", relay_listen=("127.0.0.1", 8443))
+    relay_url = "https://relay.example/relay/v1"
+    central = SimpleNamespace(login_argv=None, relay_url=relay_url, relay_listen=("127.0.0.1", 8443))
     assert ws_module.features(SimpleNamespace(config=central, host=host))[-5:] == (
         ws_module.PROGRAM_LOGIN,
         *ws_module.RELAY_FEATURES,
@@ -800,51 +815,54 @@ def test_login_program_is_announced_only_while_the_programs_login_command_resolv
 def test_login_program_needs_the_login_areas_handler(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from agent_runner.login import requests as login_requests  # noqa: PLC0415
 
-    context = SimpleNamespace(config=program_logins(executable(tmp_path / "program")))
+    installed(monkeypatch, executable(tmp_path / "program"))
+    context = SimpleNamespace(config=PROGRAM_LOGINS)
     assert ws_module.program_login_ready(context) is True
     handlers = {kind: handler for kind, handler in login_requests.HANDLERS.items() if kind != "program.login"}
     monkeypatch.setattr(login_requests, "HANDLERS", handlers)
     assert ws_module.program_login_ready(context) is False
 
 
-def test_the_announcement_and_the_doctor_check_agree(tmp_path: Path) -> None:
+def test_the_announcement_and_the_doctor_check_agree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """One lookup (`login.relay.resolved`) for the feature `login.program` and the doctor check `program_login_cli`:
     for every state of the program the device announces the feature exactly when the check finds the program."""
     from agent_runner.doctor import checks  # noqa: PLC0415
+    from agent_runner.vm import golden as golden_module  # noqa: PLC0415
 
-    program = tmp_path / "program"
+    pin = str(golden_module.load_source().versions["codex"])
+    program = installed(monkeypatch, tmp_path / "program")
     path = str(tmp_path)
     host = SimpleNamespace(env={"PATH": path})
 
-    def agree(argv: Path | str, expected: bool) -> None:
-        config = program_logins(argv)
-        found = checks.check_program_login_cli(config, path, 1.0)  # type: ignore[arg-type]
-        assert ws_module.program_login_ready(SimpleNamespace(config=config, host=host)) is expected, argv
-        assert (found.result == checks.OK) is expected, (argv, found)
+    def agree(expected: bool) -> None:
+        found = checks.check_program_login_cli(PROGRAM_LOGINS, path, 5.0)  # type: ignore[arg-type]
+        assert ws_module.program_login_ready(SimpleNamespace(config=PROGRAM_LOGINS, host=host)) is expected
+        assert (found.result == checks.OK) is expected, found
 
     from agent_runner.login import relay  # noqa: PLC0415
 
-    assert relay.resolved(None, path) is None  # no command set: nothing to start
+    assert relay.resolved(None, path) is None  # no command: nothing to start
     assert relay.resolved((), path) is None
-    for argv in (program, "program"):
-        agree(argv, False)  # missing
-        program.mkdir()  # a directory
-        agree(argv, False)
-        program.rmdir()
-        program.write_text("", encoding="utf-8")  # not executable
-        agree(argv, False)
-        program.chmod(0o755)
-        agree(argv, True)
-        program.unlink()
+    agree(False)  # missing
+    program.mkdir()  # a directory
+    agree(False)
+    program.rmdir()
+    program.write_text(f"#!/bin/sh\necho 'codex-cli {pin}'\n", encoding="utf-8")  # not executable
+    agree(False)
+    program.chmod(0o755)
+    agree(True)
 
 
-def test_a_device_announces_the_program_login_once_its_command_is_installed(harness: Harness, tmp_path: Path) -> None:
+def test_a_device_announces_the_program_login_once_its_command_is_installed(
+    harness: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Re-checked after every heartbeat: once the second program's login command is there, the session ends and the new
     connection announces `login.program`."""
+    installed(monkeypatch, tmp_path / "program")
 
     async def body() -> None:
         async with harness.env() as env:
-            env.context.config = program_logins(tmp_path / "program")
+            env.context.config = SimpleNamespace(**vars(PROGRAM_LOGINS))
             env.clock.real[HEARTBEAT_S] = 0.05
             task = asyncio.ensure_future(env.sync.ws.run(env.context.stopping))
             await until(lambda: len(env.hub.frames) >= 2)

@@ -23,7 +23,6 @@ from agent_runner.sessions.journal import HANDLERS
 from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
 
-from ..credentials.kit import with_family_kinds
 from ..sessions.kit import desired, session_id, wire
 from .kit import (
     API_KEY,
@@ -119,12 +118,10 @@ def text(found: Kit) -> str:
 
 @pytest.mark.parametrize("program", [None, SECOND])
 def test_the_next_model_request_succeeds_after_a_restart_of_guest_api(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, program: str | None
+    store_dsn: str, program: str | None
 ) -> None:
     """Also for the second program's direct path (owner decision of 2026-12-14): its key is provisioned again the
     same way and reaches no log line."""
-    if program is not None:
-        with_family_kinds(monkeypatch)
 
     async def body(env: Env) -> None:
         found, gateway = await running(env, program=program)

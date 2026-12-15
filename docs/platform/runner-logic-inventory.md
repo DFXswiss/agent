@@ -2863,13 +2863,6 @@ covers that.
   - Where: `src/agent_runner/config.py` `load` (settings `OPENROUTER_KEY_FILE`, `MODEL_UPSTREAM_ANTHROPIC`, `MODEL_UPSTREAM_OPENROUTER`, `ANTHROPIC_USAGE_URL`, `LOGIN_ARGV`, `SUBSCRIPTION_LOGIN_ARGV`, `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`)
   - Decides: which provider endpoints the device calls, which login programs it runs and which key file of the platform's model access it reads, each from a setting of its own with a default in the code.
   - Package: WP-32
-- ID: AM-02
-  - Risk: medium
-  - Verdict: removed
-  - Kind: local-state, choose
-  - Where: `src/agent_runner/config.py` `load` (settings `MODEL_UPSTREAM_OPENAI`, `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`, `OPENAI_LOGIN_ARGV`, `OPENAI_TOKEN_URL`)
-  - Decides: the provider endpoints, the login program and the token endpoint of the second agent program's direct path (owner decision of 2026-12-14), each from a setting of its own with a default in the code, like AM-01.
-  - Package: WP-32
 - ID: CR-07
   - Risk: medium
   - Verdict: removed
@@ -4815,7 +4808,7 @@ covers that.
 - Module: `src/agent_guest/registry.py`
   - Items: none - module discovery only
 - Module: `src/agent_guest/relay.py`
-  - Items: none - fixed rules of ADR-1027 and E-62 (program to family, no plaintext provider key, relay only); chooses nothing
+  - Items: none - fixed rules of ADR-1027 and E-62 (program to family, relay only for a relay-only family, a direct form only on its own family's wire); chooses nothing
 - Module: `src/agent_guest/relay_gateway.py`
   - Items: none - checks a request against its wire and hands it to the relay upstream, or in the direct form to the provider under the first program's gateway rules (its model-request slots, turn check and the provisioning's budget)
 - Module: `src/agent_guest/relay_grant.py`
@@ -4967,7 +4960,7 @@ covers that.
 - Module: `src/agent_runner/cli.py`
   - Items: MI-10
 - Module: `src/agent_runner/config.py`
-  - Items: AM-01, AM-02, CR-27, CR-28, CR-29, CT-37, EB-02, GA-15, GA-26, MI-01, MI-02, MI-03, MI-04, MI-05, MI-06, MI-07, MI-08, MI-09, MI-10, MI-11, MI-12, MI-13, MI-14, MQ-24, VM-50
+  - Items: AM-01, CR-27, CR-28, CR-29, CT-37, EB-02, GA-15, GA-26, MI-01, MI-02, MI-03, MI-04, MI-05, MI-06, MI-07, MI-08, MI-09, MI-10, MI-11, MI-12, MI-13, MI-14, MQ-24, VM-50
 - Module: `src/agent_runner/contexts/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_runner/contexts/archive.py`

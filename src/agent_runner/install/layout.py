@@ -118,8 +118,8 @@ class Layout:
         return self.host_tools / "bin"
 
     def program_login(self) -> Path:
-        """The second agent program for the host (`install.hosttools.ensure_program`): the absolute default of
-        `OPENAI_LOGIN_ARGV` (`config.DEFAULT_OPENAI_LOGIN_ARGV`)."""
+        """The second agent program for the host (`install.hosttools.ensure_program`): the absolute path of the
+        runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`)."""
         return self.claude_bin() / "codex"
 
     def runner_path(self) -> str:

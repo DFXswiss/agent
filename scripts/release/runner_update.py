@@ -62,8 +62,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   E-62, a device stripped per ADR-538 has none); and the login program of the second agent program (`program_login`,
   owner decision of 2026-12-14: its login runs on every device) when the host's copy is not the release's pin for the
   device's architecture (`scripts/macos-package/lock.json` `codex`, the pin the package installs as well), downloaded,
-  checked against its SHA-256 and installed root-owned at `HOST_TOOLS/bin/codex`, the runner's default
-  `OPENAI_LOGIN_ARGV`; a failure is exit 4.
+  checked against its SHA-256 and installed root-owned at `HOST_TOOLS/bin/codex`, the runner's fixed login command
+  (`config.PROGRAM_LOGIN_ARGV`, no device setting); a failure is exit 4.
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
@@ -132,7 +132,7 @@ CLAUDE_PACKAGE = "@anthropic-ai/claude-code"
 HOST_TOOLS = Path("/Library/Application Support/DFXAgentRunner/host")
 """The login programs of the host (`install/layout.py` `Layout.host_tools`; this script cannot import the runner): the
 second agent program goes to `<HOST_TOOLS>/codex-<sha12>/codex`, linked as `<HOST_TOOLS>/bin/codex`, the absolute
-default of the runner's `OPENAI_LOGIN_ARGV` (`config.DEFAULT_OPENAI_LOGIN_ARGV`), as `install/hosttools.py` puts it."""
+path of the runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`), as `install/hosttools.py` puts it."""
 PROGRAM = "codex"
 """The second agent program: its binary, its directory prefix and its entry of `PROGRAM_LOCK`."""
 PROGRAM_LOCK = "scripts/macos-package/lock.json"

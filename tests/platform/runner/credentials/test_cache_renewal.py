@@ -3,8 +3,8 @@ renewing device without a request - and `cache.open_record` - the body of a give
 the kit (`CredHub`: contract check of every body, author signature, `CK` epoch, `expected_version`, and the renewal
 rule the hub must keep: only `openai_subscription`, only for an owner it names this device for).
 
-The runner's cache, store and keys are real; the record kinds of the family are admitted with `with_family_kinds` (the
-closed list is the hub's side, PR-A/B).
+The runner's cache, store and keys are real; the record kinds of the family are in the closed list of credential kinds
+(`crypto.credential.KINDS`, `common.json`, #1071).
 """
 
 from __future__ import annotations
@@ -18,15 +18,13 @@ import pytest
 from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable
 
-from .kit import ALICE, Env, kit_env, make_record, pid, with_family_kinds
+from .kit import ALICE, Env, kit_env, make_record, pid
 
 KIND = "openai_subscription"
 Body = Callable[[Env], Awaitable[None]]
 
 
-def run(dsn: str, monkeypatch: pytest.MonkeyPatch, body: Body) -> None:
-    with_family_kinds(monkeypatch)
-
+def run(dsn: str, body: Body) -> None:
     async def main() -> None:
         async with kit_env(dsn) as env:
             await body(env)
@@ -91,7 +89,7 @@ def test_a_renewal_is_written_without_a_request_cached_at_once_and_told(
         async with cache.opened(env.context, ALICE, KIND) as opened:
             assert (opened["token"], opened["refresh_token"]) == ("access-two", "refresh-two")
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_a_version_conflict_is_none_and_changes_nothing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -105,7 +103,7 @@ def test_a_version_conflict_is_none_and_changes_nothing(store_dsn: str, monkeypa
         assert env.hub.records[(ALICE, KIND)] == newer
         assert [(version, row) for _o, _k, version, row in await env.cache_rows()] == [(1, record)]
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize(
@@ -146,7 +144,7 @@ def test_any_other_answer_is_a_refusal_and_caches_nothing(
         assert [(version, row) for _o, _k, version, row in await env.cache_rows()] == [(1, record)]
         assert told == []
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_the_hub_takes_a_renewal_only_of_the_subscription_login(
@@ -163,7 +161,7 @@ def test_the_hub_takes_a_renewal_only_of_the_subscription_login(
             await cache.put_renewal(env.context, ALICE, "openai_api_key", sealed, 1)
         assert failed.value.code == "forbidden"
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 def test_open_record_opens_a_given_record_of_the_owner(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -175,7 +173,7 @@ def test_open_record_opens_a_given_record_of_the_owner(store_dsn: str, monkeypat
         sealed = await next_version(env, record, token="access-two")  # authored by this device
         assert (await cache.open_record(env.context, ALICE, KIND, sealed))["token"] == "access-two"
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize(
@@ -199,4 +197,4 @@ def test_open_record_refuses_what_cannot_be_used(
         assert failed.value.reason == reason
         assert "access-one" not in env.log()
 
-    run(store_dsn, monkeypatch, body)
+    run(store_dsn, body)

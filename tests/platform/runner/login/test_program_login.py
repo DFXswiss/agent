@@ -108,7 +108,9 @@ class Flow:
         self.id = "request-1"
         self.user = "user-1"
         self.body = body if body is not None else {"kind": "openai_subscription"}
-        config = SimpleNamespace(tmp_dir=tmp_path / "tmp", openai_login_argv=(str(script), "login", "--device-auth"))
+        self.argv = (str(script), "login", "--device-auth")
+        """The login command of this test: `run` puts it in place of the fixed `config.PROGRAM_LOGIN_ARGV`."""
+        config = SimpleNamespace(tmp_dir=tmp_path / "tmp")
         self.context = SimpleNamespace(
             config=config,
             log=Log(),
@@ -141,7 +143,23 @@ def stored(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, dict[str, An
 
 
 def run(flow: Flow) -> None:
-    asyncio.run(program_login.program_login(flow))  # type: ignore[arg-type]
+    """`program_login` with the test's double in place of the fixed login command (no device setting names it)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(program_login, "PROGRAM_LOGIN_ARGV", flow.argv)
+        asyncio.run(program_login.program_login(flow))  # type: ignore[arg-type]
+
+
+def test_the_login_command_is_the_installed_pinned_build() -> None:
+    """The login runs the fixed absolute path the installation creates (`install.hosttools.ensure_program`), never a
+    command of a device setting or of the device's `PATH`."""
+    from agent_runner import config  # noqa: PLC0415
+    from agent_runner.install.layout import Layout  # noqa: PLC0415
+
+    assert program_login.PROGRAM_LOGIN_ARGV is config.PROGRAM_LOGIN_ARGV
+    assert config.PROGRAM_LOGIN_ARGV[0] == str(Layout().program_login())
+    assert Path(config.PROGRAM_LOGIN_ARGV[0]).is_absolute()
+    assert config.PROGRAM_LOGIN_ARGV[1:] == ("-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
+    assert "OPENAI_LOGIN_ARGV" not in config.NAMES  # no device setting (E-76)
 
 
 def test_the_login_answers_the_address_and_code_and_stores_the_owners_record(

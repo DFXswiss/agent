@@ -165,7 +165,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 - Command: `agent-runner doctor`
   - Purpose: checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`;
     HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`;
-    details in `runbooks/runner-installation.md` §4), the second program's login command (`program_login_cli`: `OPENAI_LOGIN_ARGV[0]`, by default the installed pinned build, an absolute path;
+    details in `runbooks/runner-installation.md` §4), the second program's login command (`program_login_cli`: the installed pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, no setting;
     checked as `login_cli` against the golden's `codex` pin; missing or failing: fail `program_login_cli_missing`; §10.2b), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6:
     ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program in the daemon's `PATH`, the `login` extra, the Chromium of the login, each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value;
     it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization;
@@ -340,15 +340,6 @@ CPU and disk.
 - Name: `MODEL_UPSTREAM_ANTHROPIC` / `MODEL_UPSTREAM_OPENROUTER`
   - Default: `https://api.anthropic.com` / `https://openrouter.ai/api`
   - Notes: doubles in tests
-- Name: `MODEL_UPSTREAM_OPENAI` / `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`
-  - Default: `https://api.openai.com` / `https://chatgpt.com/backend-api/codex`
-  - Notes: the direct path of the second agent program's API key and subscription login (§10.2b); doubles in tests
-- Name: `OPENAI_LOGIN_ARGV`
-  - Default: `["/Library/Application Support/DFXAgentRunner/host/bin/codex","-c","cli_auth_credentials_store=\"file\"","login","--device-auth"]` (JSON array)
-  - Notes: the second program's device-code login (`program.login`, §10.2b); the default is the pinned build the installation downloads for the device's architecture (`install.hosttools.ensure_program`, §16), an absolute path never looked up in `PATH`, checked by doctor `program_login_cli`; doubles in tests
-- Name: `OPENAI_TOKEN_URL`
-  - Default: `https://auth.openai.com/oauth/token`
-  - Notes: the renewal of that login by the one renewing device (§10.2b)
 - Name: `ANTHROPIC_USAGE_URL`
   - Default: `https://api.anthropic.com/api/oauth/usage`
   - Notes: quota polling
@@ -3398,7 +3389,8 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   The renewal and the withdrawal take the session's family from that column first, so a session the
   hub no longer lists is withdrawn with its own family's body (`model.gateways.family_of_session`).
 - **Body.**
-  `upstream_base_url` `MODEL_UPSTREAM_OPENAI` (API key) or `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION` (login),
+  `upstream_base_url` `https://api.openai.com` (API key) or `https://chatgpt.com/backend-api/codex` (login), fixed
+  in the code (`config.PROGRAM_API_UPSTREAM`, `config.PROGRAM_SUBSCRIPTION_UPSTREAM`; no device setting, E-76),
   `Authorization: Bearer <key or access token>`, for the login `extra_headers` `chatgpt-account-id: <account>`,
   `wire: "openai-responses"`, `models_allowed` the hub's list of the family (`Desired.program`).
   The header and the
@@ -3430,7 +3422,7 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
 - **Login.**
   `program.login {kind: "openai_subscription"}` runs on the device the hub sends it to, like `claude.login`
   (`login.program_login`), on every device, a central executor too: the program's device-code login
-  (`OPENAI_LOGIN_ARGV`, by default the pinned build at `<payload>/host/bin/codex`) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
+  (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
   (`PUT /v1/device/credentials/{owner}/openai_subscription`), never in the central store; any other body fails
   `upstream_error`.
   `model.login` stays only the central executor's (`central_models.handlers.model_login`).
@@ -3442,12 +3434,13 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   manifest (`fetch` entries `codex-darwin-arm64`, `codex-darwin-x86-64`, pinned in `scripts/macos-package/lock.json`),
   checks its SHA-256, installs the one binary into `<payload>/host/codex-<sha12>/codex` and links
   `<payload>/host/bin/codex` (`install.hosttools.ensure_program`), exactly like Claude Code for the host.
-  `agent-runner doctor` checks it (`program_login_cli`: missing, not executable or failing `program_login_cli_missing`; for the default command its `--version` against the pin, as `login_cli`).
+  `agent-runner doctor` checks it (`program_login_cli`: missing, not executable or failing `program_login_cli_missing`; its `--version` against the pin, as `login_cli`).
   The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) while its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
   it checks this at every connection and after every heartbeat, on every device including a central executor, and the hub sends `program.login` only to a device that announced it.
 - **Renewal of the login.**
   One renewing party: the device the hub names in `quota_poll_owners` renews the login
-  `renewal.RENEW_BEFORE_S` before it expires at `OPENAI_TOKEN_URL` with the program's grant, and only towards a hub
+  `renewal.RENEW_BEFORE_S` before it expires at the program's token endpoint (`config.PROGRAM_TOKEN_URL`, fixed in the
+  code) with the program's grant, and only towards a hub
   with `subscriptions.api >= 7`, which accepts the write (no rotation without the write path).
   The provider rotates the refresh token, so the sealed next version is kept in `runner.credential_renewal` before it
   is written with `renewal: true` (`PUT /v1/device/credentials/{owner}/openai_subscription`); after a

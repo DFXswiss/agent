@@ -128,7 +128,7 @@ class Case:
 
     @property
     def program_path(self) -> Path:
-        """Where the installation puts the second program in this test (the patched absolute default)."""
+        """Where the installation puts the second program in this test (the patched fixed login command)."""
         return self.bin.parent / "host" / "bin" / "codex"
 
     def program(self, body: str = f"echo 'codex-cli {PROGRAM_PIN}'", *, mode: int = 0o755) -> Path:
@@ -186,10 +186,9 @@ def case(
     built = Case(runner_home, store_dsn, env, make_host, hub, Limactl(), [], tools)
     built.claude()
     # the installation's absolute path of the second program (`install.hosttools.ensure_program`) lies below `/`;
-    # here the default names the same place below the test's directory, and the program is a script there
-    default = (str(built.program_path), *PROGRAM_ARGS)
-    monkeypatch.setattr(config_module, "DEFAULT_OPENAI_LOGIN_ARGV", default)
-    monkeypatch.setattr(checks, "DEFAULT_OPENAI_LOGIN_ARGV", default)
+    # here the fixed command (no device setting) names the same place below the test's directory, and the program is a
+    # script there
+    monkeypatch.setattr(checks, "PROGRAM_LOGIN_ARGV", (str(built.program_path), *PROGRAM_ARGS))
     built.program()
     # the shared test server admits every login; here it stands for a device's own cluster, which asks for the
     # password (the doctor with a real one: `test_the_store_check_asks_the_running_server`)
@@ -919,14 +918,15 @@ def test_the_programs_version_check_runs_with_the_allow_list_environment(case: C
     assert not workdir.exists()
 
 
-def test_a_different_program_is_only_checked_for_being_executable(case: Case) -> None:
-    ran = case.bin / "ran"
-    double = case.claude(f"touch {ran}", name="program-double")
-    case.env["AGENT_RUNNER_OPENAI_LOGIN_ARGV"] = json.dumps([str(double), "login"])
-    assert program_login_cli(case) == (0, [("ok", "executable", None)])
-    case.env["AGENT_RUNNER_OPENAI_LOGIN_ARGV"] = json.dumps(["program-double"])  # looked up in the daemon's PATH
-    assert program_login_cli(case) == (0, [("ok", "executable", None)])
-    assert not ran.exists()
+def test_the_program_login_command_is_no_setting(case: Case) -> None:
+    """The login command is fixed in the code (`config.PROGRAM_LOGIN_ARGV`, E-76): a variable of the former name is
+    refused like every unknown one, so no device can point the check or the login elsewhere."""
+    assert "OPENAI_LOGIN_ARGV" not in config_module.NAMES
+    assert config_module.PROGRAM_LOGIN_ARGV[1:] == PROGRAM_ARGS
+    case.env["AGENT_RUNNER_OPENAI_LOGIN_ARGV"] = json.dumps([str(case.program_path), "login"])
+    code, _out, err = case.cli("doctor")
+    assert code != 0
+    assert "OPENAI_LOGIN_ARGV" in err
 
 
 def test_without_a_readable_pin_the_programs_version_is_reported_with_a_warning(case: Case, tmp_path: Path) -> None:

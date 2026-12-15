@@ -32,15 +32,13 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   `version_unknown` (no answer within the limit, or no version in the output) or `pin_missing` (the pin cannot be
   read; value: the version found). A different `LOGIN_ARGV` (a test double) is only checked for being executable: ok
   `executable`. It stays until the strip of ADR-538 (step P6), while the login still runs on the device.
-- `program_login_cli`: the host program of the second agent program's subscription login (`OPENAI_LOGIN_ARGV`, default
-  the pinned build the installation put at `host/bin/codex`, `install.hosttools.ensure_program`; owner decision of
-  2026-12-14: `program.login` runs on every device), as `login_cli`: resolved with `relay.resolve` (the default is an
-  absolute program, never looked up in a `PATH`; a different command without a path in the daemon's `PATH`); fail
-  `program_login_cli_missing` when it is missing, cannot be executed, cannot start or exits with a failure; for the
-  default command `<program> --version` runs like the login's version
-  check of `login_cli`, ok `version` when it equals the golden's pin (`images/versions.json` `codex`), else warn
-  `version_mismatch`, `version_unknown` or `pin_missing` as there. A different `OPENAI_LOGIN_ARGV` (a test double) is
-  only checked for being executable: ok `executable`.
+- `program_login_cli`: the host program of the second agent program's subscription login (`config.PROGRAM_LOGIN_ARGV`,
+  fixed in the code and no device setting: the pinned build the installation put at `host/bin/codex`,
+  `install.hosttools.ensure_program`; owner decision of 2026-12-14: `program.login` runs on every device), as
+  `login_cli`: resolved with `relay.resolve` (an absolute program, never looked up in a `PATH`); fail
+  `program_login_cli_missing` when it is missing, cannot be executed, cannot start or exits with a failure;
+  `<program> --version` runs like the login's version check of `login_cli`, ok `version` when it equals the golden's
+  pin (`images/versions.json` `codex`), else warn `version_mismatch`, `version_unknown` or `pin_missing` as there.
 - `hardware_only` (rule E-62, ADR-538 section 6): a runner device is only hardware. Ok `clean` when none of the items
   below is left on the device; warn `credential_functions` otherwise, the value naming each item left
   (never a value of it): `setting:<NAME>` for every setting of `CREDENTIAL_SETTINGS` set in the caller's environment or
@@ -142,7 +140,7 @@ from psycopg import sql
 
 from agent_runner import files
 from agent_runner.central import role
-from agent_runner.config import DEFAULT_LOGIN_ARGV, DEFAULT_OPENAI_LOGIN_ARGV, PREFIX, Config
+from agent_runner.config import DEFAULT_LOGIN_ARGV, PREFIX, PROGRAM_LOGIN_ARGV, Config
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.platform import verify_platform_log
@@ -217,10 +215,6 @@ CREDENTIAL_SETTINGS = (
     "GITHUB_APP_SLUG",
     "MODEL_UPSTREAM_ANTHROPIC",
     "MODEL_UPSTREAM_OPENROUTER",
-    "MODEL_UPSTREAM_OPENAI",
-    "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION",
-    "OPENAI_LOGIN_ARGV",
-    "OPENAI_TOKEN_URL",
     "GITHUB_API_URL",
     "GITHUB_WEB_URL",
     "MAC_MDM_COMMAND",
@@ -595,14 +589,12 @@ def program_pin(template: Path | None) -> str | None:
 
 
 def check_program_login_cli(config: Config, search_path: str, timeout: float) -> Check:
-    """`program_login_cli` (module docstring); `search_path` only for a different command named without a path, as
-    the login resolves it (`login.program_login`)."""
+    """`program_login_cli` (module docstring); the lookup the login makes (`login.program_login`), which never uses
+    `search_path` for the absolute fixed command."""
     missing = Check(PROGRAM_LOGIN_CLI, FAIL, "program_login_cli_missing")
-    program = resolved(config.openai_login_argv, search_path)  # the lookup of the feature `login.program` as well
+    program = resolved(PROGRAM_LOGIN_ARGV, search_path)  # the lookup of the feature `login.program` as well
     if program is None:
         return missing
-    if config.openai_login_argv != DEFAULT_OPENAI_LOGIN_ARGV:
-        return Check(PROGRAM_LOGIN_CLI, OK, "executable")
     try:
         found = login_cli_version(program, timeout)
     except OSError:
