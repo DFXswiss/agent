@@ -1,0 +1,8 @@
+{
+  "state": "rejected",
+  "error_code": "rights_denied",
+  "dispatch_pull": {
+    "refused": "not_own",
+    "tag": "DAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw"
+  }
+}

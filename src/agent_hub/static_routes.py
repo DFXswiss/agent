@@ -91,6 +91,13 @@ SPA_ROUTES = (
     "/o/{org}/costs/people/{user}/models",
     "/o/{org}/costs/tasks",
     "/o/{org}/costs/models",
+    # the pages of the AI value overview (ADR-1164 section 7); the web client hides them while the feature is off
+    "/o/{org}/costs/value",
+    "/o/{org}/costs/value/tasks",
+    "/o/{org}/costs/value/people",
+    "/o/{org}/costs/value/models",
+    "/o/{org}/costs/value/assumptions",
+    "/o/{org}/costs/value/subscriptions",
     "/o/{org}/skills",
     "/o/{org}/settings/task-handling",
     # the pages of milestones (ADR-1049 section 9); the web client hides them while the feature is off

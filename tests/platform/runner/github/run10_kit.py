@@ -14,15 +14,16 @@ import os
 from collections.abc import AsyncIterable, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, ClassVar, Protocol
 
 import httpx
 
 from agent_guest import files
 from agent_guest.state import Session
 from agent_runner.credentials.cache import _store
+from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.encoding import b64u_encode
-from agent_runner.github import signing
+from agent_runner.github import dispatch_facts, signing
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -34,7 +35,7 @@ from agent_runner.orgs.keys import store_scope_key
 
 from ..credentials.kit import ALICE, CLIENT_ID, ck, github_body, make_record
 from ..operations.kit import OKit, OpGuest, setup
-from ..reconcile.rig import Rig, standard_world
+from ..reconcile.rig import Rig, scope_key, standard_world
 from .conftest import PUBLIC, REPO, TOKEN, seed
 
 BINARY = bytes(range(256))
@@ -270,6 +271,55 @@ def refused(op: records.Operation) -> str:
     code: str = op.answer["error"]["code"]
     assert op.error_code == code
     return code
+
+
+class Links:
+    """The hub's links of the task (`hub.pr_link`): the pull requests of `REPO` linked to the task; check H4c of the
+    registration decides on them as `agent_hub.operations.dispatch.decide` does (ADR-1259 section 3: no facts
+    `params_invalid`; the fact `workflow` `changed` or `new` `rights_denied` with its reason; the tags under the
+    registration's epoch, the first that matches, no match `rights_denied` `not_own`; a match without the fact `same`
+    `params_invalid`)."""
+
+    REASONS: ClassVar[dict[str, str]] = {"changed": "workflow_changed", "new": "workflow_new"}
+
+    def __init__(self, *numbers: int) -> None:
+        self.numbers = set(numbers)
+
+    def decide(self, body: dict[str, Any]) -> dict[str, Any] | None:
+        if body["type"] != dispatch_facts.TYPE or body["local_check"] != "passed":
+            return None
+        facts = body.get(dispatch_facts.DATA)
+        if facts is None:
+            return {"state": "rejected", "error_code": "params_invalid"}
+        workflow = facts.get(dispatch_facts.WORKFLOW)
+        if workflow in self.REASONS:
+            return self.refused(self.REASONS[workflow])
+        mine = set(tags_of(body, *self.numbers)["tags"])
+        found = next((item for item in facts["tags"] if item in mine), None)
+        if found is None:
+            return self.refused("not_own")
+        if workflow != dispatch_facts.SAME:
+            return {"state": "rejected", "error_code": "params_invalid"}
+        return {"state": "accepted", dispatch_facts.DATA: {"tag": found}}
+
+    @staticmethod
+    def refused(reason: str) -> dict[str, Any]:
+        return {"state": "rejected", "error_code": "rights_denied", dispatch_facts.DATA: {"refused": reason}}
+
+
+def hub_links(r: R10, *numbers: int, api: int = 4) -> Links:
+    """Installs the emulated check H4c (`Links`) and a hub of `limits.api` `api`."""
+    links = Links(*numbers)
+    r.ok.hub.decider = links.decide
+    r.ok.pipeline.env.desired = {"limits": {"api": api}}
+    return links
+
+
+def tags_of(body: Mapping[str, Any], *numbers: int) -> dict[str, Any]:
+    """`dispatch_pull` the registration `body` names for the pull requests `numbers` of `REPO`."""
+    epoch = body[dispatch_facts.DATA]["epoch"]
+    key = crypto_context.pr_link_key(scope_key("wg", body["wg_id"], epoch))
+    return {"epoch": epoch, "tags": [crypto_context.pr_link_tag(key, REPO, number) for number in numbers]}
 
 
 def known_user(handle: Callable[[httpx.Request], httpx.Response | None]) -> httpx.MockTransport:

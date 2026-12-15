@@ -8,7 +8,9 @@ ADR-382); `github.comment` then reads the facts of the pull request's review com
 (`review_once.checked`, ADR-1145).
 Every type that writes a text - comments, pull requests, issues, commit messages - refuses a vendor or model
 name of AI in it first (`text_gate.vendor_free`, ADR-657). `github.rerun` checks that the run belongs to a pull request
-of the task (`actions.rerun_check`, ADR-552)."""
+of the task (`actions.rerun_check`, ADR-552); `github.workflow_dispatch` reads the open pull requests of its branch for
+the hub, which decides whether one is the task's (ADR-1259 section 3, rule E-76), and that the workflow declares
+`workflow_dispatch` there (`dispatch.check`)."""
 
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from agent_runner.github import (
     bundle,
     checkout,
     commit,
+    dispatch,
     identity,
     listing,
     merge,
@@ -56,4 +59,5 @@ PRECHECKS: dict[str, Callable[..., Any]] = {
     "github.list_commits": identity.resolved(precheck.repo_access),
     "github.get_job_logs": identity.resolved(precheck.repo_access),
     "github.rerun": identity.resolved(actions.rerun_check),
+    "github.workflow_dispatch": identity.resolved(dispatch.check),
 }

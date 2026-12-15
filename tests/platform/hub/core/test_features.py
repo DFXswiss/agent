@@ -38,6 +38,7 @@ ALL = frozenset(
         "repo_overview",
         "workspace_usage",
         "cost_monitoring",
+        "ai_value",
         "multi_agent",
         "task_handling",
         "direct_messages",
@@ -105,6 +106,7 @@ def test_the_features_the_hub_knows() -> None:
         "repo_overview",
         "workspace_usage",
         "cost_monitoring",
+        "ai_value",
         "multi_agent",
         "task_handling",
         "direct_messages",
@@ -186,10 +188,12 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: auto_fix_conflicts, cost_monitoring, device_capacity_charts, device_retirement,"
-            " direct_messages, mac_booking, milestones, multi_agent, pulls_stale_by_person, referral, repo_overview,"
-            " start_net_free, task_glance, task_handling, vm_classes, work_management, workspace_usage",
+            "features misses keys: ai_value, auto_fix_conflicts, cost_monitoring, device_capacity_charts,"
+            " device_retirement, direct_messages, mac_booking, milestones, multi_agent, pulls_stale_by_person,"
+            " referral, repo_overview, start_net_free, task_glance, task_handling, vm_classes, work_management,"
+            " workspace_usage",
         ),
+        (changed(("features", "ai_value"), drop=True), "features misses keys: ai_value"),
         (changed(("features", "device_capacity_charts"), drop=True), "features misses keys: device_capacity_charts"),
         (changed(("features", "pulls_stale_by_person"), drop=True), "features misses keys: pulls_stale_by_person"),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
@@ -300,6 +304,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "repo_overview",
                 "workspace_usage",
                 "cost_monitoring",
+                "ai_value",
                 "multi_agent",
                 "task_handling",
                 "direct_messages",
