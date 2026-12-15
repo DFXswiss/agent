@@ -21,12 +21,14 @@
   window - `from`, `to`, `step`, `rollup` - which is printed as it came, with the points).
 - `monitoring --org --capacity|--runner-usage --range`: the device capacity charts of the monitoring page
   (08-monitoring.md section 6.3, feature `device_capacity_charts`, twin of `web/src/core/monitoring/capacity.ts`):
-  `GET /v1/monitoring/capacity?org=&range=` (the free device capacity over time, in total and per device) or
+  `GET /v1/monitoring/capacity?org=&range=` (the free device capacity over time, in total and per device, with
+  `devices_truncated` and `device_points`, false when the hub left every device's points out) or
   `GET /v1/monitoring/runner-usage?org=&range=` (the runner capacity per person in core-seconds with the total);
   without `--range` both read the chart's default range, 24 hours. The hub computes every figure and the tool prints
-  it as it came, read as `capacity.ts` reads it: malformed points are left out; a malformed window (`_hub_window`, as
-  for a series), a device without `cpus` (a count or null), a person whose `share` is above 1, a malformed total or an
-  answer without its lists is `response_invalid`.
+  it as it came, read as `capacity.ts` reads it: malformed points are left out (`rows_of_points`, as `series.ts`
+  `parsePoints`); a malformed window (`_hub_window`, as for a series), a device without `cpus` (a count or null), a
+  person whose `share` is above 1, a malformed total, an answer without its lists or without the boolean
+  `device_points` of the contract is `response_invalid`.
 - `audit`: the account audit (`GET /v1/me/audit`) or with `--org` the org audit with the hub's filters
   (`GET /v1/orgs/{org}/audit`); `--verify` asks the hub to verify the org's audit chain
   (`GET /v1/orgs/{org}/audit/verify`, org admins). Malformed rows are left out. `--from`/`--to` (ISO-8601 with a time

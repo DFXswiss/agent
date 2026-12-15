@@ -2256,7 +2256,8 @@ with a fresh memory alarm, entries assigned to no device or VM), and a series of
 The two charts of the monitoring page take the ranges `1h`, `5h`, `24h`, `7d`, `30d` and `90d` (default `24h`) while
 the hub has them switched on: `monitoring --capacity` gives the free device capacity in percent per step (`points`),
 the devices counted per step (`available`) and per device its own free percent (`devices`, `devices_truncated` when the
-hub cut its device list); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
+hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
+device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
 work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
