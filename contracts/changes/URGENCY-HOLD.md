@@ -13,13 +13,13 @@ Producer: the hub; consumers: the web client and the agent tool.
 - `api/config.response.json`: `features.urgency_quota_pause` (boolean, optional: absent from a hub before it, which a client reads as off).
 - `api/objects.json#/$defs/urgency_hold` (new): `{session_id, urgency, threshold, variant, held_since, figure}`.
   `urgency` is the task's current urgency, `low`, `normal` or `high` (an `urgent` task is never held), and `threshold` its threshold, the one that decides the release, also after the urgency changed during the hold; `variant` is `general` or `fable`.
-  `figure` is `{free_percent, measured_at}` of that variant as the hub last computed it (both variants when a hold of the organization began, then every 60 s; at most about a minute old), or null when the organization has no figure or none of its current period of holds is stored.
+  `figure` is `{free_percent, measured_at}` of that variant as the hub last computed it (both variants every 60 s; at most about a minute old, null for at most one pass after the organization's first hold of a period began), or null when the organization has no figure or none of its current period of holds is stored.
   No field names a time the task continues: it continues by itself once the figure is at the threshold and the hold lasted its minimum time, at once when the urgency is raised to one whose threshold the figure reaches at that moment, and always with `urgent`.
 - `api/objects.json#/$defs/urgency_percent` (new): a percentage from 0 to 100.
 - `api/task-get.response.json`: optional `urgency_hold`, the open hold of the task's main session or null.
 - `api/subscriptions-summary.response.json`: optional `urgency_holds` = `{thresholds: {low, normal, high}, orgs: [{org_id, held, general, fable}]}`.
   `orgs` names only the organizations of the caller that hold at least one task now in the workgroups the caller reads, the most held first, then by ID; `held` counts the tasks the rule holds now in those workgroups of that organization.
-  `general` and `fable` are the organization's net free figure of each variant as the hub last computed it (at most about a minute old), null without one or when none of the organization's current period of holds is stored (a figure computed before its oldest open hold began is never shown).
+  `general` and `fable` are the organization's net free figure of each variant as the hub last computed it (every 60 s; at most about a minute old), null without one, for at most one pass after the organization's first hold of a period began, or when none of the organization's current period of holds is stored (a figure computed before its oldest open hold began is never shown).
 - `enums/attention.json`: the reason `urgency_hold` of the category `blocked` (appended).
   Its state word is `paused`, its "since" kind `paused`, its situation `paused` (overview `no_agent`) and its record carries no `wait_until`.
 - `api/objects.json#/$defs/attention_row`: the next action `urgency` (appended), raise the task's urgency.
