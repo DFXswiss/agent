@@ -14,7 +14,7 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    to the commit, so a transaction never waits for the audit lock while it holds an attention row: the attention row
    adds no cycle to the existing lock order (the order of the task, session and audit locks among the other writers is
    unchanged by this area);
-2. reads the inputs (`read_inputs`) and derives the record (`agent_hub.attention.derive`);
+2. reads the inputs (`read_inputs_all`) and derives the record (`agent_hub.attention.derive`);
 3. writes only on a change; `updated_at` grows strictly per row (at least 1 µs past the stored value), so a client
    that keeps the newest record by `updated_at` never drops a later write as stale. `seq` counts the occasions: +1
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
@@ -116,7 +116,7 @@ class Stored:
 
 @dataclass(frozen=True)
 class Read:
-    """What `read_inputs` found: the derivation inputs, the counters and the task's last state change."""
+    """What `read_inputs_all` found for a task: the derivation inputs, the counters and the task's last state change."""
 
     inputs: Inputs
     subagents_total: int
@@ -261,20 +261,15 @@ def _ids(task_ids: Sequence[UUID | str]) -> list[UUID]:
     return [UUID(str(task_id)) for task_id in task_ids]
 
 
-def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> Read:
-    """The inputs of the derivation of a known task (`read_inputs_all` of the one task)."""
-    return read_inputs_all(connection, [task_id], now)[UUID(str(task_id))]
-
-
-def read_inputs_all(connection: Connection, task_ids: Sequence[UUID | str], now: datetime) -> dict[UUID, Read]:
-    """The inputs of the derivation of known tasks, by task: each query once for all of them (ADR-1191)."""
-    ids = _ids(task_ids)
+def read_inputs_all(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> dict[UUID, Read]:
+    """The inputs of the derivation of known tasks (at least one, each with its task row), by task: each query once
+    for all of them (ADR-1191)."""
+    ordered = list(task_ids)
     found_rows = connection.execute(
         _INPUTS_ALL.format(person=person_input("t.id")),
-        {"tasks": ids, "running": list(RUNNING_OPERATION_STATES), "now": now},
+        {"tasks": ordered, "running": list(RUNNING_OPERATION_STATES), "now": now},
     ).fetchall()
     rows_by_task = {cast(UUID, row[0]): tuple(row[1:]) for row in found_rows}
-    ordered = [task_id for task_id in ids if task_id in rows_by_task]
     turns = [task_id for task_id in ordered if rows_by_task[task_id][10] is not None]
     last_turns: dict[UUID, list[Operation]] = {task_id: [] for task_id in ordered}
     if turns:
@@ -291,22 +286,20 @@ def read_inputs_all(connection: Connection, task_ids: Sequence[UUID | str], now:
         ).fetchall()
         for row in found:
             last_turns[turns[int(row[0]) - 1]].append(Operation(*row[1:]))
-    asked: dict[UUID, Operation] = {}
-    if ordered:
-        found = connection.execute(
-            _ASKED_ALL,
-            {
-                "tasks": ordered,
-                "persons": [rows_by_task[task_id][22] or _NO_PROMPT for task_id in ordered],
-                "sinces": [rows_by_task[task_id][23] or _NO_PROMPT for task_id in ordered],
-                "shown": [rows_by_task[task_id][24] for task_id in ordered],
-                "working": [
-                    rows_by_task[task_id][3] if rows_by_task[task_id][4] == WORKING else None for task_id in ordered
-                ],
-                "turns": [rows_by_task[task_id][10] for task_id in ordered],
-            },
-        ).fetchall()
-        asked = {ordered[int(row[0]) - 1]: Operation(*row[1:]) for row in found}
+    found = connection.execute(
+        _ASKED_ALL,
+        {
+            "tasks": ordered,
+            "persons": [rows_by_task[task_id][22] or _NO_PROMPT for task_id in ordered],
+            "sinces": [rows_by_task[task_id][23] or _NO_PROMPT for task_id in ordered],
+            "shown": [rows_by_task[task_id][24] for task_id in ordered],
+            "working": [
+                rows_by_task[task_id][3] if rows_by_task[task_id][4] == WORKING else None for task_id in ordered
+            ],
+            "turns": [rows_by_task[task_id][10] for task_id in ordered],
+        },
+    ).fetchall()
+    asked = {ordered[int(row[0]) - 1]: Operation(*row[1:]) for row in found}
     untold = _conflicts_untold(connection, [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle"], now)
     return {
         task_id: _read(
@@ -497,7 +490,9 @@ def refresh_all(connection: Connection, task_ids: Sequence[UUID | str], now: dat
     read back together; the frames and signals in the order of the task IDs. The tasks whose record changed."""
     ids = sorted(set(_ids(task_ids)))
     locked = _lock(connection, ids, now) if ids else {}
-    reads = read_inputs_all(connection, list(locked), now) if locked else {}
+    if not locked:  # no task, or only unknown ones
+        return set()
+    reads = read_inputs_all(connection, list(locked), now)
     changed: dict[UUID, tuple[Stored, Stored, bool, Read]] = {}
     for task_id, (current, new) in locked.items():
         read = reads[task_id]  # known: the attention row was inserted from the task row

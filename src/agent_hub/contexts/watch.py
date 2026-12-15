@@ -1066,21 +1066,14 @@ def untold(
     return found
 
 
-def task_untold(connection: Connection, task_id: UUID | str, *, now: datetime) -> bool:
-    """Whether a link the task watches (its own or one it adopted) is in a stored `conflict` past the bound
-    (`_untold`): the input of its attention record `blocked/conflict_untold` (`agent_hub.attention.derive`, rule 6),
-    which names a merge conflict. A link no report read past the bound - never reported, `checking`, or a `clean` read
-    that is old - claims no conflict: it is `untold` with its reason on the link (`untold`) and audited
-    (`untold_pass`), and leaves the task's record as it is. Whether a device is online decides only the reason, not
-    this; the scope reads only the task's links in a conflict, never every link of its workgroup (`tasks_untold` of the
-    one task)."""
-    return UUID(str(task_id)) in tasks_untold(connection, [task_id], now=now)
-
-
 def tasks_untold(connection: Connection, task_ids: Sequence[UUID | str], *, now: datetime) -> set[UUID]:
-    """The tasks of `task_ids` for which `task_untold` holds, in one query for all of them (ADR-1191; the attention
-    records of a request that refreshes many tasks, `agent_hub.attention.store.refresh_all`): each task's links in a
-    conflict of its own workgroup, as `task_untold` scopes them."""
+    """The tasks of `task_ids` of which a link they watch (their own or one they adopted) is in a stored `conflict`
+    past the bound (`_untold`), in one query for all of them (ADR-1191; `agent_hub.attention.store.refresh_all`): the
+    input of a task's attention record `blocked/conflict_untold` (`agent_hub.attention.derive`, rule 6), which names a
+    merge conflict. A link no report read past the bound - never reported, `checking`, or a `clean` read that is old -
+    claims no conflict: it is `untold` with its reason on the link (`untold`) and audited (`untold_pass`), and leaves
+    the task's record as it is. Whether a device is online decides only the reason, not this; the scope reads only each
+    task's links in a conflict of its own workgroup, never every link of a workgroup."""
     scope = (
         "l.wg_id IN (SELECT wg_id FROM hub.task WHERE id = ANY(%(tasks)s::uuid[]))"
         f" AND l.wg_id = (SELECT wg_id FROM hub.task WHERE id = {_TASK}) AND {_TASK} = ANY(%(tasks)s::uuid[])"
