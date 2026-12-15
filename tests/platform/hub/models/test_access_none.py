@@ -566,6 +566,41 @@ def test_a_decision_and_the_periodic_check_side_by_side_tell_once(keys: Keys) ->
     assert _notices(keys) == [(admin, keys.org, format_time(release)) for admin in _admins(keys)]
 
 
+class _Recorded:
+    """A connection that records the statements it runs, in their order."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+        self.statements: list[str] = []
+
+    def execute(self, query: str, *params: Any) -> Any:
+        self.statements.append(query)
+        return self.connection.execute(query, *params)
+
+
+def test_the_notice_takes_the_audit_lock_before_the_lock_of_its_organization(keys: Keys) -> None:
+    """Review 1 at 4e42050: a decision made again for several sessions in one transaction may reach the notice
+    without the lock of the audit chain (a waiting order of the second program's own step walks no `pool`), and a
+    placement holds that lock before it reaches the notice. The rule takes the audit lock first, so every
+    transaction takes the two in one order and none waits for the other in a cycle; the job's check gets both too."""
+    _platform(keys)
+    release = keys.hub.clock() + timedelta(hours=1)
+    _used_up(keys, release)
+    assert _decide(keys, _session(keys, keys.device), keys.hub.clock(), applied=True) is not None
+    with keys.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        recorded = _Recorded(connection)
+        rules.no_access_rule(recorded, UUID(keys.org), release, keys.hub.clock())  # type: ignore[arg-type]
+        locks = [index for index, query in enumerate(recorded.statements) if "pg_advisory_xact_lock" in query]
+        assert len(locks) == 2
+        assert recorded.statements[locks[0]].count("%s") == 1  # the audit chain: one key
+        assert "hashtext" in recorded.statements[locks[1]]  # then the organization's notice
+        held = connection.execute(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+        ).fetchone()
+        assert held is not None
+        assert held[0] == 2
+
+
 def test_a_failed_check_of_the_outages_stops_no_pass(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """The check per organization of a pass fails (a database error): it is logged, the pass ends as before and tells
     nobody."""
