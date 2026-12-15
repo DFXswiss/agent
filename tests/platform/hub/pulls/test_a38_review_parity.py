@@ -108,6 +108,30 @@ def test_a_schema_of_another_type_is_an_invalid_review_never_an_error(value: str
     assert answer.result == "invalid"
 
 
+def with_defects(body: str, defects: str) -> str:
+    """A second-run review comment with defects whose count is `defects`, in its block and its visible result."""
+    old = re.search(r'"defects"\s*:\s*(\d+)', body)
+    assert old is not None
+    changed = re.sub(r'"defects"\s*:\s*\d+', f'"defects":{defects}', body, count=1)
+    return re.sub(rf"`defects` {old.group(1)}\b", f"`defects` {defects}", changed)
+
+
+def test_a_defect_count_beyond_the_column_is_an_invalid_review() -> None:
+    """Review 1 of #1166 on b0afe30a: a Review 2 comment with `defects` above 2^31-1 was read as a review the hub
+    could not store (`hub.core_review.defects` is an integer), and its write stopped the reader."""
+    body = next(
+        text
+        for text in (path.read_text(encoding="utf-8") for path in BODIES)
+        if (answer := hub.read_comment(text)) is not None and answer.run == 2 and answer.result == "defects"
+    )
+    kept = hub.read_comment(with_defects(body, str(hub.DEFECTS_MAX)))
+    assert kept is not None
+    assert (kept.result, kept.defects) == ("defects", hub.DEFECTS_MAX)
+    beyond = hub.read_comment(with_defects(body, str(hub.DEFECTS_MAX + 1)))
+    assert beyond is not None
+    assert (beyond.result, beyond.defects) == ("invalid", None)
+
+
 def test_no_body_is_no_review() -> None:
     assert hub.read_comment(None) is None
     assert not hub.mixes_report_and_review(None)

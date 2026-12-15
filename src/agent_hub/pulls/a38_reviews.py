@@ -987,6 +987,10 @@ def declaration_reasons(body: str) -> list[str]:
     return reasons
 
 
+DEFECTS_MAX = 2**31 - 1
+"""The largest `defects` the hub stores (`hub.core_review.defects` is a PostgreSQL integer)."""
+
+
 def read_comment(body: str | None) -> Review | None:
     """The review a comment holds (module docstring); None for a comment that is no A38 review comment."""
     if body is None or not looks_like_review(body):
@@ -1002,5 +1006,8 @@ def read_comment(body: str | None) -> Review | None:
         # Anyone may comment on a core pull request: whatever the body holds (a number beyond the digit limit, a
         # nesting beyond the recursion limit, a list where a string belongs, ...), it is at most an invalid review and
         # never an error that stops the reader.
+        return Review(run, None, "invalid", None)
+    if not 0 <= defects <= DEFECTS_MAX:
+        # `hub.core_review.defects` is an integer: a count beyond it is no review the hub can keep.
         return Review(run, None, "invalid", None)
     return Review(run, head, "defects" if defects > 0 else "no_defect", defects)

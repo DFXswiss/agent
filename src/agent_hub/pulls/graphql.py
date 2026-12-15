@@ -292,6 +292,21 @@ def parse_checks(nodes: Sequence[Any]) -> list[Check]:
     return list(found.values())
 
 
+def branch_checks(nodes: Sequence[Any]) -> list[Check]:
+    """The checks of a listed branch's head: as `parse_checks`, but a context the hub cannot parse or store (a name
+    with a NUL character, set by anyone with write access or an App) is left out instead of refusing the whole
+    reconciliation page of the repository."""
+    found: dict[tuple[str, str, str], Check] = {}
+    for node in nodes:
+        try:
+            checks = parse_checks([node])
+        except AnswerInvalid:
+            continue
+        for check in checks:
+            found[(check.kind, check.workflow, check.name)] = check
+    return list(found.values())
+
+
 @dataclass(frozen=True)
 class Listed:
     """The state fields of an open pull request in the reconciliation's list."""
@@ -361,7 +376,7 @@ def _branch(repository: Any, index: int, name: str) -> Branch:
         name,
         _text(commit, "oid"),
         _text(rollup, "state"),
-        tuple(parse_checks(_list(rollup, "contexts", "nodes"))),
+        tuple(branch_checks(_list(rollup, "contexts", "nodes"))),
     )
 
 

@@ -163,6 +163,18 @@ def test_an_optional_text_postgresql_cannot_store_counts_as_missing() -> None:
     assert graphql._optional_text({"body": "fine"}, "body") == "fine"
 
 
+def test_a_listed_branch_leaves_out_a_check_it_cannot_store() -> None:
+    """Review 1 of #1166 on b0afe30a: a check name with a NUL on a listed branch's head refused the whole first page
+    of the reconciliation, every pass. The branch keeps its other checks."""
+    nodes = [check_run("a\x00b", 1), check_run("build", 2), status("x\x00y", node_id="SC_bad"), status("ci/ok")]
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_checks(nodes)
+    names = sorted(check.name for check in graphql.branch_checks(nodes))
+    assert "build" in names
+    assert "ci/ok" in names
+    assert not any("\x00" in name for name in names)
+
+
 def test_checks_runs_suites_and_statuses() -> None:
     nodes = [
         check_run("build", 1),

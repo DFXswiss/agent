@@ -495,6 +495,18 @@ def test_a_title_postgresql_cannot_store_does_not_stop_the_reader(scene: Scene) 
     assert stored == (len(scene.github.repos[NAME].pulls) - 1,)
 
 
+def test_a_check_name_postgresql_cannot_store_on_a_listed_branch_does_not_stop_the_repository(scene: Scene) -> None:
+    """Review 1 of #1166 on b0afe30a: a check run with a NUL in its name on a listed branch's head refused the whole
+    first page of the reconciliation, so no pull request of the repository was read. The check is left out now."""
+    branch = next(iter(scene.github.repos[NAME].branches.values()))
+    branch.contexts.append(check_run("a\x00b", 77))
+    scene.run()
+    stored = scene.one(
+        "SELECT count(*) FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.full_name = %s", NAME
+    )
+    assert stored == (len(scene.github.repos[NAME].pulls),)
+
+
 def test_a_failed_write_leaves_the_queue_whole(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     scene.run()
     scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "comment")
