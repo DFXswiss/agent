@@ -2825,6 +2825,10 @@ def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[An
             # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
             # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
             continue
+        if name.startswith("audit_pr_"):
+            # a partial index of `hub.audit` for the action `pr.outcome` (migration 20261214164819_routing_indexes):
+            # an index holds no rows of its own, no pull-request data
+            continue
         if name.startswith("pr_fix") or name == "pull_id":
             # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
             # the core repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
