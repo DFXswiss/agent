@@ -179,19 +179,22 @@ _EVER = (
 )
 """Every subscription that ever served one of the organization's sessions (a null closes the list): found by skipping
 from one subscription to the next on the index `subscription_usage_org_credential` (`org_id`, `credential_id`,
-`slot`), one probe per subscription, so the time grows with the subscriptions, not with their usage rows."""
-_SERVED_IN_SPAN = (
-    "JOIN LATERAL (SELECT 1 FROM hub.subscription_usage s WHERE s.org_id = %(org)s AND s.credential_id = ever.id"
-    " AND s.slot >= %(start)s AND s.slot < %(end)s LIMIT 1) hit ON true"
+`slot`), one probe per subscription, so the time grows with the subscriptions, not with their usage rows. The order
+keeps a sequential scan out: it would have to read and sort every row of the organization."""
+_FIRST_SLOT = (
+    "(SELECT min(s.slot) FROM hub.subscription_usage s WHERE s.org_id = %(org)s AND s.credential_id = {record}{span})"
 )
-"""SQL joined to a subscription `ever.id` of `_EVER`: a row when it served one of the organization's sessions in the
-span, one probe of the same index (all three conditions are its columns, so no row of another organization or slot is
-read). A lateral subquery with `LIMIT` is never turned into a join over the usage rows, whatever the planner's
-estimates (an `EXISTS` may become a semi-join or a hashed subplan that reads them all)."""
+"""SQL: the first slot in which the subscription `record` served one of the organization's sessions (in the span with
+`span`), null when it never did - one probe of `subscription_usage_org_credential`. The planner answers `min` of the
+index's last column, under equality on the others, by the index's first entry; a sequential scan would have to read
+every row. A probe with `LIMIT 1` instead let the planner's estimate (an organization holding most rows, a handful of
+subscriptions) choose a sequential scan that stops at the first match: for a subscription without a row that is every
+row of the table, per named subscription (23 s for 500 named ones on the volume data set)."""
+_SERVED_IN_SPAN = _FIRST_SLOT.format(record="ever.id", span=" AND s.slot >= %(start)s AND s.slot < %(end)s")
 _SUBSCRIPTIONS = (
     f"WITH RECURSIVE {_EVER},"
     " found AS MATERIALIZED (SELECT r.id, true AS by_use, false AS served FROM unnest(%(released)s::uuid[]) r(id)"
-    f" UNION ALL SELECT ever.id, false, true FROM ever {_SERVED_IN_SPAN} WHERE ever.id IS NOT NULL),"
+    f" UNION ALL SELECT ever.id, false, true FROM ever WHERE ever.id IS NOT NULL AND {_SERVED_IN_SPAN} IS NOT NULL),"
     " x AS (SELECT c.id, c.created_at, bool_or(f.by_use) AS by_use, bool_or(f.served) AS served,"
     " greatest(c.created_at, %(start)s) AS a_from, %(until)s::timestamptz AS a_to,"
     " (SELECT a.tier FROM hub.subscription_tier_assignment a WHERE a.org_id = %(org)s AND a.credential_id = c.id"
@@ -527,17 +530,13 @@ def overview(
 # --- the settings ---
 
 _COUNTED_EVER = (
-    "SELECT c.id FROM hub.credential c"
-    " LEFT JOIN LATERAL (SELECT true AS served FROM hub.subscription_usage s"
-    " WHERE s.org_id = %(org)s AND s.credential_id = c.id LIMIT 1) u ON true"
-    " WHERE c.kind = 'claude_subscription' AND c.id = ANY(%(ids)s)"
-    " AND (c.id = ANY(%(released)s::uuid[]) OR u.served)"
+    "SELECT c.id FROM hub.credential c WHERE c.kind = 'claude_subscription' AND c.id = ANY(%(ids)s)"
+    f" AND (c.id = ANY(%(released)s::uuid[]) OR {_FIRST_SLOT.format(record='c.id', span='')} IS NOT NULL)"
 )
 """The subscriptions of `ids` the organization counts in some span (ADR-1164 section 4): released for it now by the
-one rule (`released`, `_released`) or having served one of its sessions - one probe per named subscription of the index
-`subscription_usage_org_credential` (`org_id`, `credential_id`, `slot`), whatever the number of its usage rows, in a
-lateral subquery with `LIMIT` (as `_SERVED_IN_SPAN`). A member's own primary record is never released by the rule and
-so is counted only by that probe."""
+one rule (`released`, `_released`) or having served one of its sessions - one probe per named subscription that is not
+released (`_FIRST_SLOT`), whatever the number of its usage rows. A member's own primary record is never released by
+the rule and so is counted only by that probe."""
 _NEWEST_PRICES = (
     "SELECT t.tier, n.monthly_price_micro_usd, n.valid_from, n.set_by FROM unnest(%(tiers)s::text[]) AS t(tier)"
     " JOIN LATERAL (SELECT p.monthly_price_micro_usd, p.valid_from, p.set_by FROM hub.subscription_tier_price p"
