@@ -221,6 +221,25 @@ def test_a_work_vm_with_the_id_of_a_ci_vm_of_another_session_stays_a_work_vm(wat
     assert watch.desk.rows(KINDS_SQL) == [("session", True), ("workvm", True)]
 
 
+def test_two_ci_vms_with_one_id_are_both_recorded(watch: Watch) -> None:
+    """A CI VM that drew the random ID of an earlier CI VM of another session is a CI VM of its own: the pass records
+    it beside the earlier one (one row per VM ID and session) and moves its hours to CI."""
+    session = ci_scene(watch)
+    (other,) = sessions(watch, watch.mine.default_wg, watch.admin.id, [(3, None)])
+    for owner in (other, session):
+        watch.desk.execute(
+            "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+            " VALUES (%s, 'wvm-0c1c1c1c', 'ci', 'held', 0, 60000)",
+            owner,
+        )
+        with watch.hub.pool.connection() as connection:
+            roll_up(connection, watch.now())
+    assert sorted(watch.desk.rows("SELECT vm_id, session_id::text FROM hub.ci_vm")) == sorted(
+        [("wvm-0c1c1c1c", other), ("wvm-0c1c1c1c", session)]
+    )
+    assert_moved_to_ci(watch)
+
+
 def hour_rows(watch: Watch, wg: str, user: str, at: Any, core: float, *, kind: str = "session") -> None:
     """A row of `runner_usage_hour` and its rows of the kind and the person's day, as the rollup pass writes them."""
     watch.desk.execute(

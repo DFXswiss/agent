@@ -137,6 +137,14 @@ describe('the device capacity on the start page', () => {
     expect((await screen.findAllByTestId('monitoring.hours.pending')).at(-1)).toHaveTextContent(
       /^The hours before .+ are still being computed/,
     );
+    // the data table names the hub's total of each hour, "–" for the hour without a figure
+    const partly = (await screen.findAllByTestId('monitoring.hours.person')).at(-1)!;
+    fireEvent.click(within(partly).getByTestId('monitoring.chart.table-toggle'));
+    const totals = within(partly).getAllByTestId('monitoring.chart.table.total.value');
+    expect(totals).toHaveLength(2);
+    // newest first: the hour with a figure, then the one before the bound
+    expect(totals[0]).not.toHaveTextContent(/^–$/);
+    expect(totals[1]).toHaveTextContent(/^–$/);
   });
 
   it('says when nothing of the range is computed yet', async () => {

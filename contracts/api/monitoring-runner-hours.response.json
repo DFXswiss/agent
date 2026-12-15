@@ -47,7 +47,7 @@
             "$ref": "../common.json#/$defs/time"
           },
           "core_seconds": {
-            "description": "everybody's core-seconds of the hour; null before complete_from",
+            "description": "everybody's core-seconds of the hour; null before complete_from and for an hour not begun by the hub clock (the end of a 30d or 90d window)",
             "anyOf": [
               {
                 "type": "number",
@@ -80,7 +80,7 @@
             "minimum": 0
           },
           "core_seconds": {
-            "description": "per hour of `hours`, in its order, the core-seconds; null for an hour before complete_from",
+            "description": "per hour of `hours`, in its order, the core-seconds; null for an hour before complete_from and for an hour not begun by the hub clock",
             "type": "array",
             "items": {
               "anyOf": [
@@ -127,7 +127,7 @@
               "minimum": 0
             },
             "core_seconds": {
-              "description": "per hour of `hours`, in its order, the core-seconds; null for an hour before complete_from",
+              "description": "per hour of `hours`, in its order, the core-seconds; null for an hour before complete_from and for an hour not begun by the hub clock",
               "type": "array",
               "items": {
                 "anyOf": [
@@ -180,7 +180,7 @@
             ]
           },
           "core_seconds": {
-            "description": "per hour of `hours`, in its order, the core-seconds; null for an hour before complete_from",
+            "description": "per hour of `hours`, in its order, the core-seconds; null for an hour before complete_from and for an hour not begun by the hub clock",
             "type": "array",
             "items": {
               "anyOf": [

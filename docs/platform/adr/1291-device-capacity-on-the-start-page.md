@@ -63,7 +63,7 @@ The start page shows the part only once the organization's log is verified for t
 - "Per hour by kind": Claude sessions, Ubuntu VMs and CI.
 
 No figure of their own stands above them, so the start page keeps the six figures of ADR-1189 §9 (C14); the tooltip and the data table name the hub's total of each hour.
-An hour the hub has not computed yet stays a gap, with the sentence that names from when the hours are complete.
+An hour the hub has not computed yet stays a gap, with the sentence that names from when the hours are complete; an hour not begun by the hub clock (the end of a `30d` or `90d` window) stays a gap as well, its total in the data table "–".
 On the monitoring page the two charts stand below the two capacity charts, closed until asked for like them (ADR-796 C6, `urlKey` `hours`).
 
 ### 4. The measurement
@@ -72,10 +72,12 @@ On the monitoring page the two charts stand below the two capacity charts, close
 `hub.runner_usage_hour_kind` holds its sums per workgroup, hour and kind, `hub.runner_usage_person_day` per workgroup, UTC day and person.
 The rollup pass recomputes every hour a received sample or a newly recorded CI VM touches, in the transaction of the rollups (`TOUCHED_HOURS`, `HOURS_FILL`), and the two sum tables from it; it back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`backfill_hours`, `metric_rollup_cursor.hours_before`).
 A key an hour no longer holds (an entity whose kind changed) keeps its row with 0, in the pass and in the back-fill alike: no row is deleted (E-66), and nothing is counted twice.
-The route reads the rows only from the back-fill's bound on and answers an hour before it with null, never 0.
+The route reads the rows only from the back-fill's bound on and answers an hour before it, and an hour the hub clock has not reached, with null, never 0.
 The newest hour counts what the rollup pass has written of it, so it lags up to one pass (5 minutes).
 
-The kind of a work VM: `hub.ci_vm` names every CI VM; each rollup pass adds the VMs that `reservation_counter` counts with `vm_kind` `ci` and it does not know yet, with the session that bore them and the time of the pass (`agent_hub.monitoring.rollup.CI_VMS_FILL`, by the partial index `reservation_counter_ci`).
+The kind of a work VM: `hub.ci_vm` names every CI VM by its ID and the session that bore it.
+A VM ID is random: a later CI VM of another session with the ID of an earlier one is a row of its own, and a work VM of another session with such an ID stays a work VM.
+Each rollup pass adds the pairs that `reservation_counter` counts with `vm_kind` `ci` and it does not know yet, with the time of the pass (`agent_hub.monitoring.rollup.CI_VMS_FILL`, by the partial index `reservation_counter_ci`).
 The handler of the `runtime` item stays as it was, so the open call `POST /v1/device/outbox` (ADR-1191 §5) gets no further statement.
 A CI VM whose first `runtime` item arrives after its samples - by any delay, the items and the samples drain through separate queues of the runner - is counted as a work VM only until the pass that takes it in, which recomputes every hour of its rollups.
 The migration adds every VM `reservation_counter` holds with `vm_kind` `ci`: the same items, recorded since the hub keeps that counter (migration `0070_task_consumption`, whose prices start on 2026-12-02).

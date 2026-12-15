@@ -3,7 +3,8 @@
 // measured CPU core-seconds of the organization's sessions, work VMs and CI VMs the caller reads - everybody's per hour,
 // one line per person (the most first; beyond four people the first three and the hub's sum of the others) and one per
 // kind (`session`: Claude sessions, `workvm`: Ubuntu VMs, `ci`: CI runs). An hour before the bound the hub's back-fill
-// reached (`complete_from`) has no figure (null), never 0.
+// reached (`complete_from`), and an hour not begun by the hub clock (the end of a `30d` or `90d` window), has no figure
+// (null), never 0.
 //
 // The hub sums every figure; this module only reads the answer and lays the lines out as the stacked bars of the two
 // charts (`runnerHoursChart`), one per split, as the token use per hour of a workspace does
@@ -168,6 +169,6 @@ export function runnerHoursChart(found: RunnerHours, split: HoursSplit): ChartDa
   };
 }
 
-/** The hub's total of every hour while every hour is known (the tooltip names it), else null. */
-export const hourTotals = (found: RunnerHours): readonly number[] | null =>
-  found.hours.every((hour) => hour.coreSeconds !== null) ? found.hours.map((hour) => hour.coreSeconds as number) : null;
+/** The hub's total of every hour (the tooltip and the data table name it), null for an hour without a figure. */
+export const hourTotals = (found: RunnerHours): readonly (number | null)[] =>
+  found.hours.map((hour) => hour.coreSeconds);

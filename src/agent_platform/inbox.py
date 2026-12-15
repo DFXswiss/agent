@@ -378,8 +378,8 @@ def _hours_line(item: object, key: str, valid: Any, count: int, *, nullable: boo
 def runner_hours(account: Account, org: str, range_id: str) -> dict[str, Any]:
     """The used device capacity of `org` per UTC hour of `range_id` (`GET /v1/monitoring/runner-hours`, ADR-1291): per
     hour everybody's core-seconds, one line per person shown (the first three and `people_rest` beyond four, with
-    `people_count`) and one per kind (`session`, `workvm`, `ci`), null for an hour before `complete_from`; every figure
-    the hub's, a malformed answer is `response_invalid`."""
+    `people_count`) and one per kind (`session`, `workvm`, `ci`), null for an hour before `complete_from` or not begun
+    by the hub clock; every figure the hub's, a malformed answer is `response_invalid`."""
     uuid_argument(org)
     answer = account.call("GET", f"/v1/monitoring/runner-hours?{urlencode({'org': org, 'range': range_id})}")
     hours, people, kinds, rest = (answer.get(name) for name in ("hours", "people", "kinds", "people_rest"))

@@ -2295,7 +2295,8 @@ work VMs with the mean cores and the share (`people`, most first) and the `total
 `monitoring --runner-hours` (while the hub has `start_device_capacity` on) gives per UTC hour of the range everybody's
 core-seconds (`hours`), one line per kind (`kinds`: `session`, `workvm`, `ci`) and the people of the start page's bars
 (`people`: all while at most four used capacity, else the three who used most and `people_rest`, with `people_count`);
-an hour before `complete_from` has null figures.
+an hour before `complete_from` and an hour not begun by the hub clock (the end of a `30d` or `90d`
+window) have null figures.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
 since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole

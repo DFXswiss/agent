@@ -586,13 +586,14 @@ _HOUR_SUMS = (
 its owner and workgroup from `runner_usage_entity`."""
 _HOUR_UPSERT = " ON CONFLICT (wg_id, ts, owner_id, kind) DO UPDATE SET core_seconds = EXCLUDED.core_seconds"
 CI_VMS_FILL = (
-    "INSERT INTO hub.ci_vm (vm_id, session_id) SELECT DISTINCT ON (r.vm_id) r.vm_id, r.session_id"
+    "INSERT INTO hub.ci_vm (vm_id, session_id) SELECT DISTINCT r.vm_id, r.session_id"
     " FROM hub.reservation_counter r WHERE r.vm_kind = 'ci'"
-    " AND NOT EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = r.vm_id)"
-    " ORDER BY r.vm_id, r.session_id ON CONFLICT (vm_id) DO NOTHING"
+    " AND NOT EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = r.vm_id AND c.session_id = r.session_id)"
+    " ON CONFLICT (vm_id, session_id) DO NOTHING"
 )
 """Add the CI VMs `reservation_counter` names that `hub.ci_vm` does not know yet (by the partial index
-`reservation_counter_ci`), each with the session that bore it and `recorded_at` the start of this pass: the runner
+`reservation_counter_ci`), by VM ID and session - a later CI VM of another session that drew the random ID of an earlier
+one is a CI VM of its own -, each with `recorded_at` the start of this pass: the runner
 samples a CI VM as a work VM, and only its `runtime` items, which the counter adds up, name it a CI VM. Before
 `HOURS_FILL`, whose `TOUCHED_HOURS` then recomputes every hour of the new CI VMs' rollups."""
 _SINCE_CURSOR = "(SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1) - make_interval(secs => %(late)s)"

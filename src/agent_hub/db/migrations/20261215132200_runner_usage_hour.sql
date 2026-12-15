@@ -13,8 +13,9 @@
 -- the partial index `reservation_counter_ci`), with the session that bore it - the session that created the pull
 -- request, by which the export of an org takes the row - and `recorded_at`, the start of that pass: the same pass
 -- recomputes every hour of the VM's rollups, so a CI VM known after its samples moves to CI however late its `runtime`
--- item arrives. The handler of `runtime` itself does nothing more. Back-fill: every VM the counter holds with `vm_kind`
--- `ci` at this migration (`recorded_at` the epoch: the back-fill of the hours below counts them as CI from the start).
+-- item arrives. The handler of `runtime` itself does nothing more. One row per VM ID and session: a VM ID is random, so a
+-- later CI VM of another session that drew the ID of an earlier one is recorded as well. Back-fill: every VM and session
+-- the counter holds with `vm_kind` `ci` at this migration (`recorded_at` the epoch: the back-fill of the hours below counts them as CI from the start).
 --
 -- `runner_usage_hour`: per workgroup, UTC hour (a multiple of 3600 s since the epoch), owner and kind (`session`, a
 -- work VM `workvm`, a CI VM `ci`) the sum of the core-seconds of the 5-minute rollups (`metric_rollup`, the term
@@ -32,9 +33,11 @@
 -- number of rows, whatever the number of people.
 
 CREATE TABLE hub.ci_vm (
-  vm_id       text        PRIMARY KEY CHECK (char_length(vm_id) BETWEEN 1 AND 63),
-  session_id  uuid        NULL,
-  recorded_at timestamptz NOT NULL DEFAULT now()
+  vm_id       text        NOT NULL CHECK (char_length(vm_id) BETWEEN 1 AND 63),
+  session_id  uuid        NOT NULL,
+  recorded_at timestamptz NOT NULL DEFAULT now(),
+  -- a VM ID is random: a later CI VM of another session that drew the same ID is a row of its own
+  PRIMARY KEY (vm_id, session_id)
 );
 CREATE INDEX ci_vm_session ON hub.ci_vm (session_id);
 -- the CI VMs recorded since the last pass, whose hours the pass recomputes
@@ -43,9 +46,9 @@ CREATE INDEX ci_vm_recorded ON hub.ci_vm (recorded_at);
 CREATE INDEX reservation_counter_ci ON hub.reservation_counter (vm_id) INCLUDE (session_id) WHERE vm_kind = 'ci';
 
 INSERT INTO hub.ci_vm (vm_id, session_id, recorded_at)
-  SELECT DISTINCT ON (vm_id) vm_id, session_id, '1970-01-01T00:00:00Z' FROM hub.reservation_counter
-  WHERE vm_kind = 'ci' ORDER BY vm_id, session_id
-  ON CONFLICT (vm_id) DO NOTHING;
+  SELECT DISTINCT vm_id, session_id, '1970-01-01T00:00:00Z'::timestamptz FROM hub.reservation_counter
+  WHERE vm_kind = 'ci'
+  ON CONFLICT (vm_id, session_id) DO NOTHING;
 
 REVOKE ALL ON hub.ci_vm FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.ci_vm TO {writer};

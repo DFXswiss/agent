@@ -56,6 +56,23 @@ export const PARTLY = {
   ],
 };
 
+/** The second hour has not begun by the hub clock (the end of a 30d or 90d window): it has no figure. */
+export const NOT_BEGUN = {
+  ...RUNNER_HOURS,
+  total: 5400,
+  hours: [
+    { start: H1, core_seconds: 5400 },
+    { start: H2, core_seconds: null },
+  ],
+  people: [{ user_id: USER_A, total: 5400, core_seconds: [5400, null] }],
+  people_count: 1,
+  kinds: [
+    { kind: 'session', total: 900, core_seconds: [900, null] },
+    { kind: 'workvm', total: 3600, core_seconds: [3600, null] },
+    { kind: 'ci', total: 900, core_seconds: [900, null] },
+  ],
+};
+
 /** The back-fill has not started: nothing is known. */
 export const PENDING = {
   ...RUNNER_HOURS,

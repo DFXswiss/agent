@@ -2881,7 +2881,7 @@ Follow-up requests
     `{since,until,complete_from|null,total|null,hours:[{start,core_seconds|null}],people:[{user_id,total,core_seconds:[…]}],people_count,people_rest:{count,total,core_seconds:[…]}|null,kinds:[{kind,total|null,core_seconds:[…]}]}`: the used device capacity per UTC hour (08-monitoring.md §6.3a).
     `hours` holds every UTC hour from the one holding the window's start (`since`) to the one holding its end (`until`), oldest first; each line holds one value per hour in that order.
     `kinds` is always `session`, `workvm`, `ci` in this order; `people` every person with use while there are at most four, else the three who used most, with `people_rest` the sum of the others (null else) and `people_count` the number of people; people by total (descending), then `user_id`.
-    Every figure is in core-seconds and null for an hour before `complete_from` (from where the hub's hours are complete; null while none is); `total` null while no hour is complete.
+    Every figure is in core-seconds, null for an hour before `complete_from` (from where the hub's hours are complete; null while none is) and for an hour not begun by the hub clock (the end of a `30d` or `90d` window); `total` null while no hour is complete.
     Errors as for `GET /v1/monitoring/capacity`; read log `read.monitoring.runner_hours`.
 - While the hub switch `start_device_capacity` is off, the route does not exist and answers like any unknown path.
 - Endpoint: `GET /v1/orgs/{org}/audit`

@@ -82,7 +82,7 @@ function HoursBars({
               ? name(part.key)
               : t(`monitoring.hours.kind.${part.key}`),
         )}
-        {...(totals === null ? {} : { totals: { label: t('monitoring.hours.total'), values: totals } })}
+        totals={{ label: t('monitoring.hours.total'), values: totals }}
         format={coreHours}
         formatAxis={(value) => formatCompact(value / HOUR, locale)}
         // the time of an hour's start without seconds, the date in front when it is not today (ADR-796)

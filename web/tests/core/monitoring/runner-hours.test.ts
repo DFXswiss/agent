@@ -23,7 +23,7 @@ import { setConfig } from '../../../src/core/store/slices/config';
 import { DEVICE_CAPACITY_CHARTS } from '../../../src/core/work/features';
 import { CONFIG } from '../account/hub';
 import { ORG, USER_A, USER_B } from './capacity-fixtures';
-import { H1, H2, MANY_PEOPLE, NOBODY, PARTLY, PENDING, RUNNER_HOURS } from './runner-hours-fixtures';
+import { H1, H2, MANY_PEOPLE, NOBODY, NOT_BEGUN, PARTLY, PENDING, RUNNER_HOURS } from './runner-hours-fixtures';
 
 describe('the answer of the used device capacity per hour', () => {
   it('reads every hour, person and kind as the hub sent them', () => {
@@ -123,9 +123,11 @@ describe('the bars of a split', () => {
     expect(runnerHoursChart(parseRunnerHours(PARTLY), 'person').series[0]!.values).toEqual([null, 3600]);
   });
 
-  it('names the hub total of every hour only while every hour is known', () => {
+  it('names the hub total of every hour, null for an hour without a figure', () => {
     expect(hourTotals(parseRunnerHours(RUNNER_HOURS))).toEqual([5400, 3600]);
-    expect(hourTotals(parseRunnerHours(PARTLY))).toBeNull();
+    expect(hourTotals(parseRunnerHours(PARTLY))).toEqual([null, 3600]);
+    // the hours after the hub clock at the end of a 90-day window
+    expect(hourTotals(parseRunnerHours(NOT_BEGUN))).toEqual([5400, null]);
   });
 });
 
