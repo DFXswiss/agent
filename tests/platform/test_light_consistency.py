@@ -81,6 +81,7 @@ LISTED = {
         "tests/platform/runner/queries/test_wiring.py",
         "tests/platform/runner/requests/test_shape.py",
         "tests/platform/runner/test_model_credentials_never.py",
+        "tests/platform/test_affected_tests.py",
         "tests/platform/test_agent_ci_check.py",
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_agent_person_parity.py",

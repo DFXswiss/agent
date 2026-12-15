@@ -7,7 +7,7 @@ A test file that fits this rule and is on neither the list nor this inventory is
 ## The scan
 
 Every file of `tests/platform` and every Vitest file of the web project `node` ran once without PostgreSQL and without network, on four CPUs.
-100 files are light and on the list; the other files fall into these categories.
+101 files are light and on the list; the other files fall into these categories.
 
 | Category | Files | Meaning |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Every file of `tests/platform` and every Vitest file of the web project `node` r
 | logic | 688 | tests code and checks no repository file |
 | network | 205 | needs a socket to a service or the internet |
 | fails-here | 29 | needs root, a tool or an install the job lacks |
-| slow | 11 | passes, in more than 10 s |
+| slow | 10 | passes, in more than 10 s, and either checks no repository file or takes more than 30 s |
 | browser | 5 | needs Playwright and Chromium |
 | git-history | 4 | needs `origin/develop` or GitHub |
 
@@ -26,7 +26,6 @@ A consistency test that needs the test PostgreSQL (for example `tests/platform/h
 
 - `tests/platform/contracts/test_audit_details.py` - slow, 33.5 s: the hub enforces exactly the audit detail schemas of `contracts/audit/`.
 - `tests/platform/contracts/test_schemas.py` - slow, 75.0 s: every contract schema is valid Draft 2020-12, closed and resolves its references.
-- `tests/platform/test_affected_tests.py` - slow, 31.2 s: the tests a merge touches, through `scripts/affected_tests.py` on temporary repositories.
 - `tests/platform/test_ci_start_rule.py` - slow, 32.4 s: the CI start rule in the workflows and the pinned gate script.
 - `tests/platform/test_release_gate.py` - slow, 106.0 s: the release gate workflow `platform-release-gate.yml`.
 - `tests/platform/guest/test_contract_version.py` - git-history, 1.6 s: the contracts of a guest version need `git merge-base origin/develop HEAD`.
