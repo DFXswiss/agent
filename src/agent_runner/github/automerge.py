@@ -746,13 +746,15 @@ check run is named `nothing to run` or `<calling job> / nothing to run`."""
 
 def documented_skip(run: Mapping[str, Any], ignored: frozenset[int]) -> bool:
     """A check run that is no result of the head (`ran_state`): a placeholder (`placeholder`), a run of a workflow the
-    trusted lifecycle ignores (its check suite in `ignored`, `ignored_suites`), or the skipped `nothing to run` job of a
-    canceller (`CANCELLER_JOB`)."""
-    if placeholder(run) or (run.get("suite") is not None and run.get("suite") in ignored):
+    trusted lifecycle ignores (its check suite in `ignored`, `ignored_suites`), or - only for a run GitHub names no
+    check suite for, where the suite cannot decide - the skipped `nothing to run` job of a canceller (`CANCELLER_JOB`).
+    A run with a suite outside `ignored` is a result, whatever its name."""
+    suite = run.get("suite")
+    if placeholder(run) or (suite is not None and suite in ignored):
         return True
     name = str(run["name"])
     canceller = name == CANCELLER_JOB or name.endswith(" / " + CANCELLER_JOB)
-    return canceller and run["status"] == "completed" and run["conclusion"] == "skipped"
+    return suite is None and canceller and run["status"] == "completed" and run["conclusion"] == "skipped"
 
 
 def ran_state(
@@ -2116,8 +2118,8 @@ REFUSERS: Mapping[str, str] = {
     "upstream_error": "GitHub",
     "github_not_connected": "The device (the workgroup's merge account could not be opened)",
     "rights_denied": (
-        "GitHub's rules (405) or the device's own check right before the merge call (a protected base, the merge"
-        " criteria, the text, the reviews or the light checks)"
+        "GitHub (its rules, or the merge account's rights) or the device's own check right before the merge call (a"
+        " protected base, the merge criteria, the text, the reviews or the light checks)"
     ),
     "merge_outdated": "GitHub (409, the head moved) or the device's own migration check against the base",
 }

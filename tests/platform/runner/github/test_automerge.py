@@ -842,17 +842,49 @@ def agent_head(*, suites: bool = True) -> list[dict[str, Any]]:
 AGENT_IGNORED = frozenset(range(11, 17))
 
 
-@pytest.mark.parametrize("ignored", [AGENT_IGNORED, frozenset()])
-@pytest.mark.parametrize("suites", [True, False])
+@pytest.mark.parametrize(("ignored", "suites"), [(AGENT_IGNORED, True), (AGENT_IGNORED, False), (frozenset(), False)])
 def test_the_cancellers_of_a_dfxswiss_agent_head_are_no_result(ignored: frozenset[int], suites: bool) -> None:
     """Review 2 of #1228 at 92738b7: every DFXswiss/agent head carries six skipped `nothing to run` cancellers (ADR-957
-    point 4, `ci-cancel-nothing.yml`); `ran_state` leaves them out - by their suite of an ignored workflow and by the
-    canceller's job name -, so `static` and `check` decide: `success`, not `failure`."""
+    point 4, `ci-cancel-nothing.yml`); `ran_state` leaves them out - by their suite of an ignored workflow, or by the
+    canceller's job name where GitHub names no suite -, so `static` and `check` decide: `success`, not `failure`."""
     assert automerge.ran_state(agent_head(suites=suites), [], AGENT_VERDICTS, ignored) == "success"
     only = [entry for entry in agent_head(suites=suites) if entry["conclusion"] == "skipped"]
     assert automerge.ran_state(only, [], AGENT_VERDICTS, ignored) == "none"  # only documented skips: nothing ran
     red = [*agent_head(suites=suites), {**run("check", "cancelled"), "suite": 3}]
     assert automerge.ran_state(red, [], AGENT_VERDICTS, ignored) == "failure"
+
+
+def test_a_canceller_name_in_a_suite_the_lifecycle_does_not_ignore_is_a_result() -> None:
+    """Review 1 of #1228 at 500ab08: the name rule holds only for a run without a check suite; a skipped run named
+    `nothing to run` in a suite outside the trusted lifecycle's `ignored_workflows` is a result like any other."""
+    assert automerge.ran_state(agent_head(), [], AGENT_VERDICTS, frozenset()) == "failure"
+
+
+def ignoring(runs: Any) -> FakeClient:
+    """A pull request whose trusted lifecycle requires no workflow and ignores `ci-cancel.yml`; the workflow runs of the
+    head answer `runs` (a list, or an exception GitHub raises)."""
+    lifecycle = {"enabled": True, "auto_ready": False, "required_workflows": [], "ignored_workflows": [CANCEL_YML]}
+    client = FakeClient(routes(config={**CONFIG, "lifecycle": lifecycle}, runs=AGENT_RUNS, merge_runs=[]))
+    client.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}")] = runs
+    client.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}")] = []
+    return client
+
+
+CANCEL_YML = ".github/workflows/ci-cancel.yml"
+AGENT_RUNS = [
+    {**run("check"), "check_suite": {"id": 2}},
+    {**run("cancel older runs (x)", "skipped"), "check_suite": {"id": 11}},
+]
+"""A passed check and a skipped run of `ci-cancel.yml` (suite 11) as GitHub lists the check runs of the head."""
+
+
+def test_workflow_runs_that_do_not_read_keep_the_checks_a_failure() -> None:
+    """Review 1 of #1228 at 500ab08: while the trusted lifecycle names `ignored_workflows`, the workflow runs decide
+    which check runs are no result; when they do not read (`ignored_suites` None), `checks` is `failure` (fail closed),
+    and with them the skipped run of the ignored workflow is left out."""
+    cancel = {**wf(CANCEL_YML, "skipped", ident=2), "check_suite_id": 11}
+    assert facts_read(ignoring([cancel])).facts["checks"] == "success"
+    assert facts_read(ignoring(GitHubError("server_error", status=502))).facts["checks"] == "failure"
 
 
 def test_a_skipped_run_of_an_ignored_workflow_is_left_out_by_its_suite_alone() -> None:
