@@ -274,10 +274,12 @@ def test_the_app_calls_answer_what_github_answers(tmp_path: Path) -> None:
         with pytest.raises(GitHubUnavailable, match="unprocessable"):
             asyncio.run(app.open_release(repository, head, base, title="t", body="b"))
     assert setup.posts() == sent
+
     # a write the GitHub client refused for want of a permit is named as such in the controller's log (ADR-1298)
     async def refused(_client: Any) -> None:
         raise ReadyRefused(ready_shapes.MESSAGE)
 
+    assert isinstance(app, AppGitHub)
     with pytest.raises(GitHubUnavailable, match="ready_not_permitted"):
         asyncio.run(app._call(repository, refused))
     # a permit that release_permit did not seal is refused

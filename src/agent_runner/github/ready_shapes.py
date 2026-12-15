@@ -154,9 +154,9 @@ def _graphql(body: object) -> Shape | None:
 
 
 def pull_paths(path: str) -> tuple[list[str], bool]:
-    """Every reading of `path` that names `pulls` (module docstring, "The paths"), each normalised (`posixpath.normpath`:
-    repeated slashes, dot segments and a trailing slash removed), and whether escapes are left after
-    `label_names.DECODE_ROUNDS` (such a path counts as a create, fail closed)."""
+    """Every reading of `path` that names `pulls` (module docstring, "The paths"), each normalised
+    (`posixpath.normpath`: repeated slashes, dot segments and a trailing slash removed), and whether escapes are left
+    after `label_names.DECODE_ROUNDS` (such a path counts as a create, fail closed)."""
     from agent_runner.github.label_names import readings  # noqa: PLC0415 - the client imports this module early
 
     found, escaped = readings(path.partition("?")[0].partition("#")[0])
