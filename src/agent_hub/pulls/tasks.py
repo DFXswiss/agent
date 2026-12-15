@@ -17,7 +17,9 @@ core repository to its task from three sources, the first that applies:
 2. **Title** (`link_title`, `title_task`): a title that starts with the first 8 hex digits of a task ID of the
    organization and ` - ` (the convention of the organization's pull requests) names that task when exactly one task of
    the organization matches; `link_title` writes it as a row of `source` `title` (no role, session or operation) - the
-   reader of the pull requests calls it whenever it writes a title (ADR-1137 section 3). The read applies the same match
+   writers of the pull requests (`agent_hub.pulls.store.write_pull` of the reader, `agent_hub.pulls.handoff.write_pull`
+   of the hand-off, ADR-1137 section 3) call it in their transaction when they write a new pull request or a changed
+   title, after `lock_claims`. The read applies the same match
    to the stored title of a pull request without any row, so the answer is the same before the reader wrote the row.
 3. **None**: `responsible` answers None.
 
@@ -138,6 +140,18 @@ def title_task(connection: Connection, org_id: UUID | str, title: str) -> UUID |
         "SELECT id FROM hub.task WHERE id BETWEEN %s AND %s AND org_id = %s LIMIT 2", (low, high, org_id)
     ).fetchall()
     return cast(UUID, rows[0][0]) if len(rows) == 1 else None
+
+
+def lock_claims(connection: Connection, repo_id: UUID) -> None:
+    """Take the transaction-level advisory lock of the repository that `hub.core_pull_claimed()` takes (migration
+    `20261214231556_core_pull_claimed`) before a writer of a pull request locks its row: the close or reopen of a task
+    takes that lock first and then updates the pull request rows, so a writer that locked a row first and took the lock
+    after it (the trigger of its insert, or the row of its title link) could wait for it while it waits for the row.
+    The lock is reentrant within the transaction, so the trigger's own lock then holds already."""
+    connection.execute(
+        "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('core_pull_claimed:' || %s::uuid, 0))",
+        (repo_id,),
+    )
 
 
 def link_title(connection: Connection, *, org_id: UUID, pull: Pull, title: str, now: datetime) -> UUID | None:
