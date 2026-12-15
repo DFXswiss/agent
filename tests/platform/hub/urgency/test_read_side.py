@@ -164,7 +164,10 @@ def test_the_task_answer_names_the_hold_of_a_held_task_only(keys: Keys) -> None:
     _further(keys, keys.bill.scene.writer.id, 95.0)
     task, session = _held(keys)
     held_at = now(keys)
+    # no figure until the job's next pass stores the organization's
+    assert _task(keys, task)["urgency_hold"]["figure"] is None
     keys.hub.clock.advance(60)
+    jobs.sweep(keys.hub)
     found = _task(keys, task)["urgency_hold"]
     assert {key: value for key, value in found.items() if key != "figure"} == {
         "session_id": session,
@@ -195,9 +198,8 @@ def test_the_task_answer_names_the_threshold_of_the_current_urgency(keys: Keys) 
         [MODEL_ACCESS_ORDER],
         session,
     )
-    # the shown figure is the one the hub stored: the hold's own (5 percent) until the next pass of the sweep computes
-    # the organization's figure (2 percent)
-    assert _task(keys, task)["urgency_hold"]["figure"]["free_percent"] == pytest.approx(5.0)
+    # the shown figure is the one the job stored: none until its next pass computes the organization's (2 percent)
+    assert _task(keys, task)["urgency_hold"]["figure"] is None
     jobs.sweep(keys.hub)
     for changed, threshold in (("low", 10.0), ("high", 3.0)):
         _put(keys, task, urgency=changed)
@@ -212,8 +214,8 @@ def test_the_task_answer_names_the_threshold_of_the_current_urgency(keys: Keys) 
 
 def test_my_subscriptions_name_the_holds_per_organization(keys: Keys) -> None:
     """Section 7 point 3: per organization of the caller how many tasks are held now and the stored figure of each
-    variant, with the thresholds; read from the database at the request (a new hold is counted at once, the figure of
-    the other variant once the sweep stored it)."""
+    variant, with the thresholds; read from the database at the request (a new hold is counted at once, the figures
+    once the job's next pass stored them)."""
     _further(keys, keys.bill.scene.writer.id, 95.0)
     first = _summary(keys)["urgency_holds"]
     assert first["thresholds"] == {"low": 10.0, "normal": 6.0, "high": 3.0}
@@ -222,8 +224,8 @@ def test_my_subscriptions_name_the_holds_per_organization(keys: Keys) -> None:
     task, session = _held(keys)
     [org] = _summary(keys)["urgency_holds"]["orgs"]
     assert org["held"] == 2
-    # the figures of both variants the holds began with, then those of the next pass of the sweep
-    assert org["general"] == org["fable"] == pytest.approx(5.0)
+    # no figure until the job's next pass stores both variants
+    assert org["general"] is org["fable"] is None
     jobs.sweep(keys.hub)
     [org] = _summary(keys)["urgency_holds"]["orgs"]
     assert org["general"] == pytest.approx(5.0)

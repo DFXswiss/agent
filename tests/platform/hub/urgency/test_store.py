@@ -6,6 +6,8 @@ subscriptions" and the metrics."""
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
@@ -18,7 +20,7 @@ import pytest
 from agent_hub.audit.details import detail_violation
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.sessions.taskstate import lock_task
+from agent_hub.sessions.taskstate import HUB, audit, lock_task
 from agent_hub.urgency import rule, store
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further
@@ -282,15 +284,21 @@ def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None
     recorded(keys, held, 5.0)
     with keys.hub.pool.connection() as connection:
         found = store.task_hold(connection, task)
-    # the figure the hold began at is stored with it and shown at once
+    # the decision stores no figure: none is shown until the job's next pass stores one
     assert found == {
         "session_id": session,
         "urgency": "normal",
         "threshold": 6.0,
         "variant": "fable",
         "held_since": format_time(held.now),
-        "figure": {"free_percent": 5.0, "measured_at": format_time(held.now)},
+        "figure": None,
     }
+    assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(0,)]
+    _keep(keys, rule.FABLE, (5.0, held.now), held.now)
+    with keys.hub.pool.connection() as connection:
+        shown = store.task_hold(connection, task)
+    assert shown is not None
+    assert shown["figure"] == {"free_percent": 5.0, "measured_at": format_time(held.now)}
     later = held.now + timedelta(minutes=1)
     # the other variant's figure is not the hold's; a newer computation without a figure shows none
     _keep(keys, rule.GENERAL, (1.0, later), later)
@@ -336,8 +344,9 @@ def test_the_holds_of_my_subscriptions(keys: Keys, monkeypatch: pytest.MonkeyPat
     _hold_of(keys)
     with keys.hub.pool.connection() as connection:
         one = store.summary_holds(connection, writer)
-    # the figures of both variants the hold began with
-    assert one["orgs"] == [{"org_id": keys.org, "held": 1, "general": 5.0, "fable": 5.0}]
+    # no figure stored yet (the job stores it), then each variant as stored
+    assert one["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": None}]
+    _keep(keys, rule.GENERAL, (5.0, now(keys)), now(keys))
     _keep(keys, rule.FABLE, (5.5, now(keys)), now(keys))
     with keys.hub.pool.connection() as connection:
         both = store.summary_holds(connection, writer)
@@ -470,48 +479,45 @@ def test_the_figures_are_computed_for_the_organizations_with_an_open_hold(
 
 
 def test_a_figure_of_an_earlier_period_of_holds_is_never_shown(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1148 section 7: a hold that begins stores both variants, and the reads show no stored figure computed
-    before the organization's oldest open hold of a live session began - the figure of a period of holds that ended
-    days ago is never shown for a new one."""
+    """ADR-1148 section 7: the reads show no stored figure computed before the organization's oldest open hold of a
+    live session began - the figure of a period of holds that ended days ago is never shown for a new one."""
     _computing(monkeypatch)
     writer = keys.bill.scene.writer.id
     task, session = _hold_of(keys)
     first = now(keys)
+    # the job's pass in the first period of holds
+    _keep(keys, rule.GENERAL, (1.0, first), first)
+    _keep(keys, rule.FABLE, (5.0, first), first)
     keys.hub.clock.advance(rule.HOLD_MIN.total_seconds())
     assert recorded(keys, replace(subject(keys, session, task), now=now(keys)), 9.0).cause == rule.FIGURE
-    # days later a new period of holds begins: both variants are stored with it
+    # days later a new period of holds begins: the rows of the earlier period are not shown
     keys.hub.clock.advance(3 * 24 * 3600)
     again, held = _hold_of(keys)
-    assert keys.rows("SELECT variant, computed_at FROM hub.urgency_figure ORDER BY variant") == [
-        ("fable", now(keys)),
-        ("general", now(keys)),
-    ]
-    # a row left from the earlier period (as one the sweep wrote before the hold ended) is not shown
-    keys.execute("UPDATE hub.urgency_figure SET computed_at = %s, free_percent = 1 WHERE variant = 'general'", first)
     with keys.hub.pool.connection() as connection:
         shown = store.task_hold(connection, again)
         mine = store.summary_holds(connection, writer)
     assert shown is not None
     assert (shown["session_id"], shown["figure"]) == (held, None)
-    assert mine["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": 5.0}]
-    # computed at the start of the period it counts (the oldest open hold of a live session of the organization)
-    keys.execute("UPDATE hub.urgency_figure SET computed_at = %s WHERE variant = 'general'", now(keys))
+    assert mine["orgs"] == [{"org_id": keys.org, "held": 1, "general": None, "fable": None}]
+    # the job's pass of the new period counts (computed since the oldest open hold of a live session began)
+    _keep(keys, rule.GENERAL, (1.0, now(keys)), now(keys))
+    _keep(keys, rule.FABLE, (5.0, now(keys)), now(keys))
     with keys.hub.pool.connection() as connection:
         shown = store.task_hold(connection, again)
         mine = store.summary_holds(connection, writer)
     assert shown is not None
     assert shown["figure"]["free_percent"] == pytest.approx(1.0)
     assert mine["orgs"][0]["general"] == pytest.approx(1.0)
+    assert mine["orgs"][0]["fable"] == pytest.approx(5.0)
     # the period starts with the oldest open hold of a live session: a later hold does not move it, an ended one does
     keys.hub.clock.advance(60)
     _later_task, later = _hold_of(keys)
-    # (the later hold stored 5 percent again; its time is moved between the two holds' starts)
-    between = now(keys) - timedelta(seconds=30)
+    between = now(keys) - timedelta(seconds=30)  # between the two holds' starts
     keys.execute("UPDATE hub.urgency_figure SET computed_at = %s WHERE variant = 'general'", between)
     with keys.hub.pool.connection() as connection:
-        assert store.summary_holds(connection, writer)["orgs"][0]["general"] == pytest.approx(5.0)
+        assert store.summary_holds(connection, writer)["orgs"][0]["general"] == pytest.approx(1.0)
         # the task answer of the later hold counts the same period (its organization's oldest open hold)
-        assert store.task_hold(connection, _later_task)["figure"]["free_percent"] == pytest.approx(5.0)  # type: ignore[index]
+        assert store.task_hold(connection, _later_task)["figure"]["free_percent"] == pytest.approx(1.0)  # type: ignore[index]
     # the second variant follows the same rule
     keys.execute("UPDATE hub.urgency_figure SET computed_at = %s WHERE variant = 'fable'", first)
     with keys.hub.pool.connection() as connection:
@@ -523,19 +529,58 @@ def test_a_figure_of_an_earlier_period_of_holds_is_never_shown(keys: Keys, monke
     assert later != held
 
 
-def test_a_hold_that_begins_stores_each_variant_of_its_pass(keys: Keys) -> None:
-    """`record` stores the figures of the decision's pass, each in its variant; a hold that ends stores none."""
-    task, session = started(keys)
-    found = subject(keys, session, task)
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        locked = lock_task(connection, task)
-        assert locked is not None
-        verdict = rule.judge(connection, found, on=True, platform=no_platform, figure=Figures(4.0, found.now))
-        store.record(connection, locked, found, verdict, (figure_at(4.0, found.now), figure_at(7.0, found.now)))
-    assert keys.rows("SELECT variant, free_percent FROM hub.urgency_figure ORDER BY variant") == [
-        ("fable", 7.0),
-        ("general", 4.0),
+def test_two_holds_of_one_organization_never_deadlock_with_the_audit_chain(keys: Keys) -> None:
+    """ADR-1148 section 6 point 5 (the lock order of every writer: task rows, then the lock of the audit chain): a
+    transaction that audited first and then begins a hold, and another that begins a hold in the same organization
+    meanwhile, both finish - the decision writes no row shared across tasks, so the second only waits for the audit
+    chain until the first commits, and neither waits beyond a short `lock_timeout`."""
+    first_task, first = started(keys)
+    second_task, second = started(keys)
+    audited = threading.Event()
+    errors: list[BaseException] = []
+
+    def begin(task: str, session: str, *, audit_first: bool) -> None:
+        try:
+            with keys.hub.pool.connection() as connection, connection.transaction():
+                connection.execute("SET LOCAL lock_timeout = '5s'")
+                locked = lock_task(connection, task)
+                assert locked is not None
+                found = subject(keys, session, task)
+                if audit_first:
+                    # an earlier write of the same transaction took the lock of the audit chain
+                    detail = {"urgency": "normal", "threshold": 6, "variant": "general", "free_percent": "5.00"}
+                    target = ("session", UUID(session))
+                    audit(
+                        connection,
+                        HUB,
+                        store.HELD,
+                        locked,
+                        found.now,
+                        detail=detail,
+                        session_id=UUID(session),
+                        target=target,
+                    )
+                    audited.set()
+                    time.sleep(0.5)  # the other transaction begins its hold meanwhile and waits for the audit chain
+                else:
+                    assert audited.wait(5)
+                verdict = rule.judge(connection, found, on=True, platform=no_platform, figure=Figures(4.0, found.now))
+                store.record(connection, locked, found, verdict)
+        except BaseException as error:
+            errors.append(error)
+
+    threads = [
+        threading.Thread(target=begin, args=(first_task, first), kwargs={"audit_first": True}),
+        threading.Thread(target=begin, args=(second_task, second), kwargs={"audit_first": False}),
     ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert errors == []
+    assert len(holds(keys, first)) == len(holds(keys, second)) == 1
+    # the decision wrote no row shared across tasks
+    assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(0,)]
 
 
 def _sweep(keys: Keys, at: Any) -> int:
@@ -552,6 +597,6 @@ def test_a_hold_is_written_under_the_task_lock_in_the_callers_transaction(keys: 
         locked = lock_task(connection, task)
         assert locked is not None
         verdict = rule.judge(connection, found, on=True, platform=no_platform, figure=Figures(1.0, found.now))
-        store.record(connection, locked, found, verdict, (None, None))
+        store.record(connection, locked, found, verdict)
         assert store.open_hold(connection, session) is not None
     assert holds(keys, session) == []

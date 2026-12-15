@@ -23,6 +23,7 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import Switches
 from agent_hub.models import access, occasions
 from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.notifications import signals as notifications
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
@@ -581,18 +582,43 @@ def test_a_pass_is_kept_and_a_reader_is_wrapped_once(keys: Keys) -> None:
     assert read == [1]
 
 
-def test_a_hold_begun_by_a_decision_stores_both_figures_of_its_pass(keys: Keys) -> None:
-    """ADR-1148 section 6 point 5: a placement that holds stores the organization's figures of both variants, as the
-    pass of the decision computed them, at the time of the hold; a decision that ends a hold stores none."""
+def test_a_lost_decision_of_an_urgency_change_takes_effect_through_the_review(keys: Keys) -> None:
+    """ADR-1148 section 4 point 3: the decision a change of the urgency leaves for after the answer never runs (the
+    notification worker has no context, as before the hub bound it, or the hub restarted). The periodic review judges
+    the held sessions at their tasks' current urgency: a raise to `urgent` ends the hold at its next pass (cause
+    `urgency`), a raise whose threshold the figure reaches ends it by the figure once the minimum hold passed."""
+    notifications.bind(None)
+    _low(keys)  # 5 percent: below `normal` (6), at `high` (3) or above
+    urgent, other = _obeying(keys), _obeying(keys)
+    held_at = _now(keys)
+    _placed(keys, urgent)
+    _placed(keys, other)
+    _later(keys, 1)
+    for session, urgency in ((urgent, "urgent"), (other, "high")):
+        task = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0]
+        response = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": urgency})
+        assert response.status_code == 200, response.text
+    notifications.wait()
+    # the decision was lost: both holds stand
+    assert _holds(keys, urgent) == _holds(keys, other) == [("normal", None, None)]
+    released_at = _later(keys, 1)
+    assert occasions.review(keys.hub) >= 1
+    assert _holds(keys, urgent) == [("normal", released_at, "urgency")]
+    assert _holds(keys, other) == [("normal", None, None)]
+    released_at = _later(keys, 13)
+    assert released_at - held_at == rule.HOLD_MIN
+    assert occasions.review(keys.hub) >= 1
+    assert _holds(keys, other) == [("normal", released_at, "figure")]
+
+
+def test_a_decision_writes_no_stored_figure(keys: Keys) -> None:
+    """ADR-1148 section 6 point 5: a decision that begins or ends a hold writes no row shared across tasks - the
+    organization's stored figure is the job's alone."""
     _low(keys)
     session = _obeying(keys)
     _placed(keys, session)
-    rows = keys.rows("SELECT variant, free_percent, computed_at FROM hub.urgency_figure ORDER BY variant")
-    assert [(variant, computed) for variant, _free, computed in rows] == [
-        ("fable", _now(keys)),
-        ("general", _now(keys)),
-    ]
-    assert [free for _variant, free, _computed in rows] == [pytest.approx(5.0), pytest.approx(5.0)]
+    assert _holds(keys, session) == [("normal", None, None)]
     _later(keys, 1)
     _urgency(keys, session, "urgent")
-    assert keys.rows("SELECT variant, free_percent, computed_at FROM hub.urgency_figure ORDER BY variant") == rows
+    assert _holds(keys, session)[0][2] == "urgency"
+    assert keys.rows("SELECT count(*) FROM hub.urgency_figure") == [(0,)]

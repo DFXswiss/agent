@@ -1453,7 +1453,7 @@ def decide(
         record(connection, facts, order, reader.candidates, trigger=trigger, former=former, since=judged.since)
         bind(connection, facts, order, catalog)
         # the hold before the wait: the derivation of the task that `_written` runs reads the hold as it is now
-        _held(connection, facts, task, judged)
+        _held(connection, task, judged)
         held = judged.verdict is not None and judged.verdict.differs
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects, held=held)
         if notices is not None:
@@ -1480,21 +1480,18 @@ class Judged:
     """The rule's verdict (`urgency.rule.judge`): `differs` when a hold begins or ends with this order."""
 
 
-def _held(connection: Connection, facts: Facts, task: TaskRow | None, judged: Judged) -> None:
+def _held(connection: Connection, task: TaskRow | None, judged: Judged) -> None:
     """Write the hold by urgency that begins or ends with the recorded order (ADR-1148 section 6 point 4), in the
     transaction that records it and under the task's row lock: the row the decision made again locked (`task`), else
     - a placement - the row its caller holds already (`agent_hub.sessions.lifecycle`: every caller of `place` holds
     the task row or has just created it), which `lock_task` takes again without waiting, so no lock is taken after the
-    lock of the audit chain that another transaction could hold the other way round. A hold that begins stores the
-    organization's figures of both variants, those the rule computed for this pass (`Pass.figures`)."""
+    lock of the audit chain that another transaction could hold the other way round. The hold writes only rows of its
+    session (`urgency.store.record`), never the organization's stored figure."""
     if judged.verdict is None or judged.subject is None or not judged.verdict.differs:
         return
     held = task or lock_task(connection, judged.subject.task)
     assert held is not None  # the session's task exists (`SESSION` joins it)
-    subject = judged.subject
-    once = _once(facts)
-    both = once.figures.both(connection, subject.org, subject.now, once(connection)) if judged.verdict.hold else None
-    urgency_store.record(connection, held, subject, judged.verdict, both or (None, None))
+    urgency_store.record(connection, held, judged.subject, judged.verdict)
 
 
 def _orchestrator(connection: Connection, facts: Facts) -> bool:

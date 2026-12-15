@@ -13,9 +13,10 @@
 - `task_hold` is the open hold of a task for `GET /v1/tasks/{task}` (section 7 point 2), `summary_holds` the line of
   "My subscriptions" (section 7 point 3): per organization of the caller the figure of each variant and how many tasks
   are held now. Both read the stored figure (`hub.urgency_figure`, migration `20261215092422_urgency_figure`) and
-  compute nothing (ADR-1191 section 4): `keep_figure` stores the figure a hold began at (`record`), `keep_figures` the
-  figures of both variants of every organization with an open hold, computed where the rule computes them
-  (`rule.org_figures`), every 60 seconds by the job `urgency.sweep` while the switch is on.
+  compute nothing (ADR-1191 section 4). Only the job `urgency.sweep` writes it, every 60 seconds while the switch is
+  on, in a transaction of its own without the lock of the audit chain: `held_figures` computes both variants of every
+  organization with an open hold where the rule computes them (`rule.org_figures`), `keep_figures` stores them in one
+  upsert. A decision never writes it (`record`), so the first hold of a period shows no figure until the next pass.
 
 The audit holds no fractions (`agent_hub.audit.chain`): a figure is written there as text with two decimals, cut off
 (`percent_text`), so a figure below its threshold never reads as the threshold. The rows are never deleted (E-66).
@@ -132,16 +133,12 @@ def _end(
     return True
 
 
-def record(
-    connection: Connection,
-    task: TaskRow,
-    subject: rule.Subject,
-    verdict: rule.Verdict,
-    both: tuple[OrgFigure | None, OrgFigure | None],
-) -> None:
+def record(connection: Connection, task: TaskRow, subject: rule.Subject, verdict: rule.Verdict) -> None:
     """Write what `verdict` changes for the session of `subject` (module docstring); nothing when it changes nothing
-    (`Verdict.differs`). `both`: the organization's figures `(general, fable)` of the decision (`rule.Figures.both`,
-    computed once per pass), which a hold that begins stores for the reads."""
+    (`Verdict.differs`). It writes only rows of this session - its hold, under the task's row lock the caller holds,
+    and the audit - and never a row shared across tasks: the stored figure of the organization (`hub.urgency_figure`)
+    is written by the job alone (`keep_figures`), so a decision takes no shared row's lock on either side of the lock
+    of the audit chain (ADR-1148 section 6 point 5)."""
     if not verdict.differs:
         return
     if verdict.opened is not None:
@@ -167,11 +164,6 @@ def record(
             subject.now,
         ),
     )
-    # the organization's figures of both variants, computed for this decision, shown at once (before the next sweep):
-    # a figure stored in an earlier period of holds is never shown for this one
-    general, fable = both
-    keep_figure(connection, subject.org, rule.GENERAL, _pair(general), subject.now)
-    keep_figure(connection, subject.org, rule.FABLE, _pair(fable), subject.now)
     detail = {
         "urgency": verdict.urgency,
         "threshold": round(verdict.threshold),

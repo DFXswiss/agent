@@ -90,9 +90,7 @@ def recorded(keys: Keys, found: rule.Subject, free: float | None, *, on: bool = 
         task = lock_task(connection, found.task)
         assert task is not None
         verdict = rule.judge(connection, found, on=on, platform=no_platform, figure=Figures(free, found.now))
-        # the organization's figures of both variants, as the pass of a decision computed them: `free` in each
-        both = (None, None) if free is None else (figure_at(free, found.now), figure_at(free, found.now))
-        store.record(connection, task, found, verdict, both)
+        store.record(connection, task, found, verdict)
         return verdict
 
 
