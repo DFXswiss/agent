@@ -23,5 +23,10 @@ CREATE TABLE hub.core_pull_ignore (
 
 CREATE UNIQUE INDEX core_pull_ignore_user ON hub.core_pull_ignore (user_id, core_pull_id) WHERE removed_at IS NULL;
 
+-- The change feed of only the ignored pull requests (`ignored=1`) starts from the caller's at most 500 rows and reads
+-- each pull request's changes in the feed's order (`agent_hub.pulls.read.IGNORED_CHANGES`); without this index it
+-- walked every change of the organization.
+CREATE INDEX core_pull_change_pull ON hub.core_pull_change (repo_id, number, at, id);
+
 REVOKE ALL ON hub.core_pull_ignore FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.core_pull_ignore TO {writer};

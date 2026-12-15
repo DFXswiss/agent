@@ -889,7 +889,7 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `core_pull_change` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `at`, `kind` (`opened`, `merged`, `closed`, `reopened`, `head`, `draft`, `mergeable`, `ci`, `review`, `class`, `comment`, `task`), `from_value` NULL, `to_value` NULL,
     `cause` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`)
-  - Keys: index (`at`, `id`)
+  - Keys: index (`at`, `id`); index (`repo_id`, `number`, `at`, `id`) for the feed of a person's ignored pull requests (ADR-1035 amendment 1, migration `20261214222314_core_pull_ignore`)
   - Notes: every change of a core pull request the hub writes, the change feed of ADR-1137 section 7; append-only (`hub.refuse_change()`, E-66).
 - Table: `core_pull_task` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`

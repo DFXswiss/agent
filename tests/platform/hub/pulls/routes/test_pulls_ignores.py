@@ -186,15 +186,46 @@ def test_a_malformed_body_is_refused(desk: Desk, seed: Seed, body: Json) -> None
     assert response.status_code == 400, response.text
 
 
-def test_the_quota_counts_the_rows_the_member_sees(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_quota_counts_every_active_row_of_the_member(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when the quota counts only the rows of listed repositories (`ignores.ACTIVE`): the rows of an unlisted
+    repository came back when it was listed again on the same row, and the list answered more than its bound."""
     ids = estate(seed)
-    monkeypatch.setattr(ignores, "IGNORE_MAX", 1)
+    monkeypatch.setattr(ignores, "IGNORE_MAX", 2)
     ignore(desk, "dfxswiss/api", 1)
-    assert ignore(desk, "dfxswiss/agent", 1, status=413)["error"] == "quota_exceeded"
-    # the same one again answers its row; a row of a repository no longer listed no longer counts
+    first = ignore(desk, "dfxswiss/agent", 1)
+    assert ignore(desk, "dfxswiss/agent", 2, status=413)["error"] == "quota_exceeded"
+    # the same one again answers its row
     assert ignore(desk, "dfxswiss/api", 1)["added"] is False
-    seed.run("UPDATE hub.core_repo SET unlisted_at = %(now)s WHERE id = %(id)s", {"now": seed.now, "id": ids["api"]})
-    assert ignore(desk, "dfxswiss/agent", 1)["added"] is True
+    # a row of a repository no longer listed still counts, and shows again once the repository is listed again
+    for unlisted in (seed.now, None):
+        seed.run("UPDATE hub.core_repo SET unlisted_at = %(at)s WHERE id = %(id)s", {"at": unlisted, "id": ids["api"]})
+        assert ignore(desk, "dfxswiss/agent", 2, status=413)["error"] == "quota_exceeded"
+    assert len(get(desk, "/ignores")["ignores"]) == 2
+    # an ended row no longer counts
+    unignore(desk, first["id"])
+    assert ignore(desk, "dfxswiss/agent", 2)["added"] is True
+
+
+def test_the_list_answers_at_most_its_bound(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fails when the list has no limit (`ignores.LISTED`): rows written before a lower bound stay active."""
+    ids = estate(seed)
+    rows = [seed.id() for _ in range(3)]
+    for row, pull in zip(rows, ("one", "draft", "ready"), strict=True):
+        seed.insert(
+            "core_pull_ignore",
+            {
+                "id": row,
+                "org_id": seed.org,
+                "user_id": desk.scene.reader.id,
+                "core_pull_id": ids[pull],
+                "created_at": seed.now,
+            },
+        )
+    monkeypatch.setattr(ignores, "IGNORE_MAX", 2)
+    listed = get(desk, "/ignores")
+    assert ([item["id"] for item in listed["ignores"]], listed["max"]) == (rows[:2], 2)
 
 
 def test_a_stranger_ignores_nothing(desk: Desk, seed: Seed) -> None:
@@ -262,6 +293,13 @@ def test_the_change_feed_leaves_out_what_the_caller_ignores(
     assert ([item["id"] for item in page["changes"]], page["more"], page["next"]) == ([kept[0]], True, kept[0])
     last = get(desk, "/changes", after=page["next"])
     assert ([item["id"] for item in last["changes"]], last["more"]) == ([kept[1]], False)
+    # the feed of only the ignored ones pages in the same order (time, then ID), after a change or a time
+    page = get(desk, "/changes", ignored="1")
+    assert ([item["id"] for item in page["changes"]], page["more"], page["next"]) == ([hidden[0]], True, hidden[0])
+    last = get(desk, "/changes", ignored="1", after=page["next"])
+    assert ([item["id"] for item in last["changes"]], last["more"]) == ([hidden[1]], False)
+    since = get(desk, "/changes", ignored="1", since="2026-11-21T12:00:03.000Z")
+    assert [item["id"] for item in since["changes"]] == [hidden[1]]
 
 
 @pytest.mark.parametrize(("path", "params"), [("", {"ignored": "2"}), ("/changes", {"ignored": "yes"})])

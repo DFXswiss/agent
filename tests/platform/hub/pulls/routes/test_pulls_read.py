@@ -717,15 +717,23 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
     get(desk, "/changes")
     get(desk, "/dfxswiss/agent/5")
     get(desk, "/dfxswiss/agent/77", status=404)
+    get(desk, "/ignores")
     assert {route: _count(route) - before[route] for route in metrics.ROUTES} == {
         "summary": 1,
         "pulls": 1,
         "changes": 1,
         "pull": 2,
+        "ignores": 1,
     }
     found = desk.fleet.rows("SELECT action FROM hub.audit WHERE action LIKE %s", "read.org.pull%")
     actions = {row[0] for row in found}
-    assert actions == {"read.org.pulls_summary", "read.org.pulls", "read.org.pull_changes", "read.org.pull"}
+    assert actions == {
+        "read.org.pulls_summary",
+        "read.org.pulls",
+        "read.org.pull_changes",
+        "read.org.pull",
+        "read.org.pull_ignores",
+    }
 
 
 def _count(route: str) -> int:

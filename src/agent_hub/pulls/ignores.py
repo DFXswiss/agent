@@ -7,11 +7,12 @@ repository and number. The reads of `agent_hub.pulls.read` leave the caller's ac
 (each repository names how many open ones it left out, `ignored`) and out of the change feed. Only the caller's own
 answer changes: nobody else sees or counts what a person ignores.
 
-- `ignores`: the caller's active rows of pull requests of listed repositories of the organization, oldest first, each
-  with the pull request's repository, number, title and state.
+- `ignores`: the caller's active rows of pull requests of listed repositories of the organization, oldest first, at
+  most `IGNORE_MAX`, each with the pull request's repository, number, title and state.
 - `add`: a new row, or the active one when the caller ignores that pull request already (`changed` false);
   `not_found` for a pull request that is no pull request of a listed repository of the organization; `quota_exceeded`
-  beyond `IGNORE_MAX` active rows of the person in the organization.
+  beyond `IGNORE_MAX` active rows of the person in the organization - every active row counts, also one of a
+  repository no longer listed, so the list stays within the bound when that repository is listed again.
 - `remove`: ends an active row of the caller (`removed_at`, E-66); None for any other.
 """
 
@@ -40,9 +41,15 @@ LISTED: LiteralString = (
     "SELECT i.id, p.id, r.full_name, r.alias, p.number, p.title, p.state, i.created_at"
     " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"
     " JOIN hub.core_repo r ON r.id = p.repo_id AND r.unlisted_at IS NULL"
-    " WHERE i.org_id = %s AND i.user_id = %s AND i.removed_at IS NULL ORDER BY i.created_at, i.id"
+    " WHERE i.org_id = %s AND i.user_id = %s AND i.removed_at IS NULL ORDER BY i.created_at, i.id LIMIT %s"
 )
-"""The rows `ignores` lists and the quota counts: those of a repository no longer listed are kept, never shown."""
+"""The rows `ignores` lists, at most `IGNORE_MAX`: those of a repository no longer listed are kept, not shown."""
+
+ACTIVE: LiteralString = (
+    "SELECT count(*) FROM hub.core_pull_ignore WHERE org_id = %s AND user_id = %s AND removed_at IS NULL"
+)
+"""The rows the quota counts: every active row of the person in the organization, also one of a repository no longer
+listed, which shows again once the repository is listed again on the same row."""
 
 PULL: LiteralString = (
     "SELECT p.id FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
@@ -61,7 +68,7 @@ class Ignored:
 
 def ignores(connection: Any, org: UUID, user: UUID) -> list[dict[str, Any]]:
     """`GET /v1/orgs/{org}/pulls/ignores` (module docstring)."""
-    rows = connection.execute(LISTED, (org, user)).fetchall()
+    rows = connection.execute(LISTED, (org, user, IGNORE_MAX)).fetchall()
     return [
         {
             "id": str(row[0]),
@@ -91,7 +98,7 @@ def add(connection: Any, org: UUID, user: UUID, repo: str, number: int, *, now: 
     if current is not None:
         unchanged()  # an idempotent repeat: the row and its audit row are there already
         return Ignored(cast(UUID, current[0]), pull_id, False)
-    if len(connection.execute(LISTED, (org, user)).fetchall()) >= IGNORE_MAX:
+    if int(connection.execute(ACTIVE, (org, user)).fetchone()[0]) >= IGNORE_MAX:
         raise HubError("quota_exceeded")
     ignore_id = UUID(uuid7(int(now.timestamp() * 1000)))
     connection.execute(

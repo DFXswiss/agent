@@ -14,7 +14,8 @@
 A member of any organization reads that organization's rows; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has
 any (the job `pulls.sync_repos`), every other one answers empty. A malformed query value is `400 request_invalid` with
 its pointer; a malformed path value, an unknown organization, a non-member or an unknown pull request is
-`404 not_found`. Each read route observes the time of its read in `agent_hub.pulls.metrics.READ_SECONDS`.
+`404 not_found`. Each read route, the ignore list included (label `ignores`), observes the time of its read in
+`agent_hub.pulls.metrics.READ_SECONDS`.
 
 Each read is the caller's: the pull requests the caller ignores (ADR-1035 amendment 1, `agent_hub.pulls.ignores`) are
 left out (`ignored=0`, the default) or listed alone (`ignored=1`) - in the list and the feed; the summary leaves them
@@ -134,16 +135,14 @@ async def _read[T](
     return await asyncio.to_thread(run)
 
 
-async def _member[T](
-    context: HubContext, principal: Any, org: str, work: Callable[[Any, UUID, UUID], T], *, write: bool = True
-) -> T:
-    """Check the member's right (to write, with `write`) and run `work` (connection, organization, caller) in one
-    transaction: the routes of the caller's ignore list."""
+async def _member[T](context: HubContext, principal: Any, org: str, work: Callable[[Any, UUID, UUID], T]) -> T:
+    """Check the member's right to write and run `work` (connection, organization, caller) in one transaction: the
+    writes of the caller's ignore list."""
     user, org_id = cast(UUID, principal.principal_id), path_id(org)
 
     def run() -> T:
         with transaction(context.pool) as connection:
-            rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id, write=write)
+            rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id, write=True)
             return work(connection, org_id, user)
 
     return await asyncio.to_thread(run)
@@ -234,7 +233,7 @@ async def get_ignores(context: Context, principal: CurrentPrincipal, org: str) -
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         return {"ignores": ignores.ignores(connection, org_id, user), "max": ignores.IGNORE_MAX}
 
-    return await _member(context, principal, org, work, write=False)
+    return await _read(context, principal, org, "ignores", work)
 
 
 @router.post("/v1/orgs/{org}/pulls/ignores", auth="browser", right="org:member")

@@ -122,11 +122,27 @@ CHANGE_IGNORED: LiteralString = (
 )
 """Whether the caller ignores the pull request of change `c` (its row by the unique `(repo_id, number)`)."""
 
-CHANGES: LiteralString = (
-    "SELECT c.id, r.full_name, r.alias, c.number, c.at, c.kind, c.from_value, c.to_value, c.cause, c.delivery_seq"
-    " FROM hub.core_pull_change c JOIN hub.core_repo r ON r.id = c.repo_id"
-    " WHERE c.org_id = %(org)s AND {ignored} AND {cursor} ORDER BY c.at, c.id LIMIT %(limit)s"
+CHANGE_COLUMNS: LiteralString = (
+    "c.id, r.full_name, r.alias, c.number, c.at, c.kind, c.from_value, c.to_value, c.cause, c.delivery_seq"
 )
+
+CHANGES: LiteralString = (
+    "SELECT " + CHANGE_COLUMNS + " FROM hub.core_pull_change c JOIN hub.core_repo r ON r.id = c.repo_id"
+    " WHERE c.org_id = %(org)s AND NOT " + CHANGE_IGNORED + " AND {cursor} ORDER BY c.at, c.id LIMIT %(limit)s"
+)
+"""The feed without the caller's ignored pull requests (`ignored=0`): the index `(at, id)` in the feed's order, each
+change probed against the caller's rows; a page reads its rows and the caller's ignored changes between them."""
+
+IGNORED_CHANGES: LiteralString = (
+    "SELECT " + CHANGE_COLUMNS + " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"
+    " CROSS JOIN LATERAL (SELECT c.* FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id AND c.number = p.number"
+    " AND c.org_id = %(org)s AND {cursor} ORDER BY c.at, c.id LIMIT %(limit)s) c"
+    " JOIN hub.core_repo r ON r.id = c.repo_id"
+    " WHERE i.org_id = %(org)s AND i.user_id = %(user)s AND i.removed_at IS NULL ORDER BY c.at, c.id LIMIT %(limit)s"
+)
+"""The feed of only the caller's ignored pull requests (`ignored=1`): from the caller's at most `IGNORE_MAX` rows, per
+pull request at most a page of its changes by the index `core_pull_change_pull` `(repo_id, number, at, id)`, merged in
+the feed's order - never a walk over the organization's changes."""
 CHANGE_CURSORS: Mapping[str, LiteralString] = {
     "none": "true",
     "since": "c.at > %(since)s",
@@ -367,9 +383,7 @@ def changes(
     `next` count only what `user` gets."""
     _after(connection, KNOWN_CHANGE, org, after)
     cursor = "after" if after is not None else "since" if since is not None else "none"
-    query = CHANGES.format(
-        cursor=CHANGE_CURSORS[cursor], ignored=CHANGE_IGNORED if ignored else "NOT " + CHANGE_IGNORED
-    )
+    query = (IGNORED_CHANGES if ignored else CHANGES).format(cursor=CHANGE_CURSORS[cursor])
     params = {"org": org, "user": user, "since": since, "after": after, "limit": CHANGES_MAX + 1}
     rows = connection.execute(query, params).fetchall()
     items = [
