@@ -1,6 +1,6 @@
 """Background jobs of the audit area (ADR-027 section 4): the hourly signed checkpoint of the audit head
-(02-data-model.md section 2.9, `agent_hub.audit.checkpoint`) and the summary rows of the session's own events
-(`agent_hub.audit.eventbatch`, ADR-063 section 4).
+(02-data-model.md section 2.9, `agent_hub.audit.checkpoint`) and the summary rows of the events of
+`BATCHED_KINDS` (`agent_hub.audit.eventbatch`, ADR-063 section 4).
 
 The job runs every `CHECK_SECONDS` and writes a checkpoint of the current head when the newest checkpoint of the hub
 key is at least `CHECKPOINT_INTERVAL` (one hour) old by the hub clock, or when there is none; a head that a checkpoint
