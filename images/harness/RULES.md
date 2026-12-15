@@ -512,9 +512,10 @@ Operation types and parameter examples:
   `{"type": "github.rerun", "params": {"repo": "example-org/example-repo", "run_id": 123456789}}`
 - `github.workflow_dispatch` – start a GitHub Actions workflow on the head branch of an open pull request of this task,
   for an artefact only a workflow produces (visual baselines, goldens): `workflow` is the file name below
-  `.github/workflows/`, `ref` the branch, `inputs` optional (at most 10 texts). Only a workflow on the platform's list
-  for the repository is started, never one whose name holds deploy, release, prd, prod, production or publish, never
-  on develop, staging, main or master, a tag or a SHA; everything else is refused (`rights_denied`) with the reason.
+  `.github/workflows/`, `ref` the branch, `inputs` optional (at most 10 texts).
+  Only a workflow on the platform's list for the repository is started, never one whose name holds deploy, release,
+  prd, prod, production or publish, never on develop, staging, main or master, a tag or a SHA; everything else is
+  refused (`rights_denied`) with the reason.
   The result names the run (`run_id`, `html_url`) and the head commit (`head_sha`); read its status and conclusion
   with `github.get_job_logs` (`run_id`) or `github.get_checks` (`head_sha`):
   `{"type": "github.workflow_dispatch", "params": {"repo": "example-org/example-repo", "workflow": "visual-update.yml", "ref": "fix-typo"}}`

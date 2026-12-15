@@ -43,8 +43,8 @@ for someone else before.
 The token reaches as far as the account.
 Use a dedicated account for AI work with access to the needed repositories
 only, and a token with the rights the operations need (classic token: scope `repo`; fine-grained token: contents,
-pull requests, issues and actions read/write, metadata read on the selected repositories; actions for the job logs
-and re-runs of `github.get_job_logs` and `github.rerun`).
+pull requests, issues and actions read/write, metadata read on the selected repositories; actions for the job logs,
+re-runs and workflow starts of `github.get_job_logs`, `github.rerun` and `github.workflow_dispatch`).
 A commit that changes
 `.github/workflows/` can only be pushed with the scope `workflow` (fine-grained: "Workflows" read/write); without it
 such a push fails at GitHub.
@@ -133,3 +133,25 @@ only the operator revokes it.
 
 Counters (08-monitoring.md §3): `agent_runner_operator_github_connects_total` and
 `agent_runner_operator_github_connect_failures_total`.
+
+## 5. Workflows sessions may start
+
+This section holds for every GitHub identity, not only the operator's account ([ADR-1259](../adr/1259-sessions-start-allowed-workflows.md)).
+A session starts a GitHub Actions workflow with `github.workflow_dispatch` only when the workflow is on the platform's allowlist of its repository.
+The allowlist is the mapping `ALLOWED` in `src/agent_runner/github/dispatch_policy.py`: the repository as `owner/name` in lower case, and the set of workflow file names below `.github/workflows/`, written exactly as in the repository.
+It holds `dfxswiss/app` with `visual-update.yml` and `realunitch/app` with `golden-regenerate.yaml`.
+No setting, no device file and no web page changes it.
+
+To add an entry:
+
+1. Check that the workflow produces an artefact of a pull request on its own branch (baselines, goldens) and never deploys, releases or publishes anything.
+2. Open a pull request against `develop` that adds the file name to the repository's set in `ALLOWED` (a new repository gets its own key) and names it in `test_the_allowlist_names_the_workflows_of_the_two_apps` of `tests/platform/runner/github/test_workflow_dispatch.py`.
+3. The entry takes effect on a device once the release that holds it runs there.
+
+A workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish` is refused whatever the allowlist says, and so is a dispatch on `develop`, `staging`, `main`, `master`, a tag or a SHA; rename such a workflow instead of adding it.
+The identity needs Actions read and write and Contents read on the repository (a GitHub App: the repository permissions Actions and Contents, `docs/github-app-company-identity.md`).
+
+- Sign: `github.workflow_dispatch` is refused with "The workflow is not on the platform's list of workflows a session may start for this repository"
+  - Cause and fix: no entry for the repository and file name: add one as above, or let a person start the workflow by hand
+- Sign: it is refused with "The workflow does not declare the trigger workflow_dispatch on the head of the branch"
+  - Cause and fix: the workflow file on the pull request's head has no `workflow_dispatch` trigger: add it to the workflow in the repository

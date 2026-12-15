@@ -1,0 +1,70 @@
+# ADR-1259: Sessions start allowed workflows on their pull request's branch
+
+Status: Accepted (2026-12-15)
+
+- [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54)
+- Deviates from DESIGN.md: no
+- Summary: The new operation `github.workflow_dispatch` (class `write`) starts a GitHub Actions workflow on the head branch of an open pull request of the session's own task, only a workflow on the platform's allowlist of its repository, never one whose name holds deploy, release, prd, prod, production or publish, and never on develop, staging, main, master, a tag or a SHA.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+Since [ADR-552](552-tests-of-public-repositories-run-on-github-actions.md) a public repository's tests run only on GitHub's runners, and the platform refuses `test.run` for it.
+Some artefacts of a pull request only a workflow of its repository produces: the visual baselines of `DFXswiss/app` (`.github/workflows/visual-update.yml`) and the Flutter goldens of `RealUnitCH/app` (`.github/workflows/golden-regenerate.yaml`).
+A session had no way to start such a workflow: task 01a276e6 (`DFXswiss/app#2023`) needed new visual baselines, and the orchestrator dispatched run 49433518364 by hand.
+`github.rerun` re-runs an existing run only, and a workflow with the trigger `workflow_dispatch` alone never has one.
+
+This is a bug fix: the platform promised sessions the checks and artefacts of a public repository on GitHub, and one kind of them was out of reach.
+It has no feature switch; which workflows a session may start is reviewed configuration.
+
+## Decision
+
+### 1. The operation
+
+`github.workflow_dispatch` (class `write`, `contracts/changes/ADR-1259.md`, 03-api.md section 9) takes `repo`, `workflow` (the file name below `.github/workflows/`, no path), `ref` (a branch), optional `inputs` (at most 10 names, each with a text of at most 1000 characters) and optional `github_identity`.
+It is built like `github.rerun` of ADR-552: the GitHub identity the task's GitHub operations resolve (KOR-47), the audit row of every operation, the write lane of the GitHub budget (ADR-1051), the App permissions `actions: write`, `contents: read` and `pull_requests: read` (ADR-681 section 2).
+
+### 2. The formal rules (`agent_runner/github/dispatch_policy.py`)
+
+They need no GitHub and run with the formal checks, before the pre-check reads anything; each refusal is `rights_denied` with its sentence:
+
+1. `ref` is never `develop`, `staging`, `main` or `master` in any case (also with `refs/heads/`), never a full ref name such as `refs/tags/v1` and never a text that reads as a commit SHA (7 to 64 hex digits).
+   A protected branch of the workgroup settings is `branch_protected`, as for a push.
+2. The hard deny: a workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish`, in any case, is never started, whatever the allowlist says.
+3. The allowlist `ALLOWED`: the repository (owner/name in any case) and the workflow's file name (exactly) must be listed.
+   Its first entries are `DFXswiss/app` with `visual-update.yml` and `RealUnitCH/app` with `golden-regenerate.yaml`.
+
+The platform has no store of operation policies that an organization edits, so the allowlist is a constant of the runner, changed only by a reviewed pull request with its test (`docs/platform/runbooks/operator-github.md`, "Workflows sessions may start").
+
+### 3. The pre-check (`agent_runner/github/dispatch.py`)
+
+1. `ref` must be the head branch of an **open** pull request of the session's own task in `repo`: one its `github.create_pull_request` operations opened or found, on this device or registered at the hub (`results.task_pulls`, the mechanism of `github.rerun`).
+   Each such pull request is read at GitHub: state `open`, head repository the repository itself (a fork's branch never matches, nor a deleted fork's `null`) and head branch exactly `ref`.
+   Another task's pull request, a closed one, a fork's branch and a branch without a pull request are refused alike.
+   The pull request's head commit is the dispatch's `head_sha`.
+2. The workflow file must exist on that commit (`not_found` otherwise) and name the trigger `workflow_dispatch` outside a comment (`rights_denied` otherwise).
+
+The dedupe fields are `repo`, `workflow`, `ref` and `head_sha` for 10 minutes: the same workflow on the same head is started once in that window, a new head starts it again.
+
+### 4. The dispatch and its run
+
+The executor posts `POST /repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true`.
+GitHub answers the run's ID and URL since 2026-02-19; an answer without them (`204`) leaves `run_id` `null` with a `note` and the workflow's page as `html_url`.
+GitHub's refusal of the dispatch (`403` that is no access refusal, `409`, `422`, for example an input the workflow does not declare) is `rights_denied`; an access refusal keeps its next step.
+The result is `{run_id, html_url, workflow, ref, head_sha, note?}`.
+
+The run's status and conclusion need no new type: `github.get_job_logs` with `run_id` returns the run with `status`, `conclusion`, `head_sha` and `html_url`, and `github.get_checks` with `head_sha` waits for the checks of the head.
+
+### 5. Rights
+
+The type has the class `write`, like `github.rerun`: the role `development` allows it, `read_only`, `review`, `merge`, `security` and the analysis do not.
+The coordinating writes of an orchestrator session (ADR-1012 section 2) name it next to `github.rerun`; the hosted orchestrator (ADR-912) does not get it.
+
+## Consequences
+
+- A session produces visual baselines and goldens on its own pull request's branch without a person; the workflow commits them as the repository's workflow does.
+- A workflow that is not on the allowlist is refused with the sentence that a person adds it; the sessions' rules say the same.
+- No deploy, release or production workflow and no run on a release branch can be started through the platform, also not by an allowlist entry added by mistake.
+- The pull request's head may move between the pre-check and the dispatch; the run takes the branch's tip, and the result names the head the pre-check read.
+- An older guest refuses the type locally (`unknown_type`) until it bundles the contract change `ADR-1259-workflow-dispatch`, as with `github.rerun` of ADR-552.

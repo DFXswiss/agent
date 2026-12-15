@@ -4682,7 +4682,8 @@ Pipeline for every `request_operation`:
    `github.get_pull_request`, the default, also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
-   pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
+   pull requests, the re-run); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
+   (the task's pull requests, the workflow file on the head, the dispatch; ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
    central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
@@ -4842,6 +4843,11 @@ Pipeline for every `request_operation`:
 - Type: `github.rerun` (ADR-552)
   - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's;
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
+- Type: `github.workflow_dispatch` (ADR-1259)
+  - Steps: formal checks: no release branch, tag or SHA as `ref`, the hard deny and the allowlist of workflows (`github.dispatch_policy`) ·
+    pre-check: `GET /repos/{r}` → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one is open with head repository `r` and head branch `ref` →
+    `GET /contents/.github/workflows/{workflow}?ref=<head sha>` (`404` → `not_found`; the trigger `workflow_dispatch` outside a comment, else `rights_denied`);
+    the head commit is a dedupe field · executor: `POST /actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true` (`200` names the run; `204` → `run_id` null with `note`); `403` without an access step, `409`, `422` → `rights_denied`
 - Type: `subagent.request`
   - Steps: hub returns `child_session_id`; runner starts the child (§13)
 - Type: `task.set_title`
