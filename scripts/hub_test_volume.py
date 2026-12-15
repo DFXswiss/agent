@@ -129,6 +129,10 @@ COUNTS: dict[str, int] = {
     "value_hours": 3,
     "value_people": 30,
     "value_subscriptions": 12,
+    "value_served": 4,
+    "value_usage_days": 92,
+    "value_usage_sessions": 40,
+    "value_usage_foreign": 8,
     "core_pulls": 120,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
@@ -145,6 +149,11 @@ messages, written when the user has joined (`joined`), since they are sealed to 
 `value_*`: the token consumption of the AI value overview (ADR-1164, `Seeder.value`) - more tasks with tokens than its
 full list holds (`agent_hub.costs.read.TASKS_MAX`), each with `value_hours` token hours in the last 30 days, more
 responsible people than its overview shows, and `value_subscriptions` of the shared subscriptions with a tier.
+`value_served`, `value_usage_*`: the usage rows of `hub.subscription_usage` the overview and its settings write find the
+subscriptions that served the organization in (about 1.27 million rows, as in production): a member's primary record and
+`value_served` further records without a use mirror (counted only because they served) carry `value_usage_sessions`
+sessions of the volume org in every five-minute slot of the last `value_usage_days` days and `value_usage_foreign`
+sessions of another organization; the shared subscriptions get none, so "Who used how much" keeps its data.
 `core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred."""
 FLEET_ONLINE = 3
@@ -194,6 +203,24 @@ VALUE_TIERS = ("pro", "max_5x", "max_20x", "team_standard", "team_premium")
 """The tiers of the counted subscriptions, in turn; `team_premium` has no price (a tier without a price)."""
 VALUE_SPAN_HOURS = 29 * 24
 """The token hours lie within the last 29 days, inside the 30 days of the volume specs."""
+SLOTS_PER_DAY = 288
+"""Five-minute slots of `hub.subscription_usage` per day."""
+SESSION_SLOTS = 12
+"""A session of the usage rows lasts an hour (twelve slots)."""
+VALUE_USAGE = (
+    "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+    " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+    " SELECT r.id, r.owner, r.owner, %(org)s,"
+    " (%(prefix)s || lpad(to_hex(n / %(session_slots)s), 8, '0') || lpad(to_hex(k), 8, '0'))::uuid,"
+    " %(top)s - n * interval '5 minutes', 1 + (n + k) %% 5, 1000 + (n * 7 + k * 13) %% 9000, 100 + (n + k) %% 900,"
+    " 5000 + (n * 11 + k) %% 50000, (n + k) %% 2000"
+    " FROM generate_series(0, %(slots)s - 1) n CROSS JOIN generate_series(0, %(sessions)s - 1) k"
+    " JOIN unnest(%(ids)s::uuid[], %(owners)s::uuid[]) WITH ORDINALITY AS r(id, owner, i)"
+    " ON r.i = k %% cardinality(%(ids)s::uuid[]) + 1"
+)
+"""`sessions` usage rows of `org` in each of `slots` five-minute slots back from `top`, the sessions taking the records
+`ids` (owners `owners`, each the person of its rows) in turn; a session lasts `SESSION_SLOTS` slots, its ID is
+`prefix` (16 hex digits) with its number and place (no session row: the task pages keep their data)."""
 
 
 def now() -> datetime:
@@ -508,6 +535,8 @@ class Seeder:
         lap("monitors")
         self.value(org, tasks[2 + counts["live_sessions"] :], [member.id for member in members], shared, counts)
         lap("ai value")
+        self.value_usage(org, [member.id for member in members], counts)
+        lap("ai value usage")
         self.core_pulls(org, tasks[0], counts["core_pulls"])
         lap("core pulls")
         self.platform_invites(counts["platform_invites"])
@@ -1136,6 +1165,50 @@ class Seeder:
                     for number, sub in enumerate(counted)
                 ],
             )
+
+    def value_usage(self, org: Org, people: Sequence[str], counts: Mapping[str, int]) -> list[str]:
+        """The usage rows of the AI value overview (ADR-1164; rows without content, as the outbox stores them): a
+        primary record of the first of `people` and `value_served` further records of the next ones without a use
+        mirror, created 100 days ago, are counted only because they served the organization. They carry
+        `value_usage_sessions` sessions of the volume org in every five-minute slot of the last `value_usage_days` days
+        (`VALUE_USAGE`), and the primary record and the first further one `value_usage_foreign` sessions of another
+        organization. The shared subscriptions get no row, so the pages of "Who used how much" keep their data. The
+        records, the primary one first."""
+        at = now()
+        created = at - timedelta(days=100)
+        owners = [people[index % len(people)] for index in range(counts["value_served"] + 1)]
+        records = [str(uuid7()) for _ in owners]
+        top = at.replace(minute=at.minute - at.minute % 5, second=0, microsecond=0) - timedelta(minutes=5)
+        slots = counts["value_usage_days"] * SLOTS_PER_DAY
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, %s)",
+                [
+                    (record, owner, secrets.token_bytes(32), secrets.token_bytes(64), created, created, index == 0)
+                    for index, (record, owner) in enumerate(zip(records, owners, strict=True))
+                ],
+            )
+            for place, (target, sessions, chosen) in enumerate(
+                (
+                    (org.id, counts["value_usage_sessions"], records),
+                    (str(uuid7()), counts["value_usage_foreign"], records[:2]),
+                )
+            ):
+                cursor.execute(
+                    VALUE_USAGE,
+                    {
+                        "org": target,
+                        "prefix": secrets.token_hex(7) + f"{place:02x}",
+                        "session_slots": SESSION_SLOTS,
+                        "top": top,
+                        "slots": slots,
+                        "sessions": sessions,
+                        "ids": chosen,
+                        "owners": owners[: len(chosen)],
+                    },
+                )
+        return records
 
     def task_of(self, session: str) -> str:
         with self.pool.connection() as connection:

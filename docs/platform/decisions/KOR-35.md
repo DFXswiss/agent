@@ -714,6 +714,9 @@ account and platform of today, rounded up:
   Of every 31 tasks 30 name one of the first 30 members as assignee and one stays with the founder, so the people list reaches past the ten of the overview.
   Twelve of the members' shared subscriptions were created every three days from 40 days ago on and carry the tiers in turn; four tiers have a price from before the 30 days and a newer one inside them, one has none.
   The cost monitoring of ADR-1010 reads the same hours, so its pages show these tasks, people and models as well.
+  `value_served` (4), `value_usage_days` (92), `value_usage_sessions` (40) and `value_usage_foreign` (8): the usage rows of `hub.subscription_usage` the AI value overview finds its served subscriptions in (`Seeder.value_usage`), about 1.27 million rows as in production.
+  A member's primary record and four further records of members without a use mirror, created 100 days ago, carry 40 sessions of the volume org in every five-minute slot of the last 92 days (1 059 840 rows), each session an hour long; the primary record and the first further one also carry 8 sessions of another organization per slot (211 968 rows).
+  These five records count only because they served (`counted_by` `served`); the shared subscriptions get no row, so "Who used how much" still lists the founder's 12 alone, and the session IDs of the rows name no session, so no task page changes.
 - **Data set.**
   `fleet_devices` (4, three online, beside the offline volume device), `fleet_orgs` (6 foreign
   organizations, four of them private) and `fleet_vms` (235): of 20 VMs 10 run for a workgroup, 3 wait in the pool,

@@ -18,7 +18,16 @@ from tests.platform.hub.costs.value_support import Value
 from tests.platform.hub.test_volume_cache import Director, script
 
 H = timedelta(hours=1)
-COUNTS = {"value_tasks": 20, "value_hours": 3, "value_people": 2, "value_subscriptions": 5}
+COUNTS = {
+    "value_tasks": 20,
+    "value_hours": 3,
+    "value_people": 2,
+    "value_subscriptions": 5,
+    "value_served": 2,
+    "value_usage_days": 2,
+    "value_usage_sessions": 6,
+    "value_usage_foreign": 2,
+}
 
 
 @pytest.fixture
@@ -35,6 +44,11 @@ def test_the_seed_reaches_past_the_caps_of_the_lists() -> None:
     assert volume.COUNTS["value_tasks"] <= volume.COUNTS["tasks"] - 2 - volume.COUNTS["live_sessions"]
     assert volume.COUNTS["value_people"] <= volume.COUNTS["members"]
     assert volume.COUNTS["value_subscriptions"] <= volume.COUNTS["shared_subscriptions"]
+    # the usage rows: about as many as production holds (ADR-1164 "Consequences"), the longest span of the overview
+    assert volume.COUNTS["value_usage_days"] == 92
+    rows = volume.COUNTS["value_usage_days"] * volume.SLOTS_PER_DAY
+    assert rows * (volume.COUNTS["value_usage_sessions"] + volume.COUNTS["value_usage_foreign"]) > 1_200_000
+    assert volume.COUNTS["value_served"] + 1 < volume.COUNTS["members"]
 
 
 def test_the_volume_seed_fills_the_ai_value_overview(ai: Value, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -65,7 +79,41 @@ def test_the_volume_seed_fills_the_ai_value_overview(ai: Value, monkeypatch: pyt
     people = [scene.writer.id, scene.reader.id, scene.stranger.id]  # beyond `value_people`: not chosen
 
     seeder.value(seeder.org, tasks, people, records, COUNTS)
+    served = seeder.value_usage(seeder.org, people, COUNTS)
+    _check_usage(ai, volume, people, records, served)
+    _check_overview(ai, volume, tasks, served)
 
+
+def _check_usage(ai: Value, volume: Any, people: list[str], records: list[str], served: list[str]) -> None:
+    """The usage rows: the sessions of the volume org in every five-minute slot of the days, the records in turn; the
+    primary record and the first further one also serve another organization; no shared subscription has a row."""
+    slots = COUNTS["value_usage_days"] * volume.SLOTS_PER_DAY
+    usage = ai.costs.rows(
+        "SELECT org_id::text = %s, count(*), count(DISTINCT credential_id), count(DISTINCT slot),"
+        " count(DISTINCT session_id), min(slot), max(slot) FROM hub.subscription_usage GROUP BY 1 ORDER BY 1",
+        ai.org,
+    )
+    hours = -(-slots // volume.SESSION_SLOTS)  # a session lasts SESSION_SLOTS slots
+    foreign, own = COUNTS["value_usage_foreign"], COUNTS["value_usage_sessions"]
+    assert [row[:5] for row in usage] == [
+        (False, slots * foreign, 2, slots, hours * foreign),
+        (True, slots * own, len(served), slots, hours * own),
+    ]
+    assert usage[1][6] <= ai.costs.now() - timedelta(minutes=5)
+    assert usage[1][6] - usage[1][5] == timedelta(minutes=5) * (slots - 1)
+    owners = ai.costs.rows(
+        "SELECT c.id::text, c.owner_id::text, c.is_primary, (SELECT count(*) FROM hub.subscription_use u"
+        " WHERE u.credential_id = c.id) FROM hub.credential c WHERE c.id = ANY(%s::uuid[])",
+        served,
+    )
+    assert sorted(owners) == sorted(
+        (record, people[index % len(people)], index == 0, 0) for index, record in enumerate(served)
+    )
+    assert not ai.costs.rows("SELECT 1 FROM hub.subscription_usage WHERE credential_id = ANY(%s::uuid[])", records)
+
+
+def _check_overview(ai: Value, volume: Any, tasks: list[str], served: list[str]) -> None:
+    scene = ai.scene
     # the sessions: one stopped session per task with consumption, its hours inside the last 29 days
     stopped = ai.costs.rows(
         "SELECT s.state, count(DISTINCT s.id), count(*), min(c.hour), max(c.hour) FROM hub.session s"
@@ -101,10 +149,13 @@ def test_the_volume_seed_fills_the_ai_value_overview(ai: Value, monkeypatch: pyt
     rates = dict(volume.VALUE_MODELS)
     for row in body["models"][:-1]:
         assert row["api_micro_usd"] == row["tokens"] * rates[row["model_id"]]
-    # the subscriptions: five with a tier, one without; the priced tiers changed their price inside the span
-    assert body["subscription"]["subscriptions"] == COUNTS["value_subscriptions"] + 1
+    # the subscriptions: five with a tier, one without, and the served ones without a tier; the priced tiers changed
+    # their price inside the span
+    assert body["subscription"]["subscriptions"] == COUNTS["value_subscriptions"] + 1 + len(served)
     assert body["subscription"]["priced_subscriptions"] == 4
-    assert body["unassigned"]["subscriptions"] == 1
+    assert body["unassigned"]["subscriptions"] == 1 + len(served)
+    counted_by = {row["subscription_id"]: row["counted_by"] for row in body["subscriptions"]}
+    assert {record: counted_by[record] for record in served} == dict.fromkeys(served, "served")
     tiers = {row["tier"]: row for row in body["tiers"]}
     assert list(tiers) == ["pro", "max_5x", "max_20x", "team_standard", "team_premium"]
     for tier, _before, inside in volume.VALUE_PRICES:
