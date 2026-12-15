@@ -1,0 +1,11 @@
+{
+  "from": "2026-12-14T11:00:00.000Z",
+  "to": "2026-12-14T11:05:00.000Z",
+  "step": 300,
+  "rollup": false,
+  "points": [["2026-12-14T11:00:00.000Z", null]],
+  "available": [["2026-12-14T11:00:00.000Z", 0]],
+  "devices": [],
+  "devices_truncated": false,
+  "forecast": []
+}

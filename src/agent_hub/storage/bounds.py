@@ -92,6 +92,18 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "5-minute rollups 90 days (monitoring rollup pass); live rows move to metric_rollup_removed",
         ),
+        "metric_rollup_2h": (
+            "record",
+            "one row per device, session or work VM and two-hour bucket, the sums of its 5-minute rollups (monitoring"
+            " rollup pass, 20261214200254_metric_rollup_2h): a 24th of their rows, kept by decision (E-66); every read"
+            " is bounded by its entities and a window of at most 90 days",
+        ),
+        "device_capacity_step": (
+            "record",
+            "one row per device, step length (300, 1800, 7200, 21600 s) and step: its averaged CPU and memory from its"
+            " 5-minute rollups (monitoring rollup pass, 20261214230136_device_capacity_step), kept by decision (E-66);"
+            " every read is bounded by the org's devices, one step length and a window of at most 90 days",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -270,6 +282,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
+        "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "task_watcher": (

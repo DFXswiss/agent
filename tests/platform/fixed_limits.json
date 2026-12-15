@@ -2581,6 +2581,14 @@
    "/properties/passkeys/maxItems": "answer",
    "/properties/platform_roles/maxItems": "answer"
   },
+  "contracts/api/monitoring-capacity.response.json": {
+   "/$defs/free_points/items/items/anyOf/1/maximum": "integer",
+   "/$defs/free_points/items/maxItems": "answer",
+   "/$defs/free_points/maxItems": "answer",
+   "/properties/available/items/maxItems": "answer",
+   "/properties/available/maxItems": "answer",
+   "/properties/devices/maxItems": "page"
+  },
   "contracts/api/monitoring-job.response.json": {
    "/properties/cores/items/anyOf/0/maximum": "integer",
    "/properties/cores/maxItems": "answer",
@@ -2599,6 +2607,9 @@
    "/properties/sessions/maxItems": "answer",
    "/properties/vms/maxItems": "answer",
    "/properties/workvms/maxItems": "answer"
+  },
+  "contracts/api/monitoring-runner-usage.response.json": {
+   "/properties/people/items/properties/share/maximum": "integer"
   },
   "contracts/api/monitoring-series.response.json": {
    "/properties/points/items/maxItems": "answer",

@@ -305,7 +305,7 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
   It is triggered by a row of `hub.core_pull_change` of kind `mergeable` whose new value is `conflict`, and it finds the open conflicts with the hub's read `mergeable=conflict` (section 7).
   It waits for the reader and the read routes.
 - **#1117** (a personal list of ignored pull requests): it is re-keyed from the tags the client computed and sealed onto `hub.core_pull` (its ID, or repository and number), and the hub filters the ignored ones out of the reader's answer (`ignored=0`, the default for the page).
-  It waits for the read routes.
+  Done in #1117 after the read routes: `hub.core_pull_ignore` on the row of `hub.core_pull`, the routes `/v1/orgs/{org}/pulls/ignores`, and `ignored` of the list, the feed, the summary and one pull request (ADR-1035 amendment 1).
 - **#1107**, **#1116**, **#1123** (device reader errors, the task over sealed link tags, the executor's retry of an unknown merge state) are superseded by this ADR's reader, task join and merge-state rule.
 
 ## Rejected alternatives
