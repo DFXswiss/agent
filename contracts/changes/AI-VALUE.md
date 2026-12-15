@@ -2,6 +2,7 @@
 
 Additive contract changes (ADR-027 section 3) of [ADR-1164](../../docs/platform/adr/1164-ai-value-overview.md): three new routes behind the new feature switch `ai_value`, their read logs and audit action, six view types of the UI health report, and two new append-only tables of the organization's settings (hub migration `20261214135959_ai_value_settings`).
 The hub migration `20261214162345_event_task_meta_scope` only adds an index.
+The hub migration `20261215104012_subscription_usage_org_credential` only replaces an index of `hub.subscription_usage`: (`org_id`, `credential_id`, `slot`) instead of the (`org_id`, `slot`, `credential_id`) of `20261214135959_ai_value_settings`.
 
 An older client ignores the new field of `GET /v1/config`.
 An older hub sends no `ai_value`, which every client reads as "the AI value overview is off": the switch is the hub's (ADR-906 section 11), no client holds one of its own.
