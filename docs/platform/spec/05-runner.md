@@ -2287,6 +2287,11 @@ the relay's part defines.
    (KOR-09).
 4. `prompt_accepted` from the hook → `working`; `prompt_delivery` row `accepted`.
    Prompts for a session are delivered strictly in event order.
+   Each session is delivered by a task of its own (`Deliverer.run_once`: at most one per session, a round waits for
+   them at most 5 s, and the idle suspension leaves a session whose lock another holder has), so a slow session - a
+   resume that starts a VM or restores a checkpoint, a lock a wake or a monitor run holds - holds back only its own
+   prompts, never those of the device's other sessions (2026-12-15: two prompts to idle sessions waited almost five
+   minutes behind another session's round).
    A prompt for a `working` main session is registered with
    the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
    A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
