@@ -23,8 +23,8 @@ import { answer, SUMMARY, variant } from '../core/subscriptions/answer';
 import { mount } from './chat-world';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
-  default: (props: { title: string; labels: readonly string[] }) => (
-    <p data-testid="uplot">{`${props.title}: ${props.labels.join(', ')}`}</p>
+  default: (props: { title: string; labels: readonly string[]; formatAxis?: (value: number) => string }) => (
+    <p data-testid="uplot" data-axis={props.formatAxis?.(7_200)}>{`${props.title}: ${props.labels.join(', ')}`}</p>
   ),
 }));
 
@@ -99,6 +99,12 @@ describe('the device capacity on the start page', () => {
       'Pro Stunde nach Person: du, Name noch nicht bekannt',
       'Pro Stunde nach Art: Claude-Sessions, Ubuntu-VMs, CI',
     ]);
+    // the axis of both in core hours: 7,200 core seconds are 2
+    expect(
+      within(hours)
+        .getAllByTestId('uplot')
+        .map((item) => item.getAttribute('data-axis')),
+    ).toEqual(['2', '2']);
     // no figure of its own beside the six of the start page (C14)
     expect(within(hours).queryByTestId('monitoring.hours.figure')).toBeNull();
     expect(within(hours).queryByTestId('monitoring.hours.pending')).toBeNull();

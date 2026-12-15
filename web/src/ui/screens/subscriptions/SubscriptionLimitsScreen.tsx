@@ -249,7 +249,7 @@ const matchesLimit = (item: LimitItem, values: Readonly<Record<string, string>>)
   (values.state === '' || (values.state === 'holds') === (item.limit.end === null));
 
 function Limits({ id }: { readonly id: string }) {
-  const { t, rowName } = useTexts();
+  const { t, fullName } = useTexts();
   const state = useLimits(id);
   const subs = useSubscriptions();
   const now = useNow(true, TICK_MS);
@@ -282,7 +282,7 @@ function Limits({ id }: { readonly id: string }) {
   );
   return (
     <FullListPage<LimitItem>
-      title={row === null ? t('sublimits.title') : `${t('sublimits.title')}: ${rowName(row)}`}
+      title={row === null ? t('sublimits.title') : `${t('sublimits.title')}: ${fullName(row)}`}
       back={{ to: '/subscriptions/all', label: t('sublimits.back') }}
       listId="subscriptions.limits"
       items={items}

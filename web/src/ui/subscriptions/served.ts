@@ -95,7 +95,7 @@ export function useSubscriptionRows(wanted: boolean): ReadonlyMap<string, Subscr
 /** The names of the subscriptions that served the given sessions as the reader may read them (module comment). */
 export function useServedName(orgId: string, blocks: readonly (SessionSubscriptions | null)[]): ServedName {
   const { app } = useAppEnv();
-  const { t, rowName, sharedName, locale } = useTexts();
+  const { t, fullName, sharedName, locale } = useTexts();
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(orgId), app.store);
   const own = blocks.some((block) => block?.served.some((served) => served.ownerId === me) === true);
@@ -111,9 +111,10 @@ export function useServedName(orgId: string, blocks: readonly (SessionSubscripti
           : sharedName(served.subscriptionId);
       }
       const row = rows?.get(served.subscriptionId);
-      return row === undefined ? t('subscriptions.unnamed') : rowName(row);
+      // an own record with the address of its account (`fullName`)
+      return row === undefined ? t('subscriptions.unnamed') : fullName(row);
     },
-    // `t`, `rowName` and `sharedName` are new functions on every render and change only with the locale
+    // `t`, `fullName` and `sharedName` are new functions on every render and change only with the locale
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [me, directory, rows, locale],
   );

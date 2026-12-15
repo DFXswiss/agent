@@ -16,11 +16,23 @@ The review does not change files.
   the former exception for the registry token of the CI controller is withdrawn ([E-78](docs/platform/KONZEPT.md#e-78)); fixes of the functions that still exist on runner devices until the strip are allowed.
 - **A device decides nothing** ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76), [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)): a general rule of the owner, in the owner's words:
   „Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“
-  The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes what the hub sends and reports back.
+  The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes the CI jobs, sessions and VMs the hub sends and reports back.
   Never build a choice, ranking, estimate, fallback, retry policy, admission by a rule of its own, schedule, election or policy threshold into it: the hub (or, for content the hub must not read, the central executor) decides and sends the result, and where the device cannot carry it out it fails visibly.
+  Coordination the device does not carry out either: the hub decides it and carries it out itself (next point, [ADR-1316](docs/platform/adr/1316-hub-work-runs-only-on-the-hub.md)).
   Only the physical necessities of ADR-820 §3 stay on the device.
   The inventory [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md) lists what still decides today and the work packages that move it;
   `tests/platform/test_runner_decisions.py` and its allow-lists in `tests/platform/runner_decisions/` (one file per work package with its own `ceiling`) fail on every new name of the device that has the shape of a decision (a net, not a proof: the review finds the rest), and the allow-lists only shrink.
+- **Hub work runs only on the hub** ([KONZEPT E-88](docs/platform/KONZEPT.md#e-88), [ADR-1316](docs/platform/adr/1316-hub-work-runs-only-on-the-hub.md)): a rule of the owner, in the owner's words: "Hub work happens on the hub and nowhere else.
+  If any other activity that has nothing to do with executing tasks lives on the runner devices, it must be corrected completely.
+  The central coordination is the hub; the runners do CI, Claude sessions and Ubuntu VMs."
+  A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs (work VMs and guests), plus only what these strictly need: pairing, heartbeat and capacity, receiving its own jobs and reporting their results.
+  Everything else is coordination and runs on the hub only: every GitHub read and write for coordination, telling sessions, scheduling, cleanup jobs, audits and every periodic or background job that does not execute a task.
+  GitHub coordination is the pull request state and watch, the auto-merge decision and its execution, the dispatch of CI gate workflows, ready marking, conflict detection and the instructions about conflicts.
+  The hub carries coordination out itself, with its own GitHub credentials and its own rate-limit budget, and shows every read failure with GitHub's error and the account's quota, never as a silent wait; there is no device fallback.
+  Never add coordination to `src/agent_runner` or `src/agent_guest`.
+  The inventory [runner-coordination-inventory.md](docs/platform/runner-coordination-inventory.md) lists what is still coordination on the device and the work packages P1 to P12 that move it;
+  `tests/platform/test_runner_coordination.py` and its allow-lists in `tests/platform/runner_coordination/` (`execution.json` and one file per work package with its own `ceiling`) fail on every new daemon task, device request kind, reconcile step, WebSocket hint, device route and module that calls GitHub they do not name (a net, not a proof: the review finds the rest).
+  The package files only shrink (`tests/platform/test_runner_coordination_ceiling.py`).
 - **Runner devices are plain, interchangeable VM hosts - no exception** ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)): a rule of the owner, in the owner's words: „Und das Einzige, was die machen, ist einfach eine Virtual Machine hochfahren und laufen lassen.
   Nichts anderes.“
   A runner device of the platform offers compute capacity: it starts the Lima VMs the hub orders and runs them.
@@ -40,9 +52,10 @@ The review does not change files.
   A Lima VM the hub hands out has a size of the class table of its device (`contracts/vm/packages.json`, one table per class);
   the class sold, M6, has N packages of 1 core and 2 GiB RAM, offered only as N = 1, 2, 4, 8 or 12: 2N GiB RAM, except that 12 cores get all the device's VM memory, and 15N GiB disk given free with the cores,
   never chosen on its own and never overbooked on a device of class M6 (the operator's own devices of class M5 keep how many VMs they hold, [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md) D15).
-  Every request for a VM states the number of CPU cores N, the only size input; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  The number of CPU cores N is the only size input of a request for a VM; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  Default = 1 core when no size is given (owner decision of 2026-12-15, [KONZEPT E-84](docs/platform/KONZEPT.md#e-84) point 2): a VM request that names no size (no cores and no resource declaration) gets 1 core, for every guest; the hub names it, the device only applies it.
   Session, work, test, browser, subagent and pool VMs and CI runs are treated identically.
-  Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding, fallback or default for a request),
+  Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding or fallback for a request; an invalid size is refused at once),
   never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
 - **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
   All data the hub receives that is informative or useful in any way is under a complete deletion ban.
@@ -355,6 +368,7 @@ A pull request whose floor value is above `fail_under` raises `fail_under` to it
 
 Tests marked `timing` assert wall-clock bounds.
 Coverage tracing slows the measured code, so CI runs them in a separate step without it.
+The platform suite runs them in the job `timing` of `platform-runner`, one at a time (`-n 0`) and never next to the four workers of a shard; their calls run without the tracer there (`tests/platform/conftest.py`).
 Run the same measurement locally with:
 
 ```sh
@@ -392,7 +406,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, the `timing` tests, and the job `pytest` with the coverage floor.
   - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
 - Suite: `platform-runner`
-  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
+  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in three parts of their own, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.

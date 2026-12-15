@@ -201,7 +201,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
                 "model.access_order,orchestrator.lookups,model.relay,central.repo_overview,profile.tools,"
-                "mac.booking,vm.cpus,central.requests,central.measurement,central.revocation"
+                "mac.booking,vm.cpus,capacity.move,central.requests,central.measurement,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
