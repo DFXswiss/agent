@@ -8,9 +8,8 @@ afterwards.
 They were made again after the fixes of its Review 2: a pull request's identity is the line of its row on the tab
 "Pull requests" (`owner/name#n` and the title), and a stage not reached says when the hub last checked it.
 The "after" pictures were made once more with pull request #1245 (the Review 2 findings of the merged #1175).
-The figures show no model any more, since its one place is the head of the conversation.
-A card shows the state, conflict state and author of its pull request only while the tab "Pull requests" does not list it; for one the tab lists, the tab is their one place.
-The pull requests of the pictures are linked to their tasks in the hub's tables only, not on the tab, so their cards show these facts.
+The figure "Model" is a link to its one place, the head of the conversation, with the model as its label.
+A card always shows the state, conflict state and author of its pull request: the head is the one place of the state word and the conflict state, and the row of the same pull request on the tab "Pull requests" leaves them out while the head is shown.
 More than ten pull requests lead to their full list through "Show all {n}" (pictures 08 and 09).
 The "before" pictures are unchanged.
 
