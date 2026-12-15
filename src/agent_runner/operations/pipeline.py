@@ -1153,7 +1153,7 @@ class Pipeline:
         if decision.state == "duplicate":
             return await self._final(op, "rejected", answer, error_code=error["code"], retryable=None)
         transition = {"operation_id": op.id, "state": "failed", "error_code": error["code"], "retryable": False}
-        failed = {"code": error["code"], "retryable": False}
+        failed = {"code": error["code"], "retryable": False, "message": error["message"]}
         result = {**answer, "status": "failed", "error": failed}
         op = await self._final(op, "failed", result, error_code=error["code"], retryable=False, transition=transition)
         key = await records.task_key(op.task_id)

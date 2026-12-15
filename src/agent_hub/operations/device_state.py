@@ -26,7 +26,8 @@ from agent_hub.operations import remote
 API = 3
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
-the types that can write a review comment without it (ADR-1145, `agent_hub.operations.reviews`)."""
+the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
+amended 2026-12-15, `agent_hub.operations.reviews`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

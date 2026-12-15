@@ -4809,7 +4809,8 @@ sees the parameters, so it fails closed, with a code an older runner knows) and 
 `requested` is not `false`, `present` is not `true` and `review1` is not `true`; H3b one review comment of a kind per
 head (ADR-1145): a type that can write a review comment (`github.comment`, `web.request`) is `rejected` with
 `params_invalid` when its registration names no `review_once` (`{review,run,head,defects,blocks_merge,posted,pull}`, read at GitHub,
-sent only to a hub with `limits.api` 3) and with `review_duplicate` when it is a review whose `run`, `head`,
+sent only to a hub with `limits.api` 3) and its device announced the feature `review.once` (a runner older than
+ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 2026-12-15) and with `review_duplicate` when it is a review whose `run`, `head`,
 `defects`, `posted` or `pull` is `null`, or a posted review of the same kind and head has the same result (`defects`,
 for a second run also `blocks_merge`; a Review 2 with `blocks_merge` false clears an older blocking one) or an unknown
 `defects`, or (after H5) another accepted operation that has not failed holds the same pull request, head, kind and result (`hub.review_claim`); H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
