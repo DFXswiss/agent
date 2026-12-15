@@ -74,12 +74,18 @@ and with the reason for both runs in one comment when it names both runs (`repor
 in a sentence is no review result. A pull request text and its title never carry a review or a local CI report
 (`pull_shape`: no marker, no review record's title, no report marker): the guard reads both only from a comment of
 their own. Every other text follows the visible rule; the word "review" alone changes nothing.
+
+**Linear time.** The runner judges a text on its single event loop, and a session or a pull request author writes the
+text, so every rule here runs in time linear in the length of the text, with the verdicts of the plain patterns: no
+pattern tries a run of characters again from every start inside it (`_PLACEHOLDER`, `_AUTOLINK`, `_SENTENCE_END`,
+`_EMPHASIS`, `_ALSO`, `_CLOSING_HASHES`), and where a pattern would scan the rest of the text again from many starts, a
+function bounds it (`_upto`, `_sub_tags`, `_uncommented`, `_inline_code`, `_reported`).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -120,31 +126,42 @@ NUMBERS = {
 }
 _COMMENT = re.compile(r"(?<!\\)<!--(?:-?>|.*?-->)", re.DOTALL)
 """An HTML comment as GitHub reads it: `<!-->` and `<!--->` end at once and hide nothing; an escaped `\\<!--` is
-text (so is every escaped tag below)."""
+text (so is every escaped tag below). Searched only up to the last `-->` (`_uncommented`)."""
+_SHORT_COMMENT = re.compile(r"(?<!\\)<!---?>")
+"""The comments `_COMMENT` can still find after the last `-->` of a text: `<!-->` and `<!--->`."""
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _INDENTED = re.compile(r"^(?: {4}|\t)")
-_INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
+_TICKS = re.compile(r"`+")
+"""A run of backticks: where an inline code span opens or closes (`_inline_code`)."""
 _HEADING = re.compile(r"^#{1,6}[ \t]+")
-_EMPHASIS = re.compile(r"\*+|(?<!\w)__+|__+(?!\w)")
+_EMPHASIS = re.compile(r"\*+|(?<!\w)__+|(?<!_)__+(?!\w)")
+"""Emphasis marks; the last branch starts only at the first `_` of a run (`(?<!_)`): from inside the run it finds
+nothing the run's first `_` does not, and trying it there again from every `_` took quadratic time."""
 _TAG = re.compile(r"(?<!\\)<(/?)(details|summary)\b([^>]*)>", re.IGNORECASE)
+"""A `<details>` or `<summary>` tag; searched only up to the last `>` of a text (`_upto`)."""
 _OPEN = re.compile(r"(?:^|\s)open(?:[\s=]|$)", re.IGNORECASE)
 _BREAK = re.compile(r"(?<!\\)(?:<br\s*/?>|</?p\b[^>]*>)", re.IGNORECASE)
+"""A tag that breaks the line; searched only up to the last `>` of a text (`_upto`)."""
 LABEL_LIMIT = 60
 """The longest `<summary>` text that is a label, not a sentence: it is always visible, but a short label without the
 end of a sentence (`Details`) is no part of the summary."""
 _CLOSERS = re.escape("*_)]\"'" + chr(0x2019) + chr(0x201D))
 """What may close around the end of a sentence: emphasis, a bracket, a quote (also the typographic ones)."""
 _SENTENCE_END = re.compile(
-    r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)(?<!\bz\.B)(?<!\bbzw)(?<!\busw)"
+    r"(?<![.!?][.!?])(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)(?<!\bz\.B)(?<!\bbzw)(?<!\busw)"
     rf"[.!?]+[{_CLOSERS}]*(?=\s|$|<)(?!(?<=\bn[or]\.)\s*\d)",
     re.IGNORECASE,
 )
 """The end of a sentence: `.`, `!` or `?`, maybe closed by emphasis, a bracket or a quote, before a space, a tag or the
-line end - not after `e.g.`, `i.e.`, `etc.`, `vs.`, `z.B.`, `bzw.`, `usw.`, nor `no.` / `nr.` before a number."""
+line end - not after `e.g.`, `i.e.`, `etc.`, `vs.`, `z.B.`, `bzw.`, `usw.`, nor `no.` / `nr.` before a number. It
+starts at the first or second mark of a run (`(?<![.!?][.!?])`): every start in a run ends where the run does, the
+abbreviations end in a letter, so from the third mark on it finds nothing the second does not, and trying it there
+again from every mark took quadratic time."""
 _LIST_MARK = re.compile(r"^\s*\d{1,9}[.)]\s+")
 """The marker of an ordered list item (`1.`, `2)`): no end of a sentence."""
 _ANY_TAG = re.compile(r"<[^>]*>")
+"""Any tag; searched only up to the last `>` of a text (`_upto`)."""
 _LABELED = re.compile(r"^(EN|DE):")
 SECTION_LIMIT = 6
 """The most sentences or lines one section of a pull request text may show (ADR-702): the longest section of the
@@ -177,8 +194,9 @@ below it is no setext underline, and no later line continues it lazily; an inden
 still belongs to such a list item (`_carried`), not to such a quote."""
 _CLOSED = (_CLOSED_ITEM, _CLOSED_QUOTE)
 _QUOTE = "\x00quote\x00"
-_CLOSING_HASHES = re.compile(r"[ \t]+#+[ \t]*$")
-"""The optional closing sequence of a `#` heading (`## Depends on ##`), which GitHub does not show."""
+_CLOSING_HASHES = re.compile(r"(?<![ \t])[ \t]+#+[ \t]*$")
+"""The optional closing sequence of a `#` heading (`## Depends on ##`), which GitHub does not show. It never starts
+behind a space or tab: the first of the run finds the same sequence, and trying it from each took quadratic time."""
 _UNDERSCORE = re.compile(r"^_(\S(?:.*\S)?)_$")
 """Single-underscore emphasis around a whole line (`_Depends on_`), which `plain` keeps."""
 _UNDERLINE = re.compile(r"^(?:=+|-+)$")
@@ -211,7 +229,9 @@ _ONE_RUN = rf"\b(?:{_FIRST_RUN}|{_SECOND_RUN})\b(?:\s*\([^)]*\))?"
 _JOIN = r"\s*(?:,|and|und|/|&|\+)\s*"
 _NUMBER_ONLY = r"[12]\b(?:\s*\([^)]*\))?"
 """A further run named by its number alone after a numbered one: `Review 1 and 2`, `Reviews 1/2`, `Review 1 & 2`."""
-_ALSO = re.compile(rf"{_JOIN}([12])\b")
+_ALSO = re.compile(rf"(?<!\s){_JOIN}([12])\b")
+"""A further run's number after a join. It never starts behind a space (the look-behind): the first space of that run
+of spaces finds the same join and number, and trying it again from every space took quadratic time."""
 _RESULT = (
     r"(?:no\s+(?:defects?|findings?)|keine\s+(?:mängel|befunde)|\d+\s+(?:defects?|findings?|mängel|befunde)"
     r"|(?:defects?|findings?|mängel)\s*[:=]\s*\d+|approved|passed|bestanden)\b"
@@ -224,7 +244,13 @@ _LINK = (
 )
 _REPORTED = re.compile(rf"{_ONE_RUN}(?:{_JOIN}(?:{_ONE_RUN}|{_NUMBER_ONLY}))*{_LINK}{_RESULT}", re.IGNORECASE)
 """A result that belongs to the run(s) named right before it: `Review 1: no defects`, `Review 1 (Model A) found 3
-findings`, `Review 1 and Review 2 found no defects`, `Reviews 1 and 2: no defects`, `First review approved`."""
+findings`, `Review 1 and Review 2 found no defects`, `Reviews 1 and 2: no defects`, `First review approved`. Found
+with `_reported`, never with a plain `finditer`."""
+_RUN_AT = re.compile(rf"\b(?=(?:{_FIRST_RUN}|{_SECOND_RUN})\b)", re.IGNORECASE)
+"""Where `_REPORTED` can start: before a run's name."""
+_ONE = re.compile(_ONE_RUN, re.IGNORECASE)
+_STEP = re.compile(rf"{_JOIN}(?:(?P<run>{_ONE_RUN})|{_NUMBER_ONLY})", re.IGNORECASE)
+"""One more run of a chain `_REPORTED` names, after its join: a run's name (`run`) or a number alone."""
 _ASIDE = re.compile(r"\([^)]*\)")
 NAMED_REPORT = (
     "The text names DFX-LOCAL-CI, and the A38 guard reads every comment that does as a local CI report (KONZEPT E-80);"
@@ -372,8 +398,68 @@ code. No regex of this module reads it as the start of a tag or comment, so a ta
 break a line; unlike `\\<`, `_text` does not strip what follows it, so a tag in code stays an answer."""
 
 
-def _escaped(span: re.Match[str]) -> str:
-    return span.group(0).replace("<", CODE_LT)
+def _upto(text: str, close: str) -> int:
+    """Where `text` ends for a pattern whose every match ends with `close`: after its last `close`, 0 without one.
+    Searched only up to there, the pattern finds the same matches, and it no longer scans the rest of the text again
+    from every start that has no `close` after it (quadratic time)."""
+    at = text.rfind(close)
+    return at + len(close) if at >= 0 else 0
+
+
+def _uncommented(text: str) -> str:
+    """`text` without its HTML comments (`_COMMENT`), in linear time: a comment that is not `<!-->` or `<!--->` ends
+    at a `-->`, so after the last one only those two remain (`_SHORT_COMMENT`)."""
+    cut = _upto(text, "-->")
+    return _COMMENT.sub("", text[:cut]) + _SHORT_COMMENT.sub("", text[cut:])
+
+
+def _sub_tags(pattern: re.Pattern[str], replace: str, text: str) -> str:
+    """`pattern.sub(replace, text)` for a pattern whose every match ends with `>` (`_ANY_TAG`, `_BREAK`), searched up to
+    the last `>` of `text` (`_upto`)."""
+    cut = _upto(text, ">")
+    return pattern.sub(replace, text[:cut]) + text[cut:]
+
+
+def _escaped(span: str) -> str:
+    return span.replace("<", CODE_LT)
+
+
+def _code(span: str) -> str:
+    return "code"
+
+
+def _inline_code(line: str, replace: Callable[[str], str]) -> str:
+    """`line` (no line break) with every inline code span replaced by `replace(span)`: the spans the pattern
+    ``(`+)[^\\n]*?\\1`` replaces from left to right, found in linear time - the pattern itself tried every length of
+    the opening run against the whole rest of the line (cubic time). A span starts at the first backtick from where
+    the last one ended and opens with the longest part `k` of its run of `own` backticks that `k` later backticks
+    close: inside the run itself when `2k <= own`, else the first later run of at least `k`, whose first `k` backticks
+    end the span; a single backtick without any later one opens nothing."""
+    runs = [(found.start(), found.end()) for found in _TICKS.finditer(line)]
+    longest = [0] * (len(runs) + 1)  # longest[r]: the longest run from runs[r] on
+    for at in range(len(runs) - 1, -1, -1):
+        longest[at] = max(longest[at + 1], runs[at][1] - runs[at][0])
+    out: list[str] = []
+    pos = at = 0
+    while at < len(runs):
+        start = max(runs[at][0], pos)
+        own = runs[at][1] - start
+        width = min(own, max(own // 2, longest[at + 1]))
+        if not width:
+            break
+        if 2 * width <= own:
+            end = start + 2 * width
+        else:
+            at += 1
+            while runs[at][1] - runs[at][0] < width:
+                at += 1
+            end = runs[at][0] + width
+        out.append(line[pos:start] + replace(line[start:end]))
+        pos = end
+        if pos == runs[at][1]:
+            at += 1
+    out.append(line[pos:])
+    return "".join(out)
 
 
 def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> str:
@@ -409,9 +495,9 @@ def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> st
         if indented:
             out.append("code")
         elif inline:
-            out.append(_INLINE_CODE.sub("code", line))
+            out.append(_inline_code(line, _code))
         else:
-            out.append(_INLINE_CODE.sub(_escaped, line) if escaped else line)
+            out.append(_inline_code(line, _escaped) if escaped else line)
     return "\n".join(out)
 
 
@@ -429,12 +515,12 @@ def visible(body: str, *, hidden: str | None = None, inline: bool = True) -> str
     text (`without_code`), so a tag inside it is no tag. `hidden`: a line put where a closed `<details>` outside any
     other starts. `inline` false keeps the text of inline code with its tags escaped (`without_code`, `CODE_LT`), so the
     lines are those of the first reading (`required`: an answer that is only inline code)."""
-    text = _BREAK.sub("\n", _COMMENT.sub("", without_code(body, inline=inline, escaped=not inline)))
+    text = _sub_tags(_BREAK, "\n", _uncommented(without_code(body, inline=inline, escaped=not inline)))
     kept: list[str] = []
     shown: list[bool] = []  # per enclosing <details>: True when it is open
     start = 0
     label: int | None = None
-    for match in _TAG.finditer(text):
+    for match in _TAG.finditer(text, 0, _upto(text, ">")):
         closing, tag = bool(match.group(1)), match.group(2).lower()
         summary = tag == "summary" and bool(shown) and all(shown[:-1])  # the summary of a shown <details>
         # a summary ends at </summary>, or - as an HTML parser closes it - at the next <details> or </details>
@@ -476,7 +562,7 @@ def sentences(lines: list[str]) -> int:
     count = 0
     for line in lines:
         parts = _SENTENCE_END.split(_LIST_MARK.sub("", line))
-        count += max(1, len([part for part in parts if _ANY_TAG.sub("", part).strip()]))
+        count += max(1, len([part for part in parts if _sub_tags(_ANY_TAG, "", part).strip()]))
     return count
 
 
@@ -694,7 +780,7 @@ def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[s
 def _text(line: str) -> str:
     """A line as a person reads it: without heading marks (also a closing `##`), emphasis and tags (`<h2>Notes</h2>`:
     `Notes`)."""
-    text = _ANY_TAG.sub("", plain(line)).strip()
+    text = _sub_tags(_ANY_TAG, "", plain(line)).strip()
     if _HEADING.match(line):
         text = _CLOSING_HASHES.sub("", text)
     return _UNDERSCORE.sub(r"\1", text).strip()
@@ -848,11 +934,35 @@ def pull_shape(body: str) -> list[Broken]:
     return _unmarked(body)
 
 
+def _reported(line: str) -> Iterator[re.Match[str]]:
+    """The matches of `_REPORTED` in `line`, exactly those its `finditer` yields, in linear time. Where no result
+    follows the runs named from one start, none follows from any run that start's chain of joined runs reaches either:
+    every chain from that run continues the chain from the start. `finditer` tried each of them again and walked the
+    rest of the chain each time (quadratic time); here a failed start marks the runs of its chain as tried."""
+    tried: set[int] = set()
+    end = 0
+    for at in (start.start() for start in _RUN_AT.finditer(line)):
+        if at < end or at in tried:
+            continue
+        found = _REPORTED.match(line, at)
+        if found is not None:
+            end = found.end()
+            yield found
+            continue
+        step = _ONE.match(line, at)
+        while step is not None:
+            step = _STEP.match(line, step.end())
+            if step is not None and step.group("run") is not None:
+                if step.start("run") in tried:
+                    break
+                tried.add(step.start("run"))
+
+
 def reports_review(body: str) -> set[str]:
     """The review runs (`first`, `second`) that lines of `body` report a result of (module docstring)."""
     runs: set[str] = set()
     for line in without_code(body).splitlines():
-        for reported in _REPORTED.finditer(plain(line)):
+        for reported in _reported(plain(line)):
             named = _RUN.finditer(reported.group(0))
             runs |= {name for match in named for name, text in match.groupdict().items() if text}
             numbers = _ALSO.finditer(_ASIDE.sub("", reported.group(0)))
@@ -957,9 +1067,10 @@ def required(body: str, rule: Rule, *, markdown_only: bool, many: bool = False) 
 
 _BULLET = re.compile(r"^[-*+][ \t]+")
 """The marker of a list item that may hold a required line (module docstring "Required lines")."""
-_PLACEHOLDER = re.compile(r"^(?:[\W_]*|todo|tbd|tba|n/?a)[\W_]*$", re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"^(?:todo|tbd|tba|n/?a)?[\W_]*$", re.IGNORECASE)
 """An answer that is no answer: nothing (also what is left of an HTML comment, the template's placeholder), only
-punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`."""
+punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`. One run of punctuation, never two in a row, which split
+a long run in every way before they failed (quadratic time)."""
 _NONE = re.compile(
     r"^[\W_]*(?:none|nope|nothing|nobody|no|nein|keiner|keine?|nichts|not\s+applicable|not\s+needed)(?![^\W_])",
     re.IGNORECASE,
@@ -969,8 +1080,10 @@ needs its reason (`NONE_REASON`); it ends before any character that is no letter
 _WORD = re.compile(r"[^\W_]+")
 NONE_REASON = 3
 """The fewest words of the reason after an answer's bare negative (`none - no process reads the table`)."""
-_AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)>")
-"""An autolink (`<https://github.com/o/r/pull/12>`, `<a@b.c>`): a link GitHub shows, no tag, so an answer keeps it."""
+_AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*|[^\s<>@]+@(?=[^\s<>@]*?[^\s<>@]\.[^\s<>@])[^\s<>@]+)>")
+"""An autolink (`<https://github.com/o/r/pull/12>`, `<a@b.c>`): a link GitHub shows, no tag, so an answer keeps it. The
+domain of a mail address is one run with a `.` neither first nor last, checked ahead (`(?=...)`) rather than split at
+every `.` of the run before it fails (quadratic time)."""
 _CODE_ONLY = re.compile(r"^code(?:\W+code)*\W*$")
 """An answer that `without_code` made only the word `code`: it is judged on its raw text (`_answers`)."""
 

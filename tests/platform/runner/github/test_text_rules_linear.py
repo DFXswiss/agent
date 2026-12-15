@@ -1,0 +1,304 @@
+"""U-RUN-github text rules in linear time (security review of release PR #1152): every pattern and function of
+`text_rules` that a session or a pull request author can feed a long text decides it in time linear in its length, with
+exactly the verdicts of the patterns it replaces - checked against those patterns on every text of the existing text
+rule tests and on generated texts - and a 200,000-character adversarial text takes a fraction of a second."""
+
+from __future__ import annotations
+
+import ast
+import random
+import re
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+from agent_runner.github import text_rules
+
+HERE = Path(__file__).resolve().parent
+CASE_FILES = (
+    "test_text_rules.py",
+    "test_pull_text_lines.py",
+    "test_pull_text_rule.py",
+    "test_text_gate.py",
+    "comment_texts.py",
+)
+
+OLD_PLACEHOLDER = re.compile(r"^(?:[\W_]*|todo|tbd|tba|n/?a)[\W_]*$", re.IGNORECASE)
+OLD_AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)>")
+OLD_SENTENCE_END = re.compile(
+    r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)(?<!\bz\.B)(?<!\bbzw)(?<!\busw)"
+    rf"[.!?]+[{text_rules._CLOSERS}]*(?=\s|$|<)(?!(?<=\bn[or]\.)\s*\d)",
+    re.IGNORECASE,
+)
+OLD_EMPHASIS = re.compile(r"\*+|(?<!\w)__+|__+(?!\w)")
+OLD_ALSO = re.compile(rf"{text_rules._JOIN}([12])\b")
+OLD_CLOSING_HASHES = re.compile(r"[ \t]+#+[ \t]*$")
+OLD_INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
+OLD_COMMENT = re.compile(r"(?<!\\)<!--(?:-?>|.*?-->)", re.DOTALL)
+"""The patterns as they were before (develop at aba82e78e0); `_TAG`, `_BREAK`, `_ANY_TAG` and `_REPORTED` are unchanged
+and only searched differently."""
+
+PIECES = (
+    *"`<>!?-.@_ \t()#*:,/&+12aeonrstvwxz\\\"'",
+    chr(0x2019),
+    chr(0x201D),
+    chr(0x2014),
+    "review",
+    "Review 1",
+    "reviews 2",
+    "first review",
+    "Zweiter Review",
+    " and ",
+    " und ",
+    ", ",
+    " / ",
+    "no defects",
+    "3 findings",
+    "approved",
+    "found ",
+    "result: ",
+    "(Model A)",
+    "<!--",
+    "-->",
+    "<!-->",
+    "<!--->",
+    "<details>",
+    "<details open>",
+    "</details>",
+    "<summary>",
+    "</summary>",
+    "<p>",
+    "<p ",
+    "</p>",
+    "<br>",
+    "<br />",
+    "<br",
+    "e.g",
+    "i.e",
+    "etc",
+    "no.",
+    "nr. 5",
+    "todo",
+    "TBD",
+    "n/a",
+    "N/A",
+    "none",
+    "https:",
+    "<https://github.com/o/r/pull/12>",
+    "<a@b.c>",
+    "a@b",
+    "mailto:",
+    "``",
+    "```",
+    "code",
+    "\\<",
+    "__",
+    "**",
+    "##",
+    " #",
+    "1.",
+)
+"""The parts the generated texts are made of: every character and word the replaced patterns react to."""
+
+
+def _strings(node: ast.AST) -> Iterator[str]:
+    for child in ast.walk(node):
+        if isinstance(child, ast.Constant) and isinstance(child.value, str):
+            yield child.value
+
+
+def existing_cases() -> list[str]:
+    """Every text of the existing text rule tests: each string constant (also the literal parts of an f-string) of
+    their modules, whole and line by line."""
+    found: set[str] = set()
+    for name in CASE_FILES:
+        for text in _strings(ast.parse((HERE / name).read_text(encoding="utf-8"))):
+            found.add(text)
+            found.update(text.split("\n"))
+    return sorted(found)
+
+
+def generated_cases(count: int = 6000, seed: int = 1152) -> list[str]:
+    """Texts of up to 24 random parts (`PIECES`), the same on every run, and runs of one or two parts repeated up to
+    40 times with each part as their end."""
+    pick = random.Random(seed)
+    texts = ["".join(pick.choice(PIECES) for _ in range(pick.randint(0, 24))) for _ in range(count)]
+    for first in PIECES:
+        second = pick.choice(PIECES)
+        for times in (1, 2, 3, 7, 40):
+            texts.append(first * times + second)
+            texts.append(second + (first + second) * times)
+    return texts
+
+
+CASES = existing_cases() + generated_cases()
+
+
+def spans(found: Iterator[re.Match[str]]) -> list[tuple[tuple[int, int], tuple[str | None, ...]]]:
+    return [(match.span(), match.groups()) for match in found]
+
+
+def marked(span: str) -> str:
+    return f"[{span}]"
+
+
+def test_the_cases_are_broad() -> None:
+    existing = existing_cases()
+    assert len(existing) > 500
+    assert any("Production impact" in text for text in existing)
+    assert any("<!--" in text for text in existing)
+    assert any("`" in text for text in existing)
+
+
+def test_placeholder_decides_as_before() -> None:
+    for text in CASES:
+        old, new = OLD_PLACEHOLDER.match(text), text_rules._PLACEHOLDER.match(text)
+        assert (old is None) == (new is None), text
+        assert old is None or new is None or old.span() == new.span(), text
+
+
+def test_autolink_finds_as_before() -> None:
+    for text in CASES:
+        assert spans(OLD_AUTOLINK.finditer(text)) == spans(text_rules._AUTOLINK.finditer(text)), text
+        assert OLD_AUTOLINK.sub(r"\1", text) == text_rules._AUTOLINK.sub(r"\1", text), text
+
+
+def test_sentence_ends_as_before() -> None:
+    for text in CASES:
+        assert spans(OLD_SENTENCE_END.finditer(text)) == spans(text_rules._SENTENCE_END.finditer(text)), text
+        assert OLD_SENTENCE_END.split(text) == text_rules._SENTENCE_END.split(text), text
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (OLD_EMPHASIS, text_rules._EMPHASIS),
+        (OLD_ALSO, text_rules._ALSO),
+        (OLD_CLOSING_HASHES, text_rules._CLOSING_HASHES),
+    ],
+    ids=["emphasis", "also", "closing_hashes"],
+)
+def test_patterns_find_as_before(old: re.Pattern[str], new: re.Pattern[str]) -> None:
+    for text in CASES:
+        assert spans(old.finditer(text)) == spans(new.finditer(text)), text
+        assert old.sub("", text) == new.sub("", text), text
+
+
+@pytest.mark.parametrize("replace", [marked, text_rules._code, text_rules._escaped], ids=["marked", "code", "escaped"])
+def test_inline_code_replaces_as_before(replace: Callable[[str], str]) -> None:
+    for text in CASES:
+        for line in text.split("\n"):
+            assert OLD_INLINE_CODE.sub(lambda span: replace(span.group(0)), line) == text_rules._inline_code(
+                line, replace
+            ), line
+
+
+def test_comments_go_as_before() -> None:
+    for text in [*CASES, "<!-- a --> b <!-->", "a <!--- b", "\\<!-- a -->", "<!-- a --><!---> <!--x"]:
+        assert OLD_COMMENT.sub("", text) == text_rules._uncommented(text), text
+
+
+def test_tags_go_as_before() -> None:
+    for text in CASES:
+        assert text_rules._ANY_TAG.sub("", text) == text_rules._sub_tags(text_rules._ANY_TAG, "", text), text
+        assert text_rules._BREAK.sub("\n", text) == text_rules._sub_tags(text_rules._BREAK, "\n", text), text
+        whole = spans(text_rules._TAG.finditer(text))
+        assert whole == spans(text_rules._TAG.finditer(text, 0, text_rules._upto(text, ">"))), text
+
+
+def test_reported_finds_as_before() -> None:
+    extra = [
+        "Review 1, Review 2, 2 and Review 1: no defects",
+        "first review 1, first review 2 approved",
+        "review 1 (a (b) no defects, review 2 and 1 found 3 findings",
+        "Review 1, review 2, x Review 2, Review 1 passed",
+        "review 1 (review 2, review 1 (x) , review 2 x",
+    ]
+    for text in [*CASES, *extra]:
+        for line in text.split("\n"):
+            assert spans(text_rules._REPORTED.finditer(line)) == spans(text_rules._reported(line)), line
+
+
+def test_upto() -> None:
+    assert text_rules._upto("a > b >c", ">") == 7
+    assert text_rules._upto("a <!-- b --> c", "-->") == 12
+    assert text_rules._upto("no close", ">") == 0
+
+
+def test_inline_code_spans() -> None:
+    assert text_rules._inline_code("a `b` c", marked) == "a [`b`] c"
+    assert text_rules._inline_code("````", marked) == "[````]"  # inside its own run
+    assert text_rules._inline_code("x`````", marked) == "x[````]`"  # the rest of the run opens nothing
+    assert text_rules._inline_code("```a`b``c```", marked) == "[```a`b``c```]"  # past shorter runs
+    assert text_rules._inline_code("``a`b", marked) == "[``]a`b"  # one tick of the run closes it
+    assert text_rules._inline_code("a`b", marked) == "a`b"  # a single tick without a later one
+    assert text_rules._inline_code("no ticks", marked) == "no ticks"
+
+
+def test_reported_skips_the_runs_of_a_failed_chain() -> None:
+    line = "review 1, review 2, review 1 / 2, review 2 and nothing; review 1: no defects"
+    assert [match.group(0) for match in text_rules._reported(line)] == ["review 1: no defects"]
+    assert text_rules.reports_review(line) == {"first"}
+    looped = "review 1, review 2, review 1, review 2"
+    assert list(text_rules._reported(looped)) == []
+    # the run inside the first run's aside starts a chain of its own, which ends in the first chain's last run
+    merged = "review 1 (review 2, review 1 (x) , review 2 x"
+    assert list(text_rules._reported(merged)) == list(text_rules._REPORTED.finditer(merged)) == []
+    assert text_rules.reports_review("Reviews 1   and 2: no defects") == {"first", "second"}
+
+
+ADVERSARIAL = 200_000
+"""The length of each adversarial text: three times the most GitHub keeps of a pull request text or comment."""
+BOUND = 1.0
+"""Seconds an adversarial text may take; the patterns replaced took from seconds to hours on it."""
+
+
+def _timed(work: Callable[[], object]) -> float:
+    start = time.perf_counter()
+    work()
+    return time.perf_counter() - start
+
+
+def _long(part: str, end: str = "x", start: str = "") -> str:
+    return start + part * (ADVERSARIAL // len(part)) + end
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize(
+    ("name", "work"),
+    [
+        ("placeholder", lambda: text_rules._PLACEHOLDER.match(_long("!"))),
+        ("placeholder_mixed", lambda: text_rules._PLACEHOLDER.match(_long("-_.", start="n/a"))),
+        ("autolink_dots", lambda: text_rules._AUTOLINK.sub(r"\1", _long(".", end="", start="<a@b"))),
+        ("autolink_domains", lambda: text_rules._AUTOLINK.sub(r"\1", _long("b.", end="", start="<a@"))),
+        ("sentence_end", lambda: text_rules._SENTENCE_END.split(_long("!"))),
+        ("sentence_end_closers", lambda: text_rules._SENTENCE_END.split(_long("!") + _long(")"))),
+        ("emphasis", lambda: text_rules._EMPHASIS.sub("", _long("_", start="x"))),
+        ("also", lambda: list(text_rules._ALSO.finditer(_long(" ")))),
+        ("closing_hashes", lambda: text_rules._CLOSING_HASHES.sub("", _long(" \t"))),
+        ("inline_code", lambda: text_rules._inline_code(_long("`", start="x"), text_rules._code)),
+        ("comment", lambda: text_rules._uncommented(_long("<!--"))),
+        ("any_tag", lambda: text_rules._sub_tags(text_rules._ANY_TAG, "", _long("<"))),
+        ("break", lambda: text_rules._sub_tags(text_rules._BREAK, "\n", _long("<p "))),
+        ("tag", lambda: text_rules.visible(_long("<details"))),
+        ("reported", lambda: list(text_rules._reported(_long("review 1, ")))),
+        ("reported_numbers", lambda: list(text_rules._reported(_long(", 1", start="review 1")))),
+    ],
+)
+def test_an_adversarial_text_is_decided_fast(name: str, work: Callable[[], object]) -> None:
+    assert _timed(work) < BOUND, name
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("part", ["!", "_", "`", " ", "<!--", "<details", "<", "review 1, ", "<a@b."])
+def test_a_whole_adversarial_pull_request_text_is_judged_fast(part: str) -> None:
+    rule = text_rules.repo_rule((HERE.parents[3] / "CONTRIBUTING.md").read_text(encoding="utf-8"), "CONTRIBUTING.md")
+    assert rule is not None
+    body = (
+        "EN:\nA sentence.\n\n## Production impact\n\n- Running processes: " + _long(part) + "\n\n"
+        "## Depends on / conflicts with\n\n- Companion PRs: none - no other change ships\n"
+    )
+    took = _timed(lambda: text_rules.pull_request("01a273d3 - t", body, rule, markdown_only=False, release=False))
+    assert took < 4 * BOUND, part
