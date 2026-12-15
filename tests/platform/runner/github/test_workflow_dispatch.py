@@ -199,6 +199,15 @@ def test_the_hard_deny_holds_whatever_the_allowlist_says(
         ("refs/heads/feat/x", "/ref"),
         ("refs/heads/Main", "/ref"),
         ("refs/tags/v1.2.3", "/ref"),
+        ("Refs/x", "/ref"),
+        ("REFS/heads/x", "/ref"),
+        # a name GitHub or git could read as another ref than the branch (Review 1 of #1259)
+        ("heads/feature", "/ref"),
+        ("Heads/feature", "/ref"),
+        ("tags/v1", "/ref"),
+        ("TAGS/v1", "/ref"),
+        ("remotes/origin/feature", "/ref"),
+        ("Remotes/origin/x", "/ref"),
         ("abc1234", "/ref"),
         ("ABCDEF0", "/ref"),
         ("A" * 40, "/ref"),
@@ -209,7 +218,23 @@ def test_a_dispatch_never_names_a_release_branch_a_ref_name_or_a_sha(ref: str, p
     contract_refusal({**APP, "ref": ref}, pointer)
 
 
-@pytest.mark.parametrize("ref", ["developer", "main-fix", "feat/main", "abc123", "abc1234x", "0" * 65, "Refs/x"])
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "developer",
+        "main-fix",
+        "feat/main",
+        "abc123",
+        "abc1234x",
+        "0" * 65,
+        "feat/heads/x",
+        "headsup",
+        "tagsx/y",
+        "remote/x",
+        "refsx/y",
+        "feat/tags/v1",
+    ],
+)
 def test_a_branch_that_only_resembles_them_passes(ref: str) -> None:
     assert checked({**APP, "ref": ref})["ref"] == ref
 
@@ -345,6 +370,8 @@ def test_the_facts_and_the_decision_of_the_hub() -> None:
     link_key = crypto_context.pr_link_key(key)
     tags = [crypto_context.pr_link_tag(link_key, REPO, number) for number in (1, 7)]
     assert facts == {"epoch": 2, "tags": tags}  # the tags a device registers its links with (`contexts.prlinks`)
+    with_fact = dispatch_facts.registration("Octo-Org/Hello", [1], workgroup_key=key, epoch=2, workflow="changed")
+    assert with_fact == {"epoch": 2, "tags": tags[:1], "workflow": "changed"}
     assert dispatch_facts.parse(None) is None
     assert dispatch_facts.parse({"tag": TAG_A}) == TAG_A
     for broken in ({"tag": "short"}, {"tag": 7}, {"tag": TAG_A, "x": 1}, [TAG_A], TAG_A):
@@ -374,6 +401,23 @@ def test_the_hub_s_answer_names_the_tag_it_matched() -> None:
             register.parse_decision({"state": "accepted", "dispatch_pull": broken})
     with pytest.raises(ValueError, match="decision"):  # only with an accepted decision
         register.parse_decision({"state": "rejected", "error_code": "rights_denied", "dispatch_pull": {"tag": TAG_A}})
+
+
+def test_a_refusal_of_the_hub_names_its_reason() -> None:
+    """Check H4c answers the reason of a refusal (`dispatch_pull: {refused}`); the session reads its sentence."""
+    rejected = {"state": "rejected", "error_code": "rights_denied"}
+    for reason in ("not_own", "workflow_changed", "workflow_new"):
+        found = register.parse_decision({**rejected, "dispatch_pull": {"refused": reason}})
+        assert (found.state, found.error_code, found.dispatch_refused) == ("rejected", "rights_denied", reason)
+    assert register.parse_decision(rejected).dispatch_refused is None
+    for broken in ({"refused": "other"}, {"refused": "not_own", "tag": TAG_A}, {}, "not_own"):
+        with pytest.raises(ValueError, match="decision"):
+            register.parse_decision({**rejected, "dispatch_pull": broken})
+    assert dispatch_facts.sentence("not_own", "main") == dispatch_facts.NOT_OWN
+    assert dispatch_facts.sentence(None, "main") == dispatch_facts.NOT_OWN  # a refusal answered without a reason
+    assert dispatch_facts.sentence("workflow_changed", "develop") == dispatch.CHANGED.format(base="develop")
+    assert dispatch_facts.sentence("workflow_new", "main") == dispatch.NEW.format(base="main")
+    assert dispatch_facts.sentence("workflow_new", None) == dispatch.NEW.format(base="the default branch")
 
 
 # -- the executor ----------------------------------------------------------------------------------------------------
@@ -463,14 +507,15 @@ def test_the_executor_of_a_dispatch() -> None:
         inputs={"update": "all"},
     )
     assert found == {"run_id": 77, "html_url": url, "workflow": VISUAL, "ref": "feature", "head_sha": "b" * 40}
-    assert posted == [b'{"ref":"feature","return_run_details":true,"inputs":{"update":"all"}}']
+    # the full ref: a bare name GitHub may resolve to a tag of the same name
+    assert posted == [b'{"ref":"refs/heads/feature","return_run_details":true,"inputs":{"update":"all"}}']
     # a GitHub without the run details: the dispatch went through, the run is not named
     for answer in (httpx.Response(204), httpx.Response(200, json={"workflow_run_id": None})):
         found, posted = dispatch_with(answer)
         assert found["run_id"] is None
         assert found["note"] == dispatch.NO_RUN_ID
         assert found["html_url"] == "https://github.example/octo-org/hello/actions/workflows/visual-update.yml"
-        assert posted == [b'{"ref":"feature","return_run_details":true}']
+        assert posted == [b'{"ref":"refs/heads/feature","return_run_details":true}']
     # GitHub's refusal: an input the workflow does not declare, a conflict, a 403 that is no access refusal
     for status, message in ((422, "Unexpected inputs provided"), (409, "x"), (403, "Must have admin rights")):
         error, _posted = dispatch_with(httpx.Response(status, json={"message": message}))
@@ -546,6 +591,9 @@ def dispatch_world() -> dict[str, Any]:
     # a branch stacked on `feature`: it takes the changed `changed.yml` from there unchanged
     stacked = {"name": "stacked", "from": "feature", "commits": [{"files": {"docs/stacked.md": "stacked\n"}}]}
     data["repositories"][0]["branches"].append(stacked)
+    # a tag named like the branch `feature`, on `main`: GitHub runs a bare name's tag (git's order), so the dispatch
+    # names the full ref (Review 1 of #1259)
+    data["repositories"][0]["tags"] = {"feature": "main"}
     return data
 
 
@@ -569,7 +617,7 @@ def test_a_dispatch_on_the_head_branch_of_the_task_s_pull_request(
         lonely = await r.run(sid, "github.workflow_dispatch", OWN)
         assert (refused(lonely), message(lonely)) == ("rights_denied", dispatch.NOT_OWN)
         registration = r.ok.hub.requests[-1]
-        assert registration[dispatch_facts.DATA] == tags_of(registration, 1)
+        assert registration[dispatch_facts.DATA] == {**tags_of(registration, 1), "workflow": "same"}
         number = ok(await r.run(sid, "github.create_pull_request", PULL), "github.create_pull_request")["number"]
         # the task found the pull request, but the hub does not link it (yet): refused, whatever this device recorded
         mine = await r.run(sid, "github.workflow_dispatch", OWN, key="before-link")
@@ -579,8 +627,9 @@ def test_a_dispatch_on_the_head_branch_of_the_task_s_pull_request(
         params = {**OWN, "inputs": {"update": "all"}}
         started = ok(await r.run(sid, "github.workflow_dispatch", params), "github.workflow_dispatch")
         registration = r.ok.hub.requests[-1]
-        assert registration[dispatch_facts.DATA] == tags_of(registration, number)
+        assert registration[dispatch_facts.DATA] == {**tags_of(registration, number), "workflow": "same"}
         run = repo.workflow_runs[-1]
+        assert repo.refs["refs/tags/feature"] != sha  # the tag of the same name was not run
         assert started == {
             "run_id": run.id,
             "html_url": f"https://github.example/octo-org/hello/actions/runs/{run.id}",
@@ -608,7 +657,9 @@ def test_a_dispatch_on_the_head_branch_of_the_task_s_pull_request(
         repo.pulls[number].state = "closed"
         closed = await r.run(sid, "github.workflow_dispatch", OWN, key="closed")
         assert (refused(closed), message(closed)) == ("rights_denied", dispatch.NOT_OWN)
-        assert r.ok.hub.requests[-1][dispatch_facts.DATA]["tags"] == []
+        # without a pull request the device reads nothing more: no fact `workflow`
+        facts = r.ok.hub.requests[-1][dispatch_facts.DATA]
+        assert (facts["tags"], dispatch_facts.WORKFLOW in facts) == ([], False)
         assert len(repo.workflow_runs) == count
 
     run10(store_dsn, github, tmp_path, body)
@@ -631,11 +682,16 @@ def test_the_workflow_file_of_a_dispatch(
         assert (refused(lint), message(lint)) == ("rights_denied", dispatch.NO_TRIGGER)
         missing = await r.run(sid, "github.workflow_dispatch", {**OWN, "workflow": "missing.yml"})
         assert (refused(missing), message(missing)) == ("not_found", dispatch.NO_WORKFLOW)
-        # the branch changed the workflow, or added it: only a person dispatches it
+        # the branch changed the workflow, or added it: the device names the fact, the hub refuses (rule E-76), and only
+        # a person dispatches it
         changed = await r.run(sid, "github.workflow_dispatch", {**OWN, "workflow": "changed.yml"})
         assert (refused(changed), message(changed)) == ("rights_denied", dispatch.CHANGED.format(base="main"))
+        assert r.ok.hub.requests[-1][dispatch_facts.DATA][dispatch_facts.WORKFLOW] == "changed"
+        assert r.ok.hub.requests[-1]["local_check"] == "passed"  # the refusal is the hub's, not this device's
         fresh = await r.run(sid, "github.workflow_dispatch", {**OWN, "workflow": "fresh.yml"})
         assert (refused(fresh), message(fresh)) == ("rights_denied", dispatch.NEW.format(base="main"))
+        assert r.ok.hub.requests[-1][dispatch_facts.DATA][dispatch_facts.WORKFLOW] == "new"
+        assert r.ok.hub.requests[-1]["local_check"] == "passed"
         # a pull request stacked on `feature`: its base holds the same changed file, the default branch does not
         on_feature = {**PULL, "head": "stacked", "base": "feature", "title": "Stacked"}
         on_it = ok(await r.run(sid, "github.create_pull_request", on_feature), "github.create_pull_request")
@@ -722,7 +778,7 @@ def test_workflow_files_github_answers_in_other_forms(store_dsn: str, tmp_path: 
         if path == "/repos/octo-org/hello/git/ref/heads/feature":
             return httpx.Response(200, json={"object": {"sha": sha, "type": "commit"}})
         prefix = "/repos/octo-org/hello/contents/.github/workflows/"
-        if path.startswith(prefix) and http.url.params.get("ref") in (sha, "main"):
+        if path.startswith(prefix) and http.url.params.get("ref") in (sha, "refs/heads/main"):
             status, payload = files[path.removeprefix(prefix)]
             return httpx.Response(status, json=payload)
         return httpx.Response(404, json={"message": "Not Found"})
@@ -777,7 +833,8 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
     same blob as on `feature-a`, but not as on the default branch `main` - refused, nothing is posted."""
     sha = "d" * 40
     posted: list[str] = []
-    blobs = {sha: "1" * 40, "feature-a": "1" * 40, "main": "2" * 40}
+    reads: list[str] = []
+    blobs = {sha: "1" * 40, "refs/heads/feature-a": "1" * 40, "refs/heads/main": "2" * 40}
 
     def handle(http: httpx.Request) -> httpx.Response:
         path = http.url.path
@@ -791,6 +848,7 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
             status, payload = listing({"number": 1, "state": "open", "head": head, "base": {"ref": "feature-a"}})
             return httpx.Response(status, json=payload)
         content = base64.b64encode(TRIGGERED.encode()).decode()
+        reads.append(str(http.url.params.get("ref")))
         blob = blobs[str(http.url.params.get("ref"))]
         return httpx.Response(200, json={"type": "file", "encoding": "base64", "content": content, "sha": blob})
 
@@ -801,6 +859,8 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
         op = await r.run(sid, "github.workflow_dispatch", OWN)
         assert (refused(op), message(op)) == ("rights_denied", dispatch.CHANGED.format(base="main"))
         assert posted == []
+        # every name of a branch went to GitHub as its full ref (Review 1 of #1259)
+        assert reads == [sha, "refs/heads/main"]
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 

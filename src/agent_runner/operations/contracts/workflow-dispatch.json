@@ -76,10 +76,10 @@
       }
     },
     "ref": {
-      "description": "A dispatch runs only on the head branch of a pull request: never develop, staging, main or master (in any case), never a full ref name (refs/...: a tag or another ref) and never a text that reads as a commit SHA (7 to 64 hexadecimal digits), even where a branch of that name exists",
+      "description": "A dispatch runs only on the head branch of a pull request: never develop, staging, main or master (in any case), never a name that GitHub or git could read as another ref - refs/..., heads/..., tags/... or remotes/... (in any case) - and never a text that reads as a commit SHA (7 to 64 hexadecimal digits), even where a branch of that name exists; the runner sends the branch as refs/heads/<ref>",
       "not": {
         "type": "string",
-        "pattern": "^([Dd][Ee][Vv][Ee][Ll][Oo][Pp]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|refs/[^\u0000-\u001f]*|[0-9A-Fa-f]{7,64})$"
+        "pattern": "^([Dd][Ee][Vv][Ee][Ll][Oo][Pp]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|([Rr][Ee][Ff][Ss]|[Hh][Ee][Aa][Dd][Ss]|[Tt][Aa][Gg][Ss]|[Rr][Ee][Mm][Oo][Tt][Ee][Ss])/[^\u0000-\u001f]*|[0-9A-Fa-f]{7,64})$"
       }
     }
   }

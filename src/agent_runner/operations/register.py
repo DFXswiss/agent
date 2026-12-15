@@ -50,11 +50,12 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   carries `mac_bookings`). The hub's answer then names the booking order (`mac_booking`, `Decision.mac_booking`) of a
   `mac.request` or `mac.release`, which the pipeline keeps with the checks (`MAC_BOOKING`) for the executor.
 - `dispatch_pull` (ADR-1259 section 3, rule E-76): for a `github.workflow_dispatch` that passed the local checks, the
-  workgroup's current epoch and the link tags of the open pull requests of its branch that its pre-check read
-  (`github.dispatch_facts.registration`), only towards a hub with `limits.api` 3 or more (`dispatch_facts`,
+  workgroup's current epoch, the link tags of the open pull requests of its branch and the fact `workflow` (the file
+  on the head against the default branch: `same`, `changed`, `new`) that its pre-check read
+  (`github.dispatch_facts.registration`), only towards a hub with `limits.api` 4 or more (`dispatch_facts`,
   `dispatch_facts.hub_takes_facts`). The hub decides from its own links of the task whether the branch belongs to one
-  of them and answers the tag it matched (`dispatch_pull`, `Decision.dispatch_pull`), which the pipeline keeps with the
-  checks for the executor.
+  of them and whether the workflow may run, and answers the tag it matched (`dispatch_pull`, `Decision.dispatch_pull`),
+  which the pipeline keeps with the checks for the executor, or the reason of its refusal (`Decision.dispatch_refused`).
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
@@ -177,6 +178,9 @@ class Decision:
     dispatch_pull: str | None = None
     """`github.workflow_dispatch` (ADR-1259 section 3): the link tag of the task's pull request the hub matched, which
     the executor carries out (`github.dispatch_facts.carried_out`)."""
+    dispatch_refused: str | None = None
+    """A refusal of `github.workflow_dispatch` by check H4c: the hub's reason (`dispatch_pull: {refused}`), whose
+    sentence the session reads (`github.dispatch_facts.sentence`)."""
 
 
 async def attribution(context: Any, session: Any, operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -443,7 +447,14 @@ def dispatch_fields(
     pulls = noted.get(dispatch_pull.DATA)
     if not enabled or op_type != dispatch_pull.TYPE or not isinstance(pulls, list):
         return {}
-    facts = dispatch_pull.registration(str(params["repo"]), pulls, workgroup_key=workgroup_key, epoch=epoch)
+    workflow = noted.get(dispatch_pull.WORKFLOW)
+    facts = dispatch_pull.registration(
+        str(params["repo"]),
+        pulls,
+        workgroup_key=workgroup_key,
+        epoch=epoch,
+        workflow=workflow if isinstance(workflow, str) else None,
+    )
     return {dispatch_pull.DATA: facts}
 
 
@@ -554,9 +565,11 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             original_result_event_id=None if event_id is None else _uuid(event_id),
         )
     code = data.get("error_code")
-    if set(data) - {"state", "replayed", "error_code"} or not isinstance(code, str) or not CODE_RE.fullmatch(code):
+    fields = {"state", "replayed", "error_code", dispatch_pull.DATA}
+    if set(data) - fields or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
-    return Decision(str(state), error_code=known_code(code))
+    refused = dispatch_pull.parse_refused(data.get(dispatch_pull.DATA))
+    return Decision(str(state), error_code=known_code(code), dispatch_refused=refused)
 
 
 class Registrar:

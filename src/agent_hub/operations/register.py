@@ -77,9 +77,11 @@ registration runs in one transaction:
    (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
    no subagent yet), before any child or device. H4c (ADR-1259 section 3, rule E-76,
-   `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` is `rejected`
-   `params_invalid`, one none of whose tags is a link of the task (`hub.pr_link`) under its epoch is `rejected`
-   `rights_denied`; an accepted one answers the tag the hub matched (`dispatch_pull`), also on a repetition. An accepted
+   `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
+   `workflow`) is `rejected` `params_invalid`, one whose workflow file is `changed` or `new` against the default branch,
+   or none of whose tags is a link of the task (`hub.pr_link`) under its epoch, is `rejected` `rights_denied` with its
+   reason (`dispatch_pull: {refused}`); an accepted one answers the tag the hub matched (`dispatch_pull`), also on a
+   repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191). An accepted
    `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
@@ -510,11 +512,13 @@ def _replay(
         if kept is not None:
             body["mac_booking"] = kept
     if decision[0] == "accepted":
-        body.update(
-            dispatch.answer(
-                connection, request.type, request.dispatch_pull, wg_id=session.wg_id, task_id=session.task_id
-            )
+        # one lookup: the link may have gone since (then no tag, and the device has no decision)
+        found = dispatch.decide(
+            connection, request.type, request.dispatch_pull, wg_id=session.wg_id, task_id=session.task_id
         )
+        body.update(dispatch.answer(found))
+    refused = dispatch.replayed_refusal(request.type, request.dispatch_pull, (str(decision[0]), decision[1]))
+    body.update(dispatch.refused_field(refused))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -733,11 +737,11 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     return "rejected", "params_invalid"
 
 
-def _dispatch_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
-    """H4c (module docstring, `agent_hub.operations.dispatch.refusal`): a `github.workflow_dispatch` whose branch is
-    the head of no open pull request of the task is `rejected`."""
-    refused = dispatch.refusal(connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id)
-    return None if refused is None else ("rejected", refused)
+def _dispatch_refusal(dispatched: dispatch.Decision | None) -> tuple[str, str] | None:
+    """H4c (module docstring, `agent_hub.operations.dispatch.decide`, computed once per registration): a
+    `github.workflow_dispatch` whose branch is the head of no open pull request of the task, or whose workflow file
+    differs from the default branch's, is `rejected`."""
+    return None if dispatched is None or dispatched.code is None else ("rejected", dispatched.code)
 
 
 def _asker(task: TaskRow) -> UUID:
@@ -756,8 +760,9 @@ def _decide(
     now: datetime,
     subagent_limits: SubagentLimits,
     features: Switches,
+    dispatched: dispatch.Decision | None = None,
 ) -> tuple[str, str | None, dedupe.Held | None]:
-    """The decision of checks H1-H6 (module docstring, step 4)."""
+    """The decision of checks H1-H6 (module docstring, step 4); `dispatched` is the decision of H4c."""
     refused = _refusal(
         connection,
         request,
@@ -773,7 +778,7 @@ def _decide(
     if refused is None:
         refused = _combination_refusal(connection, request, task)
     if refused is None:
-        refused = _dispatch_refusal(connection, request, task)
+        refused = _dispatch_refusal(dispatched)
     if refused is not None:
         return refused[0], refused[1], None
     held = None
@@ -896,6 +901,8 @@ class _Accepted:
     person: UUID | None
     booking: mac_store.Session | None
     operation: UUID
+    dispatched: dispatch.Decision | None = None
+    """The decision of H4c, computed once by `register` (ADR-1191)."""
 
 
 def _answer_work(
@@ -933,9 +940,7 @@ def _answer_work(
     )
     if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
-        outcome.body.update(
-            dispatch.answer(connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id)
-        )
+        outcome.body.update(dispatch.answer(decided.dispatched))
     if decided.accepted and decided.booking is not None:
         ordered = mac_registration.order(
             connection, request.type, decided.booking, operation=decided.operation, facts=request.mac_booking, now=now
@@ -1016,6 +1021,8 @@ def register(
         connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,)).fetchone(),
     )
     parent = Parent(id=UUID(request.session_id), device_id=device, vm_id=session.vm_id, depth=session.depth)
+    # H4c (ADR-1259, ADR-1191): one lookup per registration, reused for the refusal and the answer
+    dispatched = dispatch.decide(connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id)
     state, error_code, held = _decide(
         connection,
         request,
@@ -1025,6 +1032,7 @@ def register(
         now=now,
         subagent_limits=subagent_limits,
         features=switches,
+        dispatched=dispatched,
     )
     duplicate_of = None if held is None else held.operation_id
     state, error_code, booking = _mac_decision(
@@ -1105,12 +1113,21 @@ def register(
         with_cpus=announced(connection, device, VM_CPUS),
     )
     _announce_executor(outcome, executor)
+    if (state, error_code) == ("rejected", dispatch.CODE):
+        outcome.body.update(dispatch.refused_field(dispatched))
     _answer_work(
         connection,
         outcome,
         request,
         task,
-        _Accepted(accepted=state == "accepted", parent=parent, person=person, booking=booking, operation=operation),
+        _Accepted(
+            accepted=state == "accepted",
+            parent=parent,
+            person=person,
+            booking=booking,
+            operation=operation,
+            dispatched=dispatched,
+        ),
         now=now,
         switches=switches,
     )

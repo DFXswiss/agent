@@ -1153,8 +1153,8 @@ class Pipeline:
         elif code == label_ci.CODE:
             text = label_ci.message(op.type, data.get(label_ci.DATA), data.get(label_ci.DETAIL), repo, number)
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", dispatch_facts.TYPE):
-            # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code
-            text = dispatch_facts.NOT_OWN
+            # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
+            text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))
         else:
             text = hub_reason(op.type, decision.state, code)
         return {"code": code, "message": text}

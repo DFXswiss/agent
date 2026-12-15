@@ -515,8 +515,8 @@ Operation types and parameter examples:
   `.github/workflows/`, `ref` the branch, `inputs` optional (at most 10 texts).
   The operation's contract holds the list of workflows per repository that may be started (today the visual baselines
   of DFXswiss/app and the goldens of RealUnitCH/app), never one whose name holds deploy, release, prd, prod,
-  production or publish, and never a dispatch on develop, staging, main or master, a `refs/` name or a SHA: such a
-  request is refused at once (`params_invalid`, the pointer names the field).
+  production or publish, and never a dispatch on develop, staging, main or master, a `refs/`, `heads/`, `tags/` or
+  `remotes/` name or a SHA: such a request is refused at once (`params_invalid`, the pointer names the field).
   It runs only while the workflow file on your branch is the same as on the repository's default branch (a changed or
   new workflow, also one of a branch your pull request is stacked on, is dispatched by a person); that and every other
   refusal is `rights_denied` with the reason.

@@ -29,7 +29,7 @@ It is built like `github.rerun` of ADR-552: the GitHub identity the task's GitHu
 
 They need no GitHub and refuse before the pre-check reads anything, each with `params_invalid` and the pointer of the field (the parameters as a whole for a pair that is no entry):
 
-1. `ref` (`$defs/ref`, `not`) is never `develop`, `staging`, `main` or `master` in any case, never a full ref name (`refs/...`: `refs/heads/x`, `refs/tags/v1`) and never a text that reads as a commit SHA (7 to 64 hex digits), even where a branch of that name exists.
+1. `ref` (`$defs/ref`, `not`) is never `develop`, `staging`, `main` or `master` in any case, never a name GitHub or git could read as another ref (`refs/...`, `heads/...`, `tags/...`, `remotes/...`, in any case) and never a text that reads as a commit SHA (7 to 64 hex digits), even where a branch of that name exists.
    A protected branch of the workgroup settings is `branch_protected`, as for a push.
 2. The hard deny (`$defs/workflow`, `not`): a workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish`, in any case, is never started.
    It is an assertion of its own next to the allowlist, so no entry lifts it; a test keeps every entry passing it.
@@ -60,9 +60,12 @@ An entry is added by a reviewed change of `contracts/workflow-dispatch.json` wit
    A link registered under an earlier epoch does not match, as for `milestone.link_pr` (ADR-1049 section 8).
    The allowlist, the hard deny and the ref rules (section 2) are the operation's contract, which the hub need not read: it never sees the repository, workflow or branch names (zero-knowledge hub, ADR-003).
 2. The workflow file must exist on that commit (`not_found` otherwise) and name the trigger `workflow_dispatch` outside a comment (`rights_denied` otherwise).
-3. The workflow file on that commit must be the same blob as the file of the same path on the repository's default branch (`default_branch` of `GET /repos/{r}`; GitHub's blob SHA of both), else `rights_denied`:
-   a file the default branch does not have is refused with "The workflow file does not exist on <default branch>; a person dispatches a new workflow.",
-   another blob with "The workflow file on the branch differs from the one on <default branch>; a person dispatches a changed workflow."
+3. The workflow file on that commit must be the same blob as the file of the same path on the repository's default branch (`default_branch` of `GET /repos/{r}`, read as `refs/heads/<default branch>`; GitHub's blob SHA of both).
+   The device only reads this fact and names it in the registration (`dispatch_pull.workflow`: `same`, `changed`, or `new` when the default branch has no such file); the **hub** decides on it in check H4c, before it matches the tags (rule E-76, Review 1 of pull request 1259).
+   It refuses `changed` and `new` with `rights_denied` and answers the reason (`dispatch_pull: {refused: workflow_changed | workflow_new}`, `not_own` for a branch of no pull request of the task), and a missing or unknown value with `params_invalid` (fail closed).
+   The session reads the sentence of the reason: a file the default branch does not have "The workflow file does not exist on <default branch>; a person dispatches a new workflow.",
+   another blob "The workflow file on the branch differs from the one on <default branch>; a person dispatches a changed workflow."
+   The hub sees no name: the fact is one of three words.
    The pull request's base never counts: it may be another feature branch that changed the workflow, and a pull request stacked on it would pass a comparison with its base (decision of the coordinator, 2026-12-15, after Review 1).
    Decision of the coordinator (2026-12-15): the allowlist names a file, not its content, so without this check a session could rewrite `visual-update.yml` on its own branch and run its own code with the repository's secrets.
    What the check protects is the workflow YAML: its steps, its permissions and the secrets it exposes are those the default branch holds after review.
@@ -78,7 +81,8 @@ A dispatch names a branch, and GitHub runs the branch's tip, while the pre-check
 The executor therefore holds the checked head (decision of the coordinator, 2026-12-15, after Review 1):
 
 1. Right before the dispatch it reads the branch's tip (`GET /git/ref/heads/{ref}`); a tip other than the checked `head_sha`, or a branch that is gone, is `rights_denied` with "The branch moved after the check (its tip is no longer the head that was checked); ask again." and nothing is started.
-2. It posts `POST /repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches` with `ref`, `inputs` and `return_run_details: true`.
+2. It posts `POST /repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches` with `ref` as the full ref `refs/heads/<ref>`, `inputs` and `return_run_details: true`.
+   A bare name GitHub resolves as git does, a tag of the same name before the branch, so every branch name the device sends to GitHub is the full ref, and the contract refuses a `ref` that starts with `refs/`, `heads/`, `tags/` or `remotes/` in any case (Review 1 of pull request 1259).
 3. When GitHub names the run, the executor reads it (`GET /actions/runs/{id}`); a run of another head (a push in the moment between steps 1 and 2), or one whose head cannot be read, is cancelled (`POST /actions/runs/{id}/cancel`, covered by `actions` write).
    The operation then fails `rights_denied` with a sentence that names the run; when the cancel fails too, the sentence names the run's URL to cancel it by hand.
 

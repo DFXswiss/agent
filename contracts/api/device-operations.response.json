@@ -241,6 +241,24 @@
         },
         "replayed": {
           "type": "boolean"
+        },
+        "dispatch_pull": {
+          "type": "object",
+          "description": "github.workflow_dispatch rejected rights_denied by check H4c (ADR-1259 section 3, rule E-76), also on a repetition: the reason, so the session reads its sentence - not_own (no tag of the registration is a link of the task under its epoch), workflow_changed or workflow_new (the registration's fact workflow); the hub checks the fact before the tags",
+          "properties": {
+            "refused": {
+              "type": "string",
+              "enum": [
+                "not_own",
+                "workflow_changed",
+                "workflow_new"
+              ]
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

@@ -96,6 +96,32 @@ def test_re_runs(start_github: Callable[..., Any]) -> None:
     assert gh.api("POST", f"{REPO}/actions/runs/99/rerun", {}).status == 404
 
 
+def test_a_dispatch_resolves_its_ref_as_github_does(start_github: Callable[..., Any]) -> None:
+    """ADR-1259 (Review 1 of #1259): `refs/heads/x` is branch `x`, `refs/tags/x` tag `x`, and a bare name a tag before
+    a branch of the same name (git's order) - why the platform names the full ref."""
+    data = actions_seed()
+    branches = data["repositories"][0]["branches"]
+    workflows = {".github/workflows/visual.yml": "on: workflow_dispatch\n"}
+    for branch in branches:
+        branch["commits"].append({"files": copy.deepcopy(workflows)})
+    data["repositories"][0]["tags"] = {"feature": "main"}  # a tag named like the branch, on another commit
+    gh = start_github(data)
+    repo = gh.double.world.repo("octo-org", "hello")
+    route = f"{REPO}/actions/workflows/visual.yml/dispatches"
+    for ref, sha, name in (
+        ("refs/heads/feature", head(gh, "feature"), "feature"),
+        ("refs/tags/feature", head(gh, "main"), "feature"),
+        ("feature", head(gh, "main"), "feature"),  # the bare name: the tag wins
+        ("main", head(gh, "main"), "main"),
+    ):
+        assert gh.api("POST", route, {"ref": ref}).status == 204, ref
+        run = repo.workflow_runs[-1]
+        assert (run.head_sha, run.head_branch) == (sha, name), ref
+    assert head(gh, "feature") != head(gh, "main")
+    for ref in ("refs/heads/nope", "refs/tags/nope", "refs/remotes/feature"):
+        assert gh.api("POST", route, {"ref": ref}).status == 422, ref
+
+
 def test_workflow_dispatches(start_github: Callable[..., Any]) -> None:
     """ADR-1259: a queued run of the branch's tip, with its ID when the body asks `return_run_details`, else `204`;
     `422` for a missing branch, a workflow that is not on it or names no `workflow_dispatch`; `403` for a user who may

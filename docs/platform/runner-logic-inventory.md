@@ -5239,9 +5239,9 @@ covers that.
 - Module: `src/agent_runner/github/device_flow.py`
   - Items: GA-25, GA-26, GA-27, GA-28
 - Module: `src/agent_runner/github/dispatch.py`
-  - Items: none - GitHub reads and the dispatch of `github.workflow_dispatch` (ADR-1259): the open pull requests of the branch, the workflow file and the tip are facts; whether the branch is the task's is the hub's decision from its own links (check H4c), and the executor carries out only a dispatch whose answer names the hub's tag (`decision_missing` otherwise)
+  - Items: none - GitHub reads and the dispatch of `github.workflow_dispatch` (ADR-1259): the branch's open pull requests, its workflow file against the default branch (fact `workflow`) and its tip are facts; whether the branch is the task's and the workflow may run is the hub's decision (H4c); the executor carries out only the hub's tag (`decision_missing` otherwise)
 - Module: `src/agent_runner/github/dispatch_facts.py`
-  - Items: none - the form of the facts of `github.workflow_dispatch` for the hub (the link tags of `crypto.pr_link_tag`) and of the hub's answer, and the check that the executor got the hub's decision (ADR-1259 section 3, rule E-76); it admits nothing by a rule of its own and has no default
+  - Items: none - the form of the facts of `github.workflow_dispatch` for the hub (the link tags of `crypto.pr_link_tag`, the fact `workflow`) and of the hub's answer (its tag, or the reason of its refusal and that reason's sentence), and the check that the executor got the hub's decision (ADR-1259 section 3, rule E-76); it admits nothing by a rule of its own and has no default
 - Module: `src/agent_runner/github/events.py`
   - Items: DW-02, DW-03
 - Module: `src/agent_runner/github/executors.py`

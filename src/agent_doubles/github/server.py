@@ -2452,19 +2452,32 @@ class _Handler(DoubleHandler):
         run.status, run.conclusion = "completed", "cancelled"
         return 202, {}, []
 
+    @staticmethod
+    def _dispatch_ref(repo: Repo, ref: str) -> tuple[str | None, str]:
+        """The commit and the run's branch name of a dispatch's ``ref`` (``_r_dispatch_workflow``)."""
+        for prefix in ("refs/heads/", "refs/tags/"):
+            if ref.startswith(prefix):
+                return repo.refs.get(ref), ref.removeprefix(prefix)
+        tag = repo.refs.get(f"refs/tags/{ref}")
+        return (tag, ref) if tag is not None else (repo.branch(ref), ref)
+
     def _r_dispatch_workflow(self, call: Call) -> Result:
         """``POST …/actions/workflows/{workflow}/dispatches`` (ADR-1259): refused for a user who may only read the
         repository (``403``), ``422`` for a branch the repository does not have or a workflow file that is not on it
-        or names no ``workflow_dispatch``; otherwise a queued run of the branch's tip (event ``workflow_dispatch``),
-        answered ``200`` with its ID and URLs when the body asks ``return_run_details``, else ``204``."""
+        or names no ``workflow_dispatch``; otherwise a queued run of the ref's commit (event ``workflow_dispatch``),
+        answered ``200`` with its ID and URLs when the body asks ``return_run_details``, else ``204``.
+
+        ``ref`` is resolved as git and GitHub resolve a name: ``refs/heads/x`` is branch ``x``, ``refs/tags/x`` tag
+        ``x``, and a bare name a tag before a branch of the same name (git's order ``refs/tags/`` before
+        ``refs/heads/``), which is why the platform names the full ref (ADR-1259)."""
         repo, workflow = call.the_repo, call.params["workflow"]
         if repo.key in call.the_user.readonly:
             raise Reply(403, render.error_body(403, "Must have admin rights to Repository."))
         body = call.json_body()
-        branch = body.get("ref")
-        sha = repo.branch(branch) if isinstance(branch, str) else None
-        if not isinstance(branch, str) or sha is None:
-            raise unprocessable(f"No ref found for: {branch}")
+        named = body.get("ref")
+        sha, branch = self._dispatch_ref(repo, named) if isinstance(named, str) else (None, "")
+        if sha is None:
+            raise unprocessable(f"No ref found for: {named}")
         files = repo.objects.files(repo.tree_of(sha))
         path = f".github/workflows/{workflow}"
         if path not in files or b"workflow_dispatch" not in repo.objects.blob(files[path].sha):

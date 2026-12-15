@@ -14,7 +14,7 @@ import os
 from collections.abc import AsyncIterable, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, ClassVar, Protocol
 
 import httpx
 
@@ -275,8 +275,12 @@ def refused(op: records.Operation) -> str:
 
 class Links:
     """The hub's links of the task (`hub.pr_link`): the pull requests of `REPO` linked to the task; check H4c of the
-    registration decides on them as `agent_hub.operations.dispatch` does (ADR-1259 section 3: the tags under the
-    registration's epoch, the first that matches; no facts `params_invalid`, no match `rights_denied`)."""
+    registration decides on them as `agent_hub.operations.dispatch.decide` does (ADR-1259 section 3: no facts
+    `params_invalid`; the fact `workflow` `changed` or `new` `rights_denied` with its reason; the tags under the
+    registration's epoch, the first that matches, no match `rights_denied` `not_own`; a match without the fact `same`
+    `params_invalid`)."""
+
+    REASONS: ClassVar[dict[str, str]] = {"changed": "workflow_changed", "new": "workflow_new"}
 
     def __init__(self, *numbers: int) -> None:
         self.numbers = set(numbers)
@@ -287,11 +291,20 @@ class Links:
         facts = body.get(dispatch_facts.DATA)
         if facts is None:
             return {"state": "rejected", "error_code": "params_invalid"}
+        workflow = facts.get(dispatch_facts.WORKFLOW)
+        if workflow in self.REASONS:
+            return self.refused(self.REASONS[workflow])
         mine = set(tags_of(body, *self.numbers)["tags"])
-        for found in facts["tags"]:
-            if found in mine:
-                return {"state": "accepted", dispatch_facts.DATA: {"tag": found}}
-        return {"state": "rejected", "error_code": "rights_denied"}
+        found = next((item for item in facts["tags"] if item in mine), None)
+        if found is None:
+            return self.refused("not_own")
+        if workflow != dispatch_facts.SAME:
+            return {"state": "rejected", "error_code": "params_invalid"}
+        return {"state": "accepted", dispatch_facts.DATA: {"tag": found}}
+
+    @staticmethod
+    def refused(reason: str) -> dict[str, Any]:
+        return {"state": "rejected", "error_code": "rights_denied", dispatch_facts.DATA: {"refused": reason}}
 
 
 def hub_links(r: R10, *numbers: int, api: int = 4) -> Links:

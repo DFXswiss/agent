@@ -27,12 +27,17 @@ the task (rule E-76, ADR-820):
 3. the workflow file must exist on that commit (`GET /contents/.github/workflows/{workflow}?ref=<head_sha>`; `404` or
    a directory -> `not_found`, `NO_WORKFLOW`) and declare the trigger `workflow_dispatch` outside a comment
    (`declares`; else `rights_denied`, `NO_TRIGGER`);
-4. the same path on the repository's default branch (`?ref=<default_branch>`) must hold the same blob (GitHub's `sha`
-   of both answers): the allowlist names a file, so a session that rewrote the workflow on its branch would run its
-   own YAML with the repository's secrets. Never the pull request's base, which may be another feature branch that
-   changed the workflow (a stacked pull request). A file the default branch does not have is `rights_denied` (`NEW`),
-   another blob `rights_denied` (`CHANGED`); a person dispatches such a workflow.
+4. the same path on the repository's default branch (`?ref=refs/heads/<default_branch>`): GitHub's blob `sha` of both
+   answers gives the fact `workflow` of the registration (`dispatch_facts.SAME`, `CHANGED`, or `NEW` when the default
+   branch has no such file). The allowlist names a file, so a session that rewrote the workflow on its branch would run
+   its own YAML with the repository's secrets; never the pull request's base, which may be another feature branch that
+   changed the workflow (a stacked pull request). This device refuses nothing by it: the **hub** refuses a changed or
+   new workflow (check H4c, rule E-76; `rights_denied`, the pipeline names `dispatch_facts.WORKFLOW_CHANGED` or
+   `WORKFLOW_NEW` by the hub's reason), and a person dispatches such a workflow.
    A refusal of these reads that is an access refusal keeps its next step (`reach.refusal`).
+
+Every branch name this module sends to GitHub is the full ref (`refs/heads/<name>`, `HEADS`): GitHub resolves a bare
+name as git does, a tag of the same name first.
 
 The dedupe fields are `repo`, `workflow`, `ref`, `head_sha` (read by the pre-check) and the digest of `inputs` (10
 minutes, `contracts/ops/dedupe-fields.json`): a repeated request for the same head with the same inputs within the
@@ -45,9 +50,10 @@ Executor `dispatch` (the dispatch names a branch, and GitHub runs its tip, so th
    read or started;
 1. `GET /git/ref/heads/{ref}`: a tip other than the checked `head_sha` (a push after the pre-check, also during a quota
    wait), or a branch that is gone, is `rights_denied` (`MOVED`) before anything is started;
-2. `POST /repos/{r}/actions/workflows/{workflow}/dispatches` with `ref`, `inputs` (when given) and
-   `return_run_details: true`. GitHub's refusal - `403` without an access step of `reach`, `409`, `422` (for example an
-   input the workflow does not declare) - is `rights_denied` (`REFUSED`); an access refusal keeps its next step
+2. `POST /repos/{r}/actions/workflows/{workflow}/dispatches` with `ref` as `refs/heads/<ref>`, `inputs` (when
+   given) and `return_run_details: true`. GitHub's refusal - `403` without an access step of `reach`, `409`, `422`
+   (for example an input the workflow does not declare) - is `rights_denied` (`REFUSED`); an access refusal keeps its
+   next step
    (`repo_not_accessible`, `ops.executor`);
 3. GitHub answers `200` with `workflow_run_id` and the run's `html_url`: the run is read (`GET /actions/runs/{id}`); a
    run of another head (a push between steps 1 and 2), or one whose head cannot be read, is cancelled (`POST
@@ -87,12 +93,14 @@ COMMENT_RE = re.compile(r"(^|\s)#.*$", re.MULTILINE)
 TRIGGER_RE = re.compile(r"(?<![A-Za-z0-9_-])workflow_dispatch(?![A-Za-z0-9_-])")
 MAX_PULLS = 20
 """The most pull requests one registration names (`dispatch_pull.tags`, `maxItems` of the contract)."""
+HEADS = "refs/heads/"
+"""The prefix of a branch's full ref: every name of a branch this module sends to GitHub is fully qualified."""
 NOT_OWN = dispatch_facts.NOT_OWN
+CHANGED = dispatch_facts.WORKFLOW_CHANGED
+NEW = dispatch_facts.WORKFLOW_NEW
 NO_BRANCH = "The branch does not exist in the repository."
 NO_WORKFLOW = "The workflow file does not exist below .github/workflows on the head of the branch."
 NO_TRIGGER = "The workflow does not declare the trigger workflow_dispatch on the head of the branch."
-CHANGED = "The workflow file on the branch differs from the one on {base}; a person dispatches a changed workflow."
-NEW = "The workflow file does not exist on {base}; a person dispatches a new workflow."
 REFUSED = (
     "GitHub refused to start the workflow (for example an input the workflow does not declare, or the account may not"
     " write the repository's actions)."
@@ -190,12 +198,18 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             raise CheckFailed("not_found", message=NO_WORKFLOW)
         if not declares(_text(found)):
             raise CheckFailed("rights_denied", message=NO_TRIGGER)
-        reviewed = await _workflow_file(github, repo, workflow, default)
+        reviewed = await _workflow_file(github, repo, workflow, f"{HEADS}{default}")
+    data = {"head_sha": sha, dispatch_facts.DATA: numbers, dispatch_facts.WORKFLOW: _compared(found, reviewed)}
+    return PrecheckResult(dedupe={"head_sha": sha}, data={**data, dispatch_facts.BASE: default})
+
+
+def _compared(found: dict[str, Any], reviewed: dict[str, Any] | None) -> str:
+    """The fact the hub decides on (module docstring, step 4): the workflow file on the head is GitHub's same blob as on
+    the default branch (`SAME`), another one (`CHANGED`), or the default branch has none (`NEW`)."""
     if reviewed is None:
-        raise CheckFailed("rights_denied", message=NEW.format(base=default))
-    if ops.text(found.get("sha"), ops.SHA_RE) != ops.text(reviewed.get("sha"), ops.SHA_RE):
-        raise CheckFailed("rights_denied", message=CHANGED.format(base=default))
-    return PrecheckResult(dedupe={"head_sha": sha}, data={"head_sha": sha, dispatch_facts.DATA: numbers})
+        return dispatch_facts.NEW
+    same = ops.text(found.get("sha"), ops.SHA_RE) == ops.text(reviewed.get("sha"), ops.SHA_RE)
+    return dispatch_facts.SAME if same else dispatch_facts.CHANGED
 
 
 async def _tip(github: GitHubClient, repo: str, ref: str) -> str | None:
@@ -241,7 +255,8 @@ async def dispatch(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
     checked = str(ctx.data["head_sha"])
     if await _tip(github, repo, ref) != checked:  # a push after the pre-check: its workflow file was never checked
         raise OperationFailed("rights_denied", message=MOVED)
-    body: dict[str, object] = {"ref": ref, "return_run_details": True}
+    # the full ref: a bare name GitHub may resolve to a tag of the same name (git's order) or to `heads/<name>`
+    body: dict[str, object] = {"ref": f"{HEADS}{ref}", "return_run_details": True}
     if "inputs" in ctx.params:
         body["inputs"] = dict(ctx.params["inputs"])
     try:
