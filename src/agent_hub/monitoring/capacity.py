@@ -532,6 +532,9 @@ def usage_progress(connection: Connection) -> datetime | None:
     return None if found is None else cast(datetime | None, found[0])
 
 
+_UUID_TEXT = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+"""A session's entity ID that names a session row (the canonical text of a UUID); any other matches none, as the join
+of `owners` by text matches none."""
 _MEASURED_ROW = {"coarse": "r.cpu_core_seconds IS NOT NULL", "fine": "r.cpu_ratio_avg IS NOT NULL"}
 """Per rolled-up source: its row `r` holds a CPU value (a two-hour row's sum is null only when none of its 5-minute
 rows has one)."""
@@ -578,28 +581,37 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
                 f" FROM hub.runner_usage_2h r WHERE r.wg_id = ANY(%(wgs)s::uuid[]) AND {condition}"
             )
         elif source == "fine":
+            # each row's person by its key: a hash of every entity would cost what this read must not
             sums.append(
                 f"SELECT u.owner_id, r.entity_kind, {_USAGE['fine'][0]} AS core, {_USAGE['fine'][1]} AS secs"
-                " FROM hub.metric_rollup r"
-                " JOIN hub.runner_usage_entity u ON u.entity_kind = r.entity_kind AND u.entity_id = r.entity_id"
-                f" WHERE r.entity_kind = ANY(%(kinds)s) AND {condition} AND u.wg_id = ANY(%(wgs)s::uuid[])"
+                " FROM hub.metric_rollup r CROSS JOIN LATERAL (SELECT u.owner_id FROM hub.runner_usage_entity u"
+                " WHERE u.entity_kind = r.entity_kind AND u.entity_id = r.entity_id"
+                f" AND u.wg_id = ANY(%(wgs)s::uuid[])) u WHERE r.entity_kind = ANY(%(kinds)s) AND {condition}"
             )
     sums.append("SELECT t.owner_id, t.entity_kind, t.core, t.secs FROM tail t")
+    # the samples of the raw part by their time (`metric_sample_ts`), fenced: the newest minutes lie past the
+    # statistics, and a plan that took the primary key for them read the 7 hours of every session (15 of 17 ms)
     raw = (
-        f"SELECT r.entity_kind, r.entity_id, sum({_RAW_CORE}) AS core, sum({_RAW_SECONDS}) AS secs"
-        " FROM hub.metric_sample r WHERE r.entity_kind = ANY(%(kinds)s) AND r.ts >= %(edge)s AND r.ts < %(end)s"
-        f" AND {ran('r')}"
-        " GROUP BY r.entity_kind, r.entity_id"
+        f"SELECT r.entity_kind, r.entity_id, sum({_RAW_CORE}) AS core, sum({_RAW_SECONDS}) AS secs FROM (SELECT *"
+        " FROM hub.metric_sample WHERE ts >= %(edge)s AND ts < %(end)s OFFSET 0) r"
+        f" WHERE r.entity_kind = ANY(%(kinds)s) AND {ran('r')} GROUP BY r.entity_kind, r.entity_id"
     )
     rows = connection.execute(
         f"WITH x AS ({raw}),"
-        # the raw part: each entity with the session `owners` gives it, a session by its lifetime and grace as in
-        # `measured_entities`; whether it counted before the raw part already
+        # the raw part: each entity with its session by the rule of `owners` - a session itself, a work VM the session
+        # of its newest raw sample, else of its folded totals - each looked up by its key; a session by its lifetime
+        # and grace as in `measured_entities`; whether it counted before the raw part already
+        # (computed per entity first and then fetched by the key, so no plan pairs the entities with the sessions)
+        " o AS MATERIALIZED (SELECT x.*, CASE WHEN x.entity_kind <> 'session' THEN coalesce((SELECT m.session_id"
+        " FROM hub.metric_sample m WHERE m.entity_kind = 'workvm' AND m.entity_id = x.entity_id ORDER BY m.ts DESC"
+        " LIMIT 1), (SELECT k.session_id FROM hub.metric_total k WHERE k.entity_kind = 'workvm'"
+        f" AND k.entity_id = x.entity_id)) WHEN x.entity_id ~ '{_UUID_TEXT}' THEN x.entity_id::uuid END AS session_id"
+        " FROM x WHERE x.core IS NOT NULL),"
         " tail AS (SELECT g.owner_id, x.entity_kind, x.core, x.secs, EXISTS (SELECT 1 FROM hub.runner_usage_entity u"
-        f" WHERE u.entity_kind = x.entity_kind AND u.entity_id = x.entity_id AND {counted}) AS before"
-        f" FROM x JOIN ({owners('x')}) o ON o.entity_kind = x.entity_kind AND o.entity_id = x.entity_id"
-        " JOIN hub.session g ON g.id = o.session_id AND g.org_id = %(org)s AND g.wg_id = ANY(%(wgs)s::uuid[])"
-        " WHERE x.core IS NOT NULL AND (x.entity_kind = 'workvm' OR (g.created_at < %(end)s"
+        f" WHERE u.entity_kind = x.entity_kind AND u.entity_id = x.entity_id AND {counted}) AS before FROM o x"
+        " CROSS JOIN LATERAL (SELECT g.owner_id, g.created_at, g.ended_at FROM hub.session g WHERE g.id = x.session_id"
+        " AND g.org_id = %(org)s AND g.wg_id = ANY(%(wgs)s::uuid[])) g"
+        " WHERE (x.entity_kind = 'workvm' OR (g.created_at < %(end)s"
         " AND (g.ended_at IS NULL OR g.ended_at >= %(start)s)"
         f" AND (g.ended_at IS NULL OR g.ended_at >= %(edge)s - make_interval(secs => {SESSION_GRACE}))))),"
         f" s AS (SELECT owner_id, entity_kind, sum(core) AS core, sum(secs) AS secs FROM ({' UNION ALL '.join(sums)}) p"
