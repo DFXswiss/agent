@@ -997,7 +997,7 @@ Like the terminal recordings (section 2): `hub.prune_event_contents` (owner's ri
 It removes only what the rule names; for `session.tool` and `session.file`, the kinds the audit job summarised when these events were stored (before 2026-12-14; ADR-063 section 4), only at or below the job's cover, so every removed event is counted in an `event.append_batch` row first.
 `hub.refuse_change()` lets exactly that delete through while the transaction-local `hub.prune` is `event-contents-2026-12`.
 The function adds count, XOR of the seqs and bytes to `hub.event_pruned`, as for terminal output.
-The class finds its events along `event (received_at)` in one read and removes them scope by scope in batches (`--batch`, default 2000), each its own short transaction; it can be stopped and run again, and a second run finds nothing.
+The class finds its events in one read of `hub.event` and removes them scope by scope in batches (`--batch`, default 2000), each its own short transaction; it can be stopped and run again, and a second run finds nothing.
 Its dry run adds the rows and sealed bytes per kind (`"kinds"`), the bytes its apply reports.
 No job runs it: the operator applies it after the owner saw the dry run ([Runbook hub-storage](../runbooks/hub-storage.md) section 3).
 

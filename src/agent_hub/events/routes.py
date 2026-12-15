@@ -8,12 +8,12 @@
   unknown or foreign scope is `404 not_found`): `?after=&limit=&kinds=a,b&task=&session=&ref=` through
   `agent_hub.events.read.read_events`, or newest first with `before=` instead of `after=` (both: `400
   request_invalid`; the answer adds `next_before`, KOR-44); read log `read.scope.events`.
-- `GET /v1/scopes/{scope_id}/removed-events` (browser; the same rights; read log `read.scope.removed_events`): `?task=` (required) `&before=
-  &limit=` - the placeholders of the task's events the cleanup class `event-contents-2026-12` removed (the owner's
-  decision of 2026-12-15, `agent_hub.events.removed`), newest first, at most `limit` (default and largest
-  `removed.REMOVED_MAX`), `next_before` while older ones exist; without `task` `400 request_invalid`. A placeholder
-  holds the event's place, kind, time, session and author - no content, no signature; the web shows it as „Eintrag
-  entfernt (Aufräumen 2026-12)“.
+- `GET /v1/scopes/{scope_id}/removed-events` (browser; the same rights; read log `read.scope.removed_events`):
+  `?task=` (required) `&before=&limit=` - the placeholders of the task's events the cleanup class
+  `event-contents-2026-12` removed (the owner's decision of 2026-12-15, `agent_hub.events.removed`), newest first, at
+  most `limit` (default and largest `removed.REMOVED_MAX`), `next_before` while older ones exist; without `task` `400
+  request_invalid`. A placeholder holds the event's place, kind, time, session and author - no content, no signature;
+  the web shows it as „Eintrag entfernt (Aufräumen 2026-12)“.
 """
 
 from __future__ import annotations

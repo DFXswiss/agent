@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { chatList, openChat } from '../../../src/core/chat/actions';
 import { loadRemoved, nextBefore, parseRemoved, type RemovedEntry } from '../../../src/core/chat/removed';
 import { refreshShown } from '../../../src/core/store/focus';
-import { buildTimeline, REMOVED_KIND, selectTimeline } from '../../../src/core/chat/timeline';
+import { buildTimeline, REMOVED_KIND, removedItem, selectTimeline } from '../../../src/core/chat/timeline';
+import type { SessionNode } from '../../../src/core/sessions/tree';
 import { createI18n } from '../../../src/core/i18n';
 import { createStore } from '../../../src/core/store';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
@@ -216,6 +217,40 @@ describe('removed events', () => {
     await vi.waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(before));
     expect(removedCalls).toHaveLength(3);
     other();
+  });
+
+  it('names no session for a placeholder without one, and the node of a subagent session', () => {
+    const child = { depth: 1, path: [1] } as unknown as SessionNode;
+    const main = { depth: 0, path: [] } as unknown as SessionNode;
+    const nodes = new Map<string, SessionNode>([
+      ['child-1', child],
+      [MAIN, main],
+    ]);
+    const none = removedItem(placeholder(3, null), nodes);
+    expect([none.sessionId, none.subagent]).toEqual([null, null]);
+    const sub = removedItem(placeholder(4, 'child-1'), nodes);
+    expect(sub.sessionId).toBe('child-1');
+    expect(sub.subagent).toBe(child);
+    // the main session is no subagent; an unknown session neither
+    expect(removedItem(placeholder(5, MAIN), nodes).subagent).toBeNull();
+    expect(removedItem(placeholder(6, 'gone'), nodes).subagent).toBeNull();
+    // in the task chat a placeholder without a session stands in its place too
+    const scope = { entries: new Map([1, 7].map((seq) => [seq, event(seq)])) };
+    expect(
+      buildTimeline({ task, sessions: {}, scope, removed: [placeholder(3, null)] }).map((item) => item.key),
+    ).toEqual(['e1', 'r3', 'e7']);
+  });
+
+  it('neither clears nor writes when the store was reset before a page failed', async () => {
+    const store = createStore();
+    const request = vi.fn(() => {
+      store.reset();
+      // what the next sign-in wrote meanwhile stays untouched
+      setRemoved(store, TASK, [placeholder(7)]);
+      return Promise.reject(new Error('unavailable'));
+    });
+    await loadRemoved({ store, client: { request } } as unknown as TasksContext, WG, TASK);
+    expect(store.getState().removed.byTask[TASK]).toEqual([placeholder(7)]);
   });
 
   it('names the placeholder in both languages', () => {

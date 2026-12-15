@@ -122,7 +122,7 @@ BEGIN
 END
 $$;
 
--- No new index on `hub.event`: the class finds its events through `event (received_at)` and removes them by the
+-- No new index on `hub.event`: the class finds its events in one read of `hub.event` and removes them by the
 -- primary key, so the migration does not lock `hub.event` for an index build.
 
 REVOKE ALL ON FUNCTION hub.event_contents_2026_12(text, integer, timestamptz) FROM PUBLIC;

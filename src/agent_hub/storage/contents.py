@@ -21,7 +21,7 @@ carried content. The database holds the same rule (`hub.event_contents_2026_12`,
 `20261215135002_event_contents_cleanup`); a test keeps the two equal.
 
 **How.** `prune_all` (the class `event-contents-2026-12`, `agent-hub storage-cleanup --apply --class
-event-contents-2026-12`) reads the candidates once along `event (received_at)` and removes them scope by scope in
+event-contents-2026-12`) reads the candidates in one read of `hub.event` and removes them scope by scope in
 batches of `batch` events, each in its own short transaction, through `hub.prune_event_contents`: the function removes
 only what the rule names - for `session.tool` and `session.file`, the kinds the audit job summarised when these events
 were stored (before 2026-12-14), only at or below the job's cover -, writes a placeholder per event into
