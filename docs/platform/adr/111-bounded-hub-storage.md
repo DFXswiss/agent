@@ -217,6 +217,9 @@ Since E-66 (section 7) every "go", "pruned" and "retention" of this section mean
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
   `session.file`, 63 MB of `workvm.run` on 1 December; 6.5 GB and 311 MB on 12 December), and under E-66 it deletes
   none of them; the caps and the reduction act on everything new.
+  Changed by the owner's decision of 2026-12-15 (addendum 2026-12-15 on event contents, below): the stored tool,
+  operation result, run and file events of before 2026-12-14 above 8192 sealed bytes go by hand through the class
+  `event-contents-2026-12`, each leaving a placeholder.
 - **Checkpoints**: `AGENT_HUB_CONTEXT_KEEP` 1 (section 1).
 - **Outbox receipts**: a receipt only answers a resend of its item, and a device resends only what it has not seen
   acknowledged (`device_stream.last_origin_seq`).

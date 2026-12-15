@@ -2696,6 +2696,10 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
     line of an error, else its line count "12 lines" -, error flag).
     An event keeps no content of a file or output
     since the owner's decision of 2026-12-12 (ADR-025 addendum); an event stored before shows its text as before.
+  - A placeholder of an event the hub's cleanup removed (`GET /v1/scopes/{wg}/removed-events?task=…`, every page along
+    `next_before`, read once per opened chat; owner decision of 2026-12-15, ADR-111 addendum 2026-12-15) – a neutral
+    row "Entry removed (cleanup 2026-12)" / „Eintrag entfernt (Aufräumen 2026-12)“ where the event stood, like an
+    unverifiable item, never content; the tab "Claude Code" (§5.2a) draws it as a dim line.
   - `operation.params` / `operation.result` + `operation` rows – inline card with type, state badge (live), and
     result links (PR URL, commit SHA, comment URL, issue number and URL, connected login); duplicates show
     "duplicate of …" linking the original.

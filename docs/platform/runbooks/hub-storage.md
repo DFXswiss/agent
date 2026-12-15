@@ -10,6 +10,9 @@ What leaves a live table moves into its archive
 `hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite is kept in
 `hub.row_history` (migration `20261210092540_row_history`).
 Since decision B of 2026-12-14 (`20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and `NOT_ARCHIVED`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes, outbox receipts, request nonces and raw samples the rollup of their bucket took in are deleted without a copy.
+Since the owner's decision of 2026-12-15 the class `event-contents-2026-12` (section 3) deletes, by hand, the stored
+tool, operation result, run and file events of before 2026-12-14 above 8192 sealed bytes, each leaving a placeholder in
+`hub.event_removed`.
 The database therefore grows; section 6 says how to size the disk.
 
 ## 1. What bounds what
@@ -33,7 +36,9 @@ The database therefore grows; section 6 says how to size the disk.
   - Bound of the live table: `input`, `result_summary` and `input_summary` at most 8192 characters; a `session.file` holds no patch since the owner decision of 2026-12-12 (ADR-025 addendum);
     `workvm.run` and `test.run` no output and only the command's program name (with its size, SHA-256 and line count) since the owner decision of 2026-12-12 (before: the output's head and tail, 8192), the whole output in its log
   - Where: the runner before sealing
-  - What is kept: the events (append-only)
+  - What is kept: the events (append-only), except those of before 2026-12-14 above 8192 sealed bytes, which the class
+    `event-contents-2026-12` removes after the owner's dry-run decision (section 3); each leaves a placeholder in
+    `hub.event_removed`
 - Data: Outbox receipts
   - Bound of the live table: an hour, below the device's position
   - Where: job `outbox.prune_receipts` (10 min)
