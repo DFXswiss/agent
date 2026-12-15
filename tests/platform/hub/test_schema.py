@@ -544,6 +544,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("subagents_active", INT),
         ("updated_at", TS),
         ("wait_until", TS),  # KOR-50, migration 0025 (ADR-081)
+        ("asked_since", TS),  # ADR-076 addendum 2026-12-14, migration 20261214195512_open_questions
     ],
     "session": [
         ("id", U),
@@ -797,6 +798,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("at", TS),
         ("received_at", TS),
         ("retry_after", INT),  # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait
+        ("record_version", INT),  # ADR-818 section 6 amendment 2026-12-14, 20261214165218_observation_record_version
     ],
     "access_limit": [
         ("id", U),
@@ -812,6 +814,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("device_id", U),
         ("created_at", TS),
         ("reason", T),  # migration 20261210100511_access_orders: the reason of a runner's refusal (`access_refused`)
+        ("ended_by", T),  # migration 20261214163844_access_limit_ended_by: the newer fact that set `ended_at`
     ],
     "vm": [
         ("id", T),
@@ -1284,6 +1287,32 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("role", T),
         ("source", T),
         ("at", TS),
+    ],
+    # the stages of a merged core pull request and its revert (TASK-GLANCE, migration
+    # 20261214173809_core_pull_stages)
+    "core_pull_stage": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("branch", T),
+        ("state", T),
+        ("via", T),
+        ("reached_at", TS),
+        ("reason", T),
+        ("release_number", INT),
+        ("merge_sha", T),
+        ("carrier_sha", T),
+        ("branch_sha", T),
+        ("checked_at", TS),
+    ],
+    "core_pull_revert": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("by_number", INT),
+        ("found_at", TS),
     ],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
@@ -2311,6 +2340,8 @@ APPEND_ONLY = (
     # 20261214110324_core_pulls)
     "core_pull_change",
     "core_pull_task",
+    # every revert of a core pull request the hub found (TASK-GLANCE, migration 20261214173809_core_pull_stages)
+    "core_pull_revert",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -2448,6 +2479,12 @@ PLAINTEXT_ALLOWED = {
     ("core_review", "result"),  # closed list no_defect/defects/invalid
     ("core_pull_change", "repo_id"),
     ("core_pull_task", "repo_id"),
+    # the stages of a merged core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages): the
+    # repository's row ID, the name of a branch of its release flow and the head the check saw - never a file
+    ("core_pull_stage", "repo_id"),
+    ("core_pull_stage", "branch"),
+    ("core_pull_stage", "branch_sha"),
+    ("core_pull_revert", "repo_id"),
 }
 
 
@@ -2643,6 +2680,16 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("task_attention", "(org_id, category, since DESC, task_id DESC)"),
         ("task_attention", "(wg_id, category, since)"),
         ("task_attention", "(owner_id, category, wg_id)"),
+        # the open question of a task and the typed turns (ADR-076 addendum 2026-12-14, 20261214195512_open_questions)
+        (
+            "operation",
+            "(task_id, created_at DESC, id DESC) WHERE ((state = 'succeeded'::text)"
+            " AND (type = ANY (ARRAY['human.approval'::text, 'human.question'::text])))",
+        ),
+        (
+            "session_transition",
+            "(session_id, received_at) WHERE ((state = 'working'::text) AND (reason = 'typed_prompt'::text))",
+        ),
         ("task_mode", "(chosen_by) WHERE (state = 'on'::text)"),
         ("event", "(task_id, received_at DESC) WHERE (kind = 'prompt'::text)"),
         ("credential", "(owner_id, kind) WHERE is_primary"),
@@ -2922,12 +2969,14 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "telegram.link",  # migration 0099_telegram_bot (ADR-706)
                 "model.check",  # 20261212104023_central_credential (ADR-1027): central executors only
                 "model.login",
+                "program.login",  # 20261214065326_second_program_credentials: the second program's login
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
         # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
         # login (migration `0061_kas_credential`), the Cloudflare Pages token (ADR-524, migration
-        # `0090_cloudflare_pages_credential`) and the Telegram bot (migration `0099_telegram_bot`, ADR-706) too
+        # `0090_cloudflare_pages_credential`), the Telegram bot (migration `0099_telegram_bot`, ADR-706) and the second
+        # agent program's API key and subscription (migration `20261214065326_second_program_credentials`) too
         (
             "credential_notice",
             "kind",
@@ -2941,8 +2990,11 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "kas",
                 "cloudflare_pages",
                 "telegram_bot",
+                "openai_api_key",
+                "openai_subscription",
             ],
         ),
+        # rows of the family `openai` written before 20261214065326_second_program_credentials stay valid (E-66)
         (
             "central_credential",
             "kind",
@@ -3144,7 +3196,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "core_pull",
             "core_check",
             "core_review",
+            "core_pull_stage",
         ):
+            # the stages of a merged core pull request are overwritten by the next check, every version kept by
+            # hub.keep_row() (E-66; TASK-GLANCE, migration 20261214173809_core_pull_stages);
             # the current rows of the core repositories' pull requests are overwritten, every version kept by
             # hub.keep_row(), an unlisted repository or branch is marked (E-66; ADR-1137 section 4, migration
             # 20261214110324_core_pulls);

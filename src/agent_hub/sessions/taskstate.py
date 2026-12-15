@@ -29,7 +29,17 @@ import psycopg
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.sessions import rows
-from agent_hub.sessions.derive import CLOSED, IDLE, INTERRUPTED_SQL, SCHEDULING, WORKING, MainSession, task_state
+from agent_hub.sessions.derive import (
+    CLOSED,
+    FAILED,
+    IDLE,
+    INTERRUPTED_SQL,
+    RESTS,
+    SCHEDULING,
+    WORKING,
+    MainSession,
+    task_state,
+)
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -148,15 +158,27 @@ write_state = _write_state
 
 def _main_session(connection: Connection, task_id: UUID) -> MainSession | None:
     row = connection.execute(
-        f"SELECT state, state_reason, device_id IS NOT NULL, {INTERRUPTED_SQL} FROM hub.session"
+        f"SELECT state, state_reason, device_id IS NOT NULL, {INTERRUPTED_SQL}, id FROM hub.session"
         " WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1",
         (task_id,),
     ).fetchone()
-    return (
-        None
-        if row is None
-        else MainSession(state=row[0], state_reason=row[1], placed=bool(row[2]), interrupted=bool(row[3]))
+    if row is None:
+        return None
+    state, reason = row[0], row[1]
+    return MainSession(
+        state=state,
+        state_reason=reason,
+        placed=bool(row[2]),
+        interrupted=bool(row[3]),
+        rests=state == FAILED and reason == RESTS and _rests(connection, task_id, row[4]),
     )
+
+
+def _rests(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
+    """`agent_hub.sessions.recovery.rests`, read only for a main session that failed `agent_exited`."""
+    from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery builds on this module
+
+    return recovery.rests(connection, task_id, session_id)
 
 
 def refresh_task(

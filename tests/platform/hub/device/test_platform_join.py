@@ -30,9 +30,11 @@ def announce(world: World, device: Actor, *features: str) -> None:
 
 
 def ready(world: World, fleet: Fleet) -> tuple[Actor, int]:
-    """A certified platform device of this release."""
+    """A certified platform device of this release, a Mac mini M6 that reported its hardware: enrolment names no
+    hardware, and a device without a class is no scheduling candidate (ADR-1085 D15, fail closed)."""
     device, seq = fleet.platform_device()
     announce(world, device, LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN)
+    fleet.execute("UPDATE hub.device SET name_hint = 'Mac mini M6', vm_class = 'M6' WHERE id = %s", device.id)
     return device, seq
 
 

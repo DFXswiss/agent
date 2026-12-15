@@ -17,6 +17,7 @@ from tests.platform.guest.conftest import (  # noqa: F401  (fixtures)
     contracts_dir,
     control,
     control_client,
+    crypto_lib,
     guest_config,
     guest_env,
     journal,

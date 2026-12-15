@@ -2439,8 +2439,11 @@ Deltas of different subscriptions are not merged.
   with the reason `device_restart` (a `working` one through `idle`, the only way the hub's state machine leads to
   `suspended`); one in `agent_starting` or `prompt_delivering` fails `device_shutdown` like an interrupted start –
   after the VM reconciliation at the start and in every reconcile.
-  The next prompt of a suspended one, or one that
-  already waits, resumes it like any suspended session (its VM is started again, `--resume`).
+  Such a session is not resumed on its VM: once the VM runs again, the guest finds its pane gone, reports it `failed` with `agent_exited` and refuses every resume of it (`state_conflict`); the runner passes that report on unchanged.
+  The hub decides what follows: a turn the stop cut off is started again by the hub's attempt (ADR-371, addendum of 2026-12-04), a prompt that waits goes to that attempt, and a session whose turn had ended leaves the task waiting like an idle task (ADR-076, addendum of 2026-12-14).
+  Its next prompt, or a conflict notice of the hub's pull request watch, then starts a new main session restored from the task's newest context checkpoint (ADR-072).
+  A due run of the task's monitor starts one as well (ADR-940 section 3), unless a person stopped the session or the monitor itself had started it.
+  No other wake-up starts one yet; the addendum lists the kinds that are open.
 - Task closed → all sessions `stopping` → `stopped`; then the device removes what the task left on it (§6.8,
   ADR-776).
 - What of an ended session stays on the guest (ADR-539, since the full disks of 2026-12-03): the directories, harness
@@ -3278,7 +3281,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   (`hub.access_limit`: the 60 s grace after a provisioning, one session against at most one subscription per 10 min,
   the deferral of 300 s for new placements only; ADR-818 §6).
   A `429` carries the provider's `Retry-After` of the
-  record (`retry_after`) to a hub with `model_fallback.api` 4: a wait longer than the hub's streak window marks the
+  record (`retry_after`) to a hub with `model_fallback.api` ≥ 4: a wait longer than the hub's streak window marks the
   access used up until it ends, so the next continuation runs on the next access at once (FIX-02, 2026-12-11).
   A record the gateway answered itself (`gateway_refusal`, below) goes to the hub as no `access_observation`.
   The runner moves no session to another file; the
@@ -3605,6 +3608,10 @@ what the runner does: it carries the order out and reports facts.
   seq, status, at}` (`model.orders.observed`; with `model_not_in_plan` also `model`); the quota polls (§10.6, §10.8)
   send their readings.
   A record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`, §10.2) is no answer of the provider and goes to the hub as no `access_observation`.
+  A `401`, `403` or `402` of a further subscription also names the record version the session's gateway held when the guest journaled the answer (`record_version`, only to a hub with `model_fallback.api` ≥ 5; ADR-818 §6 amendment 2026-12-14).
+  The runner keeps per session the version of the record its gateway was provisioned with, the wall time of that provisioning and the version of the same record before it (`model.orders.provisioned`, `version_at`); an answer journaled before the provisioning of the current version names the former one.
+  The guest's journal time and the host's provisioning time are two clocks, and a request sent with the former token just before the provisioning and answered after it names the new version: the version is a measurement, not a proof.
+  The runner measures and judges nothing: the hub decides what a refusal of each version means (ADR-818 §6: a refusal of the current version within 180 s of the record's write blocks nothing).
   The streak of 3 `429` within 300 s, the mark of 900 s, the block after `401`/`403`, the
   deferral of 300 s, the 60 s grace after a provisioning, the week of a required model's family (ADR-641 §6), the
   6 h of a refused model and the 120 s of a `402` of a per-device DFX key are applied by the hub (`hub.access_limit`,
@@ -3719,7 +3726,7 @@ what the runner does: it carries the order out and reports facts.
   idle session as interrupted, so it continues the turn with its own sentence when the pause ends (and marks the
   retry handed over, so the turn is not continued twice; the same after a renewal sentence); after a credit pause the
   retry continues the session itself.
-  Towards a hub with `model_fallback.api` 4 the retry reports its time as the
+  Towards a hub with `model_fallback.api` ≥ 4 the retry reports its time as the
   item `session_wait` with the cause `model_retry` and `null` once nothing is due any more (continued, handed over,
   dropped, given up), so the task shows `working/model_retry` ("continues by itself at 14:05") instead of an idle
   session that seems to need a person; that report holds no prompt (FIX-02, later change 2026-12-11).

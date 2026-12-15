@@ -20,6 +20,7 @@ amended by the owner's decision of 2026-12-11 ([ADR-796](796-calm-pages.md) sect
 `/subscriptions` the two charts stand open directly below the figures (one below the other in the full width, ADR-796 section 8 point 6), up to three
 of the subscriptions the figure "Action needed" counts below them, the milestones of §3d folded behind their line and
 the switch "Fable" (§3a) in the head of the page, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
+Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the course of §3c in the general variant also stand on the start page, from the same reads and components as this page.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -405,6 +406,7 @@ subscriptions of the operator, records measured by the central executor, and end
        ADR-818 §6, or a token file in the state `blocked`: a new login or reading is needed) or not usable without any
        known end that a reset or a release would bring (a limit without an end, a state that names none) – counts at now
        as on the list and is left out of the line just after now (1 ms, so the point at now stays the list's figure).
+       (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-14: the `blocked` limit of a record ends at a reading or an answered request on it after the block, when it is of the record's current version and the block is not confirmed (ADR-818 §6).)
        The hub names them per line with their reason (`held`: `blocked`, `unknown_release`, with a count); the page
        says it in one sentence below the chart, never folded, and the (i) explains it; the agent tool prints it.
        Each item of `held` also names its subscriptions by their keys, in the order of the list.

@@ -328,7 +328,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
             "workvm_id": [{"type": "string", "pattern": "^wvm-[0-9a-f]{8}$"}, {"type": "null"}],
             "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}, {"type": "null"}],
-            "cpus": [{"type": "integer", "minimum": 1, "maximum": 16}],
+            "cpus": [{"type": "integer", "enum": [1, 2, 4, 8, 12, 16]}],
         },
         "required": ["stage", "event", "basis", "reason", "result", "duration_ms", "workvm_id"],
     },
@@ -434,6 +434,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "kas",
                         "cloudflare_pages",
                         "telegram_bot",
+                        "openai_api_key",
+                        "openai_subscription",
                     ],
                 }
             ],
@@ -460,6 +462,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "kas",
                         "cloudflare_pages",
                         "telegram_bot",
+                        "openai_api_key",
+                        "openai_subscription",
                     ],
                 }
             ],
@@ -553,6 +557,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -578,6 +583,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -603,6 +609,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -628,6 +635,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -653,6 +661,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -2652,6 +2661,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.market_prices": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
+    "read.org.pull": {"properties": {}, "required": []},
+    "read.org.pull_changes": {"properties": {}, "required": []},
+    "read.org.pulls": {"properties": {}, "required": []},
+    "read.org.pulls_summary": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
     "read.org.repo_overview": {"properties": {}, "required": []},
     "read.org.repo_watches": {"properties": {}, "required": []},
@@ -2903,6 +2916,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.consumption": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
+    "read.task.glance": {"properties": {}, "required": []},
     "read.task.links": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
     "read.task.log": {"properties": {}, "required": []},

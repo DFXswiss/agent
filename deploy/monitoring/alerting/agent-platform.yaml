@@ -117,6 +117,10 @@
 # conversation, one small checkpoint, its audit rows - is far below that, so a
 # table without a working bound shows up here before the disk fills.
 #
+# agent-hub-pulls-read-slow (warning, 10m). The 95th percentile of a read of
+# the core pull requests (agent_hub_pulls_read_seconds of agent_hub.prom, by
+# route) is above 100 ms (ADR-1137 section 7: every answer within 100 ms).
+#
 # agent-hub-database-growth (warning, 60m). The hub database grew by more than
 # 2 GiB within 24 hours (agent_hub_database_bytes against its own value of 24
 # hours earlier: two samples, no state in the hub; task 01a2699c). After
@@ -749,6 +753,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [52428800] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-pulls-read-slow
+        title: Agent hub reads of the core pull requests slower than 100 ms
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 10m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A read of the core pull requests takes more than 100 ms at the 95th percentile
+          description: >-
+            The p95 of agent_hub_pulls_read_seconds of a route (summary, pulls,
+            pull, changes) is above 100 ms for 10 minutes (ADR-1137 section 7:
+            the owner requires every answer within 100 ms). Look at the
+            statement of agent_hub.pulls.read and the size of the core_* tables.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                histogram_quantile(0.95, sum by (server, route, le)
+                (rate(agent_hub_pulls_read_seconds_bucket[10m])))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.1] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

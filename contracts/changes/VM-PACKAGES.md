@@ -20,8 +20,8 @@ Not additive for the inputs that named a size; additive everywhere else, and eve
 - `ops/objects.json`: `result_workvm_request` and `workvm_resources` name `cpus`; `size` stays readable for older results; `workvm_resources.reason` gains `requested`.
 - `mcp/objects.json`: `workvm_exec` and `workvm_browse` take an optional `cpus` for a call that must obtain a VM; `workvm_status` no longer requires `size`.
 - `events/objects.json`: `workvm.run` no longer requires `size`; `test.run` names `cpus`, an older event `size`.
-- `outbox/objects.json`: a `runtime` item names its capacity instead of a size (`size` optional, at least one of both; the hub refuses an item with neither); `ci.job` gains `cpus` (1 to 16).
-- `audit/ci.job.json`: `cpus` (1 to 16); `audit/wg.placement.json`: `session_vm_cpus` (1 to 16).
+- `outbox/objects.json`: a `runtime` item names its capacity instead of a size (`size` optional, at least one of both; the hub refuses an item with neither); `ci.job` gains `cpus` (`common.json#/$defs/vm_cpus`: a size of a class).
+- `audit/ci.job.json`: `cpus` (`common.json#/$defs/vm_cpus`: a size of a class); `audit/wg.placement.json`: `session_vm_cpus` (1 to 16).
 - `api/config.response.json`: `features.vm_classes`, the hub's switch of the placement by device class (ADR-1085 D15); absent from an older hub, which a client reads as off.
 - `api/device-state.response.json`: every session names `vm_cpus`, the size of its workgroup's session VM; `billing.api` 3: the hub takes a `runtime` item without a size.
 - `api/orgs-create.request.json` (required) and `api/org-log-append.request.json` (with a `wg_create`): `session_vm_cpus`.
