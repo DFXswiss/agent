@@ -1,0 +1,197 @@
+"""Stalled tasks: an idle task whose agent announced further work of its own and then ended its turn (DFXswiss/agent
+#1258: such a task is surfaced, never left to look done).
+
+Nothing here is decided by a device (CONTRIBUTING "A device decides nothing", ADR-820): the person's own client reads
+the task's chat, which only it can open, and names the category `stalled` in `task overview` and `task list`. The hub's
+attention records stay as they are, and so does every other category.
+
+A task is `stalled` when all of these hold:
+
+1. its state is `idle` and its main session is `idle` or `suspended` (`IDLE_MAIN`; without a main session never);
+2. the hub's attention record names one of the situations `CANDIDATES` (`result`: the agent ended its turn and nothing
+   is open; `merge`: its pull request waits for the merge) or there is no record (an older hub) - never a question, an
+   approval, a task assigned to a person, another decision, a quota pause or work the platform continues by itself;
+3. nothing waits for a person: no `human.question`, `human.approval` or `person.request` of the task that is not final,
+   no question or approval the hub keeps open (`tasks.asks_person`), and no task a `person.request` of the task
+   captured (its verified `operation.result` names it, ADR-351) that is not closed yet;
+4. and an own operation of the task is not final (`OPEN_STATES`) - reason `operation` -, a subagent of the task still
+   works (the record's `subagents_active`) - reason `subagent` -, or the newest text of the main session announces
+   further work of its own in its closing lines (`announced`: the English and German phrases of `ANNOUNCES`) - reason
+   `announced`, with the line it `said`.
+
+The next step of a stalled task is a prompt (`NEXT`). A check reads the task's row (`GET /v1/tasks/{task}`), its newest
+operations (`GET /v1/tasks/{task}/operations`) and the main session's newest output; one list checks at most
+`CHECK_MAX` candidates, the newest activity first (`Checker`), and says so (`stalled_complete` false) when it left one
+unchecked.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlencode
+
+from agent_platform.account import Account
+from agent_platform.errors import PlatformError
+from agent_platform.eventio import open_all, pull
+from agent_platform.hub import segment
+from agent_runner.crypto.ids import is_uuid7
+from agent_runner.crypto.log.state import WG
+
+STALLED = "stalled"
+"""The category of `task overview|list --overview stalled` and the field of a stalled row."""
+CANDIDATES = ("result", "merge")
+"""The hub's situations of an idle task that may be stalled (module docstring, rule 2)."""
+IDLE_MAIN = ("idle", "suspended")
+ASKING = ("human.question", "human.approval", "person.request")
+OPEN_STATES = ("received", "accepted", "executing")
+"""The operation states that are not final (an operation that waits for the GitHub quota is `executing`)."""
+OPERATIONS_LIMIT = 50
+CHECK_MAX = 20
+"""Candidates one list checks at most (three reads each, four with a `person.request`)."""
+CLOSING_LINES = 3
+"""The closing lines of the newest text the phrases are looked for in."""
+NEXT = "agent-platform task prompt --task {task} --text 'continue'"
+
+_ANNOUNCES = (
+    # English: "I'll continue once ...", "I will post the comment, then ...", "once the checks finish", "waiting for"
+    r"\b(?:i'?ll|i will|i'm going to|i am going to)\s+(?:\S+\s+){0,8}?(?:once|when|after|as soon as)\b",
+    r"\b(?:i'?ll|i will)\s+(?:\S+\s+){0,8}?then\b",
+    r"\bthen\s+i(?:'ll| will)\b",
+    r"\b(?:i'?ll|i will)\s+(?:continue|resume|proceed|follow up|report back|check back|come back|get back)\b",
+    r"\b(?:once|as soon as)\b[^.!?\n]{0,80}?\b(?:finish(?:es|ed)?|completes?|completed|is done|are done|is ready|are"
+    r" ready|pass(?:es)?|is green|are green|arrives?|lands?|is merged|returns?|ends?)\b",
+    r"\b(?:i'?m|i am|still|now)\s+waiting\s+for\b(?!\s+(?:you|your)\b)",
+    r"^\s*waiting\s+for\b(?!\s+(?:you|your)\b)",
+    # German: "sobald ... fertig", "danach ... ich", "ich warte auf", "ich mache ... weiter"
+    r"\bsobald\b[^.!?\n]{0,80}?\b(?:fertig|durch|abgeschlossen|grün|bereit|da|gemergt|vorliegt|vorliegen|beendet)\b",
+    r"\bdanach\s+(?:\S+\s+){0,3}?(?:ich|werde)\b",
+    r"\bich\s+warte\s+(?:noch\s+)?auf\b(?!\s+(?:dich|deine|deinen|ihre|ihren|sie|eure)\b)",
+    r"\bich\s+(?:mache|fahre|arbeite)\s+(?:\S+\s+){0,4}?weiter\b",
+    r"\bich\s+werde\s+(?:\S+\s+){0,8}?(?:dann|sobald|wenn|nachdem)\b",
+    r"\bich\s+melde\s+mich\b",
+)
+ANNOUNCES = tuple(re.compile(pattern, re.IGNORECASE) for pattern in _ANNOUNCES)
+"""The phrases of further own work (English and German), matched case-insensitively per closing line."""
+
+
+def announced(text: str | None) -> str | None:
+    """The closing line of `text` that announces further work of the agent itself (`ANNOUNCES`), None without one.
+    Only the last `CLOSING_LINES` non-empty lines count: a plan early in a long answer is no announcement."""
+    if not text:
+        return None
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for line in reversed(lines[-CLOSING_LINES:]):
+        # a list item or a quote counts with its words, not its markers
+        words = line.lstrip("#>*-+ ").replace(chr(0x2019), "'")  # a typographic apostrophe counts as "'"
+        if any(pattern.search(words) for pattern in ANNOUNCES):
+            return line
+    return None
+
+
+def candidate(row: dict[str, Any]) -> bool:
+    """Whether a task row of the hub's list (with its `attention`) may be stalled (module docstring, rules 1-2)."""
+    if row.get("state") != "idle":
+        return False
+    record = row.get("attention")
+    return not isinstance(record, dict) or record.get("situation") in CANDIDATES
+
+
+def _operations(account: Account, task: str) -> list[dict[str, Any]]:
+    """The task's newest operations (another task's row the hub slipped in is left out)."""
+    answer = account.call("GET", f"/v1/tasks/{segment(task)}/operations?{urlencode({'limit': OPERATIONS_LIMIT})}")
+    items = answer.get("operations")
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict) and item.get("task_id") == task]
+
+
+def _requested_task(account: Account, org: str, wg: str, operation: str) -> str | None:
+    """The task a succeeded `person.request` captured: `result.task_id` of its verified `operation.result`."""
+    items, _last = pull(account, wg, {"ref": operation, "kinds": "operation.result"})
+    events, _skipped = open_all(account, org, (WG, wg), items)
+    for event in events:
+        body = event.get("body")
+        result = body.get("result") if isinstance(body, dict) and event.get("ref") == operation else None
+        found = result.get("task_id") if isinstance(result, dict) else None
+        if isinstance(found, str) and is_uuid7(found):
+            return found
+    return None
+
+
+def _person_open(account: Account, org: str, wg: str, operations: Iterable[dict[str, Any]]) -> bool:
+    """Whether a task a `person.request` of the task captured is not closed yet (rule 3)."""
+    from agent_platform.tasks import task_answer  # noqa: PLC0415 - tasks imports sessions, which imports this
+
+    for item in operations:
+        if item.get("type") != "person.request" or item.get("state") != "succeeded":
+            continue
+        requested = _requested_task(account, org, wg, str(item.get("operation_id")))
+        if requested is None:
+            continue
+        try:
+            state = task_answer(account, requested)["task"].get("state")
+        except PlatformError:
+            continue  # a task the reader cannot read holds nothing
+        if state != "closed":
+            return True
+    return False
+
+
+def check(account: Account, org: str, wg: str, row: dict[str, Any]) -> dict[str, Any] | None:
+    """`{reason, said?, next}` of a stalled task (module docstring), None for one that is not."""
+    from agent_platform.tasks import asks_person, main_answer, main_session, task_answer  # noqa: PLC0415 - as above
+
+    task = row.get("task_id")
+    if not candidate(row) or not isinstance(task, str) or not is_uuid7(task):
+        return None
+    answer = task_answer(account, task)
+    main = main_session(answer)
+    idle = answer["task"].get("state") == "idle" and main is not None and main.get("state") in IDLE_MAIN
+    if not idle or asks_person(answer):
+        return None
+    operations = _operations(account, task)
+    asking = any(item.get("type") in ASKING and item.get("state") in OPEN_STATES for item in operations)
+    if asking or _person_open(account, org, wg, operations):
+        return None
+    step = NEXT.format(task=task)
+    if any(item.get("state") in OPEN_STATES for item in operations):
+        return {"reason": "operation", "next": step}
+    record = row.get("attention")
+    active = record.get("subagents_active") if isinstance(record, dict) else None
+    if isinstance(active, int) and active > 0:
+        return {"reason": "subagent", "next": step}
+    said = announced(main_answer(account, (org, wg, task), answer))
+    return None if said is None else {"reason": "announced", "said": said, "next": step}
+
+
+@dataclass
+class Checker:
+    """The checks of one list: each candidate once, at most `CHECK_MAX` of them; `complete` false once a candidate
+    was left unchecked, `found` the stalled tasks."""
+
+    account: Account
+    complete: bool = True
+    found: dict[str, dict[str, Any]] = field(default_factory=dict)
+    seen: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+
+    def of(self, org: str, wg: str, row: dict[str, Any]) -> dict[str, Any] | None:
+        """The row's `stalled` (None: not stalled, or left unchecked past the bound)."""
+        task = str(row.get("task_id"))
+        if not candidate(row):
+            return None
+        if task in self.seen:
+            return self.seen[task]
+        if len(self.seen) >= CHECK_MAX:
+            self.complete = False
+            return None
+        found = self.seen[task] = check(self.account, org, wg, row)
+        if found is not None:
+            self.found[task] = found
+        return found
+
+    def counts(self) -> dict[str, Any]:
+        """`stalled` (the stalled tasks found) and `stalled_complete` of a list's answer."""
+        return {STALLED: len(self.found), "stalled_complete": self.complete}

@@ -590,6 +590,12 @@ agent-platform topic list --org <org_id>
 agent-platform topic create --org <org_id> --name "Payments"
 agent-platform task overview --status todo --urgency high --order urgency
 agent-platform task overview --overview no-agent   # open tasks: working | waiting (a question) | no-agent
+agent-platform task overview --overview stalled    # idle tasks whose agent announced further work of its own
+# `stalled` is read here in the task's chat (the hub cannot): an idle task that waits for no person and whose last
+# answer ends with "I'll continue once ...", "waiting for ...", "sobald ... fertig", "ich warte auf ..." (or that left
+# an operation or a subagent running) carries `stalled` {reason, said, next} on its row of task overview and task list;
+# its next step is `agent-platform task prompt --task <task_id> --text 'continue'`; at most 20 tasks are checked per
+# list (`stalled_complete` false when one was left out)
 # the task dashboard: every task you may read in all organizations (or --org / --wg), with the counters per status
 # and urgency (counts, over several organizations summed by the hub); the same filters, --search and --order work
 # for task list --wg|--org
