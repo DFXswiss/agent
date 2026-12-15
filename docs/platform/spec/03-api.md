@@ -589,10 +589,13 @@ New audit actions: `auth.method_add`,
     every row of this list also carries `assignee_id` (the responsible person a member set for the link by hand, or null: the responsible person of its task) and `stale`;
     `stale` says whether the link is still open, as the open list, and older than 24 hours by the hub's clock (`created_at`; the hub decides the age, KONZEPT E-58);
     both are optional in `pr_link_row` because the other forms do not carry them (contracts/changes/PR-AGE-RESPONSIBLE.md);
-    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every link the hub keeps as open, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows
+    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every link the hub keeps as open, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows;
+    while the feature `pulls_stale_by_person` is on (§4.1, contracts/changes/PR-STALE-BY-PERSON.md) every row of this list also carries `person_id`, the link's responsible person by the hub's one rule (`agent_hub.contexts.store.responsible_sql`: `assignee_id`, else the task's `assignee_id`, else its `owner_id`, an agent read as its user, `agent_hub.tasks.people.PERSON_SQL`);
+    and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open links older than 24 hours, the most first and then by `person_id`, counted from the same rows and the same line as `counts.stale`, so the numbers add up to it and every link has a person
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
   - Right: task:write
   - Request → Response: `{assignee_id:uuid|null}` → `{assignee_id}`: a member sets the responsible person of one link by hand (`hub.pr_link.assignee_id`), or null for the responsible person of its task.
+    While the feature `pulls_stale_by_person` is on the answer adds `person_id`, the link's responsible person now by the hub's rule (PR-STALE-BY-PERSON).
     The person is an active user member of the organization, as for a task (`400 request_invalid` at `/assignee_id` otherwise); the same value changes nothing.
     Audit `pr.assignee {epoch, assignee_id}` with the tag as target; an unknown or malformed link `404`
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links` **(KOR-48)**

@@ -109,6 +109,10 @@ only the page's: `open`, `conflict` (kept watch state `conflict`), `untold` (pas
 task's person is changed with) stores the person, an active user member of the organization as for a task
 (`agent_hub.tasks.fields.check_assignee`, else `400 request_invalid` at `/assignee_id`), or null; a change is audited
 `pr.assignee {epoch, assignee_id}`, the same value again changes nothing.
+While the feature `pulls_stale_by_person` is on (contracts/changes/PR-STALE-BY-PERSON.md) every row of the list and the
+answer of `set_assignee` also carry `person_id`, the link's responsible person by the hub's one rule
+(`responsible_sql`), and the first page of a workgroup's open list carries `stale_people`, the links of `counts.stale`
+per person (`stale_people`), counted from the same rows, so the numbers add up to that figure.
 
 The task row carries the number of the task's links and of those without an outcome (`agent_hub.sessions.rows`,
 `pr_links`, `pr_open`), and the "no PR" mark (contracts/changes/DRAFT-PR.md, `no_pr_at`) is derived from the links as
