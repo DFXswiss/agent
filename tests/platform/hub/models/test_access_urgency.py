@@ -646,6 +646,16 @@ def _spread(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(access, "SPREAD", SPREAD)
 
 
+def _offset_session(keys: Keys) -> tuple[str, timedelta]:
+    """A session of `_obeying` with its own offset (`access.offset`) of at least 4 seconds, so the looks inside it are
+    apart: the offset is spread evenly over `SPREAD`, about one session in 30 has a shorter one and is left aside."""
+    while True:
+        session = _obeying(keys)
+        own = access.offset(session)
+        if own >= timedelta(seconds=4):
+            return session, own
+
+
 def test_with_the_real_offset_a_hold_stands_until_the_session_is_released(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -655,9 +665,7 @@ def test_with_the_real_offset_a_hold_stands_until_the_session_is_released(
     first look past the offset ends the hold (cause `figure`, counted to that moment)."""
     _spread(monkeypatch)
     record = _low(keys)
-    session = _obeying(keys)
-    own = access.offset(session)
-    assert own > timedelta(seconds=2)  # a session's offset is 0 only for one ID in about 120,000
+    session, own = _offset_session(keys)
     held_at = _now(keys)
     assert _placed(keys, session) == Order("subscription", SHARED, record, held_at + NEXT + own, False, rule.REASON)
     assert _waits(keys, session) == (held_at + NEXT + own, False)
@@ -690,9 +698,7 @@ def test_with_the_real_offset_a_raise_releases_at_once(keys: Keys, monkeypatch: 
     session waits for its own offset past the hub's next look - the offset never delays the release of a raise."""
     _spread(monkeypatch)
     record = _low(keys)
-    session = _obeying(keys)
-    own = access.offset(session)
-    assert own > timedelta(seconds=2)
+    session, own = _offset_session(keys)
     held_at = _now(keys)
     _placed(keys, session)
     keys.hub.clock.advance((held_at + NEXT + own / 2 - _now(keys)).total_seconds())
