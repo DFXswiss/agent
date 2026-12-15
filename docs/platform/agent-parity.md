@@ -1149,11 +1149,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `session starts --org --task`, `task pin --task`, `task unpin --task`
   - State: done
 - Action: repo-overview
-  - Screen: screens/repos (the central repository overview: per watched repository open pull requests, drafts, conflicts, red CI, ready, open issues, CI of develop / staging / main, the total row; one repository's pull requests with filters; the watched list of an org admin; live; ADR-1035)
+  - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
   - State: done
 - Action: pull-ignores
-  - Screen: – (agent only until the page `/o/:org/repos` reads the routes of ADR-1137 section 7 and offers "Ignore", "Unignore" and "Show ignored" there: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
+  - Screen: screens/repos ("Ignore", "Unignore" and "Show ignored" on a repository's page: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
   - Command: `repo ignore list --org`, `repo ignore add --org`, `repo ignore remove --org`
   - State: done
 - Action: task-watchers
@@ -1466,6 +1466,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `DELETE /v1/tasks/{task}/pin`
   - Actions: session-starts
 - Route: `GET /v1/orgs/{org}/repo-overview`
+  - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls/summary`
+  - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls`
+  - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls/changes`
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/repo-watches`
   - Actions: repo-overview

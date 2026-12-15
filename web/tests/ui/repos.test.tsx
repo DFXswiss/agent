@@ -1,30 +1,23 @@
-// U-WEB-ui-repos (ADR-1035, 06-web.md section 5.5b): the repository overview in jsdom against the core test world and a
-// fake hub - the landing page with the note of a red develop, the table with the total row (the one place of the
-// totals) and the link to a repository; a repository's pull requests with their filters and tasks; the live reload on
-// the frame `repo_overview`; the watched list of an admin with the confirmation of a removal and the state of each
-// read; failures as readable texts.
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+// U-WEB-ui-repos (ADR-1035 section 7 as ADR-1137 sections 7 and 9 keep it, 06-web.md section 5.5b): the repository
+// overview in jsdom against the core test world and a fake hub with the routes of ADR-1137 section 7 - the landing page
+// with the note of a red develop, the reader's state in plain words, the table with the total row (the one place of
+// the totals) and the link to a repository; a repository's pull requests with the filters the route offers, pages,
+// tasks and the user's own ignore list; the live reload on the frame `pulls`; failures as readable texts.
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import { repoKeys, sealWatch } from '../../src/core/crypto/repos';
 import { createI18n } from '../../src/core/i18n';
-import { epochKey, WG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
-import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { frames } from '../../src/core/store/slices/repos';
 import { I18nProvider } from '../../src/ui/i18n';
-import { ManageScreen } from '../../src/ui/screens/repos/ManageScreen';
 import { RepoScreen } from '../../src/ui/screens/repos/RepoScreen';
 import { AllReposScreen, ReposScreen } from '../../src/ui/screens/repos/ReposScreen';
+import { routes } from '../../src/ui/screens/repos/routes';
+import { nav } from '../../src/ui/screens/repos/nav';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { sealPull } from '../core/repos/seal';
+import { AT, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
-
-const WATCH = '0190f000-0000-7000-8000-00000000a001';
-const TASK = '0190f000-0000-7000-8000-000000000001';
-const AT = '2026-12-12T12:00:00.000Z';
-const COUNTS = { open: 2, draft: 1, conflict: 0, red: 0, ready: 1, superseded: 0, open_issues: 3 };
 
 function wrap(t: TaskWorld, children: ReactNode) {
   const app = { store: t.store, tasks: t.context } as never;
@@ -43,386 +36,316 @@ function mount(t: TaskWorld, path: string) {
         <Routes>
           <Route path="/o/:org/repos" element={<ReposScreen />} />
           <Route path="/o/:org/repos/all" element={<AllReposScreen />} />
-          <Route path="/o/:org/repos/manage" element={<ManageScreen />} />
-          <Route path="/o/:org/repos/:watch" element={<RepoScreen />} />
+          <Route path="/o/:org/repos/:owner/:name" element={<RepoScreen />} />
         </Routes>
       </MemoryRouter>,
     ),
   );
 }
 
-async function keys(t: TaskWorld) {
-  return repoKeys(t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!);
-}
-
-async function watchRow(t: TaskWorld) {
-  const k = await keys(t);
-  return {
-    id: WATCH,
-    wg_id: t.wg,
-    epoch: 1,
-    sealed: await sealWatch(k.watch, { org: t.org, wg: t.wg, epoch: 1, watchId: WATCH }, 'Example-Org/Backend'),
-    added_by: t.me.id,
-    added_at: AT,
-    read_at: AT,
-    read_error: null,
-  };
-}
-
-async function pullItem(t: TaskWorld, number: number, extra: Record<string, unknown>) {
-  const body = {
-    author: number === 2 ? 'other' : 'someone',
-    base: 'develop',
-    head: `feature/${number}`,
-    number,
-    repo: 'Example-Org/Backend',
-    title: `Change ${number}`,
-    updated_at: AT,
-  };
-  const { tag, sealed } = await sealPull(await keys(t), WATCH, 1, body);
-  return {
-    tag,
-    state: 'open',
-    class: 'ready',
-    draft: false,
-    release: false,
-    counted: true,
-    ci: 'success',
-    mergeable: 'clean',
-    review: 'approved',
-    epoch: 1,
-    sealed,
-    changed_at: AT,
-    task: null,
-    ...extra,
-  };
-}
-
-/** A further workgroup of the org that the admin writes, with its key in the store. */
-async function addWorkgroup(t: TaskWorld): Promise<string> {
-  const wg = '0190f000-0000-7000-8000-00000000b002';
-  await t.world.batch(t.ada, [{ type: 'wg_create', wg, epoch: 1 }]);
-  act(() => {
-    setLog(t.store, t.org, t.world.log!);
-    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
-  });
-  return wg;
-}
-
-async function serve(t: TaskWorld) {
-  const row = {
-    ...(await watchRow(t)),
-    private: false,
-    blocked: true,
-    branches: { develop: 'failure', staging: 'success', main: null },
-    counts: COUNTS,
-  };
-  const pulls = [
-    await pullItem(t, 1, { task: { id: TASK, number: 4, state: 'working', living: true } }),
-    await pullItem(t, 2, { class: 'draft', draft: true }),
-  ];
-  const release = [await pullItem(t, 3, { class: 'release', release: true, counted: false })];
+function serveSummary(t: TaskWorld, answer: () => unknown = () => summary([summaryRepo()])) {
   const state = { reads: 0, fail: false };
-  t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, (_body, target) => {
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => {
     state.reads += 1;
     if (state.fail) throw new HubError('unavailable', 503);
-    const query = new URLSearchParams(target.split('?')[1] ?? '');
-    const repo = query.get('pulls') === '1' ? { ...row, pulls: query.get('release') === '1' ? release : pulls } : row;
-    return { repos: [repo], totals: COUNTS, blocked: 1 };
+    return answer();
   });
   return state;
+}
+
+/** The pull requests of `dfxswiss/backend`: with `release=1` the release one, with `ignored=1` the ignored one, with
+ *  `after` the second page; the query of every read is kept. */
+function servePulls(t: TaskWorld) {
+  const queries: URLSearchParams[] = [];
+  t.client.on(`GET /v1/orgs/${t.org}/pulls`, (_body, target) => {
+    const query = new URLSearchParams(target.split('?')[1] ?? '');
+    queries.push(query);
+    if (query.get('release') === '1') {
+      return { pulls: [pullRow(3, { class: 'release', release: true, counted: false })], more: false, next: null };
+    }
+    if (query.get('ignored') === '1') return { pulls: [pullRow(5, { ignored: true })], more: false, next: null };
+    if (query.get('after') !== null) return { pulls: [pullRow(4)], more: false, next: null };
+    return {
+      pulls: [
+        pullRow(1, { task: taskOf() }),
+        pullRow(2, { class: 'draft', draft: true, review_decision: 'CHANGES_REQUESTED', task: null }),
+      ],
+      more: true,
+      next: '0190f000-0000-7000-8000-0000000b0002',
+    };
+  });
+  return queries;
 }
 
 describe('the repository overview', () => {
   it('shows the red develop, the table with its total row and reloads on the live frame', async () => {
     const t = await taskWorld();
-    const state = await serve(t);
+    t.clock.now = Date.parse(AT);
+    const state = serveSummary(t);
     mount(t, `/o/${t.org}/repos`);
-    expect(await screen.findByTestId('repos.blocked')).toHaveTextContent('Example-Org/Backend');
-    expect(screen.getAllByTestId('repos.row.link')).toHaveLength(1);
-    expect(screen.getByTestId('repos.row.link')).toHaveAttribute('href', `/o/${t.org}/repos/${WATCH}`);
+    expect(await screen.findByTestId('repos.blocked')).toHaveTextContent('dfxswiss/backend');
+    expect(screen.getByTestId('repos.row.link')).toHaveAttribute('href', `/o/${t.org}/repos/dfxswiss/backend`);
     expect(screen.getByTestId('repos.total')).toHaveTextContent('Total');
-    // the summary names what no column shows (the hub's blocked count and superseded total); the column totals stand
-    // once, in the total row
+    // the summary names what no column shows; the column totals stand once, in the total row
     expect(screen.getByTestId('repos.overview.figure.blocked')).toHaveTextContent('1');
     expect(screen.getByTestId('repos.overview.figure.superseded')).toHaveTextContent('0');
     expect(screen.queryByTestId('repos.overview.figure.open')).toBeNull();
     expect(screen.getAllByTestId('repos.read-at')).toHaveLength(1);
-    expect(screen.getByTestId('repos.manage')).toBeInTheDocument();
+    expect(screen.queryByTestId('repos.reader.note')).toBeNull();
+    expect(screen.queryByTestId('repos.manage')).toBeNull();
+    expect(screen.queryByTestId('repos.ignored')).toBeNull();
     const before = state.reads;
-    act(() => frames.repo_overview(t.store, { org_id: t.org, wg_id: t.wg }));
+    act(() => frames.pulls(t.store, { org_id: t.org }));
     await waitFor(() => expect(state.reads).toBe(before + 1));
     state.fail = true;
-    act(() => frames.repo_overview(t.store, { org_id: t.org, wg_id: t.wg }));
+    act(() => frames.pulls(t.store, { org_id: t.org }));
     const failed = await screen.findByTestId('repos.error');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(failed).toHaveTextContent('The overview could not be read: Service unavailable');
   });
 
-  it('names why a read failed and the age of a read', async () => {
+  it('says in plain words that the reader is not configured', async () => {
     const t = await taskWorld();
-    const listed = [
-      { ...(await watchRow(t)), read_error: 'repo_unreadable' },
-      { ...(await watchRow(t)), id: TASK, read_at: new Date(Date.now() - 120_000).toISOString() },
-    ];
-    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: listed, max: 50 }));
-    mount(t, `/o/${t.org}/repos/manage`);
-    const failed = await screen.findByTestId('repos.read-error');
-    expect(failed).toHaveTextContent('does not reach this repository');
-    expect(screen.getByTestId('repos.read-at')).toHaveTextContent('2 min');
+    serveSummary(t, () =>
+      summary([
+        summaryRepo({ read_at: null, reader: { state: 'not_configured', reconcile_seconds: null, reset_at: null } }),
+      ]),
+    );
+    mount(t, `/o/${t.org}/repos`);
+    expect(await screen.findByTestId('repos.reader.note')).toHaveTextContent(
+      "The hub's GitHub reader is not set up on this hub",
+    );
+    const cells = screen.getAllByTestId('repos.reader');
+    expect(cells.map((cell) => cell.textContent)).toEqual(['not configured', 'not configured']);
+    expect(screen.queryByTestId('repos.read-never')).toBeNull();
+  });
+
+  it('says until when GitHub throttles the reader', async () => {
+    const t = await taskWorld();
+    serveSummary(t, () =>
+      summary([summaryRepo({ reader: { state: 'throttled', reconcile_seconds: null, reset_at: AT } })]),
+    );
+    mount(t, `/o/${t.org}/repos`);
+    expect(await screen.findByTestId('repos.reader.note')).toHaveTextContent('GitHub holds the hub');
+    for (const cell of screen.getAllByTestId('repos.reader')) {
+      expect(cell).toHaveAttribute('data-state', 'throttled');
+      expect(cell).toHaveTextContent(/^throttled until \S/);
+    }
+  });
+
+  it('names why a read failed, a repository named only by its alias, one not read yet and the ignored ones', async () => {
+    const t = await taskWorld();
+    serveSummary(t, () =>
+      summary(
+        [
+          summaryRepo({ read_error: 'not_installed', blocked: false }),
+          summaryRepo({
+            id: '0190f000-0000-7000-8000-00000000a002',
+            repo: null,
+            alias: 'app',
+            read_at: null,
+            read_error: 'alias_unmapped',
+            blocked: false,
+            counts: { ...ZERO, open_issues: null },
+          }),
+          summaryRepo({
+            id: '0190f000-0000-7000-8000-00000000a003',
+            repo: 'dfxswiss/web',
+            read_at: null,
+            blocked: false,
+          }),
+          summaryRepo({ id: '0190f000-0000-7000-8000-00000000a004', repo: 'dfxswiss/x', read_error: 'new_code' }),
+        ],
+        { ignored: 3 },
+      ),
+    );
+    mount(t, `/o/${t.org}/repos`);
+    const errors = await screen.findAllByTestId('repos.read-error');
+    expect(errors.map((item) => item.textContent)).toEqual([
+      "read failed: the hub's GitHub App is not installed on this repository",
+      'read failed: the hub does not know which repository this name stands for',
+      'read failed',
+    ]);
+    expect(screen.getByTestId('repos.row.alias')).toHaveTextContent('app');
+    expect(screen.getByTestId('repos.read-never')).toHaveTextContent('not read yet');
+    expect(screen.getByTestId('repos.ignored')).toHaveTextContent('3 open pull requests you ignore');
+    expect(screen.getByTestId('repos.blocked')).toHaveTextContent('dfxswiss/x');
+  });
+
+  it('shows the empty landing page', async () => {
+    const t = await taskWorld();
+    serveSummary(t, () => summary([]));
+    mount(t, `/o/${t.org}/repos`);
+    expect(await screen.findByTestId('repos.empty')).toHaveTextContent('no core repository');
   });
 
   it('lists every repository on its sub-page', async () => {
     const t = await taskWorld();
-    await serve(t);
+    serveSummary(t, () =>
+      summary([summaryRepo(), summaryRepo({ id: '0190f000-0000-7000-8000-00000000a002', repo: null, alias: 'app' })]),
+    );
     mount(t, `/o/${t.org}/repos/all`);
-    expect(await screen.findByTestId('repos.all.row')).toHaveTextContent('Example-Org/Backend');
+    const rows = await screen.findAllByTestId('repos.all.row');
+    expect(rows[0]).toHaveTextContent('dfxswiss/backend');
+    expect(rows[0]).toHaveTextContent('Open 2 · Conflicts 0 · Red CI 0');
+    expect(rows[0]).toHaveTextContent('develop red');
+    expect(within(rows[0]!).getByRole('link')).toHaveAttribute('href', `/o/${t.org}/repos/dfxswiss/backend`);
+    expect(rows[1]).toHaveTextContent('app');
+    expect(within(rows[1]!).queryByRole('link')).toBeNull();
   });
 
-  it('shows a repository with its pull requests, filters and release pull requests', async () => {
+  it('says why the sub-page cannot be read', async () => {
     const t = await taskWorld();
-    await serve(t);
-    mount(t, `/o/${t.org}/repos/${WATCH}?class=draft`);
+    const state = serveSummary(t);
+    state.fail = true;
+    mount(t, `/o/${t.org}/repos/all`);
+    expect(await screen.findByTestId('repos.error')).toHaveAttribute('data-code', 'unavailable');
+  });
+});
+
+describe('a repository', () => {
+  it('shows its pull requests with tasks and links, its facts, and the next page of the hub', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const queries = servePulls(t);
+    mount(t, `/o/${t.org}/repos/DFXswiss/Backend`);
     const rows = await screen.findAllByTestId('repos.pull');
-    expect(rows.map((row) => row.dataset.number)).toEqual(['2']);
-    expect(screen.getByTestId('repos.repo.facts')).toHaveTextContent('Issues 3');
-    fireEvent.click(screen.getByTestId('repos.repo.release'));
-    await waitFor(() => expect(screen.getByTestId('repos.repo.count')).toHaveTextContent('0 of 1'));
-  });
-
-  it('names the task of a pull request', async () => {
-    const t = await taskWorld();
-    await serve(t);
-    mount(t, `/o/${t.org}/repos/${WATCH}`);
-    const tasks = await screen.findAllByTestId('repos.pull.task');
-    expect(tasks.map((item) => item.dataset.living)).toEqual(['true', 'none']);
+    expect(rows.map((row) => row.getAttribute('data-number'))).toEqual(['1', '2']);
+    expect(queries[0]!.toString()).toBe('repo=DFXswiss%2FBackend');
+    expect(within(rows[0]!).getByRole('link', { name: /#1 Change 1/ })).toHaveAttribute(
+      'href',
+      'https://github.com/dfxswiss/backend/pull/1',
+    );
+    const tasks = screen.getAllByTestId('repos.pull.task');
     expect(tasks[0]).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
-  });
-
-  it('names the branch of each CI state and formats the counts outside the table', async () => {
-    const t = await taskWorld();
-    const large = { ...COUNTS, open: 1234, conflict: 2048, red: 4096, open_issues: 5678 };
-    const row = {
-      ...(await watchRow(t)),
-      private: false,
-      blocked: true,
-      branches: { develop: 'failure', staging: 'success', main: null },
-      counts: large,
-    };
-    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, (_body, target) => {
-      const pulls = new URLSearchParams(target.split('?')[1] ?? '').get('pulls') === '1';
-      return { repos: [pulls ? { ...row, pulls: [] } : row], totals: large, blocked: 1 };
-    });
-    const all = mount(t, `/o/${t.org}/repos/all`);
-    const line = await screen.findByTestId('repos.all.row');
-    expect(line.querySelector('[data-testid="repos.branches"]')).toHaveTextContent('develop red');
-    expect(line.querySelector('[data-testid="repos.branches"]')).toHaveTextContent('staging green');
-    expect(line).toHaveTextContent('Open 1,234');
-    expect(line).toHaveTextContent('Conflicts 2,048');
-    expect(line).toHaveTextContent('Red CI 4,096');
-    all.unmount();
-    mount(t, `/o/${t.org}/repos/${WATCH}`);
-    const facts = await screen.findByTestId('repos.repo.facts');
-    expect(facts).toHaveTextContent('Open 1,234');
-    expect(facts).toHaveTextContent('Issues 5,678');
+    expect(tasks[0]).toHaveTextContent('Task #4');
+    expect(tasks[1]).toHaveTextContent('no task');
+    expect(rows[0]).toHaveTextContent('ready to merge');
+    expect(rows[1]).toHaveTextContent('changes requested');
+    const facts = screen.getByTestId('repos.repo.facts');
+    expect(facts).toHaveTextContent('Issues 3');
     expect(facts).toHaveTextContent('develop red');
+    expect(screen.getByTestId('repos.repo.github')).toHaveAttribute('href', 'https://github.com/DFXswiss/Backend');
+    expect(screen.getByTestId('repos.blocked')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(3));
+    expect(queries[1]!.get('after')).toBe('0190f000-0000-7000-8000-0000000b0002');
   });
 
-  it('shows the empty landing page and a row whose key the user does not hold', async () => {
+  it('sends the filters of the address and the switches for release and ignored pull requests to the hub', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, () => ({ repos: [], totals: COUNTS, blocked: 0 }));
-    const view = mount(t, `/o/${t.org}/repos`);
-    expect(await screen.findByTestId('repos.empty')).toBeInTheDocument();
-    view.unmount();
-    // an entry sealed under an epoch the user holds no key of: no name, no link, "Not readable for you" everywhere
-    const locked = {
-      ...(await watchRow(t)),
-      epoch: 9,
-      private: null,
-      blocked: true,
-      branches: { develop: 'failure', staging: null, main: null },
-      counts: COUNTS,
-    };
-    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, () => ({ repos: [locked], totals: COUNTS, blocked: 1 }));
-    const landing = mount(t, `/o/${t.org}/repos`);
-    expect(await screen.findByTestId('repos.locked')).toHaveTextContent('Not readable for you');
-    expect(screen.queryByTestId('repos.row.link')).toBeNull();
-    expect(screen.getByTestId('repos.blocked')).toHaveTextContent('Not readable for you');
-    landing.unmount();
-    mount(t, `/o/${t.org}/repos/all`);
-    expect(await screen.findByTestId('repos.all.row')).toHaveTextContent('Not readable for you');
+    serveSummary(t);
+    const queries = servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend?class=draft&author=other&task=none`);
+    await screen.findAllByTestId('repos.pull');
+    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&class=draft&author=other&task=none');
+    fireEvent.click(screen.getByTestId('repos.repo.release'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.class)).toEqual(['release']),
+    );
+    expect(queries.at(-1)!.get('release')).toBe('1');
+    expect(screen.getByTestId('repos.repo.release')).toHaveTextContent('Feature pull requests');
+    fireEvent.click(screen.getByTestId('repos.repo.release'));
+    fireEvent.click(screen.getByTestId('repos.repo.ignored'));
+    await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['5']));
+    expect(queries.at(-1)!.get('ignored')).toBe('1');
+    expect(screen.getByTestId('repos.repo.ignored')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('repos.pull.ignored')).toHaveTextContent('ignored by you');
   });
 
-  it('says why one repository cannot be read', async () => {
+  it('ignores and unignores a pull request for the user and reads the page again', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, () => {
-      throw new HubError('not_found', 404);
+    const state = serveSummary(t);
+    servePulls(t);
+    const row = '0190f000-0000-7000-8000-00000000c001';
+    const ignored = pullRow(5).id as string;
+    let refuse = false;
+    t.client
+      .on(`POST /v1/orgs/${t.org}/pulls/ignores`, () => {
+        if (refuse) throw new HubError('not_found', 404);
+        return { id: row, pull_id: pullRow(1).id, added: true };
+      })
+      .on(`GET /v1/orgs/${t.org}/pulls/ignores`, () => ({
+        ignores: [
+          {
+            id: row,
+            pull_id: ignored,
+            repo: 'dfxswiss/backend',
+            alias: null,
+            number: 5,
+            title: 'x',
+            state: 'open',
+            created_at: AT,
+          },
+        ],
+        max: 500,
+      }))
+      .on(`POST /v1/orgs/${t.org}/pulls/ignores/${row}/remove`, () => ({ id: row, pull_id: ignored, removed: true }));
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    const buttons = await screen.findAllByTestId('repos.pull.ignore');
+    expect(buttons[0]).toHaveTextContent('Ignore');
+    const reads = state.reads;
+    fireEvent.click(buttons[0]!);
+    await waitFor(() => expect(state.reads).toBe(reads + 1));
+    expect(t.client.of(`POST /v1/orgs/${t.org}/pulls/ignores`)[0]!.body).toEqual({
+      repo: 'dfxswiss/backend',
+      number: 1,
     });
-    mount(t, `/o/${t.org}/repos/${WATCH}`);
+    refuse = true;
+    fireEvent.click(screen.getAllByTestId('repos.pull.ignore')[1]!);
+    expect(await screen.findByTestId('repos.pull.ignore.failed')).toHaveTextContent('The change was refused');
+    fireEvent.click(screen.getByTestId('repos.repo.ignored'));
+    await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((item) => item.dataset.number)).toEqual(['5']));
+    const unignore = screen.getByTestId('repos.pull.ignore');
+    expect(unignore).toHaveTextContent('Unignore');
+    fireEvent.click(unignore);
+    await waitFor(() => expect(t.client.of(`POST /v1/orgs/${t.org}/pulls/ignores/${row}/remove`)).toHaveLength(1));
+  });
+
+  it('names an unnumbered and an ended task, and says why the pull requests cannot be read', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    let fail = false;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, () => {
+      if (fail) throw new HubError('not_found', 404);
+      return {
+        pulls: [
+          pullRow(1, { task: taskOf({ number: null }) }),
+          pullRow(2, { task: taskOf({ living: false, state: 'closed' }) }),
+        ],
+        more: false,
+        next: null,
+      };
+    });
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    const tasks = await screen.findAllByTestId('repos.pull.task');
+    expect(tasks[0]).toHaveTextContent(/^Task$/);
+    expect(tasks[1]).toHaveTextContent('Task #4 (ended)');
+    expect(tasks[1]).toHaveAttribute('data-living', 'false');
+    fail = true;
+    act(() => frames.pulls(t.store, { org_id: t.org }));
     expect(await screen.findByTestId('repos.error')).toHaveAttribute('data-code', 'not_found');
   });
 
-  it('shows a member who is no admin the list without its controls, and the failures of an admin', async () => {
-    const m = await taskWorld({ member: true });
-    m.client.on(`GET /v1/orgs/${m.org}/repo-watches`, async () => ({ watches: [await watchRow(m)], max: 50 }));
-    const member = mount(m, `/o/${m.org}/repos/manage`);
-    expect(await screen.findByText('Only an admin of the organization changes the list.')).toBeInTheDocument();
-    expect(screen.queryByTestId('repos.manage.form')).toBeNull();
-    expect(screen.queryByTestId('repos.manage.remove')).toBeNull();
-    member.unmount();
-    // an admin: the list cannot be read, the hub refuses an add and a removal
+  it('shows no facts for a repository the summary does not list', async () => {
     const t = await taskWorld();
-    let reads = 0;
-    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, async () => {
-      reads += 1;
-      if (reads === 1) throw new HubError('unavailable', 503);
-      return { watches: [await watchRow(t)], max: 50 };
-    });
-    t.client.on(`POST /v1/orgs/${t.org}/repo-watches`, () => {
-      throw new HubError('quota_exceeded', 409);
-    });
-    t.client.on(`POST /v1/orgs/${t.org}/repo-watches/${WATCH}/remove`, () => {
-      throw new HubError('forbidden', 403);
-    });
-    mount(t, `/o/${t.org}/repos/manage`);
-    expect(await screen.findByTestId('repos.manage.note')).toHaveTextContent('could not be read');
-    fireEvent.change(screen.getByTestId('repos.manage.name'), { target: { value: 'Example-Org/App' } });
-    fireEvent.submit(screen.getByTestId('repos.manage.form'));
-    await waitFor(() => expect(screen.getByTestId('repos.manage.note')).toHaveTextContent('The change was refused'));
-    expect(await screen.findByText('Example-Org/Backend')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('repos.manage.remove'));
-    fireEvent.click(screen.getByTestId('repos.manage.remove.yes'));
-    await waitFor(() => expect(t.client.of(`POST /v1/orgs/${t.org}/repo-watches/${WATCH}/remove`)).toHaveLength(1));
-    await waitFor(() => expect(screen.getByTestId('repos.manage.note')).toHaveTextContent('The change was refused'));
-  });
-
-  it('names an unnumbered and an ended task, and switches back from the release pull requests', async () => {
-    const t = await taskWorld();
-    const row = { ...(await watchRow(t)), private: false, blocked: false, branches: {}, counts: COUNTS };
-    const pulls = [
-      await pullItem(t, 1, { task: { id: TASK, number: null, state: 'working', living: true } }),
-      await pullItem(t, 2, { task: { id: TASK, number: 7, state: 'closed', living: false } }),
-    ];
-    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, (_body, target) => {
-      const release = new URLSearchParams(target.split('?')[1] ?? '').get('release') === '1';
-      return {
-        repos: [{ ...row, branches: { develop: null, staging: null, main: null }, pulls: release ? [] : pulls }],
-        totals: COUNTS,
-        blocked: 0,
-      };
-    });
-    mount(t, `/o/${t.org}/repos/${WATCH}?release=1`);
-    expect(await screen.findByTestId('repos.repo.release')).toHaveTextContent('Feature pull requests');
-    fireEvent.click(screen.getByTestId('repos.repo.release'));
-    const tasks = await screen.findAllByTestId('repos.pull.task');
-    expect(tasks.map((item) => item.textContent)).toEqual(['Task', 'Task #7 (ended)']);
-  });
-
-  it('names a read error it does not know and a repository not read yet', async () => {
-    const t = await taskWorld();
-    const listed = [
-      { ...(await watchRow(t)), read_error: 'something_new' },
-      { ...(await watchRow(t)), id: TASK, read_at: null },
-    ];
-    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: listed, max: 50 }));
-    mount(t, `/o/${t.org}/repos/manage`);
-    expect(await screen.findByTestId('repos.read-error')).toHaveTextContent(/^read failed$/);
-    expect(screen.getByTestId('repos.read-never')).toHaveTextContent('not read yet');
-  });
-
-  it('keeps the newer answer when an older read fails later (the success: repos-hooks.test.tsx)', async () => {
-    const t = await taskWorld();
-    let release: (value: unknown) => void = () => undefined;
-    const pending = new Promise((resolve) => {
-      release = resolve;
-    });
-    let first = true;
-    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, async () => {
-      if (first) {
-        first = false;
-        await pending;
-        throw new HubError('unavailable', 503);
-      }
-      return { repos: [], totals: COUNTS, blocked: 0 };
-    });
-    mount(t, `/o/${t.org}/repos`);
-    act(() => frames.repo_overview(t.store, { org_id: t.org, wg_id: t.wg }));
-    expect(await screen.findByTestId('repos.empty')).toBeInTheDocument();
-    await act(async () => {
-      release(null);
-      await pending;
-    });
-    expect(screen.queryByTestId('repos.error')).toBeNull();
-  });
-
-  it('lets an admin choose the workgroup of a new entry', async () => {
-    const t = await taskWorld();
-    const other = await addWorkgroup(t);
-    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: [], max: 50 }));
-    const added: { wg_id: string }[] = [];
-    t.client.on(`POST /v1/orgs/${t.org}/repo-watches`, (body) => {
-      added.push(body as { wg_id: string });
-      return { id: (body as { id: string }).id };
-    });
-    mount(t, `/o/${t.org}/repos/manage`);
-    const select = await screen.findByTestId('repos.manage.workgroup');
-    fireEvent.change(select, { target: { value: other } });
-    fireEvent.change(screen.getByTestId('repos.manage.name'), { target: { value: 'Example-Org/App' } });
-    fireEvent.submit(screen.getByTestId('repos.manage.form'));
-    await waitFor(() => expect(added.map((body) => body.wg_id)).toEqual([other]));
-  });
-
-  it('shows nothing before the organization is loaded, and an entry the hub answers without rows', async () => {
-    const t = await taskWorld();
-    const other = '0190f000-0000-7000-8000-00000000c0de';
-    for (const path of ['', '/all', '/manage', `/${WATCH}`]) {
-      const view = mount(t, `/o/${other}/repos${path}`);
-      expect(view.container).toBeEmptyDOMElement();
-      view.unmount();
-    }
-    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, () => ({ repos: [], totals: COUNTS, blocked: 0 }));
-    mount(t, `/o/${t.org}/repos/${WATCH}`);
-    expect(await screen.findByText('No pull request matches.')).toBeInTheDocument();
+    serveSummary(t, () => summary([]));
+    servePulls(t);
+    mount(t, `/o/${t.org}/repos/other/repo`);
+    await screen.findAllByTestId('repos.pull');
     expect(screen.queryByTestId('repos.repo.facts')).toBeNull();
+    expect(screen.getByTestId('repos.repo.title')).toHaveTextContent('other/repo');
   });
+});
 
-  it('asks before removing a row whose key the admin does not hold', async () => {
-    const t = await taskWorld();
-    const locked = { ...(await watchRow(t)), epoch: 9 };
-    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: [locked], max: 50 }));
-    mount(t, `/o/${t.org}/repos/manage`);
-    fireEvent.click(await screen.findByTestId('repos.manage.remove'));
-    expect(screen.getByTestId('repos.manage.confirm')).toHaveTextContent('Not readable for you');
-  });
-
-  it('lets an admin add and remove a watched repository', async () => {
-    const t = await taskWorld();
-    const listed = [await watchRow(t)];
-    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: listed, max: 50 }));
-    const added: unknown[] = [];
-    t.client.on(`POST /v1/orgs/${t.org}/repo-watches`, (body) => {
-      added.push(body);
-      return { id: (body as { id: string }).id };
-    });
-    t.client.on(`POST /v1/orgs/${t.org}/repo-watches/${WATCH}/remove`, () => ({ id: WATCH, removed: true }));
-    mount(t, `/o/${t.org}/repos/manage`);
-    expect(await screen.findByText('Example-Org/Backend')).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId('repos.manage.name'), { target: { value: 'example-org/backend' } });
-    fireEvent.submit(screen.getByTestId('repos.manage.form'));
-    expect(await screen.findByTestId('repos.manage.note')).toHaveTextContent('listed already');
-    fireEvent.change(screen.getByTestId('repos.manage.name'), { target: { value: 'no slash' } });
-    fireEvent.submit(screen.getByTestId('repos.manage.form'));
-    await waitFor(() => expect(screen.getByTestId('repos.manage.note')).toHaveTextContent('owner/name'));
-    fireEvent.change(screen.getByTestId('repos.manage.name'), { target: { value: 'Example-Org/App' } });
-    fireEvent.submit(screen.getByTestId('repos.manage.form'));
-    await waitFor(() => expect(added).toHaveLength(1));
-    // removing asks first: "Cancel" keeps the entry, the confirmation removes it
-    fireEvent.click(screen.getByTestId('repos.manage.remove'));
-    fireEvent.click(screen.getByTestId('repos.manage.remove.no'));
-    expect(t.client.of(`POST /v1/orgs/${t.org}/repo-watches/${WATCH}/remove`)).toHaveLength(0);
-    fireEvent.click(screen.getByTestId('repos.manage.remove'));
-    expect(screen.getByTestId('repos.manage.confirm')).toHaveTextContent('Example-Org/Backend');
-    fireEvent.click(screen.getByTestId('repos.manage.remove.yes'));
-    await waitFor(() => expect(t.client.of(`POST /v1/orgs/${t.org}/repo-watches/${WATCH}/remove`)).toHaveLength(1));
+describe('the routes and navigation', () => {
+  it('have no feature switch and no manage page', () => {
+    expect(routes.map((route) => route.path)).toEqual([
+      '/o/:org/repos',
+      '/o/:org/repos/all',
+      '/o/:org/repos/:owner/:name',
+    ]);
+    expect(routes.every((route) => route.handle === undefined)).toBe(true);
+    expect(nav[0]).not.toHaveProperty('hidden');
   });
 });

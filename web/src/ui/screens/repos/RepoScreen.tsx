@@ -1,24 +1,29 @@
-// One watched repository's pull requests (ADR-1035 section 7): `/o/:org/repos/:watch` - the hub's figures of the
-// repository, its CI of develop / staging / main, and every open pull request with number, title, author, draft, head
-// and base branch, mergeable, CI, review, the time of its last change and its task; filters by class (ready, draft,
-// conflict, red CI, superseded), author and "without living task"; the release pull requests only on request
-// (`?release=1`). Every pull request links to GitHub and every task to its page. Live without a reload (`useOverview`).
+// One core repository's pull requests (ADR-1035 section 7 as ADR-1137 section 9 keeps it): `/o/:org/repos/:owner/:name`
+// - the hub's figures of the repository from the summary, its CI of develop / staging / main, and every open pull
+// request of `GET /v1/orgs/{org}/pulls?repo=owner/name` with number, title, author, draft, head and base branch,
+// mergeable, CI, review, the time of its last change and its task where the hub names one; filters by class, author
+// and "without task" as the route offers them (in the address, sent to the hub); the release pull requests only on
+// request (`?release=1`); pages of the hub after `next` on "Load more". Every pull request links to GitHub and its task
+// to the task's page. The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request,
+// "Show ignored" (`?ignored=1`) lists only the ignored ones. Live without a reload: every frame `pulls` of the org reads
+// the page again (`usePulls`, `useSummary`).
 import '../../../core/i18n/lazy/repos';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import { CLASSES, filterPulls, type RepoPull } from '../../../core/repos/overview';
+import { CLASSES, ignorePull, type RepoPull, unignorePull } from '../../../core/repos/overview';
+import { countChange } from '../../../core/store/slices/repos';
+import { sendErrorCode } from '../../../core/tasks/send';
 import { FullListPage } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
-import { Unlocking } from '../../unlock/Unlocking';
-import { useOrgView } from '../tasks/hooks';
-import { useOverview } from './hooks';
-import { BlockedNote, Branches, CiLabel, repoPath, Status } from './parts';
+import { useAppEnv } from '../../shell/context';
 import { useStoredLabel } from '../../work/TaskName';
+import { usePulls, useSummary } from './hooks';
+import { BlockedNote, Branches, CiLabel, ReaderNote, ReadState, repoPath, Status } from './parts';
 import '../../../core/i18n/lazy/work';
 
 type Item = RepoPull & { readonly org: string };
@@ -30,6 +35,50 @@ export function RepoTaskName({ task, number }: { readonly task: string; readonly
   const label = useStoredLabel(task);
   if (label?.kind === 'key') return <>{t('work.key.label', { key: label.text })}</>;
   return <>{number === null ? t('repos.pull.task.unnumbered') : t('repos.pull.task', { number: String(number) })}</>;
+}
+
+/** "Ignore" or "Unignore" of one pull request; the page reads again after the change. */
+function IgnoreControl({ item }: { readonly item: Item }) {
+  const { t, error } = useI18n();
+  const { app } = useAppEnv();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const change = () => {
+    setBusy(true);
+    setFailed(null);
+    const done = item.ignored
+      ? unignorePull(app.tasks, item.org, item.id)
+      : ignorePull(app.tasks, item.org, item.repo, item.number);
+    done.then(
+      () => {
+        setBusy(false);
+        countChange(app.store, item.org);
+      },
+      (failure: unknown) => {
+        setBusy(false);
+        setFailed(sendErrorCode(failure));
+      },
+    );
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="min-h-11 text-sm text-blue-800 underline disabled:text-gray-500"
+        onClick={change}
+        disabled={busy}
+        data-testid="repos.pull.ignore"
+        data-ignored={String(item.ignored)}
+      >
+        {item.ignored ? t('repos.pull.unignore') : t('repos.pull.ignore')}
+      </button>
+      {failed !== null && (
+        <span role="alert" className="text-red-800" data-testid="repos.pull.ignore.failed" data-code={failed}>
+          {t('repos.pull.ignore.failed', { error: error(failed).title })}
+        </span>
+      )}
+    </>
+  );
 }
 
 function PullLine({ item }: RowProps<Item>) {
@@ -44,8 +93,13 @@ function PullLine({ item }: RowProps<Item>) {
         <span className="rounded bg-gray-100 px-2 text-xs text-gray-800" data-testid="repos.pull.class">
           {t(`repos.class.${item.cls}`)}
         </span>
+        {item.ignored && (
+          <span className="rounded bg-gray-100 px-2 text-xs text-gray-800" data-testid="repos.pull.ignored">
+            {t('repos.pull.ignored')}
+          </span>
+        )}
       </div>
-      <div className="flex flex-wrap gap-3 text-sm text-gray-700">
+      <div className="flex flex-wrap items-center gap-3 text-sm text-gray-700">
         <span>{item.author}</span>
         <span>{t('repos.pull.branches', { head: item.head, base: item.base })}</span>
         <CiLabel state={item.ci} branch="head" />
@@ -66,19 +120,54 @@ function PullLine({ item }: RowProps<Item>) {
             {!task.living && ` ${t('repos.pull.task.ended')}`}
           </Link>
         )}
+        <IgnoreControl item={item} />
       </div>
     </div>
   );
 }
 
-function Repo({ org, watch }: { readonly org: string; readonly watch: string }) {
+/** A switch of the page in the address (`key=1` on, absent off). */
+function Toggle({ on, label, onClick, testId }: { on: boolean; label: string; onClick: () => void; testId: string }) {
+  return (
+    <button
+      type="button"
+      className="min-h-11 text-sm text-blue-800 underline"
+      aria-pressed={on}
+      onClick={onClick}
+      data-testid={testId}
+    >
+      {label}
+    </button>
+  );
+}
+
+function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
   const { t, locale } = useI18n();
   const [releaseParam, setRelease] = useQueryParam('release');
+  const [ignoredParam, setIgnored] = useQueryParam('ignored');
+  const [cls] = useQueryParam('class');
+  const [author] = useQueryParam('author');
+  const [taskParam] = useQueryParam('task');
   const release = releaseParam === '1';
-  const status = useOverview(org, { watch, release });
-  const repo = status.kind === 'ready' ? (status.overview.repos[0] ?? null) : null;
-  const pulls = useMemo(() => repo?.pulls ?? [], [repo]);
-  const authors = useMemo(() => [...new Set(pulls.map((item) => item.author))].sort(), [pulls]);
+  const ignored = ignoredParam === '1';
+  const summary = useSummary(org);
+  const { status, loadMore } = usePulls(org, {
+    repo,
+    cls: cls === '' ? undefined : cls,
+    author: author === '' ? undefined : author,
+    withoutTask: taskParam === 'none',
+    release,
+    ignored,
+  });
+  const row =
+    summary.kind === 'ready'
+      ? (summary.summary.repos.find((item) => item.repo?.toLowerCase() === repo.toLowerCase()) ?? null)
+      : null;
+  const pulls = useMemo(() => (status.kind === 'ready' ? status.pulls : []), [status]);
+  const authors = useMemo(
+    () => [...new Set([...pulls.map((item) => item.author), ...(author === '' ? [] : [author])])].sort(),
+    [pulls, author],
+  );
   const filters: FilterDef[] = useMemo(
     () => [
       {
@@ -101,44 +190,65 @@ function Repo({ org, watch }: { readonly org: string; readonly watch: string }) 
   const items: Item[] = pulls.map((item) => ({ ...item, org }));
   return (
     <FullListPage<Item>
-      title={repo?.repo ?? t('repos.title')}
+      title={repo}
       back={{ to: repoPath(org), label: t('repos.repo.back') }}
       listId="repos.pulls"
       items={items}
-      getKey={(item) => item.tag}
+      getKey={(item) => item.id}
       Row={PullLine}
       text={(item) => `#${item.number} ${item.title} ${item.author} ${item.head}`}
       searchLabel={t('repos.repo.search')}
       filters={filters}
-      matches={(item, chosen) =>
-        filterPulls([item], { cls: chosen.class, author: chosen.author, withoutTask: chosen.task === 'none' }).length >
-        0
-      }
+      // the hub filtered by class, author and task already (the address is the query of the read)
+      matches={() => true}
       ready={status.kind === 'ready'}
+      hasMore={status.kind === 'ready' && status.next !== null}
+      loading={status.kind === 'ready' && status.more}
+      onLoadMore={loadMore}
       intro={
         <div className="flex flex-col gap-2">
-          {repo !== null && (
+          {row !== null && (
             <>
-              <BlockedNote repos={[repo]} />
+              <ReaderNote repos={[row]} />
+              <BlockedNote repos={[row]} />
               <p className="flex flex-wrap gap-3 text-sm text-gray-700" data-testid="repos.repo.facts">
+                <a
+                  className="text-blue-800 underline"
+                  href={`https://github.com/${repo}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  data-testid="repos.repo.github"
+                >
+                  {t('repos.repo.github')}
+                </a>
                 <span>
-                  {t('repos.column.open')} {formatNumber(repo.counts.open, locale)}
+                  {t('repos.column.open')} {formatNumber(row.counts.open ?? 0, locale)}
                 </span>
                 <span>
-                  {t('repos.column.issues')} {formatNumber(repo.counts.open_issues, locale)}
+                  {t('repos.column.issues')}{' '}
+                  {row.counts.open_issues === null
+                    ? t('repos.ci.absent')
+                    : formatNumber(row.counts.open_issues, locale)}
                 </span>
-                <Branches row={repo} named />
+                <Branches row={row} named />
+                <ReadState row={row} />
               </p>
             </>
           )}
-          <button
-            type="button"
-            className="min-h-11 self-start text-sm text-blue-800 underline"
-            onClick={() => setRelease(release ? null : '1')}
-            data-testid="repos.repo.release"
-          >
-            {release ? t('repos.repo.feature') : t('repos.repo.release')}
-          </button>
+          <div className="flex flex-wrap gap-4">
+            <Toggle
+              on={release}
+              label={release ? t('repos.repo.feature') : t('repos.repo.release')}
+              onClick={() => setRelease(release ? null : '1')}
+              testId="repos.repo.release"
+            />
+            <Toggle
+              on={ignored}
+              label={ignored ? t('repos.repo.hide-ignored') : t('repos.repo.show-ignored')}
+              onClick={() => setIgnored(ignored ? null : '1')}
+              testId="repos.repo.ignored"
+            />
+          </div>
           {status.kind === 'error' && <Status status={status} />}
         </div>
       }
@@ -153,12 +263,6 @@ function Repo({ org, watch }: { readonly org: string; readonly watch: string }) 
 }
 
 export function RepoScreen() {
-  const { org, watch } = useParams() as { readonly org: string; readonly watch: string };
-  const { state } = useOrgView(org);
-  if (state === null) return null;
-  return (
-    <Unlocking org={org} wg={state.defaultWg}>
-      <Repo org={org} watch={watch} />
-    </Unlocking>
-  );
+  const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
+  return <Repo org={org} repo={`${owner}/${name}`} />;
 }

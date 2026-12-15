@@ -1,28 +1,33 @@
-// The read of the repository overview for its pages (ADR-1035): one read of the hub, read again whenever the org's
-// live frame `repo_overview` arrives (`store/slices/repos.ts`) - the page shows the hub's answer as it is and keeps
-// none across loads (owner rule 2026-12-10).
-import { useCallback, useEffect, useState } from 'react';
-import { loadOverview, type OverviewQuery, type RepoOverview } from '../../../core/repos/overview';
+// The reads of the repository overview for its pages (ADR-1137 section 7): one read of the hub, read again whenever
+// the org's live frame `pulls` arrives (`store/slices/repos.ts`) - the page shows the hub's answer as it is and keeps
+// none across loads (owner rule 2026-12-10). An answer of a read a newer one replaced is dropped.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { loadPulls, loadSummary, type PullQuery, type RepoPull, type RepoSummary } from '../../../core/repos/overview';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 
-export type OverviewStatus =
+export type SummaryStatus =
   | { readonly kind: 'loading' }
   | { readonly kind: 'error'; readonly code: string }
-  | { readonly kind: 'ready'; readonly overview: RepoOverview };
+  | { readonly kind: 'ready'; readonly summary: RepoSummary };
 
-/** The overview of `org` (with `query`: one repository's pull requests), read again on every live frame. */
-export function useOverview(org: string, query: OverviewQuery = {}): OverviewStatus {
+/** How often the org's pull requests changed (frames `pulls`): a page reads again when it moves. */
+export function useChanges(org: string): number {
   const { app } = useAppEnv();
-  const changes = useStore((state) => state.repos.changes[org] ?? 0, app.store);
-  const [status, setStatus] = useState<OverviewStatus>({ kind: 'loading' });
-  const { watch, release } = query;
+  return useStore((state) => state.repos.changes[org] ?? 0, app.store);
+}
+
+/** The summary of `org`, read again on every live frame. */
+export function useSummary(org: string): SummaryStatus {
+  const { app } = useAppEnv();
+  const changes = useChanges(org);
+  const [status, setStatus] = useState<SummaryStatus>({ kind: 'loading' });
   const read = useCallback(() => {
     let current = true;
-    loadOverview(app.tasks, org, { watch, release }).then(
-      (overview) => {
-        if (current) setStatus({ kind: 'ready', overview });
+    loadSummary(app.tasks, org).then(
+      (summary) => {
+        if (current) setStatus({ kind: 'ready', summary });
       },
       (failure: unknown) => {
         if (current) setStatus({ kind: 'error', code: sendErrorCode(failure) });
@@ -31,7 +36,62 @@ export function useOverview(org: string, query: OverviewQuery = {}): OverviewSta
     return () => {
       current = false;
     };
-  }, [app, org, watch, release]);
+  }, [app, org]);
   useEffect(() => read(), [read, changes]);
   return status;
+}
+
+export type PullsStatus =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'error'; readonly code: string }
+  | {
+      readonly kind: 'ready';
+      readonly pulls: readonly RepoPull[];
+      readonly next: string | null;
+      /** A further page is being read. */
+      readonly more: boolean;
+    };
+
+export interface Pulls {
+  readonly status: PullsStatus;
+  /** Reads the page after the loaded ones (paging with `after`). */
+  readonly loadMore: () => void;
+}
+
+/** The pull requests of one repository with `query`'s filters: the first page, read again on every live frame (the
+ *  pages loaded beyond it are dropped then), and further pages on request. */
+export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
+  const { app } = useAppEnv();
+  const changes = useChanges(org);
+  const [status, setStatus] = useState<PullsStatus>({ kind: 'loading' });
+  const generation = useRef(0);
+  const { repo, cls, author, withoutTask, release, ignored } = query;
+  useEffect(() => {
+    const mine = (generation.current += 1);
+    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored }).then(
+      (page) => {
+        if (generation.current === mine) setStatus({ kind: 'ready', pulls: page.pulls, next: page.next, more: false });
+      },
+      (failure: unknown) => {
+        if (generation.current === mine) setStatus({ kind: 'error', code: sendErrorCode(failure) });
+      },
+    );
+  }, [app, org, repo, cls, author, withoutTask, release, ignored, changes]);
+  const loadMore = useCallback(() => {
+    if (status.kind !== 'ready' || status.next === null || status.more) return;
+    const mine = generation.current;
+    const loaded = status.pulls;
+    setStatus({ ...status, more: true });
+    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, after: status.next }).then(
+      (page) => {
+        if (generation.current === mine) {
+          setStatus({ kind: 'ready', pulls: [...loaded, ...page.pulls], next: page.next, more: false });
+        }
+      },
+      (failure: unknown) => {
+        if (generation.current === mine) setStatus({ kind: 'error', code: sendErrorCode(failure) });
+      },
+    );
+  }, [app, org, repo, cls, author, withoutTask, release, ignored, status]);
+  return { status, loadMore };
 }

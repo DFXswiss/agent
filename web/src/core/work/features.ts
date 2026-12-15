@@ -74,15 +74,6 @@ export const milestonesOff = (state: StoreState): boolean => !milestonesOn(state
 /** The `handle` of every route of milestones. */
 export const MILESTONE_ROUTE: FeatureHandle = { feature: MILESTONES };
 
-/** The central repository overview (ADR-1035): its pages and navigation entry exist only where the hub has it on. */
-export const REPO_OVERVIEW = 'repo_overview';
-
-/** `hidden` of the navigation entry of the repository overview. */
-export const repoOverviewOff = (state: StoreState): boolean => !featureOn(state.config.config, REPO_OVERVIEW);
-
-/** The `handle` of every route of the repository overview. */
-export const REPO_ROUTE: FeatureHandle = { feature: REPO_OVERVIEW };
-
 /** The cost monitoring of an organization (ADR-1010): its routes `/o/:org/costs…` and the navigation entry "Costs". */
 export const COST_MONITORING = 'cost_monitoring';
 
