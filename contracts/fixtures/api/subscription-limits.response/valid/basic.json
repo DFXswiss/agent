@@ -47,7 +47,7 @@
       "kind": "runner_refused",
       "status": null,
       "model": null,
-      "reason": "record_unreadable",
+      "reason": "unreadable",
       "identity": "1",
       "until": "2026-12-01T10:05:00.000Z",
       "session_id": "0190f000-0000-7000-8000-000000000803",

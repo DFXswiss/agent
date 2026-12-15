@@ -73,7 +73,7 @@ const EVERY = [
   limit(5, {
     kind: 'runner_refused',
     status: null,
-    reason: 'record_unreadable',
+    reason: 'unreadable',
     task_id: null,
     readable: false,
     wg_id: null,
@@ -161,8 +161,8 @@ describe('refusals and limits of a subscription', () => {
     expect(within(deferred!).getByTestId('sublimits.until')).toHaveTextContent('in 4 min');
     expect(within(blocked!).queryByTestId('sublimits.until')).toBeNull();
     expect(text(exhausted!, 'sublimits.facts')).toBe('Record version 3 · Reason: the provider asked to wait');
-    // a reason the page does not know is said as such, never as the hub's code
-    expect(text(device!, 'sublimits.facts')).toBe('Record version 3 · Reason: a reason this page does not know');
+    // the runner's reason in words, never as the hub's code
+    expect(text(device!, 'sublimits.facts')).toBe('Record version 3 · Reason: the device could not read the record');
     expect(text(exhausted!, 'sublimits.end')).toMatch(/^Ended by a newer reading/);
     expect(within(exhausted!).getByTestId('sublimits.end.at')).toHaveAttribute('data-variant', 'exact');
     expect(text(model!, 'sublimits.status')).toBe('Answer: model not in the plan');

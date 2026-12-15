@@ -38,7 +38,7 @@ REFUSED = {
     "at": "2026-12-01T10:00:00.000Z",
     "kind": "runner_refused",
     "status": None,
-    "reason": "record_unreadable",
+    "reason": "unreadable",
     "until": "2026-12-01T10:05:00.000Z",
     "readable": False,
     "wg_id": None,

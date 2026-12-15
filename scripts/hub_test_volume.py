@@ -1657,7 +1657,7 @@ class Seeder:
             model = "model-x" if kind == "refused_model" else None
             limited.append(
                 (str(uuid7()), record, kind, model, "1", made, until, ended, org, session, device, made,
-                 "record_unreadable" if status is None else None)
+                 "unreadable" if status is None else None)
             )  # fmt: skip
             if status is not None:
                 observed.append((str(uuid7()), session, 1, org, device, record, status, model, kind, made, made))
