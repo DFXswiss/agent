@@ -323,11 +323,13 @@ STARTS = re.compile(r"gh\s+workflow\s+run|/dispatches\b|gh\s+run\s+rerun|/rerun\
 """A step that starts another workflow run."""
 HEAVY_COMMAND = re.compile(
     r"\bpytest\b|python3?\s+-m\s+pytest|agent_ci_check\.py\s+(?:platform|legacy|web)\b|test:e2e|playwright\s+test"
-    r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web)\S*"
+    r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web(?!-check\b))\S*"
     r"|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b"
     r"|\bvitest\b"
 )
-"""The commands of the heavy suites (`make PYTHON=python3 platform-lint platform-types` stays light)."""
+"""The commands of the heavy suites (`make PYTHON=python3 platform-lint platform-types` stays light, and so does
+`make platform-web-check`, the release build checks of the web client in `platform-pr-check`: about a minute, no
+service, database, browser or Docker; `make platform-web` and `make platform-web-e2e` stay heavy)."""
 LABEL_LITERAL = re.compile(r"label\.name\s*[!=]=\s*'([^']*)'|labels\.\*\.name\s*,\s*'([^']*)'")
 
 
@@ -758,7 +760,8 @@ TESTING_SENTENCES = (
     "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
     "`platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the "
     "platform paths its script lists (a release pull request takes it from the push run of its head on every "
-    "commit), and `platform-pr-check`, one job of seconds.",
+    "commit), and `platform-pr-check`, one job of seconds, about a minute when it runs the release build checks of "
+    "the web client (`make platform-web-check`).",
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
 TESTING_WRONG = (
@@ -1505,11 +1508,13 @@ OLD_GATE = (
 
 CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
     "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
-    "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION}),
+    # setup-node v7.2.0 for the release build checks of the web client (its `runs`: `main` and `post`, no `pre`)
+    "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION, SETUP_NODE_ACTION}),
 }
-"""The only actions each light job may use, by exact name and commit: the ones it uses today. Neither has a `pre`
+"""The only actions each light job may use, by exact name and commit: the ones it uses today. None has a `pre`
 hook (their `runs` are `main` and `post`); any other `uses:` - another action or ref, a local `./` action, a
 `docker://` image - is refused, since its `pre` hook would run before the fail-closed first step. A change here needs
 the owner's decision and a check of the new action's `runs`."""
@@ -4062,8 +4067,9 @@ ACTIONS_RULE = (
     "`pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` "
     "through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it "
     "uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in "
-    "`platform-static`; neither has a `pre` hook), and every other `uses:` - another action or ref, a local `./` "
-    "action, a `docker://` image or a called workflow - is refused."
+    "`platform-static`, `actions/setup-node` in `platform-pr-check` for the release build checks of the web client; "
+    "none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` "
+    "image or a called workflow - is refused."
 )
 
 
@@ -5725,3 +5731,174 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
     assert kinds["legacy"] == HEAVY
     assert kinds["web"] == HEAVY  # 4 to 7 minutes on GitHub's runners: borderline is heavy (ADR-889)
     assert kinds["static"] == LIGHT
+
+
+# The release build checks of the web client before a merge (#1268). `npm run build:check` (reproducible build,
+# CSP/SRI, the guide's bytes, the first-load budget of web/build/budget.ts) ran only in the heavy suites, so pull
+# requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
+# job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
+# `make platform-web-check` when the change touches what that build reads, and every push run of develop, staging and
+# main runs it.
+
+WEB_CHECK_STEP = "The release build checks of the web client"
+WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
+"""What `make platform-web-check` reads: the web client, the guide it writes as `agents.md`, the Makefile target and
+the step itself."""
+
+
+def _pr_check_steps(workflows: dict[str, dict[Any, Any]] | None = None) -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = (workflows or committed())["platform-pr-check.yml"]["jobs"]["check"]["steps"]
+    return steps
+
+
+def _web_check_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict[str, Any]:
+    steps = [step for step in _pr_check_steps(workflows) if step.get("name") == WEB_CHECK_STEP]
+    assert len(steps) == 1, f"platform-pr-check has {len(steps)} steps named {WEB_CHECK_STEP!r}"
+    return steps[0]
+
+
+def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client() -> None:
+    """The step is in the job every pull request gets and auto-merge requires, after a pinned setup-node, with no
+    condition and no `continue-on-error` that could skip or soften it."""
+    guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
+    assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
+    steps = _pr_check_steps()
+    step = _web_check_step()
+    index = steps.index(step)
+    assert SETUP_NODE_ACTION in [other.get("uses") for other in steps[:index]]
+    assert set(step) == {"name", "env", "run"}
+    assert step["env"] == {"EVENT": "${{ github.event_name }}"}
+    assert step["run"].rstrip().endswith("\nmake platform-web-check")
+    for path in WEB_CHECK_PATHS:
+        assert path in step["run"].split("\n")[0]
+    assert "web" in (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
+
+
+def test_the_web_check_is_light_and_the_other_web_suites_stay_heavy() -> None:
+    assert not HEAVY_COMMAND.search("make platform-web-check")
+    assert not HEAVY_COMMAND.search(_web_check_step()["run"])
+    for command in ("make platform-web", "make platform-web-e2e", "make platform-web-check platform-web"):
+        assert HEAVY_COMMAND.search(command), command
+    assert violations(committed()) == []
+
+
+def test_without_the_web_check_step_the_pin_fails() -> None:
+    """Mutation: the job without the step (the gap of #1268) is refused by the test above."""
+    workflows = committed()
+    steps = _pr_check_steps(workflows)
+    steps.remove(_web_check_step(workflows))
+    with pytest.raises(AssertionError):
+        _web_check_step(workflows)
+
+
+def _git(cwd: Path, *args: str) -> None:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)
+
+
+def _commit(cwd: Path, path: str, text: str) -> None:
+    (cwd / path).parent.mkdir(parents=True, exist_ok=True)
+    (cwd / path).write_text(text, encoding="utf-8")
+    _git(cwd, "add", "-A")
+    _git(cwd, "commit", "-q", "-m", f"change {path}")
+
+
+def run_web_check(tmp_path: Path, run: str, *, event: str, changed: str, origin: bool = True) -> bool:
+    """Runs the step's `run` text as GitHub does (`bash --noprofile --norc -eo pipefail`) in a shallow clone of a
+    repository whose develop holds the web client, after a commit that changes `changed`; True when it called
+    `make platform-web-check` (a stand-in `make` records the call)."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _git(source, "init", "-q", "-b", "develop")
+    for path in (*WEB_CHECK_PATHS[1:], "web/src/a.ts", "docs/a.md"):
+        _commit(source, path, "one\n")
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(source), str(remote))
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", "--depth=1", f"file://{remote}", str(work))
+    _commit(work, changed, "two\n")
+    if not origin:
+        _git(work, "remote", "set-url", "origin", f"file://{tmp_path / 'missing.git'}")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    called = tmp_path / "make-called"
+    (bin_dir / "make").write_text(f'#!/bin/sh\necho "$@" > "{called}"\n', encoding="utf-8")
+    (bin_dir / "make").chmod(0o755)
+    script = tmp_path / "step.sh"
+    script.write_text(run, encoding="utf-8")
+    env = {**os.environ, "EVENT": event, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        check=False,
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    if not called.exists():
+        return False
+    assert called.read_text(encoding="utf-8").split() == ["platform-web-check"]
+    return True
+
+
+@pytest.mark.parametrize(
+    ("event", "changed", "origin", "expected"),
+    [
+        ("workflow_dispatch", "docs/a.md", True, False),
+        ("workflow_dispatch", "web/src/a.ts", True, True),
+        ("workflow_dispatch", "web/package.json", True, True),
+        ("workflow_dispatch", "src/agent_platform/guide.md", True, True),
+        ("workflow_dispatch", "Makefile", True, True),
+        ("workflow_dispatch", ".github/workflows/platform-pr-check.yml", True, True),
+        # fail closed: develop cannot be fetched, so nothing is compared and the checks run
+        ("workflow_dispatch", "docs/a.md", False, True),
+        # every push run of develop, staging or main runs them: two changes that fit alone can exceed the budget
+        ("push", "docs/a.md", True, True),
+    ],
+)
+def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
+    tmp_path: Path, event: str, changed: str, origin: bool, expected: bool
+) -> None:
+    assert run_web_check(tmp_path, _web_check_step()["run"], event=event, changed=changed, origin=origin) is expected
+
+
+@pytest.mark.parametrize(
+    ("label", "case"),
+    [
+        # the fail-closed branch removed: a failed fetch skips the checks
+        (
+            "fetch-failure-skips",
+            (
+                "paths=(",
+                "git fetch --no-tags --depth=1 origin refs/heads/develop || exit 0\npaths=(",
+                "workflow_dispatch",
+                "docs/a.md",
+                False,
+            ),
+        ),
+        # the push-run condition removed: a push would compare and skip
+        ("push-compares", ('[ "$EVENT" = "workflow_dispatch" ]', "true", "push", "docs/a.md", True)),
+        # a path dropped from the comparison
+        (
+            "guide-dropped",
+            (" src/agent_platform/guide.md", "", "workflow_dispatch", "src/agent_platform/guide.md", True),
+        ),
+    ],
+)
+def test_the_web_check_tests_catch_each_mutation(
+    tmp_path: Path, label: str, case: tuple[str, str, str, str, bool]
+) -> None:
+    """Each mutation of the step makes one case of the test above take the wrong way (the checks are skipped)."""
+    old, new, event, changed, origin = case
+    run = _web_check_step()["run"]
+    assert old in run, label
+    mutated = run.replace(old, new, 1)
+    assert mutated != run, label
+    assert run_web_check(tmp_path, mutated, event=event, changed=changed, origin=origin) is False, label

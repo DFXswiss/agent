@@ -3,7 +3,11 @@
 # sets Ready here any more (ADR-871 phase 3). It checks out the head without credentials and checks that the
 # repository's JSON configuration files parse and that every tracked Markdown file keeps one sentence per line, no line
 # over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
-# changes only Markdown), in seconds; the light check of the change itself is platform-static.yml (its paths). The
+# changes only Markdown), in seconds; the light check of the change itself is platform-static.yml (its paths). When
+# the change touches what the release build of the web client reads, it also runs the release build checks
+# (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget of
+# web/build/budget.ts; about a minute), on every push run always, so a pull request that crosses the budget cannot be
+# merged and two that fit alone cannot leave develop red until a release build refuses it. The
 # heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an explicit manual
 # start.
 #
@@ -58,7 +62,7 @@ jobs:
       github.ref == 'refs/heads/main')) ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
@@ -99,3 +103,23 @@ jobs:
           exit "$status"
       - name: The Markdown files keep one sentence per line (ADR-1040)
         run: python3 -I scripts/check_markdown.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+      # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A
+      # dispatch skips them only when the web client and every file its build reads are byte-identical to the tip of
+      # develop, where the gate's pull requests merge (then the merge result has develop's bytes there, which the push
+      # run of develop checks). It fails closed: a fetch or a comparison that does not succeed runs them, and a push
+      # run of develop, staging or main always runs them.
+      - name: The release build checks of the web client
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          paths=(web src/agent_platform/guide.md Makefile .github/workflows/platform-pr-check.yml)
+          if [ "$EVENT" = "workflow_dispatch" ] \
+            && git fetch --no-tags --depth=1 origin refs/heads/develop \
+            && git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}"; then
+            echo "the web client and what its release build reads equal develop: no release build check needed"
+            exit 0
+          fi
+          make platform-web-check
