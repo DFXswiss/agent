@@ -1,7 +1,7 @@
 # ADR-1276: Auto-merge only for changes that alter nothing in production
 
-Status: Accepted (2026-12-15, rule of the owner; the open points of section 9 wait for the owner's answer).
-Extends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge per task and pull request) and its addendum of 2026-12-14 (the classes); it weakens no condition of them.
+Status: Accepted (2026-12-15, rule of the owner; the decisions of section 9 taken on 2026-12-15).
+Extends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge per task and pull request), its addendum of 2026-12-14 (the classes) and the owner decision of 2026-12-14 (merge by default); it weakens no condition of them.
 Builds on [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (no merge without Review 1 and a defect-free Review 2 of the merged head).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60)
@@ -25,11 +25,10 @@ The rule applies to the organization DFX, for all of its workgroups.
 
 What existed before this decision:
 
-- ADR-695 merges a pull request once every condition of its §3 holds on exactly the current head, when a person switched auto-merge on for the pull request (`on`), for its task (working mode `auto_merge`) or, since the addendum of 2026-12-14, when every changed path falls in a class of the repository's trusted `.github/auto-merge.json` (`markdown` or `tests`).
-- A pull request switched on, or of a task with the mode, was merged whatever it changed: a new feature that is on in production, a migration, a backfill.
-- [#1228](https://github.com/DFXswiss/agent/pull/1228) (open) makes auto-merge the default for every finished pull request into `develop`.
-  Without a class gate it would merge every finished change, which the rule above forbids.
-- [#1088](https://github.com/DFXswiss/agent/pull/1088) (open) resolves conflicts of task pull requests automatically; a resolution is a new head, which needs its own reviews and its own class.
+- ADR-695 merges a pull request once every condition of its §3 holds on exactly the current head.
+- Since the owner decision of 2026-12-14 ([#1228](https://github.com/DFXswiss/agent/pull/1228), "merge by default") every link a person did not set `off` is a candidate, and the class of the head (`markdown`, `tests`, `none`) decided nothing.
+  The hub merged every finished change: a new feature that is on in production, a migration, a backfill.
+- [#1088](https://github.com/DFXswiss/agent/pull/1088) resolves conflicts of task pull requests automatically; a resolution is a new head, which needs its own reviews and its own class.
 
 ## Decision
 
@@ -45,7 +44,7 @@ What existed before this decision:
 A head is in exactly one of these classes, or in none:
 
 - `tests`: every changed path is a test file of the class `tests` of the trusted `.github/auto-merge.json` (as since the addendum of 2026-12-14).
-  `markdown` stays a part of it: the acceptance, measurement and manual-check records of the class `markdown` are the written results of tests (open point P1 of section 9).
+  `markdown` stays a part of it: the acceptance, measurement and manual-check records of the class `markdown` are the written results of tests (decision P1 of section 9).
 - `feature_off`: a new feature completely behind a feature switch that is off in production.
 - `bugfix`: the change fixes a proven wrong behaviour and adds no new function.
 
@@ -78,10 +77,10 @@ Why this design:
 ### 4. Fail closed and visible
 
 - A head in no class is no merge, also with every other condition met.
-- A link its setting `on` or its task's mode wants waits `not_eligible`, and the device's reason is shown with it: "Auto-merge: waiting - not_eligible: <reason>" in the web, in `pr show` of the agent tool and in the link answer (`class_reason`); the reason is audited on the task (`pr.auto_merge`, event `waiting`).
+- A candidate whose head is in no class waits `not_eligible`, and the device's reason is shown with it: "Auto-merge: waiting - not_eligible: <reason>" in the web, in `pr show` of the agent tool and in the link answer (`class_reason`); the reason is audited on the task (`pr.auto_merge`, event `waiting`).
 - `not_eligible` is checked right after `unread`, before every other condition, so a head that can never merge shows why at once.
-  Only `unconfirmed` is checked after `review2`: a head whose class only lacks the reviews' confirmation shows `guard` or `review2` first.
-- A link only the classes make a candidate (`inherit` with the task's mode off) still shows nothing while its head is in no class: nothing wanted it.
+  Only `unconfirmed` is checked after `review2`: a head whose class only lacks the reviews' confirmation shows `guard`, `review1` or `review2` first.
+- The hub marks no draft in no class ready and starts no light checks for it (`ready_wanted`, `dispatch_wanted`): a person merges it.
 - A reason the device cannot read (a file, a list or a switch file that does not read) is `unread`, never a pass.
 
 ### 5. Organization level
@@ -99,10 +98,9 @@ No workgroup, task or pull request setting can lift it.
 
 ### 7. Open pull requests
 
-- **#1228** (the hub merges every finished pull request by itself): this ADR is the class gate that #1228 needs.
+- **#1228** (merged: the hub merges every finished pull request by itself): this ADR is the class gate that #1228 needs.
   Together they read: the hub merges every finished pull request into `develop` by itself, if and only if its head is in a class of section 2.
-  Whichever merges second keeps both: the default of #1228 decides which links are candidates, this ADR decides which heads of them may merge.
-  The task of #1228 was told on its pull request.
+  The default of #1228 decides which links are candidates, this ADR decides which heads of them may merge (decision P2).
 - **#1088** (fixes conflicts automatically): a resolved conflict is a new head; it needs its own Review 1 and Review 2 and its own class, and it merges automatically only in a class.
   A merge commit that brings the base into the branch adds the base's paths to no class, because the class reads the pull request's own changed paths.
 
@@ -113,20 +111,22 @@ No workgroup, task or pull request setting can lift it.
 - A runner before this ADR reads the new `.github/auto-merge.json` as no classes and merges nothing automatically until it is updated (fail closed).
 - Switching a feature on in production is never automatic: the pull request that sets its `prd` to `true` is in no class.
 
-## 9. Open points for the owner
+## 9. Decisions of the owner
+
+The owner answered on 2026-12-15 (22:15 CET): "P1 yes, P2 yes, P3 keep as it is".
 
 - #: P1
-  - Question: The rule names tests, features behind a disabled switch and bug fixes; the existing class `markdown` (only acceptance, measurement and manual-check records) is in none of them by name. Keep it as part of the tests?
+  - Question: May the class `markdown` (only acceptance, measurement and manual-check records) stay as a part of the tests?
   - Proposal: yes, those records are written test results and change nothing in production
-  - Owner's answer: open
+  - Owner's answer (2026-12-15): yes
 - #: P2
-  - Question: May a pull request in one of the classes merge without a setting `on` or the task's mode (under the workgroup switch, as `markdown` and `tests` already do, and as #1228 makes the default)?
+  - Question: May a pull request in one of the classes merge without a setting `on` or the task's mode, under the workgroup switch, as the merge by default of 2026-12-14 has it?
   - Proposal: yes for all classes; `off` on the pull request always stops it
-  - Owner's answer: open
+  - Owner's answer (2026-12-15): yes
 - #: P3
-  - Question: The rule is built for every organization of the platform (stricter than "DFX only"). Keep it so?
+  - Question: May the rule hold for every organization of the platform, which is stricter than DFX alone?
   - Proposal: yes, no organization gets automatic merges of production changes
-  - Owner's answer: open
+  - Owner's answer (2026-12-15): keep it as it is
 
 ## Alternatives considered
 

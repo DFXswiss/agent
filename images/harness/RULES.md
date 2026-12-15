@@ -457,7 +457,10 @@ Operation types and parameter examples:
   with `checks_rule=<code>`).
   `method` (`merge`, the default, `squash` or `rebase`) names the merge method; a base branch that allows only some of
   them (for example squash only) is refused by GitHub, and the refusal names the methods it allows - request it again
-  with one of them, never with `merge_method`:
+  with one of them, never with `merge_method`.
+  A release is never merged by the platform: a pull request into `staging` or `main`, or one from `develop`,
+  `staging` or `main` of the same repository, is refused with `merge_release_base` - a person merges releases; never
+  look for another way to merge it:
   `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "method": "squash"}}`
 - `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
   sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
@@ -514,6 +517,23 @@ Operation types and parameter examples:
 - `github.rerun` – re-run a finished GitHub Actions run of a pull request of this task: its failed jobs, or every job
   with `failed_only: false`; a run of another pull request or one that still runs is refused (`rights_denied`):
   `{"type": "github.rerun", "params": {"repo": "example-org/example-repo", "run_id": 123456789}}`
+- `github.workflow_dispatch` – start a GitHub Actions workflow on the head branch of an open pull request of this task,
+  for an artefact only a workflow produces (visual baselines, goldens): `workflow` is the file name below
+  `.github/workflows/`, `ref` the branch, `inputs` optional (at most 10 texts).
+  The operation's contract holds the list of workflows per repository that may be started (today the visual baselines
+  of DFXswiss/app and the goldens of RealUnitCH/app), never one whose name holds deploy, release, prd, prod,
+  production or publish, and never a dispatch on develop, staging, main or master, a `refs/`, `heads/`, `tags/` or
+  `remotes/` name or a SHA: such a request is refused at once (`params_invalid`, the pointer names the field).
+  It runs only while the workflow file on your branch is the same as on the repository's default branch (a changed or
+  new workflow, also one of a branch your pull request is stacked on, is dispatched by a person); that and every other
+  refusal is `rights_denied` with the reason.
+  Whether the branch belongs to a pull request of this task the platform decides from the pull requests registered
+  for this task (opened with `github.create_pull_request` on any device, or linked by a person), not from your session.
+  The run is held to the checked head: a push to the branch after the check refuses the dispatch, and a run GitHub
+  started on another head is cancelled and the operation fails; push first, then ask again.
+  The result names the run (`run_id`, `html_url`) and the head commit (`head_sha`); read its status and conclusion
+  with `github.get_job_logs` (`run_id`) or `github.get_checks` (`head_sha`):
+  `{"type": "github.workflow_dispatch", "params": {"repo": "DFXswiss/app", "workflow": "visual-update.yml", "ref": "fix-typo"}}`
 - `cloudflare.pages_deploy` – deploy a build in your work VM to a Cloudflare Pages project with the token your task
   owner released to this workgroup, only for a project on the owner's list.
   Build in the work VM, copy the output to a plain directory below `/workspace` (`dir`, as `wrangler pages deploy <dir>` reads it) and, with Pages Functions, compile them there with `npx wrangler@4 pages functions build functions
@@ -712,6 +732,9 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   does.
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
+- An artefact only a workflow of the repository produces (visual baselines, goldens) comes from that workflow, started
+  with `github.workflow_dispatch` on your pull request's branch, never from a work VM; a workflow that is not on the
+  list of the operation's contract is refused, and a person adds it there with a reviewed change.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## No vendor or model names on GitHub
@@ -1048,6 +1071,8 @@ and change nothing.
 ## Working mode: auto_merge
 
 A person chose that the platform merges the pull requests of this task by itself (ADR-695).
+Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode, so the mode adds nothing more ("merge by default"; a pull request a person set `off` stays out).
+The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request cannot be merged; act on that notice.
 It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
 say.

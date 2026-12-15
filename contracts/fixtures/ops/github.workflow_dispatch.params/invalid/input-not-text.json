@@ -1,0 +1,8 @@
+{
+  "repo": "DFXswiss/app",
+  "workflow": "visual-update.yml",
+  "ref": "feature/x",
+  "inputs": {
+    "update": 1
+  }
+}

@@ -2032,6 +2032,9 @@
           "$ref": "#/$defs/result_github_rerun"
         },
         {
+          "$ref": "#/$defs/result_github_workflow_dispatch"
+        },
+        {
           "$ref": "#/$defs/result_cloudflare_pages_deploy"
         },
         {
@@ -4126,6 +4129,91 @@
         "run_attempt",
         "failed_only",
         "html_url"
+      ],
+      "additionalProperties": false
+    },
+    "workflow_file": {
+      "type": "string",
+      "description": "ADR-1259: a workflow's file name below .github/workflows (no path), .yml or .yaml",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,94}\\.ya?ml$"
+    },
+    "params_github_workflow_dispatch": {
+      "type": "object",
+      "description": "github.workflow_dispatch (ADR-1259): start a workflow of the allowlist on the head branch of an open pull request of the session's own task; the allowlist, the hard deny and the ref rules are part of this contract (../workflow-dispatch.json#/$defs/params, rule E-76)",
+      "$ref": "../workflow-dispatch.json#/$defs/params",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "workflow": {
+          "$ref": "#/$defs/workflow_file"
+        },
+        "ref": {
+          "$ref": "#/$defs/branch",
+          "description": "the head branch of an open pull request of the task in repo; never develop, staging, main or master (any case), a refs/ name or a SHA (../workflow-dispatch.json#/$defs/ref)"
+        },
+        "inputs": {
+          "type": "object",
+          "description": "the workflow's inputs: at most 10 names, each with a text of at most 1000 characters",
+          "maxProperties": 10,
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo",
+        "workflow",
+        "ref"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_workflow_dispatch": {
+      "type": "object",
+      "description": "ADR-1259: the run the dispatch started (run_id null with note when GitHub named none), the workflow, the branch and the head commit the pre-check read",
+      "properties": {
+        "run_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/github_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "html_url": {
+          "$ref": "#/$defs/url"
+        },
+        "workflow": {
+          "$ref": "#/$defs/workflow_file"
+        },
+        "ref": {
+          "$ref": "#/$defs/branch"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "run_id",
+        "html_url",
+        "workflow",
+        "ref",
+        "head_sha"
       ],
       "additionalProperties": false
     },

@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by HEALTH-BACKUP (contracts/changes/HEALTH-BACKUP.md): the state of the daily backup of the hub database for an outside monitor (03-api.md section 4.1).",
+  "rights": [
+    "anon"
+  ],
+  "auth": [
+    "anon"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/health/backup",
+      "rights": [
+        "anon"
+      ],
+      "section": "4.1"
+    }
+  ]
+}

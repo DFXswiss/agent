@@ -244,6 +244,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("removed_seq", INT),
         ("consented", BOOL),
     ],
+    # every membership of a member, one row per join (a projection of the log, the device capacity chart)
+    "org_member_span": [
+        ("org_id", U),
+        ("principal_id", U),
+        ("kind", T),
+        ("joined_seq", INT),
+        ("removed_seq", INT),
+    ],
+    # the cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span)
+    "org_member_span_fill": [("id", SI), ("after_org", U), ("done", BOOL), ("pending", A)],
     # `session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)
     "wg": [
         ("id", U),
@@ -1069,8 +1079,41 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("restarted", BOOL),  # 20261212055535_auto_merge_restarted
         ("classed", BOOL),  # 20261214104512_auto_merge_classed
+        ("dispatched", T),  # 20261214182732_auto_merge_finished
+        ("method", T),  # 20261214182732_auto_merge_finished
+        ("readied", T),  # 20261214182732_auto_merge_finished
+        ("told_key", T),  # 20261214182732_auto_merge_finished
+        ("ordered", U),  # 20261214182732_auto_merge_finished
         ("class_reason", T),  # 20261215105049_auto_merge_class_reason
     ],
+    # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
+    # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
+    "pr_fix_setting": [("pull_id", U), ("org_id", U), ("setting", T), ("set_by", U), ("set_at", TS)],
+    "pr_fix": [
+        ("id", U),
+        ("pull_id", U),
+        ("org_id", U),
+        ("task_id", U),
+        ("head_sha", T),
+        ("base_sha", T),
+        ("base_ref", T),
+        ("state", T),
+        ("reason", T),
+        ("priority", INT),
+        ("text", T),
+        ("session_id", U),
+        ("started_session_id", U),
+        ("error_code", T),
+        ("ordered_at", TS),
+        ("handed_at", TS),
+        ("taken_at", TS),
+        ("ended_at", TS),
+        ("cleared_at", TS),
+        ("notified_at", TS),
+        ("checked_at", TS),
+        ("settled_at", TS),
+    ],
+    "pr_fix_state": [("pull_id", U), ("org_id", U), ("version", BI), ("decided_at", TS)],
     "log_query": [
         ("operation_id", U),
         ("attempt", INT),
@@ -1711,12 +1754,83 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
     # `coarse_before`: how far the back-fill of metric_rollup_2h reached (migration 20261214200254_metric_rollup_2h)
     # `steps_before`: how far the back-fill of device_capacity_step reached (20261214230136_device_capacity_step)
+    # `usage_before`: how far the back-fill of the runner usage reached (20261215032233_runner_usage)
+    # `hours_before`: how far the back-fill of the hours of the runner usage reached (20261215132200_runner_usage_hour)
     "metric_rollup_cursor": [
         ("id", SI),
         ("received_through", TS),
         ("folded_through", TS),
         ("coarse_before", TS),
         ("steps_before", TS),
+        ("usage_before", TS),
+        ("hours_before", TS),
+    ],
+    # per session and work VM that measured CPU: the session it counts for, its owner and workgroup, the first and the
+    # last measured 5-minute bucket (20261215032233_runner_usage)
+    "runner_usage_entity": [
+        ("entity_kind", T),
+        ("entity_id", T),
+        ("session_id", U),
+        ("owner_id", U),
+        ("wg_id", U),
+        ("first_at", TS),
+        ("last_at", TS),
+    ],
+    # per workgroup, UTC day, owner and kind the entities whose last measured bucket lies on it
+    # (20261215032233_runner_usage)
+    "runner_usage_last": [
+        ("wg_id", U),
+        ("day", "date"),
+        ("owner_id", U),
+        ("entity_kind", T),
+        ("entities", INT),
+    ],
+    # the same sums per UTC day (20261215032233_runner_usage)
+    "runner_usage_day": [
+        ("wg_id", U),
+        ("day", "date"),
+        ("owner_id", U),
+        ("entity_kind", T),
+        ("core_seconds", N),
+        ("cpu_seconds", BI),
+    ],
+    # per workgroup, two-hour bucket, owner and kind the sums of the two-hour rollups (20261215032233_runner_usage)
+    "runner_usage_2h": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("owner_id", U),
+        ("entity_kind", T),
+        ("core_seconds", N),
+        ("cpu_seconds", BI),
+    ],
+    # per workgroup, UTC hour, owner and kind the core-seconds of the 5-minute rollups
+    # (20261215132200_runner_usage_hour)
+    "runner_usage_hour": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("owner_id", U),
+        ("kind", T),
+        ("core_seconds", N),
+    ],
+    # the same sums per workgroup, UTC hour and kind (20261215132200_runner_usage_hour)
+    "runner_usage_hour_kind": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("kind", T),
+        ("core_seconds", N),
+    ],
+    # the same sums per workgroup, UTC day and person (20261215132200_runner_usage_hour)
+    "runner_usage_person_day": [
+        ("wg_id", U),
+        ("day", "date"),
+        ("owner_id", U),
+        ("core_seconds", N),
+    ],
+    # the CI VMs the runtime items named (20261215132200_runner_usage_hour)
+    "ci_vm": [
+        ("vm_id", T),
+        ("session_id", U),
+        ("recorded_at", TS),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
@@ -2107,6 +2221,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("mem_psi_full_avg60_avg", R),
         ("mem_psi_full_avg60_max", R),
         ("oom_kills", BI),
+        # the newest received_at the rollup took in (migration 20261214164822_narrow_archives, decision B)
+        ("received_through", TS),
     ],
     "usage_counter": [
         ("session_id", U),
@@ -2211,6 +2327,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uncovered_micro_usd", BI),
     ],
     "referral_paid": [("org_id", U), ("entry_n", INT), ("earning_micro_usd", BI), ("at", TS)],
+    # the AI value overview (ADR-1164, migration 20261214135959_ai_value_settings)
+    "subscription_tier_price": [
+        ("org_id", U),
+        ("tier", T),
+        ("valid_from", TS),
+        ("monthly_price_micro_usd", BI),
+        ("set_by", U),
+    ],
+    "subscription_tier_assignment": [("org_id", U), ("credential_id", U), ("set_at", TS), ("tier", T), ("set_by", U)],
     "referral_earning": [
         ("org_id", U),
         ("invite_id", T),
@@ -2400,6 +2525,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("published_at", TS),
         ("signature", B),
     ],
+    # the stored verification of the audit chain the job audit.verify moves (ADR-1191, migration
+    # 20261215151724_audit_verify)
+    "audit_verify": [
+        ("id", SI),
+        ("seq", BI),
+        ("hash", T),
+        ("broken_seq", BI),
+        ("checked_at", TS),
+        ("sweep_started_at", TS),
+        ("sweep_seq", BI),
+        ("sweep_hash", T),
+        ("sweep_broken_seq", BI),
+        ("swept_started_at", TS),
+        ("swept_seq", BI),
+    ],
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
@@ -2433,6 +2573,9 @@ ARCHIVED = (
 the live columns with their names and types after the order of removal and its time."""
 for _table in ARCHIVED:
     EXPECTED[f"{_table}_removed"] = [("removed_seq", BI), ("removed_at", TS), *EXPECTED[_table]]
+NOT_COPIED = ("outbox_receipt", "request_nonce")
+"""The tables of `ARCHIVED` whose copy trigger and function decision B dropped (migration
+20261214164822_narrow_archives); their archives stay with the rows copied before."""
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
 
@@ -2458,6 +2601,9 @@ APPEND_ONLY = (
     "referral",
     "charge_cover",
     "referral_paid",
+    # every change of the AI value settings of an organization (ADR-1164, migration 20261214135959_ai_value_settings)
+    "subscription_tier_price",
+    "subscription_tier_assignment",
     "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
     # every version of a monitor's sealed check and every telling of a hit by a wake (ADR-940, migration
     # 20261211141501_monitor)
@@ -2491,6 +2637,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "request_nonce": ("key_id", "nonce"),
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),
+    "org_member_span": ("org_id", "principal_id", "joined_seq"),
+    "org_member_span_fill": ("id",),
     "wg_access": ("wg_id", "user_id"),
     "wg_device": ("wg_id", "device_id"),
     "org_device": ("org_id", "device_id"),
@@ -2533,6 +2681,14 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
     "metric_rollup_2h": ("entity_kind", "entity_id", "ts"),  # migration 20261214200254_metric_rollup_2h
     "device_capacity_step": ("device_id", "step", "ts"),  # migration 20261214230136_device_capacity_step
+    "runner_usage_entity": ("entity_kind", "entity_id"),  # migration 20261215032233_runner_usage
+    "runner_usage_2h": ("wg_id", "ts", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
+    "runner_usage_last": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
+    "runner_usage_day": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
+    "runner_usage_hour": ("wg_id", "ts", "owner_id", "kind"),  # migration 20261215132200_runner_usage_hour
+    "runner_usage_hour_kind": ("wg_id", "ts", "kind"),  # migration 20261215132200_runner_usage_hour
+    "runner_usage_person_day": ("wg_id", "day", "owner_id"),  # migration 20261215132200_runner_usage_hour
+    "ci_vm": ("vm_id", "session_id"),  # migration 20261215132200_runner_usage_hour
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
@@ -2546,6 +2702,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "credit_entry": ("org_id", "n"),
     "referral_paid": ("org_id", "entry_n"),  # ADR-1104: a purchase earns once
     "referral_earning": ("org_id", "invite_id", "day"),  # ADR-1104: one row per referrer, invitation and day
+    "subscription_tier_price": ("org_id", "tier", "valid_from"),  # ADR-1164: a tier's prices in time
+    "subscription_tier_assignment": ("org_id", "credential_id", "set_at"),  # ADR-1164: a subscription's tiers in time
     "charge_daily": ("org_id", "day", "wg_id", "device_id", "kind"),
     "dfx_key_cost": ("device_id", "session_id"),
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
@@ -2563,6 +2721,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
     "audit_checkpoint": ("hub_key_id", "seq"),
+    "audit_verify": ("id",),
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
@@ -2590,6 +2749,9 @@ PLAINTEXT_ALLOWED = {
     # 20261211141501_monitor)
     ("monitor", "last_error_code"),
     ("monitor_run", "error_code"),
+    # the refusal of an auto-fix order: an error code of the contract, of the session's operation or the guest
+    # (ADR-1088 section 8, migration 20261214082911_pr_auto_fix)
+    ("pr_fix", "error_code"),
     ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
@@ -2664,6 +2826,10 @@ def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[An
             # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
             # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
             continue
+        if name.startswith("pr_fix") or name == "pull_id":
+            # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
+            # the core repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
+            continue
         assert not re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name), name
 
 
@@ -2729,7 +2895,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_workflow_status",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
-            *((f"{table}_removed",) for table in ARCHIVED),
+            *((f"{table}_removed",) for table in ARCHIVED if table not in NOT_COPIED),
         ]
     )
 
@@ -2863,6 +3029,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("subscription_usage", "(session_id)"),  # ADR-103 section 5, migration 0078_subscription_usage_session
+        # the AI value overview (ADR-1164, migration 20261215104012_subscription_usage_org_credential)
+        ("subscription_usage", "(org_id, credential_id, slot)"),
+        # the responsible person's first task.meta (ADR-1164, migration 20261214162345_event_task_meta_scope)
+        ("event", "(task_id, scope_id, scope_seq) WHERE (kind = 'task.meta'::text)"),
         # SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c)
         ("subscription_sample", "(owner_id, bucket)"),
         ("subscription_sample", "(bucket)"),
@@ -2880,6 +3050,20 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC) WHERE (outcome IS NULL)'),
         ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
+        # ADR-1088, migration 20261214082911_pr_auto_fix
+        (
+            "pr_fix",
+            "(pull_id, head_sha, base_sha) WHERE ((cleared_at IS NULL) AND (state <> 'blocked'::text))",
+        ),
+        ("pr_fix", "(pull_id, ordered_at DESC)"),
+        ("pr_fix", "(ordered_at) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text, 'taken'::text]))"),
+        ("pr_fix", "(task_id)"),
+        (
+            "pr_fix",
+            "(task_id) WHERE ((state = ANY (ARRAY['ordered'::text, 'handed'::text, 'taken'::text]))"
+            " AND (settled_at IS NULL))",
+        ),
+        ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -2946,6 +3130,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("metric_sample_removed", "(device_id)"),
         ("metric_rollup_removed", "(device_id)"),
         ("request_nonce_removed", "(owner_kind, owner_id)"),
+        # the archive trigger of the chunks finds a removed object and the newer checkpoints of its session (migration
+        # 20261214164822_narrow_archives)
+        ("context_object_removed", "(id)"),
+        ("context_object_removed", "(session_id, id) WHERE ((kind = 'context'::text) AND (state = 'complete'::text))"),
         # the owner of a removed credential record for the history of its cascade children (`github_app`)
         (
             "row_history",
@@ -3131,6 +3319,8 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
                 "milestone.at_risk",  # ADR-1049, migration 20261212151830_milestones
                 "milestone.overdue",
                 "milestone.reached",
+                "pr.conflict_unfixable",  # ADR-1088, migration 20261214082911_pr_auto_fix
+                "model.access_none",  # 2026-12-14, migration 20261214221240_model_access_none
             ],
         ),
         ("task_watcher", "source", ["manual", "creator", "assignee", "mention", "rule"]),
@@ -3288,11 +3478,22 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "pr_fix_setting",
+            "pr_fix",
+            "pr_fix_state",
             "monitor_notice",
             "cost_hour",
             "unheld_cost_hour",
             "metric_rollup_2h",  # derived, never deleted (E-66, migration 20261214200254_metric_rollup_2h)
             "device_capacity_step",  # derived, never deleted (E-66, migration 20261214230136_device_capacity_step)
+            "runner_usage_entity",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
+            "runner_usage_2h",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
+            "runner_usage_last",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
+            "runner_usage_day",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
+            "runner_usage_hour",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "runner_usage_hour_kind",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "runner_usage_person_day",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "task_combination",
             "wg_agent_default",
             "host_bridge",
@@ -3421,8 +3622,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table == "ci_handover":
-            # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs)
+        elif table in ("ci_handover", "audit_verify"):
+            # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
+            # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
+            # 20261215151724_audit_verify)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table
@@ -3475,7 +3678,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "keep_in_place",
         "nonce_owner",
         "request_nonce_owner",
-        *(f"{table}_removed" for table in ARCHIVED),
+        *(f"{table}_removed" for table in ARCHIVED if table not in NOT_COPIED),
         "session_binding_fixed",
         "task_combination_fixed",
         "device_retired_final",

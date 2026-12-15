@@ -30,6 +30,7 @@
         "tests/platform/*.py",
         "tests/platform/*.json",
         "tests/platform/runner_decisions/**",
+        "tests/platform/runner_coordination/**",
         "tests/platform/runner/crypto/copy_tool.py",
         "tests/platform/runner/github/**",
         "tests/platform/runner/ci/**",
@@ -119,6 +120,7 @@
         "**/released.txt",
         "src/agent_cli/**",
         "src/agent_core/**",
+        "src/agent_guest/**",
         "src/agent_hub/features.json",
         "web/src/**/*.config.*"
       ],

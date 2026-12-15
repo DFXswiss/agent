@@ -59,6 +59,10 @@ on later must already have its history."""
 COST_MONITORING = "cost_monitoring"
 """The cost monitoring of an organization (ADR-1010 section 6): its two routes `GET /v1/orgs/{org}/costs` and
 `GET /v1/orgs/{org}/costs/people/{user}`. The recording of `hub.cost_hour` is not behind it."""
+AI_VALUE = "ai_value"
+"""The AI value overview of an organization (ADR-1164 section 6): its three routes `GET /v1/orgs/{org}/costs/value`,
+`GET /v1/orgs/{org}/costs/value/settings` and `PUT /v1/orgs/{org}/costs/value/settings`. It reads the tables of the
+cost monitoring but does not depend on the switch `cost_monitoring`; its settings tables exist whatever the switch."""
 MULTI_AGENT = "multi_agent"
 """The agent programs, provider families and access kinds of a task (ADR-1027, `agent_hub.agents.combinations`): while
 it is off every task runs as before - no combination is stored or answered, its routes do not exist, no device is
@@ -83,9 +87,10 @@ referrer, whose own settle books it (`agent_hub.billing.referral`). The relation
 and other credit of every organization are recorded whatever the switch: a period switched on later must already know
 them."""
 START_NET_FREE = "start_net_free"
-"""The start page of the web client (`/o/:org`) shows the net free figure of the subscription "DFX Workspace" and its
-course instead of the situation view. The hub only publishes the switch: no route, field or sealed event kind is behind
-it, and the page reads the routes of "My subscriptions" that answer whatever the switch."""
+"""The start page of the web client (`/o/:org`) shows the net free figure of the subscription "DFX Workspace", its
+course and the numbers of the situations without a single task instead of the situation view. The hub only publishes
+the switch: no route, field or sealed event kind is behind it, and the page reads the routes of "My subscriptions" and
+the counters of the situation view (`GET /v1/me/attention/summary`) that answer whatever the switch."""
 TASK_GLANCE = "task_glance"
 """The task at a glance (contracts/changes/TASK-GLANCE.md): the route `GET /v1/tasks/{task}/glance`, the job
 `glance.stages` that checks the stages of the merged core pull requests at GitHub, the `glance` of
@@ -100,12 +105,31 @@ DEVICE_CAPACITY_CHARTS = "device_capacity_charts"
 """The two charts of the monitoring page (08-monitoring.md section 6.3): the routes `GET /v1/monitoring/capacity` and
 `GET /v1/monitoring/runner-usage` of `agent_hub.monitoring.capacity`. They only read the stored samples and rollups,
 so nothing is recorded behind the switch."""
+PULLS_STALE_BY_PERSON = "pulls_stale_by_person"
+"""The open pull requests older than 24 hours per responsible person (contracts/changes/PR-STALE-BY-PERSON.md): the
+hub's responsible person on every row of a workgroup's link list (`person_id`), in the link of the answer of a new link
+(`POST .../pr-links`) and in the answer of a link's person (`PUT .../assignee`), and `stale_people` on the first page
+of a workgroup's open list (`agent_hub.contexts.store`), which the page "Pull requests" shows at its figure "Older than
+24 h" and `agent-platform pr list --by-person` prints. Off, the hub answers as before; nothing is recorded behind the
+switch."""
+START_DEVICE_CAPACITY = "start_device_capacity"
+"""The device capacity on the start page and the used device capacity per hour (ADR-1291): the route
+`GET /v1/monitoring/runner-hours` of `agent_hub.monitoring.runner_hours`, and in the web client the chart "Net free over
+time" of the devices below the one of the subscriptions on the start page and the two hourly charts there and on the
+monitoring page. The recording of `hub.runner_usage_hour`, `hub.runner_usage_hour_kind`,
+`hub.runner_usage_person_day` and `hub.ci_vm` is not behind it: it only adds rows, and a period switched on later must
+already have its history."""
+AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
+"""The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
+`agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
+ADR-608 works as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
     REPO_OVERVIEW,
     WORKSPACE_USAGE,
     COST_MONITORING,
+    AI_VALUE,
     MULTI_AGENT,
     TASK_HANDLING,
     DIRECT_MESSAGES,
@@ -116,6 +140,9 @@ FEATURES = (
     TASK_GLANCE,
     VM_CLASSES,
     DEVICE_CAPACITY_CHARTS,
+    PULLS_STALE_BY_PERSON,
+    AUTO_FIX_CONFLICTS,
+    START_DEVICE_CAPACITY,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -129,6 +156,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
         "task.worklog": WORK_MANAGEMENT,
+        "pr.fix_instruction": AUTO_FIX_CONFLICTS,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

@@ -222,6 +222,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_fixed",
                         "combination_unavailable",
                         "vm_size_invalid",
+                        "backup_unhealthy",
                     ],
                 }
             ],
@@ -772,6 +773,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.state",
                         "mac.state",
                         "ci.check",
+                        "pr.fix_instruction",
                     ],
                 }
             ],
@@ -1632,6 +1634,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
                     ],
                 },
                 {"type": "null"},
@@ -1700,6 +1703,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
                     ],
                 },
                 {"type": "null"},
@@ -1768,6 +1772,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
                     ],
                 },
                 {"type": "null"},
@@ -1836,6 +1841,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
                     ],
                 },
                 {"type": "null"},
@@ -1904,6 +1910,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
                     ],
                 },
                 {"type": "null"},
@@ -1972,6 +1979,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
                     ],
                 },
                 {"type": "null"},
@@ -2040,6 +2048,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
                     ],
                 },
                 {"type": "null"},
@@ -2108,6 +2117,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
                     ],
                 },
                 {"type": "null"},
@@ -2176,6 +2186,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
                     ],
                 },
                 {"type": "null"},
@@ -2195,6 +2206,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
+    },
+    "org.ai_value_settings": {
+        "properties": {
+            "prices": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "assignments": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "tiers": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^(pro|max_5x|max_20x|team_standard|team_premium|enterprise)(,(pro|max_5x|max_20x"
+                        "|team_standard|team_premium|enterprise)){0,5}$"
+                    ),
+                }
+            ],
+        },
+        "required": ["prices", "assignments"],
     },
     "org.task_handling": {
         "properties": {
@@ -2339,6 +2366,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_fixed",
                         "combination_unavailable",
                         "vm_size_invalid",
+                        "backup_unhealthy",
                     ],
                 }
             ],
@@ -2434,10 +2462,69 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "assignee_id"],
     },
+    "pr.auto_fix": {
+        "properties": {
+            "pull_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "event": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "ordered",
+                        "handed",
+                        "taken",
+                        "outdated",
+                        "superseded",
+                        "lost",
+                        "blocked",
+                        "started",
+                        "notified",
+                    ],
+                }
+            ],
+            "order_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "fork_unwritable",
+                        "branch_protected",
+                        "repo_not_allowed",
+                        "identity",
+                        "not_connected",
+                        "merge_unsupported",
+                        "no_task",
+                        "wake_failed",
+                        "undelivered",
+                    ],
+                },
+                {"type": "null"},
+            ],
+            "code": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+        },
+        "required": ["pull_id", "event", "order_id", "reason", "code"],
+    },
+    "pr.auto_fix_setting": {
+        "properties": {
+            "pull_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "setting": [{"type": "string", "enum": ["on", "off"]}],
+        },
+        "required": ["pull_id", "setting"],
+    },
     "pr.auto_merge": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "event": [{"type": "string", "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting"]}],
+            "event": [
+                {
+                    "type": "string",
+                    "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting", "dispatched", "readied"],
+                }
+            ],
             "attempt": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
@@ -2449,6 +2536,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "workgroup_off",
                         "no_merge_account",
                         "unread",
+                        "not_eligible",
                         "closed",
                         "draft",
                         "fork",
@@ -2456,13 +2544,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "base_not_allowed",
                         "draft_hold",
                         "guard",
+                        "review1",
                         "review2",
                         "checks",
                         "migrations",
                         "not_mergeable",
                         "changes_requested",
+                        "pr_text",
                         "merge_criteria",
                         "protected_path",
+                        "merge_method",
                         "approvals",
                         "named_checks",
                         "quiet_time",
@@ -2489,6 +2580,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "base_default": [{"type": "boolean"}],
             "base_excluded": [{"type": "boolean"}],
             "base_release_rule": [{"type": "boolean"}],
+            "head_release": [{"type": "boolean"}],
             "guard": [{"type": "string", "enum": ["success", "failure", "pending", "missing"]}],
             "review2": [{"type": "string", "enum": ["clean", "defects", "missing", "waived"]}],
             "checks": [{"type": "string", "enum": ["success", "failure", "pending", "none"]}],
@@ -2499,7 +2591,31 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "protected": [{"type": "boolean"}],
             "approvals": [{"type": "integer", "minimum": 0, "maximum": 100}],
             "named_checks": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "none"]}],
-            "change_class": [{"type": "string", "enum": ["markdown", "tests", "none"]}],
+            "change_class": [{"type": "string", "enum": ["markdown", "tests", "feature_off", "bugfix", "none"]}],
+            "class_reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "unread",
+                        "no_classes",
+                        "undeclared",
+                        "declaration_invalid",
+                        "paths",
+                        "flag_missing",
+                        "flag_on",
+                        "features_changed",
+                        "flag_unused",
+                        "no_regression_test",
+                        "unconfirmed",
+                    ],
+                }
+            ],
+            "review1": [{"type": "string", "enum": ["clean", "defects", "missing"]}],
+            "guard_source": [{"type": "string", "enum": ["status", "approval"]}],
+            "migration_files": [{"type": "boolean"}],
+            "wording": [{"type": "boolean"}],
+            "light_missing": [{"type": "boolean"}],
+            "merge_method": [{"type": "string", "enum": ["merge", "squash"]}, {"type": "null"}],
         },
         "required": ["epoch", "event", "attempt", "reason", "code"],
     },
@@ -2610,6 +2726,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.context": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
+    "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
@@ -2674,6 +2791,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.monitoring.capacity": {"properties": {}, "required": []},
     "read.monitoring.job": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
+    "read.monitoring.runner_hours": {"properties": {}, "required": []},
     "read.monitoring.runner_usage": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.monitors": {"properties": {}, "required": []},
@@ -2691,6 +2809,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.catch_up": {"properties": {}, "required": []},
     "read.org.costs": {"properties": {}, "required": []},
     "read.org.costs.person": {"properties": {}, "required": []},
+    "read.org.costs.value": {"properties": {}, "required": []},
+    "read.org.costs.value.settings": {"properties": {}, "required": []},
     "read.org.devices": {"properties": {}, "required": []},
     "read.org.invites": {"properties": {}, "required": []},
     "read.org.issue_types": {"properties": {}, "required": []},
@@ -2704,6 +2824,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
+    "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
     "read.org.repo_overview": {"properties": {}, "required": []},
@@ -3606,6 +3727,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.state",
                         "mac.state",
                         "ci.check",
+                        "pr.fix_instruction",
                     ],
                 }
             ],

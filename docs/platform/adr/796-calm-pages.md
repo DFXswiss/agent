@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-08); amended 2026-12-11 by the owner for `/subscriptions` (section 8: the charts open at
 the top, the list closed; C6, C2 and the row of section 5)
 Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md) (section 9): while the feature `start_net_free` is on, the start page of WP-1 is the start page of net free.
+Amended 2026-12-15 by [ADR-1291](1291-device-capacity-on-the-start-page.md) (section 9): while the feature `start_device_capacity` is on, that start page also shows the device capacity, open (C6), and may be higher (C2).
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -555,10 +556,15 @@ holds and the guard still checks the route, C2 aside (point 6); its measurement 
 ### 9. Amendment 2026-12-14: the start page of net free
 
 The owner ordered on 2026-12-14 that the figure "Net free (DFX Workspace)" of "My subscriptions" and its course stand on the start page, and that what the start page showed before can go (quoted in [ADR-1189](1189-start-page-net-free.md)).
-While the feature `start_net_free` (`src/agent_hub/features.json`) is on, the landing page `/o/:org` of WP-1 (section 6) is therefore the start page of net free of ADR-1189: the heading, the link to "My subscriptions", that one figure and the chart "Net free over time" open below it.
+While the feature `start_net_free` (`src/agent_hub/features.json`) is on, the landing page `/o/:org` of WP-1 (section 6) is therefore the start page of net free of ADR-1189: that one figure beside the controls of the chart "Net free over time" and the chart open below them.
+Below the chart stands the summary of the tasks as numbers without a single task (ADR-1189 §9, the owner's order of 2026-12-15).
 The exception of section 8 point 1 to C6 holds for this chart on that page as well.
 The situation view's parts are not removed: ADR-1189 §5 lists each of them with its place, and the sub-pages `/o/:org/situation` and `/o/:org/people` of WP-1 stay.
 While the switch is off, WP-1 holds as built.
+
+The owner ordered on 2026-12-15 that the chart "Net free over time" of the devices stand on that start page as well, directly below the chart of the subscriptions, with the hourly charts of the used device capacity below it (quoted in [ADR-1291](1291-device-capacity-on-the-start-page.md)).
+While the feature `start_device_capacity` is on, these charts stand open there between the chart of the subscriptions and the summary of the tasks, each part under its heading: the exception of section 8 point 1 to C6 holds for them as well, and the page may be higher than C2 allows, as "My subscriptions" may (section 8 point 6).
+No figure of their own is added: the page keeps its six figures (C14).
 
 ## Consequences
 

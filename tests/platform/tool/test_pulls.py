@@ -16,8 +16,9 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import devicereq, involvement, pulls, pullstate
+from agent_platform import devicereq, involvement, pulls, pullstate, tickets
 from agent_platform import state as tool_state
+from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.ids import uuid7
@@ -29,6 +30,7 @@ from .fakes.pulls import device_link, index
 from .fakes.relay import opened, relay
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task, reader
+from .test_admit import paired, team
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INSTRUCTION_TS = REPO_ROOT / "web" / "src" / "core" / "pulls" / "instruction.ts"
@@ -40,17 +42,6 @@ FIXTURE_WG = "01930033-0000-7000-8000-000000000003"
 _VECTOR_KEY = json.loads((REPO_ROOT / "contracts" / "vectors" / "context.json").read_text())["workgroup_key"]
 FIXTURE_KEY = base64.urlsafe_b64decode(_VECTOR_KEY + "=" * (-len(_VECTOR_KEY) % 4))
 """The workgroup key the shared fixture's links are sealed under."""
-BRIEF_TEXT = """Platform instruction "fix merge conflicts" (v1) for pull request Octo/Repo#5:
-1. Call github.merge_base with {"repo": "Octo/Repo", "number": 5}.
-2. If the result says up_to_date, say so and stop.
-3. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; \
-remove every conflict marker; record a decision for every conflict without markers.
-4. If the repository has tests, run them with test.run on the resolved workspace and fix what the merge broke \
-before you commit.
-5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same \
-branch.
-6. Never merge, close or force-push the pull request.
-7. If a resolution needs a decision of a person, ask with human.question and wait for the answer."""
 JS_STRING = re.compile(r"'((?:\\.|[^'\\])*)'|\"((?:\\.|[^\"\\])*)\"|`((?:\\.|[^`\\])*)`")
 
 
@@ -118,8 +109,9 @@ def requests_of(hub: HubFake) -> list[dict[str, Any]]:
 # --- the instruction ---
 
 
-def test_instruction_is_the_fixed_text_v1() -> None:
-    assert pulls.instruction("Octo/Repo", 5) == BRIEF_TEXT
+def test_instruction_is_the_fixed_text() -> None:
+    """The text v2 itself is checked in `test_auto_fix.py` (ADR-1088 section 9)."""
+    assert pulls.instruction("Octo/Repo", 5).startswith('Platform instruction "fix merge conflicts" (v2, priority 1)')
     assert not pulls.instruction("a/b", 1).endswith("\n")
 
 
@@ -400,7 +392,13 @@ def test_rows_that_do_not_verify_are_left_out(tool: Tool, hub: HubFake, account:
     path = f"/v1/workgroups/{wg}/pr-links"
     only = {k: v for k, v in foreign.items() if k != "wg"}
     hub.hooks[("GET", path)] = lambda body, request: (200, {"items": [only], "next_cursor": None})
-    assert tool.run("pr", "list", "--task", task, "--no-status")[1] == {"ok": True, "links": [], "unverified": 1}
+    assert tool.run("pr", "list", "--task", task, "--no-status")[1] == {
+        "ok": True,
+        "links": [],
+        "unverified": 1,
+        "auto_fix_unverified": 0,
+        "auto_fix_error": None,
+    }
     # nothing to read when no link names a pull request
     old = {k: v for k, v in rows[1].items() if k != "wg"}
     hub.hooks[("GET", path)] = lambda body, request: (200, {"items": [old], "next_cursor": None})
@@ -620,6 +618,134 @@ def test_the_open_list_and_an_older_hub(tool: Tool, hub: HubFake, account: User)
     )
     assert tool.run("pr", "list", "--wg", wg)[1]["hub_error"] == "request_invalid"
     assert tool.run("pr", "list", "--wg", wg, "--all")[1]["links"] == []
+
+
+STALE_PEOPLE = FIXTURES / "workgroup-pr-links.response" / "valid" / "stale-people.json"
+"""The first page of an open list with `stale_people` (contracts/changes/PR-STALE-BY-PERSON.md)."""
+
+
+def test_the_old_open_pull_requests_per_person_as_the_hub_counts_them(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-STALE-BY-PERSON: `pr list --by-person` reads one row of the open list per workgroup and prints the hub's
+    `stale_people` with the names of the member directory (null for a person it does not name) and the hub's `stale`;
+    without `stale_people` (the switch off, an older hub that refuses `state`) the workgroup's `people` is null; a
+    malformed answer is refused (`hub_refused`, `response_invalid`), and `--task`, `--all`, `--obligations`, `--fresh`,
+    `--no-status` and `--wait` are refused with it (`invalid_argument`, `by_person`)."""
+    org, wg, _device, task = setup(tool, hub, account)
+    shared = json.loads(STALE_PEOPLE.read_text())
+    named, unnamed = (item["person_id"] for item in shared["stale_people"])
+    directory_reads: list[str] = []
+
+    def person_names(_account: Any, place: str) -> dict[str, str]:
+        directory_reads.append(place)
+        return {named: "Ada"}
+
+    monkeypatch.setattr(tickets, "person_names", person_names)
+    path = f"/v1/workgroups/{wg}/pr-links"
+    answer: dict[str, Any] = {"value": shared}
+    queries: list[dict[str, str]] = []
+
+    def hook(_body: Any, request: Any) -> tuple[int, Any]:
+        queries.append(dict(request.query))
+        value = answer["value"]
+        return (400, {"error": "request_invalid"}) if value is None else (200, value)
+
+    hub.hooks[("GET", path)] = hook
+    expected = {
+        "org_id": org,
+        "wg_id": wg,
+        "stale": 3,
+        "people": [
+            {"person_id": named, "count": 2, "name": "Ada"},
+            {"person_id": unnamed, "count": 1, "name": None},
+        ],
+    }
+    assert tool.run("pr", "list", "--wg", wg, "--by-person")[1]["workgroups"] == [expected]
+    assert queries == [{"state": "open", "limit": "1"}]
+    # the same for every workgroup of the org the user reads, the org's member directory read once for all of them
+    other = uuid7()
+    hub.hooks[("GET", f"/v1/workgroups/{other}/pr-links")] = hook
+    monkeypatch.setattr(pulls, "_readable", lambda _account, _org: [wg, other])
+    directory_reads.clear()
+    assert tool.run("pr", "list", "--org", org, "--by-person")[1]["workgroups"] == [
+        expected,
+        {**expected, "wg_id": other},
+    ]
+    assert directory_reads == [org]
+    # no `stale_people`: the switch is off (the figure stays) or the hub is older (it refuses `state`)
+    answer["value"] = {key: value for key, value in shared.items() if key != "stale_people"}
+    assert tool.run("pr", "list", "--wg", wg, "--by-person")[1]["workgroups"] == [{**expected, "people": None}]
+    answer["value"] = None
+    assert tool.run("pr", "list", "--wg", wg, "--by-person")[1]["workgroups"] == [
+        {"org_id": org, "wg_id": wg, "stale": None, "people": None}
+    ]
+    # a malformed `stale_people`, or one without the figure it adds up to, is refused
+    for wrong in (
+        {**shared, "stale_people": {}},
+        {**shared, "stale_people": [{"person_id": named, "count": 0}]},
+        {**shared, "stale_people": [{"person_id": "nobody", "count": 1}]},
+        {**shared, "stale_people": [{"person_id": named, "count": True}]},
+        {**shared, "stale_people": [{"person_id": named}]},
+        {**shared, "stale_people": ["x"]},
+        # a person twice, as the web client refuses it
+        {**shared, "stale_people": [{"person_id": named, "count": 2}, {"person_id": named, "count": 1}]},
+        {key: value for key, value in shared.items() if key != "counts"},
+        {**shared, "counts": {**shared["counts"], "stale": -1}},
+    ):
+        answer["value"] = wrong
+        refusal = tool.run("pr", "list", "--wg", wg, "--by-person")[1]
+        assert (refusal["error"], refusal["reason"]) == ("hub_refused", "response_invalid"), wrong
+    # a refusal with a pointer is no older hub
+    hub.hooks[("GET", path)] = lambda _body, _request: (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/state"]}},
+    )
+    assert tool.run("pr", "list", "--wg", wg, "--by-person")[1]["hub_error"] == "request_invalid"
+    # an option of the list of links is refused, never ignored: the breakdown reads no link and no state
+    for refused in (
+        ("--task", task),
+        ("--wg", wg, "--all"),
+        ("--wg", wg, "--obligations"),
+        ("--wg", wg, "--fresh"),
+        ("--wg", wg, "--no-status"),
+        ("--wg", wg, "--wait", "30"),
+    ):
+        found = tool.run("pr", "list", *refused, "--by-person")[1]
+        assert (found["error"], found["reason"]) == ("invalid_argument", "by_person"), refused
+
+
+def test_the_old_open_pull_requests_per_person_are_named_from_the_member_directory(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """PR-STALE-BY-PERSON through the real name lookup (`tickets.person_names` over the organization's verified log and
+    its sealed `member.name` events): a member admitted with a name is named, a person the directory does not know is
+    null."""
+    hub.anchor_user(account)
+    org = team(tool)
+    bob, _bob_tool = paired(hub, tmp_path, "Bob")
+    assert tool.run("org", "admit", "--org", org, "--user", bob.id, "--name", "Bob Example")[0] == 0
+    stranger = uuid7()
+    wg = pulls._readable(Account.open(tool_state.Home.from_env(tool.env)), org)[0]
+    answer = {
+        "items": [],
+        "next_cursor": None,
+        "counts": {"open": 3, "conflict": 0, "untold": 0, "waiting": 0, "stale": 3},
+        "stale_people": [{"person_id": bob.id, "count": 2}, {"person_id": stranger, "count": 1}],
+    }
+    hub.hooks[("GET", f"/v1/workgroups/{wg}/pr-links")] = lambda _body, _request: (200, answer)
+    found = tool.run("pr", "list", "--org", org, "--by-person")[1]["workgroups"]
+    assert found == [
+        {
+            "org_id": org,
+            "wg_id": wg,
+            "stale": 3,
+            "people": [
+                {"person_id": bob.id, "count": 2, "name": "Bob Example"},
+                {"person_id": stranger, "count": 1, "name": None},
+            ],
+        }
+    ]
 
 
 def test_the_listed_tasks_are_named_from_the_hubs_titles_each_verified_once(
@@ -910,7 +1036,7 @@ def test_fix_conflicts_sends_the_instruction(tool: Tool, hub: HubFake, account: 
         task,
         "Octo/Repo",
         text,
-        1,
+        2,
     )
     assert (sent["merge_state"], sent["pull"]["mergeable"]) == ("conflict", False)
     assert isinstance(sent["scope_seq"], int)
@@ -1048,7 +1174,13 @@ def test_an_outcome_of_another_form_is_left_out(
     _org, wg, _device, task = setup(tool, hub, account)
     device_link(hub, account, task, "Octo/Repo", 5)
     index(hub).rows[0].update(changes)
-    assert tool.run("pr", "list", "--wg", wg, "--no-status", "--all")[1] == {"ok": True, "links": [], "unverified": 1}
+    assert tool.run("pr", "list", "--wg", wg, "--no-status", "--all")[1] == {
+        "ok": True,
+        "links": [],
+        "unverified": 1,
+        "auto_fix_unverified": 0,
+        "auto_fix_error": None,
+    }
 
 
 def test_task_show_prints_the_counts_of_the_task_row(tool: Tool, hub: HubFake, account: User) -> None:

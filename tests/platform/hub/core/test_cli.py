@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import signal
@@ -183,6 +184,8 @@ def test_serve_in_process(
     assert response.headers["content-security-policy"].startswith("default-src 'none'")
     assert "server" not in response.headers
     assert servers[0].config.timeout_keep_alive == cli.KEEP_ALIVE_S
+    # ADR-1300: the served hub froze what its start built (`agent_hub.app.freeze_start_heap`)
+    assert gc.get_freeze_count() > 10_000
     # ADR-626 §2: the running hub writes the placement log (INFO) to a handler, not only under pytest's caplog
     placement = logging.getLogger(cli.PLACEMENT_LOGGER)
     assert placement.isEnabledFor(logging.INFO)
@@ -190,6 +193,7 @@ def test_serve_in_process(
     assert_idle_connection_kept(port)
     servers[0].should_exit = True
     thread.join(15)
+    gc.unfreeze()
     assert result == [0]
 
 

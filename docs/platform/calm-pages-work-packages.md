@@ -68,7 +68,7 @@ full lists are sub-pages in the sub-page shell (`FullListPage`):
 What each page shows is specified in [spec/06-web.md §4.0, §4.0a, §5.1 and
 §5.1a](spec/06-web.md#40-situation-view-home-of-an-organization-oorg-kor-39-adr-076): the summary of at most six
 figures, the first ten rows with "Show all {n}", and on the sub-pages the state of the list in its address.
-While the feature `start_net_free` is on, `/o/:org` is the start page of net free of [ADR-1189](adr/1189-start-page-net-free.md) instead, and its two sub-pages are linked from `/o/:org/tasks` (ADR-796 section 9).
+While the feature `start_net_free` is on, `/o/:org` is the start page of net free of [ADR-1189](adr/1189-start-page-net-free.md) instead; the sub-page of a situation is linked from its number there, the one of every person from `/o/:org/tasks` (ADR-796 section 9).
 
 - **Not part of the conversion:** reducing ten situations to four groups and aligning what tiles and list count
   (D-796-6; counts are the hub's, [E-58](KONZEPT.md#e-58)).
@@ -714,7 +714,7 @@ packages change one file:
   - Waits for: –
   - Parallel with: –
 - Package: converted (WP-6, the pull requests)
-  - Routes: `/o/:org/pulls`, `/o/:org/w/:wg/pulls` and their sub-pages `/o/:org/pulls/all`, `/o/:org/w/:wg/pulls/all`
+  - Routes: `/o/:org/pulls`, `/o/:org/w/:wg/pulls` and their sub-pages `/o/:org/pulls/all`, `/o/:org/w/:wg/pulls/all`, `/o/:org/pulls/people`, `/o/:org/w/:wg/pulls/people`
   - Waits for: –
   - Parallel with: –
 

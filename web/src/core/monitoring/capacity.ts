@@ -11,7 +11,14 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import type { StoreState } from '../store';
+import { DEVICE_CAPACITY_CHARTS, featureOn } from '../work/features';
 import { type ChartData, type HubWindow, parsePoints, parseSeries, type Point, type Range } from './series';
+
+/** Whether this hub has the device capacity charts switched on (here, not in `core/work/features.ts`, so the question
+ *  loads with the monitoring page, not with the first load of the app: 06-web.md section 12.2). */
+export const deviceCapacityChartsOn = (state: StoreState): boolean =>
+  featureOn(state.config.config, DEVICE_CAPACITY_CHARTS);
 
 /** The ranges of both charts: the IDs of `HISTORY_RANGES` of "My subscriptions" (`core/subscriptions/summary.ts`). */
 export const CAPACITY_RANGES: readonly Range[] = ['1h', '5h', '24h', '7d', '30d', '90d'].map((id) => ({ id }));

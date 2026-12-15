@@ -68,9 +68,36 @@ class FactsModel(BaseModel):
         | None
     ) = None
     """Optional (ADR-1276): why the head is in no class, only with `change_class` `none`."""
+    review1: Literal["clean", "defects", "missing"] | None = None
+    """Optional, like the other facts below (owner decision of 2026-12-14): only for an item whose assignment carried
+    `finished`; absent, each fails closed (`agent_hub.automerge.conditions`), so the report of an older device that
+    sends none of them is taken and holds its pull request."""
+    head_release: bool | None = None
+    """Absent counts as a release (`conditions._release`)."""
+    guard_source: Literal["status", "approval"] | None = None
+    migration_files: bool | None = None
+    wording: bool | None = None
+    merge_methods: list[Literal["merge", "squash", "rebase"]] | None = Field(default=None, max_length=3)
+    light_missing: bool | None = None
+    red_checks: bool | None = None
+
+    @field_validator("merge_methods")
+    @classmethod
+    def _methods_once(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and len(set(value)) != len(value):
+            raise ValueError("a merge method is named twice")
+        return value
 
     def facts(self) -> Facts:
-        return Facts(**{**self.model_dump(), "head_at": parse_time(self.head_at)})
+        found = self.model_dump()
+        methods = found["merge_methods"]
+        return Facts(
+            **{
+                **found,
+                "head_at": parse_time(self.head_at),
+                "merge_methods": None if methods is None else tuple(methods),
+            }
+        )
 
 
 class OutcomeModel(BaseModel):

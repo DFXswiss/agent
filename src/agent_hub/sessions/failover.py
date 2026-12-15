@@ -55,16 +55,20 @@ TURN = frozenset({*STARTUP, WORKING, RESUMING})
 """States in which the lost session was doing something the successor continues."""
 
 
+HELD_SQL = (
+    "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = 'session.control'"
+    " AND detail->>'action' = 'stop'), EXISTS (SELECT 1 FROM hub.audit a WHERE a.session_id = %s"
+    " AND a.action = 'session.control' AND a.detail->>'action' = 'interrupt' AND a.at >= COALESCE("
+    "(SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = %s AND t.state = 'working'),"
+    " '-infinity'::timestamptz))"
+)
+"""The statement of `held`: the session's control rows through `audit_session_action` and its newest `working`
+transition through `session_transition_working` (migration `20261214164819_routing_indexes`)."""
+
+
 def held(connection: Connection, session_id: UUID) -> tuple[bool, bool]:
     """`(stopped, turn_interrupted)` by a user (module docstring)."""
-    row = connection.execute(
-        "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = 'session.control'"
-        " AND detail->>'action' = 'stop'), EXISTS (SELECT 1 FROM hub.audit a WHERE a.session_id = %s"
-        " AND a.action = 'session.control' AND a.detail->>'action' = 'interrupt' AND a.at >= COALESCE("
-        "(SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = %s AND t.state = 'working'),"
-        " '-infinity'::timestamptz))",
-        (session_id, session_id, session_id),
-    ).fetchone()
+    row = connection.execute(HELD_SQL, (session_id, session_id, session_id)).fetchone()
     found = cast(tuple[bool, bool], row)
     return bool(found[0]), bool(found[1])
 

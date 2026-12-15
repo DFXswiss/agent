@@ -349,7 +349,7 @@ def test_the_refusal_comes_after_the_rights_and_before_the_limits_and_the_slot(o
 
 
 def test_the_codes_and_the_interface_version() -> None:
-    assert API == 3  # the runner sends `review_once` only to a hub with `limits.api` 3 or more
+    assert API >= 3  # the runner sends `review_once` only to a hub with `limits.api` 3 or more
     assert frozenset(REVIEW_TYPES) == reviews.REVIEW_TYPES
     assert reviews.CODE == "review_duplicate"
     assert reviews.OUTDATED_CODE == "params_invalid"
