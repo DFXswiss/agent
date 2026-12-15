@@ -101,7 +101,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `agent_start_timeout` | `startguard/reconcile.py` | execution:session |
 | `model` | `model/reconcile.py` | execution:session |
 | `model_fallback` | `model/reconcile.py` | execution:session |
-| `monitor` | `monitor/reconcile.py` (the runs of a monitor's check the hub ordered) | execution:session |
+| `monitor` | `monitor/reconcile.py` (starts `notices.deliver`; the check's runs are session) | P4 |
 | `orchestrator` | `orchestrator/reconcile.py` | execution:session |
 | `pings` | `pings/reconcile.py` (hands the hub's pings to the sessions it runs) | execution:session |
 | `prompts` | `prompts/reconcile.py` | execution:session |
@@ -161,11 +161,11 @@ Paths are below `src/agent_runner`, except where a path names its package.
 - **Repository overview** (P1): `github/overview.py`, `GET`/`POST /v1/device/repo-overview` and the hint `repo_overview`, retired by ADR-1137 section 9.
   - Moves to: nothing; it is deleted.
 - **Pull request state through a device** (P2): the device request `github.pull_status` (`github/requests.py`, `github/pull_status.py`), asked through `GET /v1/me/devices?purpose=pull_status` by `src/agent_platform/pulls.py`.
-  - Its callers: `pr show` with `--fresh` and for every kept conflict (lines 47 and 48, 780 to 782), `pr list --fresh` (lines 44 and 45) and `pr fix-conflicts`.
+  - Its callers: `pr show` whenever the kept state is missing or not current (lines 43 and 44; `_with_states` reads stale states by default, `read_stale=True`, lines 613 and 631), with `--fresh` and for every kept conflict (lines 47 and 48, 780 to 782), `pr list --fresh` (lines 44 and 45) and `pr fix-conflicts`.
   - Moves to: answers from the hub's state.
 - **Outcomes and obligations** (P8): `contexts/outcomes.py`, `contexts/obligations.py`, `POST /v1/device/pr-outcomes`, in the task `contexts`.
   - Moves to: the hub's state of merged pull requests.
-- **Notices to sessions** (P4): `monitor/notices.py` (`PUT /v1/device/monitor/notices/{}`) hands the hub's monitor notices to the hosted orchestrator.
+- **Notices to sessions** (P4): `monitor/notices.py` (`PUT /v1/device/monitor/notices/{}`), started by the reconcile step `monitor`, hands the hub's monitor notices to the hosted orchestrator.
   - Moves to: one route for orders from the hub to a session; the hub writes every notice.
 - **Approval gate** (P10): `github/approval_gate.py` with the legacy `agent_cli.a38_guard`, the check run `agent/approval`.
   - Moves to: a job of the hub.
@@ -228,7 +228,7 @@ Each package is its own pull request: it moves its items to the hub, removes the
 - **P1** Delete the device reader of ADR-1035: `github/overview.py`, the task `github_repo_overview`, the hint `repo_overview` and `/v1/device/repo-overview`.
 - **P2** `pr show`, `pr list --fresh` and `pr fix-conflicts` answer from the hub's state, also for a kept conflict; the request kind `github.pull_status` goes.
 - **P3** The watch's state comes from the hub's reader of ADR-1137: `github/watch.py`, `/v1/device/pr-watch`.
-- **P4** One route for orders from the hub to a session; the hub writes every notice (`monitor/notices.py`).
+- **P4** One route for orders from the hub to a session; the hub writes every notice (`monitor/notices.py`, the step `monitor`).
 - **P5** The auto-merge facts are read on the hub, with every read error shown with GitHub's error and the quota (`github/automerge.py`).
 - **P6** The auto-merge is carried out on the hub (`/v1/device/auto-merge-attempts`); needs D-1.
 - **P7** The pull request text rule runs on the hub (`github/pull_text.py`).

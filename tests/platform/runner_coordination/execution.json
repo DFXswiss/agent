@@ -58,7 +58,6 @@
     "mac": "execution:VM",
     "model": "execution:session",
     "model_fallback": "execution:session",
-    "monitor": "execution:session",
     "orchestrator": "execution:session",
     "outbox": "execution:support",
     "pings": "execution:session",
