@@ -27,6 +27,7 @@ SPEC_HINTS = (
     " github_events"  # ADR-798 addendum 1: GitHub's webhooks delivered something new (platform devices)
     " repo_overview"  # ADR-1035: the watched list of the repository overview changed (its reader)
     " fix_order_now"  # ADR-1088 section 6: read the hub's orders to fix a conflict now
+    " notice_now"  # ADR-1316 P4: read the hub's notices to the device's sessions now
 )
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
@@ -154,6 +155,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1051",  # a central executor's GitHub budgets and the hub's shared view
         "ADR-1088",  # section 6: a device fetches the hub's orders to fix a conflict and reports their outcome
         "ADR-1137",  # section 6: the core repositories whose involvement rows name the pull request in the clear
+        "ADR-1316",  # P4: a device fetches the hub's notices to its sessions and reports their outcome
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

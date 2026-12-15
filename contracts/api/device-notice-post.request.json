@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-notice-post.request.json",
+  "title": "POST /v1/device/notices/{id} request",
+  "description": "Body of POST /v1/device/notices/{id} (03-api.md section 6.1, ADR-1316 P4, contracts/changes/PR-HUB-NOTICES.md): the device's outcome of a listed notice: delivered, held (the session cannot take it now; listed again) or refused (the guest refused the prompt, with its code), with the session it went to and the covers it was listed with.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "monitor"
+      ]
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "delivered",
+        "held",
+        "refused"
+      ]
+    },
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "covers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      }
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,64}$",
+      "description": "the guest's code of a refusal; only with refused"
+    }
+  },
+  "required": [
+    "kind",
+    "outcome",
+    "session_id",
+    "covers"
+  ],
+  "additionalProperties": false
+}

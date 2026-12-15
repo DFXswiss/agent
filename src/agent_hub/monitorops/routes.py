@@ -7,7 +7,6 @@
 | `GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed` | `device:wg`: a run's sealed result and state |
 | `PUT /v1/device/tasks/{task}/monitor/mutes/{digest}` | `device:wg`: the outcome of an executing `monitor.mute` |
 | `PUT /v1/device/tasks/{task}/monitor/interval` | `device:wg`: the outcome of an executing `monitor.configure` |
-| `PUT /v1/device/monitor/notices/{notice}` | `device:any`: a notice delivered to the owner's hosted orchestrator (P3) |
 | `PUT /v1/device/tasks/{task}/monitor/turns/{ref}` | `device:wg`: a watched turn ended (P3, `notices`) |
 
 Every route answers `404 not_found` for a task outside the device's workgroups. A write accepts the outcome only for an
@@ -34,6 +33,7 @@ from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.monitor import rules
 from agent_hub.monitorops import notices, store
+from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.workgroups.routes import path_id
@@ -69,13 +69,6 @@ class IntervalBody(Strict):
 
     operation_id: Uuid7
     interval_s: Annotated[StrictInt, Field(ge=rules.MIN_INTERVAL_S, le=rules.MAX_INTERVAL_S)]
-
-
-class NoticesBody(Strict):
-    """Body of `PUT /v1/device/monitor/notices/{notice}`: every notice the one prompt carried (the path's among
-    them)."""
-
-    notices: Annotated[list[Uuid7], Field(min_length=1, max_length=notices.LIST_MAX)]
 
 
 def version_of(text: str) -> int:
@@ -193,21 +186,11 @@ async def put_mute(context: Context, principal: ActiveDevice, task: str, digest:
     return await _in_transaction(context, work)
 
 
-@router.put("/v1/device/monitor/notices/{notice}", auth="device", right="device:any")
-async def put_notice(context: Context, principal: ActiveDevice, notice: str, body: NoticesBody) -> dict[str, Any]:
-    """The listed notices were delivered to the owner's hosted orchestrator as one prompt, `notice` the newest of them
-    (`agent_hub.monitorops.notices.delivered`)."""
-    device, notice_id, now = device_id(principal), path_id(notice), context.clock()
-    carried = [UUID(item) for item in body.notices]
-    await _in_transaction(context, lambda connection: notices.delivered(connection, notice_id, carried, device, now))
-    return {}
-
-
 @router.put("/v1/device/tasks/{task}/monitor/turns/{ref}", auth="device", right="device:wg")
 async def put_turn(context: Context, principal: ActiveDevice, task: str, ref: str, _body: Empty) -> dict[str, Any]:
     """The turn the wake or the orchestrator's prompt `ref` started ended (`agent_hub.monitorops.notices.turn_reported`;
     `404 not_found` from a device other than the one of the watch's session); the device of the owner's orchestrator
-    is told of the notice after the commit."""
+    is told of the notice after the commit (`notice_now`, ADR-1316 P4)."""
     device, task_id, turn, now = device_id(principal), path_id(task), path_id(ref), context.clock()
 
     def work(connection: Any) -> Effects:
@@ -215,7 +198,7 @@ async def put_turn(context: Context, principal: ActiveDevice, task: str, ref: st
         effects = Effects()
         ordered = notices.turn_reported(connection, row, turn, device, now)
         for serving in [] if ordered is None else notices.devices_of(connection, ordered):
-            effects.hint(serving, "reconcile", {})
+            effects.hint(serving, NOTICE_HINT, {})
         return effects
 
     (await _in_transaction(context, work)).flush()

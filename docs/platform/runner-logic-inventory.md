@@ -5600,6 +5600,14 @@ covers that.
   - Items: MQ-23, MQ-30, MQ-40
 - Module: `src/agent_runner/model/reconcile.py`
   - Items: MQ-34, MQ-38
+- Module: `src/agent_runner/notices/__init__.py`
+  - Items: none - package docstring only
+- Module: `src/agent_runner/notices/delivery.py`
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
+- Module: `src/agent_runner/notices/hints.py`
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
+- Module: `src/agent_runner/notices/tasks.py`
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
 - Module: `src/agent_runner/operations/failures.py`
   - Items: none - the closed list of operation error codes and the two exceptions of the pipeline, moved unchanged from `extensions.py` (format)
 - Module: `src/agent_runner/relay/program_families.py`
@@ -5645,8 +5653,6 @@ covers that.
   - Items: none - package docstring only
 - Module: `src/agent_runner/monitor/executors.py`
   - Items: none - carries out the operation (ADR-940)
-- Module: `src/agent_runner/monitor/notices.py`
-  - Items: none - delivers the hub's notices
 - Module: `src/agent_runner/monitor/parts.py`
   - Items: none - reads and opens sealed parts
 - Module: `src/agent_runner/monitor/reconcile.py`

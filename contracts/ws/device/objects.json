@@ -404,6 +404,9 @@
         },
         {
           "$ref": "#/$defs/hint_fix_order_now"
+        },
+        {
+          "$ref": "#/$defs/hint_notice_now"
         }
       ]
     },
@@ -498,6 +501,20 @@
         "type": {
           "type": "string",
           "const": "fix_order_now"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "hint_notice_now": {
+      "type": "object",
+      "description": "The hub ordered a notice for a session this device runs: read GET /v1/device/notices now (ADR-1316 P4, contracts/changes/PR-HUB-NOTICES.md)",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "notice_now"
         }
       },
       "required": [

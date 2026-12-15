@@ -11,10 +11,6 @@
 - `wakes`: every wake not yet delivered of a task whose newest live main session is on this device, oldest first:
   `{task_id, wake_id, run_id, kind, new, changed, cleared}`. The device hands the session the platform prompt of the
   run's hits and reports it delivered (`PUT /v1/device/tasks/{task}/monitor/wakes/{wake}`).
-- `notices` (P3): for every owner whose hosted orchestrator's newest main session is live on this device, the newest
-  undelivered notice of each of the owner's tasks, oldest first: `{notice_id, task_id, task_number, event,
-  session_id}` (`agent_hub.monitorops.notices`). The device hands a session its notices as one platform prompt
-  naming each task's number and event and reports them with one report (`PUT /v1/device/monitor/notices/{notice}`).
 - `turns` (P3): the turns whose end the device is to report, oldest first, each only while the main session its
   prompt went to is live on this device: `{task_id, kind, ref}` - a delivered wake (`kind` `wake`, `ref` the wake) or
   the newest prompt of the owner's hosted orchestrator (`asked`, `ref` the prompt) whose turn end is not told yet (the
@@ -87,7 +83,6 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
                 }
                 for task, wake, run, kind, new, changed, cleared in wakes
             ],
-            "notices": notices.listed(request.connection, request.device_id),
             "turns": notices.watched(request.connection, request.device_id, wgs, list(LIVE_SESSION)),
         }
     }

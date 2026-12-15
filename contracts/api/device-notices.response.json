@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-notices.response.json",
+  "title": "GET /v1/device/notices response",
+  "description": "Body of a successful response to GET /v1/device/notices (03-api.md section 6.1, ADR-1316 P4, contracts/changes/PR-HUB-NOTICES.md): the open notices the calling device is to hand to sessions it runs, each with the hub's text; the device writes no text.",
+  "type": "object",
+  "properties": {
+    "notices": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "description": "One notice (ADR-1316 P4): its key, kind, the session it goes to, the prompt's ID (the same for every hand-over of this notice to this session), the hub's text of the prompt and its sender line, and the stored notices the one prompt carries (covers).",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "monitor"
+            ]
+          },
+          "session_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "prompt_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384
+          },
+          "line": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[^\\n]+$"
+          },
+          "covers": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "session_id",
+          "prompt_id",
+          "text",
+          "line",
+          "covers"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "notices"
+  ],
+  "additionalProperties": false
+}

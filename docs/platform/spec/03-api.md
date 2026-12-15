@@ -4110,12 +4110,6 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `PUT /v1/device/tasks/{task}/monitor/interval` **(ADR-940 P2)**
   - Right: device:wg
   - Request → Response: `{operation_id, interval_s}` → `{interval_s}`: the outcome of an open `monitor.configure`; `409 monitor_off`; audit `monitor.update {interval_s}` by the device when it changed
-- Endpoint: `PUT /v1/device/monitor/notices/{notice}` **(ADR-940 P3)**
-  - Right: device:any
-  - Request → Response: `{notices: [uuid, 1-100]}` → `{}`: the device of the owner's hosted orchestrator's live main session delivered the listed notices of the owner's monitors (a brake, stale, recovered or the end of a turn after a wake or the owner's own orchestrator's prompt;
-    ordered only while the owner has a hosted orchestrator) as **one** prompt of the platform (cause `monitor`, no content but each task's number and its latest event); `{notice}` is the newest of them and is among `notices`.
-    The section `monitor` of the device state lists, for the owners whose orchestrator session is live on that device, the newest undelivered notice of each task until then (`notices: [{notice_id, task_id, task_number, event, session_id}]`); each listed notice is delivered with the older undelivered notices of its task it superseded.
-    Another device, an unknown notice, notices of several owners or a path outside `notices` `404`; a repeat changes nothing; audit `monitor.notice {notice_id, event, delivery_id, superseded}` per listed notice
 - Endpoint: `PUT /v1/device/tasks/{task}/modes/{mode}/driver` **(KOR-75)**
   - Right: device:wg
   - Request → Response: `{driver: {step, counters, next_at, at}}` → `{on}`: the driver state as metadata while the mode is on (an older report changes nothing; a new step name is audited `task.mode_driver`); the device state section `task_modes {api, tasks}` carries the modes and the last reported state of the tasks of the device's live sessions
@@ -4247,6 +4241,18 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     An order of another device's session, or one that is unknown, is `404 not_found`; an outcome of an order that is not open, or a repeated `handed`, changes nothing and answers its state.
     While another request holds the order's pull request longer than 50 ms (ADR-1088 §14) it answers `503 unavailable` with `Retry-After: 1` and takes nothing; the device reports the outcome again with its next fetch.
     Audited `pr.auto_fix {pull_id, event, order_id, reason, code}` (actor the device); counted as `agent_auto_fix_total{event}`; while the switch is off the route does not exist (`404`).
+- Endpoint: `GET /v1/device/notices` **(ADR-1316 P4)**
+  - Right: device:any
+  - Request → Response: → `{notices:[{id,kind,session_id,prompt_id,text,line,covers}]}`: the open notices the calling device is to hand to sessions it runs, with the hub's text: the device writes no text (rule E-88).
+    `kind` `monitor`: the notices of the owner's monitors to the owner's hosted orchestrator (ADR-940 §7), for the owners whose orchestrator's newest main session is live on the device.
+    They are one prompt per session naming each task's number and its latest event (`text`, ending with the line that it is a notice of the platform), keyed by its newest notice (`id`); `covers` lists the newest undelivered notice of each task that the prompt carries.
+    `prompt_id` is the same for every hand-over of the same notice (a UUIDv7 with the key's time and bits of SHA-256 over `monitor.notice:<id>`), `line` the sender line the device shows with it.
+    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
+- Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**
+  - Right: device:any
+  - Request → Response: `{kind,outcome,session_id,covers,code?}` → `{state}`: `delivered` delivers the notices of `covers` with the older undelivered notices of their tasks they superseded (audit `monitor.notice {notice_id, event, delivery_id, superseded}` per notice of `covers`).
+    `held` (the session cannot take a prompt now) and `refused` (the guest refused it, with its `code`) change nothing: the notice stays listed (`state` `open`) and is never dropped.
+    A notice no live orchestrator session of the calling device takes now, another `session_id`, an unknown notice, notices of several owners or a path outside `covers` `404`; a repeat changes nothing.
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
   - Right: device:wg
   - Request → Response: `{ids:[uuid]}` (1–100: the auto-merge attempts the device holds rows of that are not reported yet, its oldest first) → `{settled:[uuid]}`: of the IDs asked, in the order asked and each once, those the hub no longer awaits - no pull-request link is `merging` with the attempt any more (`hub.auto_merge_state.attempt`, `agent_hub.automerge.store.settled`):
@@ -4521,7 +4527,8 @@ scope_id,scope_seq,via_agent?}`, `events {scope_id,scope_seq}`, `log {org_id,seq
 `github_events {}` (platform devices only: GitHub's webhooks delivered something new, read `GET /v1/device/github-events`,
 ADR-798 addendum 1), `repo_overview {}` (the reader of an organization's watched repositories: the list changed, and on every connection of
 a platform device that announced `central.repo_overview`; read `GET /v1/device/repo-overview`, ADR-1035), `fix_order_now {}` (ADR-1088 §6, feature `auto_fix_conflicts`: the hub made or
-re-opened an order to fix a merge conflict for a session of the device: read `GET /v1/device/fix-orders`).
+re-opened an order to fix a merge conflict for a session of the device: read `GET /v1/device/fix-orders`), `notice_now {}` (ADR-1316 P4: the hub ordered a notice for a session of the device: read `GET
+/v1/device/notices`).
 Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce).
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP.

@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints added by ADR-1316 P4 (contracts/changes/PR-HUB-NOTICES.md): the hub's notices to the sessions of a device, with the hub's text, and the device's outcome of each (03-api.md section 6.1).",
+  "rights": [
+    "device:any"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/notices",
+      "rights": [
+        "device:any"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/notices/{id}",
+      "rights": [
+        "device:any"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

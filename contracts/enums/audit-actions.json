@@ -1030,6 +1030,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.notices",
+      "group": "read"
+    },
+    {
       "action": "read.org.pulls_auto_fix",
       "group": "read"
     },

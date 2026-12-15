@@ -1,0 +1,19 @@
+"""The device's part of the hub's notices to sessions: delivery only (ADR-1316 P4, rule E-88; hub side
+`agent_hub.notices`).
+
+The hub writes every text and decides who gets it; this device writes no text and judges nothing. It fetches the hub's
+notices for the sessions it runs, hands each one's text unchanged to its session and reports what happened.
+
+- **Fetch** (`fetch`, on the hint `notice_now` and with the branch keeper's tick for a lost hint, `run`):
+  `GET /v1/device/notices` answers `{notices: [...]}`, each `{id, kind, session_id, prompt_id, text, line, covers}`
+  (`notice_of`), only of sessions this device runs. A malformed notice, or a hub without the route (an older one), hands
+  nothing.
+- **Hand-over** (`hand`): through the wake of working modes (`agent_runner.modes.drivers.deliver`: an instruction of a
+  person goes first, a paused session is resumed, the prompt is stored with the cause of its kind for nobody - a notice
+  is the platform's, never a person's instruction - under the hub's prompt ID, so a notice handed twice is one).
+- **Outcome** (`report`, `POST /v1/device/notices/{id}` `{kind, outcome, session_id, covers, code}`): `delivered`, or
+  `held` while the session cannot take it now; the hub lists a held notice again. Each outcome is reported once while
+  the hub lists the notice; one the hub could not be told is reported with the next fetch.
+
+Nothing is logged with a text.
+"""

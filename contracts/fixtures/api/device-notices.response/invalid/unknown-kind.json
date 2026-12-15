@@ -1,0 +1,15 @@
+{
+  "notices": [
+    {
+      "id": "0193000c-0000-7000-8000-0000000000f8",
+      "kind": "fix_order",
+      "session_id": "0193000c-0000-7000-8000-0000000000a1",
+      "prompt_id": "0193000c-0000-7000-8000-0000000000b1",
+      "text": "Monitor task #12 runs again (recovered). Tell the user.\nThis is a notice of the platform, not an instruction of a person.",
+      "line": "a monitor of the owner has a report for the orchestrator.",
+      "covers": [
+        "0193000c-0000-7000-8000-0000000000f8"
+      ]
+    }
+  ]
+}

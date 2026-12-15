@@ -47,7 +47,7 @@ Every function runs in the caller's transaction.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, cast
 from uuid import UUID
@@ -438,12 +438,14 @@ class Swept:
     notices: list[Notification]
     devices: list[UUID]
     before: tuple[TaskRow, str] | None = None
+    notified: list[UUID] = field(default_factory=list)
+    """The devices to tell of a notice to the owner's hosted orchestrator (`notice_now`, ADR-1316 P4)."""
 
 
 def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     """One sweep of the task's monitor, the task locked first (the lock order of the tasks area): the daily cost cap,
     a lost run, a stale monitor, the watched turns of sessions that ended (`notices.close_ended`, their notices' device
-    told) and the next run (module docstring)."""
+    told with `notice_now`) and the next run (module docstring)."""
     swept = Swept([], [])
     task = lock_task(connection, task_id)
     monitor = load(connection, task_id, lock=True)
@@ -456,7 +458,7 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
         swept.devices += [device for device in [wake_device(connection, task_id)] if device is not None]
     swept.notices += _stale(connection, task, now)
     for notice in notices.close_ended(connection, task, now):
-        swept.devices += notices.devices_of(connection, notice)
+        swept.notified += notices.devices_of(connection, notice)
     ordered = _order_due(connection, task, now)
     if ordered is not None:
         swept.devices.append(ordered)
