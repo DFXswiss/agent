@@ -53,7 +53,9 @@ The runner decides nothing with the number (rule E-76); the hub judges it.
   - Without such a device the successor waits with the scheduler's reason, `device_outdated` when every online device is below the minimum, and the rescheduling places it once a device meets it.
   - A child there whose main session runs elsewhere ends like a child on a failed device; the main session may ask for a new subagent.
   - A running turn is never ended: the task is taken once its sessions there rest.
-  - The work of a monitor (ADR-940) counts as well: the hub orders no run for such a device and its device state lists no run, wake or notice; a resting monitor session with an undelivered wake or a due run continues elsewhere like one with a pending prompt (`failover.outdated.monitor_work`).
+  - The work of a monitor (ADR-940) counts as well: the hub orders no new run for such a device (`monitor.store._order_due`), and its device state lists no wake and no notice to the owner's hosted orchestrator.
+    A run ordered for the device before it fell below the minimum was handed and stays listed until it is reported or lost, like a start handed before.
+    A resting monitor session with an undelivered wake or a due run, and a resting hosted orchestrator session whose owner has an undelivered notice, continue elsewhere like one with a pending prompt (`failover.outdated.monitor_work`), and the successor gets the wake, the notices or the run there.
   - The sweep judges only a connection whose version the live channel of this release judged (`device_presence.runner_reported`): a presence row from before the migration ends nothing until the device connects again, while the scheduler already counts its unknown version as below, so work only waits for that short time.
 - A device below the minimum serves no purpose of a device request (`can` of `GET /v1/me/devices` is empty, so no client prefers it for a login), and the hub refuses a new request to it with `409 peer_outdated` and the device (`agent_hub.requests.store.create_request`); a step of a chain that runs there already (`follows`) goes on.
 
@@ -73,12 +75,16 @@ A waiting session is placed by the next rescheduling once a device meets the min
 A release that raises the runner version releases its runners first and its hub after them, an exception to "update the hub before the runners" ([hub-operation.md §1](../runbooks/hub-operation.md#1-operating-rules)).
 An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before; when the hub of the release starts, every device whose runner switched meets the minimum at once, and only a device that really did not get the runner is held back.
 The release command lives with the hub stack in the operator's infrastructure repository, not in this repository, and its phases put the hub before the runners ([platform-release.md §1](../runbooks/platform-release.md#1-what-one-release-does)); the order an operator follows is in [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version).
+The rule holds for every device ("eine Maschine"), also a device an organization owns: the runner package of the release for own devices is published before the hub as well ([own-device-release.md](../runbooks/own-device-release.md)), and such a device installs it by itself or its owner installs it at once.
 
 ## Consequences
 
 - With this change the number starts at 1: every runner before it names none and gets no new work until it runs this release.
 - Released in the order of section 6, no device is held back except one whose runner did not switch (on 2026-12-15 the Mac mini M6 that still ran an older release, as intended).
 - Released in the usual order (hub first), every device takes no new work from the hub's switch until its runner switched, and work waits visibly meanwhile; in DEV and STG the hub's timer switches the hub at the merge by itself, so there the runner phase must follow at once.
+- A device an organization owns is judged like a platform device: until its runner runs the release (its own update from the published package, or its owner's installation) it gets no new work, and a resting session with new work continues on another device of the workgroup or waits `device_outdated`.
+  The web device list (badge) and `agent-platform device list` show `below_minimum_version` with the running and the expected version, so its owner sees that it must be updated.
+  An organization whose only device is below the minimum waits until its owner updates it.
 - Work already handed to an older device before it fell below the minimum (a start in its queue) is not withdrawn by this rule; the moves of ADR-631 still take a task off a short device.
   Moving such queued work away is a follow-up on the moves as #1284 rebuilt them.
 

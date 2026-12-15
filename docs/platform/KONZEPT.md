@@ -3978,6 +3978,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Die Gerätelisten zeigen `below_minimum_version` mit der laufenden und der erwarteten Version.
   5. **Runner zuerst.**
      Ein Release, das die Runner-Version erhöht, bringt zuerst seine Runner und danach seinen Hub aus; ein älterer Hub ignoriert die gemeldete Version.
+     Die Regel gilt für jedes Gerät, auch für eines, das einer Organisation gehört: Es aktualisiert sich selbst aus dem veröffentlichten Paket, oder sein Eigentümer installiert es, und bis dahin bekommt es keine neuen Aufträge.
 - **Wortlaut:** „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
 - **Bezug:** Anlass: Am 2026-12-15 lief ein Hub-Release den Runnern voraus, und jeder Kommentar und jede Work-VM der Sessions auf Geräten mit älterem Runner scheiterte.
   Ergänzt [E-76](#e-76) (das Gerät entscheidet nichts) und [E-78](#e-78) (gleiche, austauschbare Geräte).

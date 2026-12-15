@@ -255,10 +255,16 @@ The release command lives with the hub stack in the operator's infrastructure re
 The order an operator follows:
 
 1. On each runner device, one at a time for the first and then the others, `runner_update.py all --commit <release commit>` (§2) while the hub still runs its previous commit.
-2. Check that every device runs the release (`release.plan runner=keep` on a second `plan`, or the device list's `runner_version` is `ok` once the hub runs the release).
-3. The hub's steps of §0 for the same commit.
+2. Publish the runner package of the same commit for the organizations' own devices ([own-device-release.md](own-device-release.md) §2 to §4) while the hub still runs its previous commit.
+3. Check that every platform device runs the release (`release.plan runner=keep` on a second `plan`, or the device list's `runner_version` is `ok` once the hub runs the release).
+4. The hub's steps of §0 for the same commit.
 
-In DEV and STG the host's timer switches the hub at the merge by itself (§0): there step 3 happens at the merge, so the runner release of step 1 follows it at once, and until then the devices take no new work and the work waits visibly (`device_outdated`).
+The rule holds for every device, also a device an organization owns.
+Such a device is not updated by `runner_update.py`: it installs the published package by itself ([own-device-release.md §5](own-device-release.md#5-what-devices-do): it checks the feed at most hourly and installs when no task runs, between 02:00 and 05:00 local time or after seven days of waiting).
+Or its owner installs the package at once as on the first installation ([05-runner.md §16](../spec/05-runner.md#16-own-device-installation-without-a-terminal), [runner-installation.md](runner-installation.md)).
+Until then the device gets no new work: a resting session with new work continues on another device of the workgroup or waits `device_outdated`, and the web device list (badge) and `agent-platform device list` show `below_minimum_version` with the running and the expected version, so the owner sees that the device must be updated.
+
+In DEV and STG the host's timer switches the hub at the merge by itself (§0): there step 4 happens at the merge, so the runner release of steps 1 and 2 follows it at once, and until then the devices take no new work and the work waits visibly (`device_outdated`).
 Together with #1284, which needs its hub with or before its runners: #1284 first (its hub, then its runners), then the runners of #1299, then the hub of #1299.
 
 ## 2. A runner device's side
