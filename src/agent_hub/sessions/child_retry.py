@@ -18,8 +18,9 @@ like the attempt of a main session:
   `requested` carries the reason `capacity_exhausted` (audit `session.requested` by the hub with that reason);
 - it is placed through the scheduler's candidates of the task (`agent_hub.scheduler.load.inputs`, judged for the task's
   model and program, and for the subagent setting as `agent_hub.operations.placement.device_for` judges a child): the
-  first eligible device with room for a child (`agent_hub.operations.placement.room`) that announced `subagent.retry`
-  (`following`: an older runner refuses the attempt's fields) other than the parent's device.
+  first eligible device, the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284), with room for a
+  child (`agent_hub.operations.placement.room`) that announced `subagent.retry` (`following`: an older runner refuses
+  the attempt's fields) other than the parent's device.
   The refusing device is no candidate until its next heartbeat (`Candidate.refused`, `agent_hub.scheduler.load`), as
   for a main session's attempt. The parent's device is left out because its runner never starts a child it did not
   request itself (`subagent_not_requested`); the attempt runs as a child on another device (ADR-631 section 7: the
@@ -52,7 +53,7 @@ from agent_hub.device.features import SUBAGENT_RETRY, announced, outdated_device
 from agent_hub.models import access
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, settings
-from agent_hub.scheduler.core import Candidate
+from agent_hub.scheduler.core import Candidate, room_key
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import START_HINT
@@ -145,7 +146,9 @@ def device_for(
         load.inputs(connection, task.wg_id, now, binding.online_window(), owner=task.owner_id, task=task.id),
         load.task_model(connection, task.id),
     )
-    eligible = [item for item, _fit in capacity_room.eligible(found.candidates, now)]
+    # the least strained first (`room_key`, ADR-1284, as `placement.device_for`), the scheduler's order among equals
+    judged = sorted(capacity_room.eligible(found.candidates, now), key=lambda pair: room_key(*pair))
+    eligible = [item for item, _fit in judged]
     usable = fitting(connection, eligible, str(parent_device), now, setting=setting)
     return UUID(usable[0].device_id) if usable else None
 

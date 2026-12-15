@@ -53,6 +53,7 @@ OPERATION_ERROR_CODES = frozenset(
         "label_forbidden",
         "review_duplicate",
         "vm_size_invalid",
+        "merge_release_base",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -158,3 +159,23 @@ class OperationFailed(Exception):
         self.retry_after = retry_after
         self.message = message
         self.cause = cause
+
+
+POINTER_MAX = 256
+"""The longest JSON pointer of an operation error (`contracts/ops/objects.json#/$defs/error`)."""
+POINTERS_MAX = 32
+"""The most JSON pointers of an operation error (the same definition)."""
+
+
+def contract_pointers(pointers: object) -> dict[str, list[str]]:
+    """`{"pointers": [...]}` with the JSON pointers of a refusal the contract allows (a text that is empty or starts
+    with `/`, at most `POINTER_MAX` characters, the first `POINTERS_MAX` of them), else nothing: a pointer outside the
+    contract is left out, never the whole error object, so the reason still reaches the session."""
+    if not isinstance(pointers, list):
+        return {}
+    found = [
+        item
+        for item in pointers
+        if isinstance(item, str) and len(item) <= POINTER_MAX and (item == "" or item.startswith("/"))
+    ]
+    return {"pointers": found[:POINTERS_MAX]} if found else {}

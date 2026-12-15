@@ -9,17 +9,19 @@ registration runs in one transaction:
 2. The `operation.params` event is stored with the event rules (`agent_hub.events.store.append_events`, author = the
    device); its header must be of kind `operation.params` and name the operation (`ref`), the request's workgroup
    (`scope_id`), task and session, and the epoch of the dedupe tag; the request's task and workgroup must be the
-   session's (`400 request_invalid` with the pointer otherwise). Then the global audit lock is taken (`append_events`
-   takes it already when it stores the event; a repetition stores nothing), so every registration holds it before the
-   task row and the dedupe slot - the lock order events → audit → task → slot of every registration.
+   session's (`400 request_invalid` with the pointer otherwise). Then the global audit lock is taken explicitly:
+   `append_events` writes no audit row for the `operation.params` event (its kind is in
+   `agent_hub.audit.eventbatch.BATCHED_KINDS` since the owner decision of 2026-12-15, ADR-063 section 4), and a
+   repetition stores nothing, so this explicit lock is what makes every registration hold it before the task row and
+   the dedupe slot - the lock order events → audit → task → slot of every registration.
 3. Idempotency: the operation row is inserted in state `received` (transition 1, `at` = `requested_at`, by the
    device). An operation ID that exists already is a repetition: with the same content (session, task, workgroup,
    type, `requested_at`, dedupe slot, params event, local check and its error code) the original decision is
    answered again with `"replayed": true`, otherwise `409 id_conflict`.
-4. The task row is locked (lock order of `agent_hub.sessions.taskstate`). Only behind the gate of ADR-631
-   (`AGENT_HUB_CAPACITY_MOVE`, the argument `capacity_move`), while the task moves off a device short of
-   room (a release mark of one of its sessions is open, or its main session is `stopping` with
-   `device_short` and no person asked to stop it, `session.control` `stop`), the registration is refused with
+4. The task row is locked (lock order of `agent_hub.sessions.taskstate`). While the task moves off a device short of
+   room (ADR-631, no gate since ADR-1284: a release mark of one of its sessions is open, or its main session is
+   `stopping` with `device_short` and no person asked to stop it, `session.control` `stop`), the registration is
+   refused with
    `503 unavailable` (`detail.reason` `device_short`, `Retry-After`) and nothing is stored: the runner registers it
    again (`agent_hub.capacity.marks.refuse_operation`). After a person's stop operations are accepted. Then the checks
    run in the order of 03-api.md section 8.3; the first that fails decides:
@@ -55,6 +57,9 @@ registration runs in one transaction:
      review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
      kind and head with the same result (`defects`, for Review 2 also `blocks_merge`) - before anything is forwarded
      to a device;
+   - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
+     with `rights_denied` when its registration names no `merge_release`, and with `merge_release_base` when its base
+     or head is a release branch or could not be read - a person merges releases;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -94,11 +99,11 @@ registration runs in one transaction:
    orchestrator session (so its runner never starts the child with the parent's computed profile), the child's
    effective profile (`child_profile`, null for every right, in the device's form, `profiles.device_state.device_json`);
    `child_elsewhere: true` when the hub placed
-   the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`).
+   the child on another device than the requesting one (ADR-631 section 7).
    The child's device is decided before the decision is written (`children.child_device`): when the task's model is
    chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
    device is updated or the model cleared - the request is `denied` with `model_not_allowed` (`CHILD_MODEL_REFUSAL`),
-   no child is created and none is placed on another device, whatever the switch (ADR-641 section 2 as amended). The
+   no child is created and none is placed on another device (ADR-641 section 2 as amended). The
    hub decides the model access of the child in the same transaction, for the model the registration names
    (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
    announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
@@ -163,7 +168,7 @@ from agent_hub.macbooking import store as mac_store
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
-from agent_hub.operations import children, dedupe, dispatch, labels, limits, remote, reviews
+from agent_hub.operations import children, dedupe, dispatch, labels, limits, releases, remote, reviews
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import (
@@ -240,6 +245,8 @@ class RegistrationRequest(Strict):
     review_once: reviews.ReviewFacts | None = None
     """For a type that can write a review comment and passed the local checks: the facts of the review comments of
     the pull request's head (ADR-1145, H3b)."""
+    merge_release: releases.ReleaseFacts | None = None
+    """For a `github.merge` that passed the local checks: whether its base or head is a release branch (H3c)."""
     mac_booking: mac_registration.MacFacts | None = None
     """For a `mac.request` that passed the local checks: its duration in plaintext (ADR-1106, step 5c)."""
     dispatch_pull: dispatch.DispatchFacts | None = None
@@ -256,6 +263,8 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
         if self.review_once is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/review_once"]})
+        if self.merge_release is not None and (self.local_check != "passed" or self.type != releases.MERGE_TYPE):
+            raise HubError("request_invalid", detail={"pointers": ["/merge_release"]})
         if self.dispatch_pull is not None and (self.local_check != "passed" or self.type != dispatch.TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/dispatch_pull"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
@@ -591,14 +600,18 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 
 def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
-    """H3, H3a and H3b (module docstring): `unknown_type` (also a type of a feature that is off here),
+    """H3, H3a, H3b and H3c (module docstring): `unknown_type` (also a type of a feature that is off here),
     `label_forbidden` or `params_invalid` (`labels.refusal`), `review_duplicate` or `params_invalid`
-    (`reviews.refusal`), None when all pass."""
+    (`reviews.refusal`), `merge_release_base` or `rights_denied` (`releases.refusal`), None when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
-    return labels.refusal(request.type, request.label_ci) or reviews.refusal(request.type, request.review_once)
+    return (
+        labels.refusal(request.type, request.label_ci)
+        or reviews.refusal(request.type, request.review_once)
+        or releases.refusal(request.type, request.merge_release)
+    )
 
 
 def _refusal(
@@ -804,7 +817,6 @@ def _child_placement(
     decision: tuple[str, str | None],
     *,
     now: datetime,
-    capacity_move: bool,
 ) -> tuple[str, str | None, UUID | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
@@ -818,7 +830,6 @@ def _child_placement(
         task,
         parent,
         now,
-        capacity_move=capacity_move,
         requested_model=_requested(connection, task, parent, request)["requested_model"],
     )
     if device is None:
@@ -965,13 +976,11 @@ def register(
     root_key: bytes,
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
     online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
-    capacity_move: bool = False,
     switches: Switches = OFF,
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
-    presence window of a central executor (routing, step 4); `capacity_move` is the gate
-    of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): only with it on does a moving task refuse a registration, and may a child
-    start on another device (`agent_hub.operations.children`). `switches` are the hub's features: the types
+    presence window of a central executor (routing, step 4); a moving task refuses a registration and a child may
+    start on another device (ADR-631, `agent_hub.operations.children`). `switches` are the hub's features: the types
     of a feature that is off are unknown (H3), and with `work_management` on, the task an accepted
     `person.request` captures gets its watchers
     (`agent_hub.tasks.requests.create`)."""
@@ -1015,7 +1024,7 @@ def register(
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task = cast(TaskRow, lock_task(connection, session.task_id))
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
-    marks.refuse_operation(connection, task.id, gate=capacity_move)
+    marks.refuse_operation(connection, task.id)
     state_row = cast(
         tuple[str],
         connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,)).fetchone(),
@@ -1039,7 +1048,7 @@ def register(
         connection, request, task, device, decision=(state, error_code), switches=switches, now=now
     )
     state, error_code, device_of_child = _child_placement(
-        connection, request, task, parent, (state, error_code), now=now, capacity_move=capacity_move
+        connection, request, task, parent, (state, error_code), now=now
     )
     executor = _write_decision(
         connection,

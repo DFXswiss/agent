@@ -2,8 +2,8 @@
 attempt on another device, and its parent's device learns of it (`agent_hub.sessions.child_retry`).
 
 The scene has two org devices assigned to the workgroup: `device` (the parent's) and `other_device`. A child starts on
-its parent's device (the switch `AGENT_HUB_CAPACITY_MOVE` stays off: the retry does not depend on it) and that device
-refuses it `capacity_exhausted`. Every device state and hint is checked against the contracts by the test clients.
+its parent's device (`_child`: the parent's device has room for it, so the placement of ADR-1284 keeps it there) and
+that device refuses it `capacity_exhausted`. Every device state and hint is checked against the contracts by the test clients.
 """
 
 from __future__ import annotations
@@ -42,7 +42,9 @@ def _announce(ops: Ops, *devices: Actor) -> None:
 
 
 def _child(ops: Ops) -> tuple[str, str, str, str]:
-    """A task with a working parent on `device` and its child there: task, parent, request, child."""
+    """A task with a working parent on `device` and its child there: task, parent, request, child. The parent's device
+    has room for the child, so the placement keeps it there (ADR-1284, `agent_hub.operations.placement.device_for`)."""
+    _room(ops, ops.device, 2)
     task, parent = ops.session()
     operation, answer = ops.decide(parent, SUBAGENT)
     child = str(answer["child_session_id"])

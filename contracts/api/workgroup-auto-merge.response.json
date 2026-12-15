@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-auto-merge.response.json",
   "title": "GET /v1/workgroups/{wg}/auto-merge response",
-  "description": "Body of a successful response to GET /v1/workgroups/{wg}/auto-merge (03-api.md section 4.5, ADR-695 section 10 point 1): the auto-merge switch of the workgroup and its merge account; without a row enabled is false and the other fields are null. Nothing merges unless enabled is true and identity_id names a merge account.",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/auto-merge (03-api.md section 4.5, ADR-695 section 10 point 1): the auto-merge switch of the workgroup and its merge account; without a row enabled is true since the owner decision of 2026-12-14 (ADR-695, merge by default; the switch is the emergency stop) and the other fields are null. Nothing merges unless enabled is true and identity_id names a merge account.",
   "type": "object",
   "properties": {
     "enabled": {

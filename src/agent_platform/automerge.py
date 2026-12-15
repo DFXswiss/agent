@@ -1,7 +1,7 @@
 """Auto-merge per task and per pull request (ADR-695 sections 1 and 10, contracts/changes/ADR-695.md): the agent tool's
-side of the settings the hub decides on. Nothing here merges and nothing is on by default; only a person switches
-auto-merge on, and the platform - never a session - merges, never into `staging` or `main` and never a change of a
-protected path.
+side of the settings the hub decides on. Nothing here merges: the hub merges every finished pull request into `develop`
+by default (ADR-695, owner decision of 2026-12-14), a person sets a link `off` to opt out, and the platform - never a
+session - merges, never a release (`staging`, `main`) and never a change of a protected path.
 
 - `task create --auto-merge` is the short form of `--mode auto_merge` (`with_auto_merge`): the working mode of the task.
 - `pr auto-merge --task <task> --pr <owner/name#n | address | n> on|off|inherit [--approvals N] [--check NAME ...]
@@ -171,15 +171,18 @@ def register(tree: Tree) -> None:
         group,
         "auto-merge",
         _pr,
-        "auto-merge of a task's pull request: on, off or as the task (inherit), with optional extra conditions; the"
-        " platform merges once the hub's conditions hold, never into staging or main and never a protected path",
+        "auto-merge of a task's pull request: on, off (the opt-out) or inherit (the default: merged once finished),"
+        " with optional extra conditions; the platform merges once the hub's conditions hold, never a release into"
+        " staging or main and never a protected path",
         writes=True,
         example="agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on",
         words="automerge automatisch mergen zusammenführen selbst pullrequest bedingungen auto merge self-merge"
         " conditions",
         then="agent-platform pr show <owner>/<name>#<n>",
     )
-    sub.add_argument("setting", choices=list(pulls.AUTO_MERGE_SETTINGS), help="on, off, or inherit (the task's mode)")
+    sub.add_argument(
+        "setting", choices=list(pulls.AUTO_MERGE_SETTINGS), help="on, off (the opt-out), or inherit (the default)"
+    )
     sub.add_argument("--task", required=True, help="the task the pull request is linked to")
     sub.add_argument("--pr", required=True, help=f"{pulls.PULL_HELP}, or the number of one of the task's links")
     sub.add_argument("--approvals", type=int, help="extra condition: GitHub approvals of the head (0-10)")

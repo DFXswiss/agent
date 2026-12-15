@@ -156,8 +156,10 @@ starting services and containers are allowed there without asking.
    VM (also behind `cd`, `npm run`, `make` and `pytest`) and replaces a smaller VM when no job runs in it.
    A request without a declaration names the cores itself: `cpus` (1, 2, 4, 8 or 12) in `workvm.request`, `test.run`,
    `workvm_exec` and `workvm_browse`; with both, the larger number of cores is taken.
-   A start of a VM with neither is refused with `vm_size_invalid`, as is any other number of cores (3, for example),
-   a RAM or disk other than the cores give and an old size name (`standard`, `large`, `xlarge`).
+   Without a size and without a declaration you get 1 core (2 GiB RAM, 15 GiB disk); it never replaces a VM you
+   already have.
+   Any other number of cores (3, for example), a RAM or disk other than the cores give and an old size name
+   (`standard`, `large`, `xlarge`) is refused at once with `vm_size_invalid`.
    The result's `resources` says which size you got and why.
    An invalid declaration is refused with its file and line: fix it.
    Request a VM
@@ -377,15 +379,15 @@ Operation types and parameter examples:
 - `task.mode` – switch a working mode of this task on or off (section "Working modes"); `on: true` needs `quote`,
   the words of the person's instruction of this turn that ask for the mode:
   `{"type": "task.mode", "params": {"mode": "test", "on": true, "quote": "nutze den Testmodus"}}`
-- `workvm.request` – obtain a work VM of `cpus` cores (1, 2, 4, 8 or 12, RAM and disk follow; required unless `command`
-  names a script whose `agent-resources` declaration states the cores) or, for a subagent, one of its own, or return
+- `workvm.request` – obtain a work VM of `cpus` cores (1, 2, 4, 8 or 12, RAM and disk follow; 1 core when neither `cpus`
+  nor the `agent-resources` declaration of the script `command` names states the cores) or, for a subagent, one of its own, or return
   the one you already have when it is large enough (`command`, `cwd` and `scope` optional):
   `{"type": "workvm.request", "params": {"cpus": 4, "command": "bash scripts/ci.sh", "scope": "session"}}`
 - `workvm.release` – tear down your work VM when you no longer need it (`scope` optional):
   `{"type": "workvm.release", "params": {}}`
 - `test.run` – run tests, lint or formatting checks of a private repository in a fresh VM with a copy of your
-  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cpus` 1, 2, 4, 8 or 12, required unless
-  the command's script declares the cores; `cwd`, `timeout_seconds` up to 86400 and `vault` - items of the agent
+  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cpus` 1, 2, 4, 8 or 12, 1 core when
+  neither it nor the command's script declares the cores; `cwd`, `timeout_seconds` up to 86400 and `vault` - items of the agent
   vault, as for `workvm_exec` below - optional).
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
@@ -457,7 +459,10 @@ Operation types and parameter examples:
   with `checks_rule=<code>`).
   `method` (`merge`, the default, `squash` or `rebase`) names the merge method; a base branch that allows only some of
   them (for example squash only) is refused by GitHub, and the refusal names the methods it allows - request it again
-  with one of them, never with `merge_method`:
+  with one of them, never with `merge_method`.
+  A release is never merged by the platform: a pull request into `staging` or `main`, or one from `develop`,
+  `staging` or `main` of the same repository, is refused with `merge_release_base` - a person merges releases; never
+  look for another way to merge it:
   `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "method": "squash"}}`
 - `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
   sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
@@ -1068,6 +1073,8 @@ and change nothing.
 ## Working mode: auto_merge
 
 A person chose that the platform merges the pull requests of this task by itself (ADR-695).
+Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode, so the mode adds nothing more ("merge by default"; a pull request a person set `off` stays out).
+The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request cannot be merged; act on that notice.
 It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
 say.

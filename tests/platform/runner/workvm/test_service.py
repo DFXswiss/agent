@@ -28,10 +28,11 @@ from typing import Any
 import pytest
 
 import agent_runner.sessions.service as sessions_service
-from agent_runner import admission
+from agent_runner import admission, vm_size
 from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
+from agent_runner.vm import capacity
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lima import Lima, LimactlRun
 from agent_runner.workvm import accounts, firewall, records, service
@@ -379,10 +380,13 @@ def test_base_template_of_the_real_work_template() -> None:
 
 @dataclass
 class FakeLimactl:
-    """`limactl list --json NAME` and `create` of one slot's Lima home."""
+    """`limactl list --json NAME`, `create` and `delete -f` of one slot's Lima home; `disks` names the disk in GiB of an
+    instance (else none listed), `delete_fails` makes a deletion fail."""
 
     instances: set[str] = field(default_factory=set)
     calls: list[list[str]] = field(default_factory=list)
+    disks: dict[str, int] = field(default_factory=dict)
+    delete_fails: bool = False
 
     def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
         self.calls.append(list(argv))
@@ -390,10 +394,16 @@ class FakeLimactl:
             name = argv[2]
             if name not in self.instances:
                 return subprocess.CompletedProcess(list(argv), 1, "", f'level=fatal msg="No instance matching {name}"')
-            line = f'{{"name": "{name}", "status": "Stopped", "dir": "/l/{name}"}}\n'
+            disk = f', "disk": {self.disks[name] * 1024**3}' if name in self.disks else ""
+            line = f'{{"name": "{name}", "status": "Stopped", "dir": "/l/{name}"{disk}}}\n'
             return subprocess.CompletedProcess(list(argv), 0, line, "")
         if argv[0] == "create":
             self.instances.add(argv[2].removeprefix("--name="))
+        if argv[0] == "delete":
+            if self.delete_fails:
+                return subprocess.CompletedProcess(list(argv), 1, "", 'level=fatal msg="busy"')
+            self.instances.discard(argv[2])
+            self.disks.pop(argv[2], None)
         return subprocess.CompletedProcess(list(argv), 0, "", "")
 
 
@@ -431,11 +441,115 @@ def test_bases_with_slot_accounts_create_one_base_per_slot(tmp_path: Path) -> No
     assert asyncio.run(bases(0, "agent-wimg-1")) == name
     assert homes[0].calls[2:] == [["list", "--json", name]]
 
-    # another slot creates its own base from the spec already written (kept as it is)
-    spec.write_text("kept\n", encoding="utf-8")
+    # another slot creates its own base; a spec that differs from what it would write (one from before) is written again
+    spec.write_text("old\n", encoding="utf-8")
     assert asyncio.run(bases(1, "agent-wimg-1")) == name
     assert homes[1].calls == [["list", "--json", name], ["create", "-y", f"--name={name}", str(spec)]]
-    assert spec.read_text(encoding="utf-8") == "kept\n"
+    assert spec.read_text(encoding="utf-8") == (
+        f'images:\n- location: "{tmp_path}/images/agent-wimg-1.img"\n  arch: aarch64\ncpus: 4\n'
+    )
+    assert sorted(path.name for path in (tmp_path / "images").iterdir()) == ["agent-wimg-1.img", "agent-wimg-1.yaml"]
+
+    # a slot creates its base again while the spec is what it would write: the spec is used as it is, not touched
+    homes[1].instances.clear()
+    homes[1].calls.clear()
+    written = spec.read_text(encoding="utf-8")
+    touched = spec.stat().st_mtime_ns
+    assert asyncio.run(bases(1, "agent-wimg-1")) == name
+    assert homes[1].calls == [["list", "--json", name], ["create", "-y", f"--name={name}", str(spec)]]
+    assert (spec.read_text(encoding="utf-8"), spec.stat().st_mtime_ns) == (written, touched)
+    assert sorted(path.name for path in (tmp_path / "images").iterdir()) == ["agent-wimg-1.img", "agent-wimg-1.yaml"]
+
+
+def test_base_template_sets_the_disk_of_the_base() -> None:
+    assert service.base_template("cpus: 4\ndisk: 50GiB\nmounts: []\n", Path("/x"), 15) == (
+        "cpus: 4\ndisk: 15GiB\nmounts: []\n"
+    )
+    assert service.base_template("disk: 50GiB\n", Path("/x")) == "disk: 50GiB\n"  # no disk given: kept
+    real = (ROOT / "images" / "workvm.yaml").read_text(encoding="utf-8")
+    assert "\ndisk: 25GiB\n" in service.base_template(real, Path("/i/w.img"), 25)
+
+
+def test_the_smallest_disk_of_a_class_comes_from_the_catalogue() -> None:
+    """Decision of 2026-12-15 (Review 1 of #1304): a base has the smallest disk of the device class's table."""
+    assert service.smallest_disk_gib(vm_size.M6) == 15
+    assert service.smallest_disk_gib(vm_size.M5) == 25
+
+
+def base_world(tmp_path: Path, image_gib: int, *, vm_class: str = vm_size.M6) -> tuple[Bases, FakeLimactl, Path]:
+    """`Bases` of one slot whose image has an exported (sparse) disk of `image_gib` and a template of 50 GiB."""
+    images = tmp_path / "images"
+    images.mkdir()
+    with (images / "agent-wimg-1.img").open("wb") as disk:
+        disk.truncate(image_gib * 1024**3)
+    template = tmp_path / "workvm.yaml"
+    template.write_text('images:\n- location: "https://x"\n  arch: aarch64\ndisk: 50GiB\n', encoding="utf-8")
+    home = FakeLimactl()
+    bases = Bases(FakeCommand(("agentwvm00",), homes={0: home}), "agent-", template, images, vm_class=vm_class)
+    return bases, home, images / "agent-wimg-1.yaml"
+
+
+@pytest.mark.parametrize(
+    ("vm_class", "image_gib", "wanted"),
+    [(vm_size.M6, 3, 15), (vm_size.M5, 3, 25), (vm_size.M6, 50, 50), (vm_size.M5, 60, 60)],
+)
+def test_a_base_has_the_smallest_disk_of_the_class_but_not_less_than_its_image(
+    tmp_path: Path, vm_class: str, image_gib: int, wanted: int
+) -> None:
+    """Lima creates no disk smaller than its source image ("specified size ... is smaller than the original image
+    size"): an image built with 50 GiB keeps its bases at 50 GiB."""
+    bases, home, spec = base_world(tmp_path, image_gib, vm_class=vm_class)
+    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == wanted
+    asyncio.run(bases(0, "agent-wimg-1"))
+    assert f"\ndisk: {wanted}GiB\n" in spec.read_text(encoding="utf-8")
+    assert [call[0] for call in home.calls] == ["list", "create"]
+
+
+def test_the_disk_of_a_base_without_its_image_or_in_self_mode(tmp_path: Path) -> None:
+    bases = Bases(SlotCommand(()), "agent-", tmp_path / "w.yaml", tmp_path, vm_class=vm_size.M5)
+    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == 25  # no exported disk (yet): the class's smallest
+    assert bases.disks == {}  # nothing kept until the exported disk is there
+    with (tmp_path / "agent-wimg-1.img").open("wb") as disk:
+        disk.truncate(40 * 1024**3)
+    assert asyncio.run(bases.disk_gib("agent-wimg-1")) == 40
+    assert bases.disks == {"agent-wimg-1": 40}
+    self_mode = Bases(SlotCommand(()), "agent-", tmp_path / "w.yaml", None)
+    assert asyncio.run(self_mode.disk_gib("agent-wimg-1")) == 0
+
+
+def test_a_base_of_a_larger_disk_is_replaced(tmp_path: Path) -> None:
+    bases, home, spec = base_world(tmp_path, 3)
+    lines: list[str] = []
+    bases.log = lines.append
+    name = "agent-wbase-" + hashlib.sha256(b"agent-wimg-1").hexdigest()[:8]
+    home.instances.add(name)
+    home.disks[name] = 50
+    spec.write_text("disk: 50GiB\n", encoding="utf-8")  # the spec of before
+
+    assert asyncio.run(bases(0, "agent-wimg-1")) == name
+    assert [call[0] for call in home.calls] == ["list", "delete", "create"]
+    assert lines == ["runner.workvm.base.replaced slot=0 from_gib=50 to_gib=15"]
+    assert "\ndisk: 15GiB\n" in spec.read_text(encoding="utf-8")
+
+    # a base of the wanted disk (or less) stays
+    home.calls.clear()
+    home.disks[name] = 15
+    assert asyncio.run(bases(0, "agent-wimg-1")) == name
+    assert [call[0] for call in home.calls] == ["list"]
+
+
+def test_a_base_whose_deletion_fails_stays_for_the_clone(tmp_path: Path) -> None:
+    bases, home, _spec = base_world(tmp_path, 3)
+    lines: list[str] = []
+    bases.log = lines.append
+    name = "agent-wbase-" + hashlib.sha256(b"agent-wimg-1").hexdigest()[:8]
+    home.instances.add(name)
+    home.disks[name] = 50
+    home.delete_fails = True
+
+    assert asyncio.run(bases(0, "agent-wimg-1")) == name
+    assert [call[0] for call in home.calls] == ["list", "delete"]  # kept: the clone keeps its 50 GiB (`_clone_disk`)
+    assert lines == ["runner.workvm.base.replace_failed slot=0 code=lima_failed"]
 
 
 def test_bases_without_the_exported_disk_fail_with_its_path(tmp_path: Path) -> None:
@@ -1097,6 +1211,27 @@ def workvm_row(workvm_id: str, *, slot: int, state: str, memory_mib: int) -> Wor
 
 async def insert_workvm(db: Any, vm: WorkVm) -> None:
     await records.insert(db, vm)
+
+
+def test_the_disk_room_counts_each_pool_entry_with_the_disk_given(
+    monkeypatch: pytest.MonkeyPatch, store_dsn: str
+) -> None:
+    """ADR-1085 D3, review of #1304: the room of the device (`disk_room_of`) counts a pool entry with the disk a pool
+    clone holds (`WorkVms.pool_gib`, 70 GiB from a larger base), not the 60 GiB of the pool's cores; none on M5."""
+    monkeypatch.setattr(service, "disk_total_gib", lambda _home: 300)
+
+    async def run() -> list[int | None]:
+        db = await open_pool(store_dsn)
+        try:
+            await records.pool_add(db, records.Pooled("agent-pool", 0, "img", 8192, "ready", AT))
+            room = service.disk_room_of(vm_size.M6, db, lambda: "/home")
+            unbound = service.disk_room_of(vm_size.M5, db, lambda: "/home")
+            return [await room(70), await room(60), await unbound(70)]
+        finally:
+            await db.close()
+
+    reserve = capacity.HOST_DISK_RESERVE_GIB
+    assert asyncio.run(run()) == [300 - reserve - 70, 300 - reserve - 60, None]
 
 
 def test_free_memory_counts_held_workgroup_vms_and_work_vms(

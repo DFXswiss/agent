@@ -2298,7 +2298,7 @@ the relay's part defines.
    the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
    A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
    are let go: the Deliverer refuses it like every ending session, so no prompt is handed over after the decision; the hub
-   holds the task's new prompts back meanwhile (also after `AGENT_HUB_CAPACITY_MOVE` went off) and the next main session
+   holds the task's new prompts back meanwhile and the next main session
    takes them, after the cut turn it repeats, unless a person asked to stop the session (`session.control` `stop`): then its
    end creates no next session, so a prompt creates the next main session at once (03-api.md §4.6.3).
 
@@ -2778,8 +2778,8 @@ Deltas of different subscriptions are not merged.
 Until ADR-631 everything of a task stayed on the device of its main session except after a device failure (ADR-087).
 The hub now also moves a task off a device that works but is short of room while another device has room (03-api.md
 §4.6.2, §4.6.3, §4.6.5).
-Only while the hub sends `capacity_move` in the device state (it does so behind
-`AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged); before that the runner answers
+Only while the hub sends `capacity_move` in the device state (every hub of ADR-1284 does, the former hub switch
+`AGENT_HUB_CAPACITY_MOVE` is gone); to an older hub without it the runner answers
 nothing and sends nothing of this section - except that it answers the release request of a hub that sends
 `queue_move` (every hub from ADR-953 on: it asks only for the move of a task whose work VM start is stuck, decision
 4; nothing else of this section).
@@ -4538,8 +4538,14 @@ on the default branch (default `develop`), the hub's `release_bases`, the defaul
 the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts - for a repository in `a38.guard_removed` of the
 shipped approval policy instead the gate's verdict, the newest check run `agent/approval` on the head from the App
 `check_app_id` (ADR-871, second addendum of 2026-12-11);
-the newest second-run review comment the guard counts on the head (`clean` only with defects 0, `waived` for an opener
-in `one_review_authors` without a second run); the checks of the head and of GitHub's merge commit as Ready reads them;
+the newest second-run review comment the guard counts on the head (`clean` only when its block names exactly the head
+and reports the integer defects 0, else `defects` or `missing`, also for an opener in `one_review_authors` without a
+second run), and with `finished` the first run the same way (`review1`); the checks of the head and of GitHub's merge
+commit, `success` only when every one ran and concluded `success` (skipped, neutral and cancelled are `failure`; left
+out are only the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows`, matched by check suite
+whatever their conclusion, for a run without a check suite the cancellers' skipped `nothing to run` job, and the
+unexpanded matrix placeholder; a head with nothing but such runs and the verdicts is `none`; workflow runs that do not
+read keep `failure`; ADR-695 addendum of 2026-12-15);
 `agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
 `clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
 merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
@@ -5560,11 +5566,10 @@ The device decides nothing (rule E-76); the hub decides every use.
   preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
   (running with room, restarted, or new).
   That is the choice within its
-  parent's device; the device itself is the hub's (ADR-631 §7, only with `AGENT_HUB_CAPACITY_MOVE=1`): the parent's
-  device while it is not short and has room for the child, else a device with room, else the parent's device as
+  parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): the parent's
+  device while it has room for the child and is not strained, else the least strained device with room, else the parent's device as
   before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
-  the scheduler's candidates and so has no room, and with the switch off a child starts on its parent's device also
-  when it is closed; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
+  the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
   A child placed on another device is reached through the hub (a child on another
   device, below).
@@ -5673,8 +5678,7 @@ The device decides nothing (rule E-76); the hub decides every use.
   `get_subagent_result`.
 - Full session in every respect: own events, terminal, hooks, audit, metrics; visible in the web as a child (at any
   depth).
-- **A child on another device** (ADR-631 §7; the hub places one only while it runs with `AGENT_HUB_CAPACITY_MOVE`,
-  and lists it and takes its items whatever the switch): the hub may place the child on another device with room (the registration answers `child_elsewhere`).
+- **A child on another device** (ADR-631 §7; always since ADR-1284): the hub may place the child on another device with room (the registration answers `child_elsewhere`).
   The parent's device keeps
   it as `runner.remote_child`, not as a session row, so nothing of the above reaches it there
   (`subagents/remote.py`): the request succeeds with `{session_id}` once the hub lists the child started, and fails
