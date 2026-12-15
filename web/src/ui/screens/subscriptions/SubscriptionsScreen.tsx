@@ -423,7 +423,8 @@ function Charts({
 }) {
   const { t } = useTexts();
   return (
-    // the course with its controls as the start page of net free shows it (`NetFree.tsx`), the token use below it
+    // the course with its controls in the full form (`NetFree.tsx`; the start page of net free shows the compact one),
+    // the token use below it
     <NetFreeChart
       variant={variant}
       ready={state.read.range === rangeId}

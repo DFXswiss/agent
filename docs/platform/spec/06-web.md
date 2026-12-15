@@ -1325,18 +1325,24 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   ≥ 44 px).
 - **Start page of net free** ([ADR-1189](../adr/1189-start-page-net-free.md); the owner, 2026-12-14: „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“).
   While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` and nothing of the situation view above.
-  The page shows, in this order, and nothing else:
-  1. the heading "Home" and the link "Go to your AI subscriptions" (`home.netfree.subscriptions`) to `/subscriptions`;
-  2. the summary `home.netfree.overview` with one figure, "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`): the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %"), "–" while the hub names none;
-  3. the chart "Net free over time" (`home.netfree.chart`) with the row of the range and "Preview", the legend, the (i) and the data table, as on "My subscriptions", in the general variant: no switch "Fable" and no chart "Token use per hour".
+  The page shows, in this order, and nothing else (the owner's tidy-up of 2026-12-15: no visible heading, no link to "My subscriptions", no milestones "When free again", the overview of the tasks back):
+  1. the heading "Home" for screen readers only (`sr-only`), the page's one heading of level 1;
+  2. one compact row (`home.netfree.chart.head`, wrapping where the width ends): the summary `home.netfree.overview` in its inline form with one figure, "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`), beside the range and "Preview" of the chart, whose controls keep their 44 px;
+  3. the chart "Net free over time" (`home.netfree.chart`) with the legend, the (i) and the data table, as on "My subscriptions", in the general variant (no switch "Fable", no chart "Token use per hour") and in its compact form: no milestones "When free again – without further use", and the control "Data table" out of sight (`sr-only`) until it has the keyboard focus or the table is open;
+  4. the overview of the tasks (`home.netfree.tasks`): the heading "All tasks" with the hub's open total, the six situations that need a person as figures and the others with "Finished today" behind "More situations", each number a link to `/o/:org/situation?show=<tile>`; no task and no list.
 
-  The page reads what "My subscriptions" reads, with the same rights, and nothing more (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range): the components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
-  Until the list and its figures are there it says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.netfree.empty`) with the link, and no figure and no chart; a locked session signs in again.
+  The figure is the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %"), "–" while the hub names none.
+  The page reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range), and the counters of the situation view (`GET /v1/me/attention/summary`), and nothing more.
+  The components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", the numbers of the tasks those of the tiles (`useAcross`, `tileCount`), and nothing is computed in the browser.
+  "My subscriptions" keeps the full form of the chart: the milestones and the control "Data table" in sight.
+  Until the list and its figures are there it says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.netfree.empty`), and no figure and no chart; a locked session signs in again.
+  The overview of the tasks stands in each of these states but the sign-in, with "–" for each number while the counters are not there.
   An address of the situation view leads to the sub-page of its list: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people`.
   An address with both, `/o/:org?show=<tile>&by=person`, leads to `/o/:org/people`, as "By person" won on the situation view.
   `/o/:org?new=1` leads to "New task" of the workgroup the composer of the situation view preselected, `/o/:org/w/<wg>?new=1` (§5.1): the default workgroup, else the first one the user may write; a user who may write none stays on the page.
   What the situation view offered stays reachable (ADR-1189 §5):
-  - the situations with their numbers and "By person" on "Tasks" (§5.1a), their sub-pages with the way back "All tasks" to `/o/:org/tasks`;
+  - the situations with their numbers on the start page itself (above), and with "By person" on "Tasks" (§5.1a), their sub-pages with the way back "All tasks" to `/o/:org/tasks`;
+  - the link to "My subscriptions": its navigation entry;
   - what each situation means (`attention.overview.hint.<tile>`), beside each situation link on "Tasks" (`tasks.situation.hint`, §5.1a) and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
   - the link to the task dashboard (`home.dashboard`): the navigation entry "Tasks" (`shell.nav.work`, `shell.bottom.tasks`), which opens the same page `/o/:org/tasks`;
   - the link to the open tasks by responsible person (`home.dashboard.people`, `/o/:org/tasks/all?group=person`): the full list `/o/:org/tasks/all` from the figure of all tasks on "Tasks" (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`) while work management is on;

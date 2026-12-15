@@ -1,21 +1,27 @@
 // The start page of net free (06-web.md section 4.0, ADR-1189; route `/o/:org` while the hub has `start_net_free` on,
-// `routes.tsx`), a calm landing page (rule E-70, ADR-796) with exactly what "My subscriptions" opens with about the
-// workspace's net free share, and nothing else (owner, 2026-12-14: "Netto frei (DFX Workspace) 8,1 % diese zahl gehört
-// auf die startseite. Netto frei im Verlauf als diagramm ebenfalls. das was heute auf der startseite ist kann weg"):
+// `routes.tsx`), a calm landing page (rule E-70, ADR-796) with what "My subscriptions" opens with about the workspace's
+// net free share (owner, 2026-12-14: "Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite. Netto frei
+// im Verlauf als diagramm ebenfalls. das was heute auf der startseite ist kann weg") and the overview of the tasks
+// without a single task (owner, 2026-12-15, ADR-1189 addendum):
 //
-// - the heading "Home" and the link "Go to your AI subscriptions" to their one place (rule E-61);
-// - the figure "Net free (DFX Workspace)", the hub's headline in the percentage of the locale (`useFreeFigure`);
-// - "Net free over time", the course with the range, the preview and its sentences, the legend and the data table
-//   (`NetFreeChart`), in the general variant (no switch "Fable": that stays on "My subscriptions").
+// - the heading "Home" for screen readers only (`sr-only`): the page shows no heading of its own;
+// - one compact row (`home.netfree.chart.head`, wrapping where the width ends): the figure "Net free (DFX Workspace)",
+//   the hub's headline in the percentage of the locale (`useFreeFigure`), beside the range and the preview;
+// - below it "Net free over time", the course with the preview's sentences and the legend (`NetFreeChart` in its
+//   compact form): the general variant (no switch "Fable"), no milestones "When free again" and the control "Data
+//   table" out of sight until it has the keyboard focus - both stay on "My subscriptions" as they are;
+// - the overview of the tasks (`NetFreeTasks`): the hub's numbers of the situations, each a link to its sub-page.
 //
-// Both come from the reads "My subscriptions" makes, with the same rights (`useSubscriptionsRead`: the user's own and
-// the shared subscriptions the hub lists for them, `GET /v1/me/subscriptions` and `/v1/me/subscriptions/summary`); no
-// further read, no figure of its own. Like "My subscriptions" the page says "Loading the subscriptions…" until the list
-// and its figures are there, a failed read with its reason and "Reload", a user without a subscription the empty text
-// of that page, and a locked session signs in again. An address of the situation view of before (`?show=…`,
-// `?by=person`) opens the sub-page of that list, and `?new=1` "New task" of the workgroup the old composer preselected.
+// The figure and the chart come from the reads "My subscriptions" makes, with the same rights (`useSubscriptionsRead`:
+// the user's own and the shared subscriptions the hub lists for them, `GET /v1/me/subscriptions` and
+// `/v1/me/subscriptions/summary`), the overview of the tasks from the counters of the situation view of before
+// (`GET /v1/me/attention/summary`); no further read, no figure of its own. Like "My subscriptions" the page says
+// "Loading the subscriptions…" until the list and its figures are there, a failed read with its reason and "Reload", a
+// user without a subscription the empty text of that page, and a locked session signs in again; the overview of the
+// tasks stands in each case. An address of the situation view of before (`?show=…`, `?by=person`) opens the sub-page
+// of that list, and `?new=1` "New task" of the workgroup the old composer preselected.
 import { useState } from 'react';
-import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { overviewCounts } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE } from '../../../core/subscriptions/summary';
 import { Overview } from '../../calm/Overview';
@@ -25,6 +31,7 @@ import { useOrgView } from '../tasks/hooks';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscriptions/NetFree';
 import { useTexts } from '../../subscriptions/texts';
+import { NetFreeTasks } from './NetFreeTasks';
 
 export function HomeNetFreeScreen() {
   const { org } = useParams() as { readonly org: string };
@@ -56,16 +63,8 @@ export function HomeNetFreeScreen() {
   const { page } = state;
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid="home.netfree">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold">{t('home.nav')}</h1>
-        <Link
-          className="inline-flex min-h-11 items-center self-start text-blue-800 underline"
-          to="/subscriptions"
-          data-testid="home.netfree.subscriptions"
-        >
-          {t('shell.link.subscriptions')}
-        </Link>
-      </header>
+      {/* the page's name for screen readers (one heading of level 1 per page); seen, the page needs none */}
+      <h1 className="sr-only">{t('home.nav')}</h1>
       <SubscriptionsLoadState {...state.load} />
       {page !== null && page.entries.size === 0 && (
         <p className="text-gray-700" data-testid="home.netfree.empty">
@@ -73,24 +72,27 @@ export function HomeNetFreeScreen() {
         </p>
       )}
       {page !== null && page.entries.size > 0 && (
-        <>
-          <Overview
-            figures={[free(overviewCounts(page.entries, page.variant, page.asking).workspace)]}
-            testId="home.netfree.overview"
-          />
-          <NetFreeChart
-            variant={page.variant}
-            ready={state.read.range === rangeId}
-            rangeId={rangeId}
-            onRange={setRangeId}
-            foresee={foresee}
-            onForesee={setForesee}
-            now={state.now}
-            fable={false}
-            testId="home.netfree.chart"
-          />
-        </>
+        <NetFreeChart
+          variant={page.variant}
+          ready={state.read.range === rangeId}
+          rangeId={rangeId}
+          onRange={setRangeId}
+          foresee={foresee}
+          onForesee={setForesee}
+          now={state.now}
+          fable={false}
+          testId="home.netfree.chart"
+          compact
+          lead={
+            <Overview
+              inline
+              figures={[free(overviewCounts(page.entries, page.variant, page.asking).workspace)]}
+              testId="home.netfree.overview"
+            />
+          }
+        />
       )}
+      <NetFreeTasks org={org} />
     </main>
   );
 }

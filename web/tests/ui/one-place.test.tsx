@@ -202,7 +202,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason:
       'the course of net free over time on "My subscriptions" and, by the owner\'s order of 2026-12-14, on the start ' +
       'page while the hub has `start_net_free` on (ADR-1189): one component with the same reads and figures, the ' +
-      'start page shows nothing else of the subscriptions and links to their one place',
+      'start page shows nothing else of the subscriptions (in the compact form, without the milestones)',
   },
   ElsewhereList: {
     modules: [
@@ -389,8 +389,6 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
     // (ADR-1189): "Show all {n} subscriptions that need you"
     'src/ui/screens/home/HomeScreen.tsx',
-    // the start page of net free (ADR-1189): the figure and its course, then the way to their one place
-    'src/ui/screens/home/NetFreeScreen.tsx',
     'src/ui/settings/sections/model-quotas/index.tsx',
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -483,11 +481,13 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
   // every task of one situation (the sub-page of the start page's situation view): "Show all {n}" of the start page's
   // list and the other organizations of its sub-page (`HomeScreen.tsx`); while the start page of net free is on
-  // (ADR-1189), whose page lists no task, the situation links of the landing page of the tasks and the start page's
-  // redirect of an address of before (`?show=`)
+  // (ADR-1189), whose page lists no task, the situation links of the landing page of the tasks, the start page's
+  // redirect of an address of before (`?show=`) and the numbers of its overview of the tasks (`NetFreeTasks`, ADR-1189
+  // addendum 2026-12-15)
   '/o/:org/situation': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
+    'src/ui/screens/home/NetFreeTasks.tsx',
     'src/ui/screens/tasks/TasksLandingScreen.tsx',
   ],
   // every person with open main agents: "Show all {n}" of the start page's view "By person" (`HomeScreen.tsx`); while
