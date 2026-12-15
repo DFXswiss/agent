@@ -260,7 +260,7 @@ def test_the_rule_table_covers_every_type_with_the_contract_keys() -> None:
     assert set(checks.TYPES) == {entry["type"] for entry in INDEX["types"]}
     for op_type, rule in checks.TYPES.items():
         schema = OBJECTS["params_" + op_type.replace(".", "_")]
-        if "$ref" in schema:  # the empty object (`github.request_connection`)
+        if "$ref" in schema and "properties" not in schema:  # the empty object (`github.request_connection`)
             assert rule.fields == {}
             assert rule.required == ()
             continue

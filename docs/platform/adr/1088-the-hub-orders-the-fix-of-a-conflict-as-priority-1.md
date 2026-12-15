@@ -15,7 +15,7 @@ In short: the hub notices that a linked pull request turned conflicting and send
 It wakes a task that is not running, reports what cannot be done, and a person can switch it off per pull request; the owner excluded DFXswiss/agent#842 and DFXswiss/agent#947.
 (Numbered after its pull request, `adr/README.md`.)
 
-The owner's decision of 2026-12-14, verbatim: "the hub itself keeps the complete, current state of every pull request of the DFX core repositories (task 01a273cf builds it; webhooks and reconciliation at the hub, no device reads GitHub for it).
+The owner's decision of 2026-12-14, verbatim except for the organization's name: "the hub itself keeps the complete, current state of every pull request of the [organization's] core repositories (task 01a273cf builds it; webhooks and reconciliation at the hub, no device reads GitHub for it).
 Build the automatic conflict resolution of #1088 on that central state, and coordinate the interface with task 01a273cf."
 
 ## Context
@@ -164,7 +164,8 @@ The hub hands an order to the device of the responsible task's newest main sessi
   - `failed`, `stopped`, `stopping`: nothing is handed; the device reports `lost`, and the hub's sweep wakes the task (section 6a).
 - `POST /v1/device/fix-orders/{id}` takes the outcome `handed` (with `session_id`), `taken` (its platform prompt was accepted, `watch._accepted`), `lost` (the session ended before its agent took it) or `refused` (with the guest's code).
   The hub takes an outcome only for an open order and only for the session it was handed to: `session_id` must be the task's newest main session or the session the order names, else `400 request_invalid` at `/session_id`.
-  `lost` makes the order `ordered` again for the next session, audited `lost`, and marks it never checked (`checked_at` null), so the next pass of the sweep (section 11) looks at it first and wakes the task (section 6a); the request itself starts no session (ADR-1191 section 4: a session start is no work of a 100 ms call), and it sends `fix_order_now` to the device of the newest main session, which fetches the order at once when that session runs.
+  `lost` makes the order `ordered` again for the next session, audited `lost`, and marks it never checked (`checked_at` null), so the next pass of the sweep (section 11) looks at it first and wakes the task (section 6a).
+  The request itself starts no session (ADR-1191 section 4: a session start is no work of a 100 ms call); it sends `fix_order_now` to the device of the newest main session, which fetches the order at once when that session runs.
   While the pull request is no longer in effect (section 7) `lost` ends the order `outdated` instead.
   `refused` ends it in state `lost`, audited `lost` with the guest's `code`.
   The audit rows of an outcome are appended last, so the request holds the global audit lock only from its append to its commit.

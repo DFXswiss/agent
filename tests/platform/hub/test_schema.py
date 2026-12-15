@@ -2295,6 +2295,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uncovered_micro_usd", BI),
     ],
     "referral_paid": [("org_id", U), ("entry_n", INT), ("earning_micro_usd", BI), ("at", TS)],
+    # the AI value overview (ADR-1164, migration 20261214135959_ai_value_settings)
+    "subscription_tier_price": [
+        ("org_id", U),
+        ("tier", T),
+        ("valid_from", TS),
+        ("monthly_price_micro_usd", BI),
+        ("set_by", U),
+    ],
+    "subscription_tier_assignment": [("org_id", U), ("credential_id", U), ("set_at", TS), ("tier", T), ("set_by", U)],
     "referral_earning": [
         ("org_id", U),
         ("invite_id", T),
@@ -2545,6 +2554,9 @@ APPEND_ONLY = (
     "referral",
     "charge_cover",
     "referral_paid",
+    # every change of the AI value settings of an organization (ADR-1164, migration 20261214135959_ai_value_settings)
+    "subscription_tier_price",
+    "subscription_tier_assignment",
     "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
     # every version of a monitor's sealed check and every telling of a hit by a wake (ADR-940, migration
     # 20261211141501_monitor)
@@ -2639,6 +2651,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "credit_entry": ("org_id", "n"),
     "referral_paid": ("org_id", "entry_n"),  # ADR-1104: a purchase earns once
     "referral_earning": ("org_id", "invite_id", "day"),  # ADR-1104: one row per referrer, invitation and day
+    "subscription_tier_price": ("org_id", "tier", "valid_from"),  # ADR-1164: a tier's prices in time
+    "subscription_tier_assignment": ("org_id", "credential_id", "set_at"),  # ADR-1164: a subscription's tiers in time
     "charge_daily": ("org_id", "day", "wg_id", "device_id", "kind"),
     "dfx_key_cost": ("device_id", "session_id"),
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
@@ -2963,6 +2977,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("subscription_usage", "(session_id)"),  # ADR-103 section 5, migration 0078_subscription_usage_session
+        # the AI value overview (ADR-1164, migration 20261215104012_subscription_usage_org_credential)
+        ("subscription_usage", "(org_id, credential_id, slot)"),
+        # the responsible person's first task.meta (ADR-1164, migration 20261214162345_event_task_meta_scope)
+        ("event", "(task_id, scope_id, scope_seq) WHERE (kind = 'task.meta'::text)"),
         # SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c)
         ("subscription_sample", "(owner_id, bucket)"),
         ("subscription_sample", "(bucket)"),

@@ -31,6 +31,8 @@ describe('actions', () => {
     expect(AUDIT_ACTIONS).toEqual(
       expect.arrayContaining(['read.org.costs', 'read.org.costs.person', 'read.workgroup.auto_merge', 'pr.auto_merge']),
     );
+    // the read and the settings of the AI value overview (ADR-1164 sections 4 and 5)
+    expect(AUDIT_ACTIONS).toEqual(expect.arrayContaining(['read.org.costs.value', 'org.ai_value_settings']));
     // conflict auto-fix (ADR-1088 section 10): its order events and the setting; the first version's recheck is gone
     expect(AUDIT_ACTIONS).toEqual(expect.arrayContaining(['pr.auto_fix', 'pr.auto_fix_setting']));
     expect(AUDIT_ACTIONS).not.toContain('pr.recheck');

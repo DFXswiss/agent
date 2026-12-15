@@ -97,9 +97,9 @@ def test_the_facts_come_only_with_a_merge_that_passed_the_local_checks(ops: Ops)
         )
 
 
-def test_the_hub_names_the_release_branches_with_limits_api_4() -> None:
-    """The runner sends `merge_release` only to a hub with `limits.api` 4, which names the branches it measures against
-    (`tests/platform/hub/device/test_state.py` reads them in the device state)."""
-    assert API == 4
+def test_the_hub_names_the_release_branches_with_limits_api_5() -> None:
+    """The runner sends `merge_release` only to a hub with `limits.api` 5 (4 is ADR-1259's `dispatch_pull`), which names
+    the branches it measures against (`tests/platform/hub/device/test_state.py` reads them in the device state)."""
+    assert API == 5
     assert releases.RELEASE_BASES == ("staging", "main")
     assert releases.RELEASE_HEADS == ("develop", "staging", "main")

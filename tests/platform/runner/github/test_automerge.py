@@ -2937,7 +2937,7 @@ def test_the_facts_are_read_with_the_merge_account_and_any_failure_is_none(monke
     monkeypatch.setattr(automerge, "read_facts", read_facts)
     lines: list[str] = []
     desired = {
-        "limits": {"api": 4, "release_bases": ["staging", "main"], "release_heads": ["develop", "staging", "main"]}
+        "limits": {"api": 5, "release_bases": ["staging", "main"], "release_heads": ["develop", "staging", "main"]}
     }
     env: Any = SimpleNamespace(context=SimpleNamespace(pool="pool"), log=lines.append, desired=desired)
 

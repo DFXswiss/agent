@@ -96,7 +96,7 @@ def pull(base: object = "develop", head: object = "feature", repo: object = REPO
 
 
 NAMES = {"release_bases": ["staging", "main"], "release_heads": ["develop", "staging", "main"]}
-DESIRED = {"limits": {"api": 4, **NAMES}}
+DESIRED = {"limits": {"api": 5, **NAMES}}
 """A hub that names the release branches and takes `merge_release` (`agent_hub.operations.device_state`)."""
 
 
