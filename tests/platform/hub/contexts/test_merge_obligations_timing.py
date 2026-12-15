@@ -23,6 +23,7 @@ at most `ROUNDS` rounds; the bound of each round is unchanged. Marked `timing`: 
 
 from __future__ import annotations
 
+import functools
 import time
 from collections.abc import Callable
 from typing import Any
@@ -225,7 +226,7 @@ def test_every_page_of_the_pull_requests_with_their_obligations_answers_within_1
         while True:
             params = {**query, "limit": str(LIMIT), **({"cursor": cursor} if cursor else {})}
             response, took = timed(
-                lambda params=params: scene.reader.browser.get(path, params=params, extensions=NOT_CONTRACT)
+                functools.partial(scene.reader.browser.get, path, params=params, extensions=NOT_CONTRACT)
             )
             slowest = max(slowest, took)
             assert response.status_code == 200, response.text
