@@ -115,10 +115,12 @@ def hold_state(
 
 
 def draft_hold(
-    events: Iterable[Any], *, guard_user_id: int, draft: bool, head: str, first_head: str, first_created_at: str
+    events: Iterable[Any] | None, *, guard_user_id: int, draft: bool, head: str, first_head: str, first_created_at: str
 ) -> str:
     """The fact `draft_hold` (`automerge.guard_sync`'s last step): the hold of the timeline classified; a timeline the
-    guard's code fails on is `unavailable`."""
+    guard's code fails on is `unavailable`, and so is a timeline that does not read at all (`events` None)."""
+    if events is None:
+        return "unavailable"
     try:
         status, hold = load_draft_hold(events, guard_user_id=guard_user_id)
     except RateLimited:

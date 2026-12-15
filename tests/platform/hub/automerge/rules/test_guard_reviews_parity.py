@@ -8,6 +8,7 @@ head's commit time, and the same answers of GitHub give the same reasons, the sa
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import random
 from collections.abc import Mapping
@@ -234,7 +235,7 @@ class Api:
             raise found
         return found[0], found[1], {}
 
-    def get(self, path: str) -> tuple[int, Any]:
+    async def aget(self, path: str) -> tuple[int, Any]:
         found = self.answers.get(path, (404, {"message": "Not Found"}))
         if isinstance(found, RateLimit):
             raise hub.RateLimited
@@ -259,6 +260,17 @@ class Api:
 
     def resolve_own_user(self) -> tuple[int, str]:
         return self.user, "merger"
+
+
+class _Sync:
+    """The hub's reads of `guard_reviews` (coroutines) run to their answer, to compare them with the guard's."""
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(hub, name)
+        return lambda *args, **kwargs: asyncio.run(found(*args, **kwargs))
+
+
+H = _Sync()
 
 
 def commit(date: object) -> tuple[int, Any]:
@@ -319,21 +331,21 @@ def test_the_reads_agree() -> None:
         answers = reads(rng)
         api = Api(answers)
         found = comments(rng, rng.randint(0, 6))
-        assert hub.review_rules_bound(api.get, REPO, BASE) == guard.review_rules_bound(api, REPO, BASE)
+        assert H.review_rules_bound(api.aget, REPO, BASE) == guard.review_rules_bound(api, REPO, BASE)
         for sha in (HEAD, HEAD64, OTHER, "short"):
-            assert hub.head_committed_at(api.get, REPO, sha) == guard._head_committed_at(api, REPO, sha)
+            assert H.head_committed_at(api.aget, REPO, sha) == guard._head_committed_at(api, REPO, sha)
             for earlier in (sha, BASE):
-                assert hub.history_relation(api.get, REPO, earlier, HEAD) == guard._history_relation(
+                assert H.history_relation(api.aget, REPO, earlier, HEAD) == guard._history_relation(
                     api, REPO, earlier, HEAD
                 )
         for author in (AUTHOR, GUARD):
-            assert hub.covering_review_heads(
-                api.get, REPO, HEAD, found, base_sha=BASE, author_id=author, guard_user_id=GUARD
+            assert H.covering_review_heads(
+                api.aget, REPO, HEAD, found, base_sha=BASE, author_id=author, guard_user_id=GUARD
             ) == guard._covering_review_heads(
                 api, REPO, HEAD, found, base_sha=BASE, author_id=author, guard_user_id=GUARD
             )
-    assert hub.history_relation(Api({}).get, "bad", HEAD, OTHER) == guard._history_relation(Api({}), "bad", HEAD, OTHER)
-    assert hub.review_rules_bound(Api({}).get, REPO, "x") == guard.review_rules_bound(Api({}), REPO, "x")
+    assert H.history_relation(Api({}).aget, "bad", HEAD, OTHER) == guard._history_relation(Api({}), "bad", HEAD, OTHER)
+    assert H.review_rules_bound(Api({}).aget, REPO, "x") == guard.review_rules_bound(Api({}), REPO, "x")
 
 
 RULES = f"/repos/{REPO}/contents/REVIEW.md?ref={BASE}"
@@ -345,7 +357,7 @@ RULES = f"/repos/{REPO}/contents/REVIEW.md?ref={BASE}"
         (
             {f"/repos/{REPO}/commits/{HEAD}": RateLimit()},
             lambda api: guard._head_committed_at(api, REPO, HEAD),
-            lambda get: hub.head_committed_at(get, REPO, HEAD),
+            lambda get: H.head_committed_at(get, REPO, HEAD),
         ),
         ({RULES: RateLimit()}, lambda api: guard.review_rules_bound(api, REPO, BASE), None),
         (
@@ -356,7 +368,7 @@ RULES = f"/repos/{REPO}/contents/REVIEW.md?ref={BASE}"
         (
             {f"/repos/{REPO}/compare/{OTHER}...{HEAD}": RateLimit()},
             lambda api: guard._history_relation(api, REPO, OTHER, HEAD),
-            lambda get: hub.history_relation(get, REPO, OTHER, HEAD),
+            lambda get: H.history_relation(get, REPO, OTHER, HEAD),
         ),
     ],
 )
@@ -365,7 +377,7 @@ def test_a_rate_limit_is_passed_on(answers: dict[str, Any], device_read: Any, hu
     with pytest.raises(RateLimit):
         device_read(api)
     with pytest.raises(hub.RateLimited):
-        (hub_read or (lambda get: hub.review_rules_bound(get, REPO, BASE)))(api.get)
+        (hub_read or (lambda get: H.review_rules_bound(get, REPO, BASE)))(api.aget)
 
 
 SECOND_RUNS = [body for body in VARIANTS if guard._lane_ids_of(body) == set(guard.RUNS[1])]
@@ -412,7 +424,7 @@ def test_a_named_head_after_the_base_agrees(files: Any) -> None:
     )
     assert expected != ({}, frozenset(), frozenset())
     assert (
-        hub.covering_review_heads(api.get, REPO, HEAD, found, base_sha=BASE, author_id=AUTHOR, guard_user_id=GUARD)
+        H.covering_review_heads(api.aget, REPO, HEAD, found, base_sha=BASE, author_id=AUTHOR, guard_user_id=GUARD)
         == expected
     )
 
@@ -475,8 +487,8 @@ def test_the_facts_agree() -> None:
         answers[f"/repos/{REPO}/pulls/{NUMBER}"] = (200, pull(snap_head, False))
         api: Any = Api(answers)
         expected = device.guard_sync(api, REPO, NUMBER, HEAD, {})
-        result = hub.guard_reviews(
-            api.get,
+        result = H.guard_reviews(
+            api.aget,
             REPO,
             HEAD,
             hub.Snapshot(AUTHOR, snap_head, BASE),
@@ -510,8 +522,8 @@ def test_the_facts_of_a_failing_read_and_a_rate_limit() -> None:
         f"/repos/{REPO}/contents/REVIEW.md?ref={BASE}": (200, {}),
         f"/repos/{REPO}/commits/{HEAD}": commit(COMMITTED),
     }
-    result = hub.guard_reviews(
-        Api(answers).get,
+    result = H.guard_reviews(
+        Api(answers).aget,
         REPO,
         HEAD,
         hub.Snapshot(AUTHOR, HEAD, BASE),
@@ -522,8 +534,8 @@ def test_the_facts_of_a_failing_read_and_a_rate_limit() -> None:
     )
     assert result == hub.GuardReviews()
     with pytest.raises(hub.RateLimited):
-        hub.guard_reviews(
-            Api({f"/repos/{REPO}/contents/REVIEW.md?ref={BASE}": RateLimit()}).get,
+        H.guard_reviews(
+            Api({f"/repos/{REPO}/contents/REVIEW.md?ref={BASE}": RateLimit()}).aget,
             REPO,
             HEAD,
             hub.Snapshot(AUTHOR, HEAD, BASE),

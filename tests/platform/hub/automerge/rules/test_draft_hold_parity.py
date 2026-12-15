@@ -134,13 +134,8 @@ def test_a_timeline_the_code_fails_on_and_a_rate_limit() -> None:
         def __next__(self) -> Any:
             raise RateLimited
 
-    args: dict[str, Any] = {
-        "guard_user_id": GUARD,
-        "draft": True,
-        "head": HEAD,
-        "first_head": "",
-        "first_created_at": "",
-    }
+    args: dict[str, Any] = {"guard_user_id": GUARD, "draft": True, "head": HEAD}
+    args |= {"first_head": "", "first_created_at": ""}
     assert hub.draft_hold(odd(), **args) == "unavailable"
     with pytest.raises(RateLimited):
         hub.draft_hold(Limited(), **args)

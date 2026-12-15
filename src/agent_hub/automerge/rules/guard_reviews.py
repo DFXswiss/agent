@@ -21,7 +21,7 @@ selection (`guard_copy`), kept by `tests/platform/hub/automerge/rules/test_guard
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -62,17 +62,17 @@ class RateLimited(Exception):
     """Raised by a `Get` for GitHub's rate limit: passed on as the guard passes it on, never read as a failed read."""
 
 
-Get = Callable[[str], tuple[int, Any]]
-"""`GET <path>` of GitHub's REST API as the guard's `api.request("GET", path)` answers it: the status and the JSON. Any
-exception but `RateLimited` is a read that failed."""
+Get = Callable[[str], Awaitable[tuple[int, Any]]]
+"""`GET <path>` of GitHub's REST API as the guard's `api.request("GET", path)` answers it, awaited: the status and the
+JSON. Any exception but `RateLimited` is a read that failed."""
 
 
-def head_committed_at(get: Get, repo: str, head: str) -> str | None:
+async def head_committed_at(get: Get, repo: str, head: str) -> str | None:
     """Committer time of `head` (`a38_review._head_committed_at`). Missing or unreadable time fails closed."""
     if _SHA.fullmatch(head) is None:
         return None
     try:
-        status, data = get(f"/repos/{repo}/commits/{head}")
+        status, data = await get(f"/repos/{repo}/commits/{head}")
     except RateLimited:
         raise
     except Exception:
@@ -87,12 +87,12 @@ def head_committed_at(get: Get, repo: str, head: str) -> str | None:
     return date
 
 
-def review_rules_bound(get: Get, repo: str, base_sha: str) -> bool | None:  # noqa: PLR0911 - the guard's code
+async def review_rules_bound(get: Get, repo: str, base_sha: str) -> bool | None:  # noqa: PLR0911 - the guard's code
     """Whether the base revision has REVIEW.md (`a38_review.review_rules_bound`); None when that does not read."""
     if not isinstance(base_sha, str) or _SHA.fullmatch(base_sha) is None:
         return None
     try:
-        status, _data = get(f"/repos/{repo}/contents/REVIEW.md?ref={base_sha}")
+        status, _data = await get(f"/repos/{repo}/contents/REVIEW.md?ref={base_sha}")
     except RateLimited:
         raise
     except Exception:
@@ -102,7 +102,7 @@ def review_rules_bound(get: Get, repo: str, base_sha: str) -> bool | None:  # no
     if status != 404:
         return None
     try:
-        commit_status, commit_data = get(f"/repos/{repo}/commits/{base_sha}")
+        commit_status, commit_data = await get(f"/repos/{repo}/commits/{base_sha}")
     except RateLimited:
         raise
     except Exception:
@@ -112,7 +112,7 @@ def review_rules_bound(get: Get, repo: str, base_sha: str) -> bool | None:  # no
     return None
 
 
-def history_relation(get: Get, repo: str, earlier: str, later: str) -> tuple[str, Any]:  # noqa: PLR0911
+async def history_relation(get: Get, repo: str, earlier: str, later: str) -> tuple[str, Any]:  # noqa: PLR0911
     """How `later` stands relative to `earlier` (`a38_review._history_relation`): `descendant`, `same`, `other` or
     `unavailable`, with the compare's raw `files`."""
     if repo.count("/") != 1 or _SHA.fullmatch(earlier) is None or _SHA.fullmatch(later) is None:
@@ -120,7 +120,7 @@ def history_relation(get: Get, repo: str, earlier: str, later: str) -> tuple[str
     if earlier == later:
         return "same", None
     try:
-        status, data = get(f"/repos/{repo}/compare/{earlier}...{later}")
+        status, data = await get(f"/repos/{repo}/compare/{earlier}...{later}")
     except RateLimited:
         raise
     except Exception:
@@ -143,7 +143,7 @@ def history_relation(get: Get, repo: str, earlier: str, later: str) -> tuple[str
     return "unavailable", None
 
 
-def covering_review_heads(  # noqa: PLR0912 - the guard's code
+async def covering_review_heads(  # noqa: PLR0912 - the guard's code
     get: Get,
     repo: str,
     head: str,
@@ -174,19 +174,19 @@ def covering_review_heads(  # noqa: PLR0912 - the guard's code
     unavailable: set[str] = set()
     stale: set[str] = set()
     for declared in declared_shas:
-        to_head, files = history_relation(get, repo, declared, head)
+        to_head, files = await history_relation(get, repo, declared, head)
         if to_head == "other":
             continue
         if to_head not in {"descendant", "same"}:
             unavailable.add(declared)
             continue
-        to_base, _base_files = history_relation(get, repo, base_sha, declared)
+        to_base, _base_files = await history_relation(get, repo, base_sha, declared)
         if to_base == "unavailable":
             unavailable.add(declared)
             continue
         if to_base != "descendant":
             continue
-        named_at = head_committed_at(get, repo, declared)
+        named_at = await head_committed_at(get, repo, declared)
         if named_at is None:
             unavailable.add(declared)
             continue
@@ -272,7 +272,7 @@ def people_of(author_id: object, comments: Iterable[Mapping[str, Any] | None]) -
     return frozenset(found)
 
 
-def guard_reviews(
+async def guard_reviews(
     get: Get,
     repo: str,
     head: str,
@@ -287,11 +287,11 @@ def guard_reviews(
     comments of the pull request, its file list (`markdown_only`) and GitHub's answers through `get`. A failure of the
     copied code fails closed (`GuardReviews()`); only `RateLimited` is raised."""
     try:
-        rules_bound = review_rules_bound(get, repo, snap.base_sha)
-        committed_at = head_committed_at(get, repo, head)
+        rules_bound = await review_rules_bound(get, repo, snap.base_sha)
+        committed_at = await head_committed_at(get, repo, head)
         if rules_bound is None or committed_at is None or snap.head_sha != head:
             return GuardReviews()
-        covered, unread, stale = covering_review_heads(
+        covered, unread, stale = await covering_review_heads(
             get, repo, head, comments, base_sha=snap.base_sha, author_id=snap.author_id, guard_user_id=guard_user_id
         )
         covered[head] = committed_at

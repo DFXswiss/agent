@@ -7,6 +7,13 @@ with them by `tests/platform/hub/automerge/rules/test_migrations_parity.py`.
 The base declares its migration directories in `.agent/migrations.json` (`SERIES_PATH`) and the series that take IDs
 in `.agent/migration-ids.json` (`IDS_PATH`); the declaration is always read from the base. A migration is a `*.sql` file
 directly in a series directory.
+
+The backbone's calls (`agent_hub.automerge.rules.__init__`), through its `read.GitHubRead` (`read_series`):
+
+- `state(read, repo, base_ref, statuses)`: the fact `migrations`; a read that fails raises its `GitHubAppError`, as the
+  device's `migrations_state` let its `GitHubError` through.
+- `files(read, repo, base_ref, paths)`: the fact `migration_files`; a read that fails is true, as the device's
+  `migration_files` took it, except a `read.HOLDING` code, which is re-raised.
 """
 
 from __future__ import annotations
@@ -18,6 +25,9 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
+
+from agent_hub.automerge.rules.read import GitHubRead, is_holding
+from agent_hub.pulls.github_app import GitHubAppError
 
 SERIES_PATH = ".agent/migrations.json"
 IDS_PATH = ".agent/migration-ids.json"
@@ -154,3 +164,41 @@ def migrations_state(declared: bool, statuses: Sequence[Mapping[str, Any]]) -> s
     if not found:
         return "missing"
     return {"success": "success", "pending": "pending"}.get(found[0], "failure")
+
+
+# -- the backbone's calls --------------------------------------------------------------------------------------------
+
+
+async def read_series(read: GitHubRead, repo: str, ref: str) -> tuple[Series, ...]:
+    """The series the base `ref` declares, with the ID series (`migration_numbers.read_series`); () without a
+    declaration, `SeriesError` for a file that does not fit, `GitHubAppError` for one that does not read."""
+    declaration = await read.file(repo, SERIES_PATH, ref)
+    if declaration is None:
+        return ()
+    series = parse_series(declaration.encode("utf-8"))
+    ids = await read.file(repo, IDS_PATH, ref)
+    return series if ids is None else parse_ids(ids.encode("utf-8"), series)
+
+
+async def state(read: GitHubRead, repo: str, base_ref: str, statuses: list[dict[str, Any]]) -> str:
+    """The fact `migrations` of the head's `statuses` (module docstring; `automerge.migrations_state`)."""
+    try:
+        declared = bool(await read_series(read, repo, base_ref))
+    except SeriesError:
+        declared = True  # a declaration that does not fit is a declaration: its status decides
+    return migrations_state(declared, statuses)
+
+
+async def files(read: GitHubRead, repo: str, base_ref: str, paths: list[str] | None) -> bool:
+    """The fact `migration_files` of the changed `paths` (module docstring; `automerge.migration_files`)."""
+    if paths is None:
+        return True
+    try:
+        series: tuple[Series, ...] | None = await read_series(read, repo, base_ref)
+    except SeriesError:
+        series = None
+    except GitHubAppError as error:
+        if is_holding(error):
+            raise
+        series = None
+    return migration_files(series, paths)
