@@ -1189,6 +1189,12 @@ def build_dedupe() -> Json:
         "review.verdict": {"repo": "Example-Org/Example-Repo", "number": 12, "head_sha": "D" * 40, "session": SESSION},
         "github.merge": {"repo": "example-org/example-repo", "number": 12, "head_sha": "d" * 40},
         "github.rerun": {"repo": "Example-Org/Example-Repo", "run_id": 9001, "run_attempt": 2, "failed_only": False},
+        "github.workflow_dispatch": {
+            "repo": "Example-Org/Example-Repo",
+            "workflow": "visual-update.yml",
+            "ref": "refs/heads/feature/x",
+            "head_sha": "E" * 40,
+        },
     }
     tags = []
     for op_type in sorted(dedupe.DEDUPE_TYPES):

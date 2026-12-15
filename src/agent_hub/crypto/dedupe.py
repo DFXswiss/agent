@@ -17,6 +17,7 @@ the runner (Python) and the web client (TypeScript) produce the same tag for the
 | `review.verdict` | `repo`, `number`, `head_sha`, `session` (KOR-51: one verdict per session and head) |
 | `github.merge` | `repo`, `number`, `head_sha` (KOR-51) |
 | `github.rerun` | `repo`, `run_id`, `run_attempt` (read by the pre-check), `jobs` = `failed` or `all` (ADR-552) |
+| `github.workflow_dispatch` | `repo`, `workflow`, `ref` (a branch), `head_sha` (read by the pre-check; ADR-1259) |
 
 Repository names are lowercased, branch names lose a leading `refs/heads/`, SHAs are lowercased. A branch or ref
 name that is not printable ASCII is replaced by `sha256:<hex>` of its UTF-8 bytes (canonical JSON is ASCII-only).
@@ -134,6 +135,12 @@ _BUILDERS: dict[str, Callable[[Mapping[str, object]], dict[str, object]]] = {
         "run_id": require_int(p.get("run_id"), 1),
         "run_attempt": require_int(p.get("run_attempt"), 1),
         "jobs": _jobs(p),
+    },
+    "github.workflow_dispatch": lambda p: {
+        "repo": _repo(p),
+        "workflow": _ascii(_text(p, "workflow")),
+        "ref": _branch(p, "ref"),
+        "head_sha": _sha(p, "head_sha"),
     },
 }
 DEDUPE_TYPES = frozenset(_BUILDERS)

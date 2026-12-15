@@ -6,7 +6,8 @@ connection needed; its pre-check only notes the task owner and the identity the 
 types that write a comment or a pull request text pass the comment gate after the repository check (`text_gate.checked`,
 ADR-382). Every type that writes a text - comments, pull requests, issues, commit messages - refuses a vendor or model
 name of AI in it first (`text_gate.vendor_free`, ADR-657). `github.rerun` checks that the run belongs to a pull request
-of the task (`actions.rerun_check`, ADR-552)."""
+of the task (`actions.rerun_check`, ADR-552); `github.workflow_dispatch` that its branch is the head of an open pull
+request of the task and that the workflow declares `workflow_dispatch` there (`dispatch.check`, ADR-1259)."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from agent_runner.github import (
     bundle,
     checkout,
     commit,
+    dispatch,
     identity,
     listing,
     merge,
@@ -53,4 +55,5 @@ PRECHECKS: dict[str, Callable[..., Any]] = {
     "github.list_commits": identity.resolved(precheck.repo_access),
     "github.get_job_logs": identity.resolved(precheck.repo_access),
     "github.rerun": identity.resolved(actions.rerun_check),
+    "github.workflow_dispatch": identity.resolved(dispatch.check),
 }

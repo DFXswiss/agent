@@ -15,6 +15,7 @@
 // | `review.verdict` | `repo`, `number`, `head_sha`, `session` (KOR-51: one verdict per session and head) |
 // | `github.merge` | `repo`, `number`, `head_sha` (KOR-51) |
 // | `github.rerun` | `repo`, `run_id`, `run_attempt`, `jobs` = `failed` (`failed_only` true or left out) or `all` (ADR-552) |
+// | `github.workflow_dispatch` | `repo`, `workflow`, `ref` (a branch), `head_sha` (read by the pre-check; ADR-1259) |
 //
 // Repository names and SHAs are lowercased, branch names lose a leading `refs/heads/`; a value that is not printable
 // ASCII is replaced by `sha256:<hex>` of its UTF-8 bytes. With an idempotency key the field set is
@@ -98,6 +99,12 @@ const BUILDERS: Record<string, (p: Params) => Promise<Fields>> = {
     run_id: F.requireInt(p.run_id, 1),
     run_attempt: F.requireInt(p.run_attempt, 1),
     jobs: jobs(p.failed_only),
+  }),
+  'github.workflow_dispatch': async (p) => ({
+    repo: await repo(p),
+    workflow: await ascii(F.text(p.workflow)),
+    ref: await branch(p, 'ref'),
+    head_sha: await sha(p, 'head_sha'),
   }),
 };
 

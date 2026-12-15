@@ -169,6 +169,22 @@
     },
     {
       "fields": {
+        "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "ref": "feature/x",
+        "repo": "example-org/example-repo",
+        "workflow": "visual-update.yml"
+      },
+      "params": {
+        "head_sha": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+        "ref": "refs/heads/feature/x",
+        "repo": "Example-Org/Example-Repo",
+        "workflow": "visual-update.yml"
+      },
+      "tag": "UriOih7_a8V7v6hxpSWodmaMGwqnKnzqMJRomsgPvIA",
+      "type": "github.workflow_dispatch"
+    },
+    {
+      "fields": {
         "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
         "number": 12,
         "repo": "example-org/example-repo",

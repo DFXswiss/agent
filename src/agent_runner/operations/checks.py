@@ -19,7 +19,9 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
    `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.get_job_logs` names
-   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); `loki.query`: the rules between the
+   exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); `github.workflow_dispatch`: no release
+   branch, tag or SHA as `ref`, the hard deny and the allowlist of workflows (`dispatch_policy.check`,
+   `rights_denied`, ADR-1259); `loki.query`: the rules between the
    fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-775 section 4); `web.request`:
    the address and the rules between its fields (`vaultuse.web.check`, `params_invalid` with pointers, ADR-904 S1b);
    `mail.draft`, `mail.send`: at most 50 recipients together; `mail.label`: at least one of `add`, `remove`, `move`
@@ -32,8 +34,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    names: `repo` of every type with it, so not `github.list_repositories` and `github.request_connection`, and the
    `upstream` of `github.rebase`, whose default - the fork's parent - its pre-check checks; without a list every
    repository passes, KOR-30);
-4. protected branches (`branch_protected`): the branch of `create_branch`, `commit`, `push` and the head of a pull
-   request;
+4. protected branches (`branch_protected`): the branch of `create_branch`, `commit`, `push`, the head of a pull
+   request and the `ref` of `workflow_dispatch`;
 5. a GitHub identity may be available for the task (`github_not_connected`, every `github.*` type but
    `github.list_identities`; `credentials.acting`: the task owner's records, ADR-636; which identity, and whether the
    task may use it, the pre-check decides, KOR-47);
@@ -61,6 +63,7 @@ from typing import Any
 
 from agent_runner import vm_size
 from agent_runner.dfxdebug import dto
+from agent_runner.github import dispatch_policy
 from agent_runner.loki import window
 from agent_runner.mail import rules as mail_rules
 from agent_runner.model.catalog import ACCESS_KINDS
@@ -374,6 +377,17 @@ TYPES: Mapping[str, TypeRules] = {
     ),
     "github.rerun": TypeRules(
         {"repo": REPO, "run_id": _github_id, "failed_only": BOOL, "github_identity": UUID}, ("repo", "run_id")
+    ),
+    # ADR-1259: an allowed workflow on the head branch of a pull request of the task (`dispatch_policy`)
+    "github.workflow_dispatch": TypeRules(
+        {
+            "repo": REPO,
+            "workflow": dispatch_policy.workflow_valid,
+            "ref": BRANCH,
+            "inputs": dispatch_policy.inputs_valid,
+            "github_identity": UUID,
+        },
+        ("repo", "workflow", "ref"),
     ),
     "github.merge": TypeRules(
         {
@@ -800,6 +814,7 @@ BRANCH_FIELDS: Mapping[str, tuple[str, ...]] = {
     "github.rebase": ("branch", "onto"),
     "github.create_pull_request": ("head", "base"),
     "github.list_pull_requests": ("base",),
+    "github.workflow_dispatch": ("ref",),
 }
 PROTECTED_FIELD: Mapping[str, str] = {
     "github.create_branch": "branch",
@@ -807,6 +822,7 @@ PROTECTED_FIELD: Mapping[str, str] = {
     "github.push": "branch",
     "github.rebase": "branch",
     "github.create_pull_request": "head",
+    "github.workflow_dispatch": "ref",
 }
 
 
@@ -948,6 +964,7 @@ BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
     "github.update_issue": _update_check,
     "github.update_pull_request": _pull_update_check,
     "github.get_job_logs": _job_logs_check,
+    "github.workflow_dispatch": dispatch_policy.check,
     "web.request": web.check,
     "mail.draft": mail_rules.recipients_check,
     "mail.send": mail_rules.recipients_check,
