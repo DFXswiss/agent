@@ -6,16 +6,16 @@ A test file that fits this rule and is on neither the list nor this inventory is
 
 ## The scan
 
-Every file of `tests/platform` and every Vitest file of the web project `node` ran once without PostgreSQL and without network, on four CPUs.
-101 files are light and on the list; the other files fall into these categories.
+The files of `tests/platform` and the Vitest files of the web project `node` ran once each without PostgreSQL and with only the loopback network, 1974 of the 1982 test files there at the time of this change.
+113 files are light and on the list; the other scanned files fall into these categories.
 
 | Category | Files | Meaning |
 | --- | --- | --- |
-| postgres | 860 | needs the test PostgreSQL |
-| logic | 688 | tests code and checks no repository file |
+| postgres | 898 | needs the test PostgreSQL |
+| logic | 709 | tests code and checks no repository file |
 | network | 205 | needs a socket to a service or the internet |
 | fails-here | 29 | needs root, a tool or an install the job lacks |
-| slow | 10 | passes, in more than 10 s, and either checks no repository file or takes more than 30 s |
+| slow | 11 | passes, in more than 10 s, and either checks no repository file or takes more than 30 s |
 | browser | 5 | needs Playwright and Chromium |
 | git-history | 4 | needs `origin/develop` or GitHub |
 
