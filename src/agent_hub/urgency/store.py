@@ -333,15 +333,16 @@ ORGS_OPEN = "SELECT DISTINCT org_id FROM hub.urgency_hold WHERE org_id = ANY(%s)
 """Which of the given organizations have an open hold at all (the partial index `urgency_hold_org`)."""
 ORGS_HELD = (
     "WITH held AS (SELECT h.org_id, count(DISTINCT h.task_id) AS n FROM hub.urgency_hold h"
-    " JOIN hub.session s ON s.id = h.session_id JOIN hub.task t ON t.id = h.task_id"
+    " JOIN hub.session s ON s.id = h.session_id"
     " WHERE h.org_id = ANY(%(orgs)s) AND h.released_at IS NULL AND s.state <> ALL(%(ended)s)"
-    " AND t.wg_id = ANY(%(wgs)s) GROUP BY h.org_id)"
+    " AND s.wg_id = ANY(%(wgs)s) GROUP BY h.org_id)"
     " SELECT held.org_id, held.n, g.free_percent, f.free_percent FROM held"
     " LEFT JOIN hub.urgency_figure g ON g.org_id = held.org_id AND g.variant = 'general' AND g.computed_at > %(fresh)s"
     " LEFT JOIN hub.urgency_figure f ON f.org_id = held.org_id AND f.variant = 'fable' AND f.computed_at > %(fresh)s"
 )
-"""Per organization of the given ones the held tasks in the given workgroups (live sessions with an open hold) and its
-kept figure of each variant computed within `rule.STALE`: one statement for all of them."""
+"""Per organization of the given ones the held tasks in the given workgroups (live sessions with an open hold; the
+workgroup of the session, its task's) and its kept figure of each variant computed within `rule.STALE`: one statement
+for all of them, over the partial index of the open holds per organization and the session's primary key."""
 
 
 def summary_holds(connection: Connection, user: UUID | str, now: datetime) -> dict[str, Any]:
