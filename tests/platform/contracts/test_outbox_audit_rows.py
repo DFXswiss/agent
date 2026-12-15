@@ -79,6 +79,17 @@ def test_a_ci_job_target_that_is_not_opaque_is_refused_by_the_outbox_model() -> 
     assert audit_refusal({**first, "target_id": "ci:" + "0a" * 12}) is None
 
 
+def test_a_ci_job_whose_cores_are_no_size_of_a_class_is_refused_by_the_outbox_model() -> None:
+    """ADR-1085 D1, D15: `ci.job` names the cores of a size of a class table (`common.json#/$defs/vm_cpus`); the
+    contract refuses the fixture in `test_schemas.py`, the hub's model (`CiJob`) here - 13 and 3 cores alike."""
+    thirteen = load_json(CONTRACTS / "fixtures" / "outbox" / "audit" / "invalid" / "ci-job-cpus-thirteen.json")
+    assert thirteen["detail"]["cpus"] == 13
+    assert audit_refusal(thirteen) == "outbox model: request_invalid"
+    assert audit_refusal({**thirteen, "detail": {**thirteen["detail"], "cpus": 3}}) == "outbox model: request_invalid"
+    for cpus in (1, 2, 4, 8, 12, 16):
+        assert audit_refusal({**thirteen, "detail": {**thirteen["detail"], "cpus": cpus}}) is None, cpus
+
+
 def test_every_audit_action_with_a_detail_schema_has_keys_the_chain_accepts() -> None:
     """The hub's own rows pass `validate_row` as well; a key the guard refuses would fail every append of it."""
     refused = {

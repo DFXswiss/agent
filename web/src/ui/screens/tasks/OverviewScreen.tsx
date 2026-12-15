@@ -34,7 +34,7 @@
 // exactly the tasks of that situation, as the hub's attention list of the route's organization (across the readable
 // workgroups, paged by the hub), and the other filters give way to it.
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
@@ -73,6 +73,7 @@ import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { CaptureForm } from './CaptureForm';
+import { FirstTask } from './FirstTask';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
@@ -570,11 +571,10 @@ export function OverviewScreen() {
     return field !== null && fields.some((def) => def.id === field && def.unique === true);
   });
   const writable = writableWorkgroups(state, userId);
-  const home = `/o/${encodeURIComponent(org)}`;
   // the sub-page shell (ADR-796 C4): the way back to the landing page of the tasks and the heading
   const shell = {
     title: t('tasks.filter.situation.all'),
-    back: { to: `${home}/tasks`, label: t('tasks.overview.title') },
+    back: { to: `/o/${encodeURIComponent(org)}/tasks`, label: t('tasks.overview.title') },
     testId: 'tasks.overview',
     searchLabel: t('tasks.search.label'),
     searchPlaceholder: t('tasks.search.placeholder'),
@@ -641,20 +641,12 @@ export function OverviewScreen() {
       />
     );
   }
+  // no task yet: the empty state of the landing page of the tasks (`FirstTask`), also while the start page of net free
+  // is on (ADR-1189)
   const empty = filtered ? (
     <p className="text-gray-700">{t('tasks.overview.no-match')}</p>
   ) : (
-    <div className="flex flex-col items-start gap-2 text-gray-700">
-      <p>{t('tasks.overview.empty')}</p>
-      <p>{t('tasks.overview.how')}</p>
-      <Link
-        className="flex min-h-11 items-center rounded bg-blue-700 px-4 text-white"
-        to={home}
-        data-testid="tasks.overview.create"
-      >
-        {t('tasks.overview.create')}
-      </Link>
-    </div>
+    <FirstTask org={org} state={state} userId={userId} directory={directory} />
   );
   // the filters with controls of their own behind "More filters" that are set (C5): each a chip of the shell's filter
   // bar that removes it. A filter the table shows in the header of a column is named there only, as before; the bar
