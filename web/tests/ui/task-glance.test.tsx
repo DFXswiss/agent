@@ -99,6 +99,8 @@ interface Options {
   readonly before?: (t: TaskWorld) => void;
   /** The full list of the pull requests (`/o/:org/t/:task/pulls`) instead of the task page. */
   readonly all?: boolean;
+  /** Act as a plain member (not admin) of the organization. */
+  readonly member?: boolean;
   /** The pull requests the task's tab "Pull requests" lists (its links, sealed as a device seals them). */
   readonly linked?: readonly {
     readonly repo: string;
@@ -126,7 +128,7 @@ const base = (_t: TaskWorld, row: TaskRow, overrides: Json = {}): Json => ({
 });
 
 async function glancePage(options: Options = {}) {
-  const t = await taskWorld();
+  const t = await taskWorld({ member: options.member ?? false });
   const row = taskRow(t, {
     number: 42,
     state: 'working',
@@ -748,6 +750,14 @@ describe('the pull requests', () => {
   });
 });
 
+describe('a plain member of a private organization', () => {
+  it('sees the glance of the task, without the right to assign a computer', async () => {
+    // not an admin: the right to assign follows from a private organization and the right to write the workgroup
+    await glancePage({ member: true });
+    expect(await shown()).toBeVisible();
+  });
+});
+
 describe('the full list of the pull requests (/o/:org/t/:task/pulls)', () => {
   /** `count` open pull requests, the newest (highest number) first as the hub orders them. */
   const many = (count: number): Json[] =>
@@ -798,6 +808,22 @@ describe('the full list of the pull requests (/o/:org/t/:task/pulls)', () => {
     fireEvent.change(screen.getByTestId('glance.pulls.page.sort'), { target: { value: 'oldest' } });
     await waitFor(() => expect(router.state.location.search).toBe('?sort=oldest'));
     expect(screen.getAllByTestId('glance.pull')[0]).toHaveAttribute('data-number', '30');
+  });
+
+  it('orders pull requests opened at the same time by their number', async () => {
+    const same = '2026-11-22T10:00:00.000Z';
+    const pulls = [
+      { ...DRAFT, number: 7, created_at: same },
+      { ...DRAFT, number: 9, created_at: same },
+      { ...DRAFT, number: 8, created_at: same },
+    ];
+    await glancePage({ all: true, glance: (w, row) => base(w, row, { pulls, pulls_total: 3 }) });
+    await waitFor(() => expect(screen.getAllByTestId('glance.pull')).toHaveLength(3));
+    expect(screen.getAllByTestId('glance.pull').map((node) => node.dataset.number)).toEqual(['9', '8', '7']);
+    fireEvent.change(screen.getByTestId('glance.pulls.page.sort'), { target: { value: 'oldest' } });
+    await waitFor(() =>
+      expect(screen.getAllByTestId('glance.pull').map((node) => node.dataset.number)).toEqual(['7', '8', '9']),
+    );
   });
 
   it('searches by repository, number, title and branch', async () => {
