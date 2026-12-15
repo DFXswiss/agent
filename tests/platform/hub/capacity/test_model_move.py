@@ -44,8 +44,10 @@ def test_a_follow_up_after_a_move_without_room_goes_to_the_device_that_runs_the_
     # a person's choice, not the role model the hub stored on the new task (ADR-1012 section 4)
     desk.execute("UPDATE hub.task SET model_id = %s, model_by_role = false WHERE id = %s", MODEL, task)
     third = moves.device(ROOM)
-    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = ANY(%s::uuid[])", [moves.short.id, third.id])
-    desk.execute("UPDATE hub.device SET features = '{task.model}' WHERE id = %s", moves.room.id)
+    desk.execute(
+        "UPDATE hub.device SET features = '{capacity.move}' WHERE id = ANY(%s::uuid[])", [moves.short.id, third.id]
+    )
+    desk.execute("UPDATE hub.device SET features = '{task.model,capacity.move}' WHERE id = %s", moves.room.id)
     moves.make_short()
     assert moves.run() == 1
     desk.hub.clock.advance(marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW + 1)
@@ -70,9 +72,10 @@ def _stale_scene(moves: Moves, *, model: bool) -> tuple[str, str, Actor]:
     desk.offline(capable)
     task, session = moves.task()
     desk.execute(
-        "UPDATE hub.device SET features = '{task.model}' WHERE id = ANY(%s::uuid[])", [moves.short.id, capable.id]
+        "UPDATE hub.device SET features = '{task.model,capacity.move}' WHERE id = ANY(%s::uuid[])",
+        [moves.short.id, capable.id],
     )
-    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", moves.room.id)
+    desk.execute("UPDATE hub.device SET features = '{capacity.move}' WHERE id = %s", moves.room.id)
     if model:
         # a person's choice, not the role model the hub stored on the new task (ADR-1012 section 4)
         desk.execute("UPDATE hub.task SET model_id = %s, model_by_role = false WHERE id = %s", MODEL, task)

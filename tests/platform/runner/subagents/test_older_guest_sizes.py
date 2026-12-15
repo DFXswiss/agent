@@ -7,15 +7,12 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_runner import vm_size
-from agent_runner.operations.extensions import OperationFailed
 from agent_runner.subagents import guest_features
-from agent_runner.workvm import testrun
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -69,35 +66,6 @@ def test_every_gate_of_an_answer_has_its_older_form() -> None:
     ],
 )
 def test_the_runner_reads_the_hubs_default_size(desired: Any, expected: int | None) -> None:
+    """The device state's `default_cpus`; `test.run`, `workvm.request` and the implicit start apply it through a real
+    `WorkVms` (`tests/platform/runner/workvm/test_manager.py`)."""
     assert vm_size.default_cpus(desired) == expected
-
-
-@pytest.mark.parametrize(("requested", "hub", "expected"), [(None, 1, 1), (2, 1, 2), (None, None, None)])
-def test_a_test_run_without_a_size_gets_the_hubs_default(
-    monkeypatch: pytest.MonkeyPatch, requested: int | None, hub: int | None, expected: int | None
-) -> None:
-    """`test.run` without `cpus` and without a declaration, of any guest: the hub's default of 1 core (KONZEPT E-84
-    point 2); named cores win; a visible refusal while the hub names no default."""
-
-    async def declared(*_args: Any) -> None:
-        return None
-
-    monkeypatch.setattr(testrun.resources, "declared", declared)
-
-    def size_for(need: Any, cpus: int | None = None) -> Any:
-        return None if cpus is None else SimpleNamespace(cpus=cpus)
-
-    def default_cpus() -> int:
-        if hub is None:
-            raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.DEFAULT_MISSING))
-        return hub
-
-    runs: Any = SimpleNamespace(workvms=SimpleNamespace(size_for=size_for, default_cpus=default_cpus))
-    params = {"kind": "unit", "command": "true"}
-    choose = testrun.TestRuns._choice
-    if expected is None:
-        with pytest.raises(OperationFailed) as caught:
-            asyncio.run(choose(runs, Path("x.tar"), params, requested))
-        assert caught.value.message == vm_size.message(vm_size.DEFAULT_MISSING)
-    else:
-        assert asyncio.run(choose(runs, Path("x.tar"), params, requested)).cpus == expected

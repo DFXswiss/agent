@@ -760,7 +760,9 @@ def test_a_held_back_prompt_is_withdrawn_once_the_device_holds_it_again(moves: M
     assert moves.run() == 1
     follow = moves.prompt(task)
     # the device announced `prompt.withdraw` on its live channel (`agent_hub.device.features`)
-    moves.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw"], moves.short.id)
+    moves.desk.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw", "capacity.move"], moves.short.id
+    )
     response = moves.desk.scene.writer.browser.post(f"/v1/tasks/{task}/prompts/{follow}/withdraw", json={})
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "withdrawing"

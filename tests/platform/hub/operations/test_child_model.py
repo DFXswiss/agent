@@ -47,7 +47,8 @@ def _room(ops: Ops, device: Actor, *, children: float = 3) -> None:
 
 
 def _announce(ops: Ops, device: Actor, on: bool = True) -> None:
-    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["task.model"] if on else [], device.id)
+    found = ["task.model", "capacity.move"] if on else ["capacity.move"]  # every runner of the scene takes moves
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", found, device.id)
 
 
 def _choose_model(ops: Ops, task: str) -> None:

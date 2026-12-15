@@ -621,11 +621,16 @@ def room_key(item: Candidate, fit: Fit) -> tuple[int, int, int]:
 
 def strain_key(capacity: Capacity, slots_free: int | None = None) -> tuple[int, int, int]:
     """`room_key` of a device's capacity alone: `slots_free` the free slots after its pending sessions' new VMs, the
-    reported `vm_slots_free` without them (a device a task waits on, `agent_hub.capacity.stuck`)."""
+    reported `vm_slots_free` without them (a device a task waits on, `agent_hub.capacity.stuck`). A strained device
+    never has the key `NOT_STRAINED`: one strained by its queue counts at least one queued VM, also when only the reason
+    `queued` says so (an older runner without `vms_queued`)."""
     strains = capacity.strain(slots_free)
     if not strains:
         return NOT_STRAINED
-    return (int(STRAIN_SLOTS in strains), int(STRAIN_MEMORY in strains), capacity.optional.get("vms_queued", 0))
+    queued = int(capacity.optional.get("vms_queued", 0))
+    if STRAIN_QUEUE in strains:
+        queued = max(queued, 1)
+    return (int(STRAIN_SLOTS in strains), int(STRAIN_MEMORY in strains), queued)
 
 
 def _not_eligible(judged: Judged) -> str:

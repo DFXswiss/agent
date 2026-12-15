@@ -40,9 +40,15 @@ A third path is no new session at all: the work VMs of a session start on its ow
 6. **No switch** (the owner's rule of 2026-12-15 through the orchestrator, in its words: "a bug fix never sits behind a feature switch"; placing work on a full device while others have room is a bug).
    The hub switch `AGENT_HUB_CAPACITY_MOVE` (`HubConfig.capacity_move`) is removed from every code path.
    Always on, in every environment: the least loaded placement, a child leaving a strained parent device, the moves of ADR-631 off a short device (the job, the prompt path, the end of a turn), the held prompts and refused operations of a moving task.
-   So are the release requests, `capacity_move: {api: 1}` in every device state and the early moves of decision 5.
+   So are the release requests, `capacity_move: {api: 1}` in the device state and the early moves of decision 5.
    A hub whose environment still sets the variable starts, ignores it and names it once as retired (`agent_hub.config.RETIRED_VARIABLES`); no operator has to do anything for it.
-   This amends ADR-631 (its gate), ADR-953 (its "whatever the gate says"), ADR-775 section 3 (`outside_claims` needs only the log login) and every older text that names the switch.
+   Protocol compatibility is no switch: the runner announces the feature `capacity.move` (`agent_hub.device.features.CAPACITY_MOVE`, `agent_runner.sync.ws.FEATURES`), and the hub uses these parts only with devices that announced it.
+   An older runner's parser refuses the answer `child_elsewhere`, and an older runner does not claim a start outside the permitted access (contracts/changes/ADR-631.md, ADR-775 section 3).
+   So a child goes elsewhere only when the parent's device and the child's both announced the feature (`agent_hub.operations.placement.device_for`).
+   A move of ADR-631 and an early move of decision 5 go only from and to such devices (`agent_hub.capacity.room.for_moves`).
+   `capacity_move` and `outside_claims` are sent only to such a device (`agent_hub.capacity.device_state`, `agent_hub.loki.device_state`).
+   A device without the feature keeps the behaviour it had before: its children stay with it, no move of ADR-631 asks it to release a session, and the queue moves of ADR-953 after 600 s stay as they were.
+   This amends ADR-631 (its gate), ADR-953 (its "whatever the gate says"), ADR-775 section 3 (`outside_claims` needs the log login and a runner of `capacity.move`) and every older text that names the switch.
 
 The same day the owner decided the other half of the task through the orchestrator, in the owner's words: „wenn man nichts mitgibt bekommt man 1 Kern“ - default = 1 core when no size is given, for every guest.
 It is recorded in [KONZEPT E-84](../KONZEPT.md#e-84) point 2 (also in `CONTRIBUTING.md` and `REVIEW.md`).

@@ -19,6 +19,11 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
 - else the first other candidate with room, the least strained first (`room_key`) and the scheduler's order among
   equals; with none, the parent's device as today.
 
+**Protocol compatibility** (ADR-1284 decision 6, no switch): a child goes elsewhere only when the parent's device and
+the child's both announced `capacity.move` (`agent_hub.device.features.CAPACITY_MOVE`): an older runner's parser refuses
+the answer `child_elsewhere`, and an older runner does not take a remote child. A parent on a device without it keeps
+its child, as before; a candidate without it is passed over.
+
 **The task's model** (ADR-641 section 2 as amended 2026-12-12): when the task's model is chosen and the parent's
 device has not announced `task.model` (`outdated_parent`; its runner would run the access default instead of the
 model), a subagent of such a parent is refused until the device is updated or the model cleared: `device_for` answers
@@ -56,7 +61,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.capacity import room as capacity_room
-from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, announced, outdated_devices
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, TASK_MODEL, announced, outdated_devices
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import NOT_STRAINED, Candidate, room_key
 from agent_hub.sessions.taskstate import TaskRow
@@ -141,8 +146,8 @@ def device_for(
         return None
     if setting and outdated_for_setting(connection, parent_device):
         return None
-    if _bound(connection, task):
-        return parent_device
+    if _bound(connection, task) or not announced(connection, parent_device, CAPACITY_MOVE):
+        return parent_device  # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6)
     # only devices that run the task's program (ADR-1027, `load.with_runtime`): the parent's device runs it already
     found = load.for_model(
         connection,
@@ -156,7 +161,9 @@ def device_for(
     for item, fit in judged:
         if item.device_id == own and room_key(item, fit) == NOT_STRAINED and room(connection, item, now):
             return parent_device
+    # a child elsewhere only on a device whose runner takes a remote child (`capacity.move`)
+    older = set(outdated_devices(connection, [item.device_id for item, _fit in judged], CAPACITY_MOVE))
     for item, _fit in judged:
-        if item.device_id != own and room(connection, item, now):
+        if item.device_id != own and item.device_id not in older and room(connection, item, now):
             return UUID(item.device_id)
     return parent_device

@@ -211,8 +211,8 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
         if stale:  # a flag of an earlier turn never keeps this turn's flag from being the rule's (`_cut`'s COALESCE)
             connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task.id,))
         chosen = room.plan(connection, task, item.device, now, online)
-        if item.early:  # only a clearly less strained device (`early_candidates`)
-            chosen = early_candidates(chosen, item.device.capacity)
+        if item.early:  # only a clearly less strained device (`early_candidates`), between devices of `capacity.move`
+            chosen = room.for_moves(connection, early_candidates(chosen, item.device.capacity))
         need = chosen.need_mib
         if not chosen.candidates and item.early:
             return None  # no `no_room` before `STUCK_QUEUE_SECONDS`: the start may still get a slot here

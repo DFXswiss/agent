@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.device.features import MODEL_ACCESS_ORDER
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.models.access import SHARED
 from tests.platform.hub.capacity.test_moves import ROOM, Moves, _cut_scene
 from tests.platform.hub.device.support import Fleet
@@ -47,7 +47,9 @@ def _scene(keys: Keys) -> tuple[Desk, str]:
     desk: Desk = keys.bill.meter.desk
     pooled = _further(keys, keys.bill.scene.writer.id, 20)
     _dfx(keys)
-    keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], keys.device.id)
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], keys.device.id
+    )
     desk.online(keys.device)
     return desk, pooled
 
@@ -90,7 +92,10 @@ def _further_device(keys: Keys, desk: Desk, capacity: dict[str, int] | None = No
     device: Actor = world.device()
     world.join(desk.scene.draft, device, wgs={desk.wg: "device"})
     keys.execute(
-        "UPDATE hub.device SET owner_org = %s, features = %s WHERE id = %s", keys.org, [MODEL_ACCESS_ORDER], device.id
+        "UPDATE hub.device SET owner_org = %s, features = %s WHERE id = %s",
+        keys.org,
+        [MODEL_ACCESS_ORDER, CAPACITY_MOVE],
+        device.id,
     )
     desk.online(device, capacity)
     keys.plan()

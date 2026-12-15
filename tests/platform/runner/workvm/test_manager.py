@@ -29,7 +29,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
-from agent_runner.workvm import firewall, image, jobs, records, sync
+from agent_runner.workvm import firewall, image, jobs, records, resources, sync, testrun
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
@@ -1744,6 +1744,37 @@ def sized_guest(world: World) -> None:
 def hub_names(vms: WorkVms, cpus: int | None = 1) -> None:
     """The device state names `default_cpus` (`cpus`; None: an older hub that names none)."""
     vms.deps.default_cpus = lambda: cpus
+
+
+@pytest.mark.parametrize(("requested", "hub", "expected"), [(None, 1, 1), (4, 1, 4), (None, None, None)])
+def test_a_test_run_without_a_size_gets_the_hubs_default_through_the_real_test_runs(
+    world: World, monkeypatch: pytest.MonkeyPatch, requested: int | None, hub: int | None, expected: int | None
+) -> None:
+    """`test.run` without `cpus` and without a declaration (KONZEPT E-84 point 2), through a real `TestRuns` over a real
+    `WorkVms` and its `deps.default_cpus`: the hub's default of 1 core (2 GiB); named cores win; while the hub names
+    no default a visible refusal with `DEFAULT_MISSING`."""
+
+    async def declared(*_args: Any) -> None:
+        return None  # the command's script declares nothing
+
+    monkeypatch.setattr(resources, "declared", declared)
+
+    async def body(vms: WorkVms) -> Any:
+        hub_names(vms, hub)
+        store = testrun.Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log)
+        runs = testrun.TestRuns(workvms=vms, store=store, poll_seconds=0.0)
+        try:
+            return await runs._choice(Path("export.tar"), {"kind": "unit", "command": "true"}, requested)
+        except OperationFailed as failed:
+            return failed
+
+    found = world.run(body)
+    if expected is None:
+        assert isinstance(found, OperationFailed)
+        assert (found.code, found.message) == (vm_size.CODE, vm_size.message(vm_size.DEFAULT_MISSING))
+    else:
+        assert isinstance(found, resources.Choice)
+        assert (found.cpus, found.memory_mib) == (expected, expected * 2048)
 
 
 GUESTS = pytest.mark.parametrize("current", [True, False], ids=["current-guest", "older-guest"])

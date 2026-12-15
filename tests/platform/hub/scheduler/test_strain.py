@@ -18,6 +18,7 @@ import pytest
 
 from agent_hub.capacity.room import eligible, has_room
 from agent_hub.scheduler.core import (
+    NOT_STRAINED,
     RUNNING,
     STRAIN_MEMORY,
     STRAIN_QUEUE,
@@ -31,6 +32,7 @@ from agent_hub.scheduler.core import (
     Vm,
     choose,
     judge,
+    strain_key,
 )
 
 MINI = "01900000-0000-7000-8000-00000000000a"
@@ -237,6 +239,19 @@ def test_the_order_of_strained_devices(better: Capacity, worse: Capacity) -> Non
     shorter queue decide before the score, which is lower on the worse device in every case."""
     decision = placed(device(ULTRA, better, 90), device(MINI, worse, 5, vm=True))
     assert decision.device_id == ULTRA
+
+
+def test_a_device_strained_only_by_the_reason_queued_is_never_unstrained_in_the_key() -> None:
+    """Review 2 of #1284: a device strained by its queue only through the warning's reason `queued` (no `vms_queued`
+    above 0) counts one queued VM in its key, so a child's parent on such a device is not kept as if it were not
+    strained (`agent_hub.operations.placement.device_for`), and it comes after a device that is not strained."""
+    queued_reason = studio(memory_queued_mib=95000)
+    assert queued_reason.optional.get("vms_queued", 0) == 0
+    assert queued_reason.strain() == (STRAIN_QUEUE,)
+    assert strain_key(queued_reason) == (0, 0, 1)
+    assert strain_key(queued_reason) != NOT_STRAINED
+    assert strain_key(studio()) == NOT_STRAINED
+    assert strain_key(studio(vms_queued=3)) == (0, 0, 3)
 
 
 def test_the_targets_of_a_move_or_a_child_keep_the_order_of_the_scores() -> None:

@@ -34,7 +34,9 @@
   candidates and their room without a lock (`room.plan`); under the audit lock only the bookings are read again
   (`room.pick`).
 - **No gate** (ADR-1284, the owner's rule of 2026-12-15 that a bug fix never sits behind a switch): every path above
-  always runs; the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone.
+  always runs; the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone. Protocol compatibility instead (ADR-1284
+  decision 6): a move of ADR-631 goes only from and to devices whose runner announced `capacity.move`
+  (`room.for_moves`); a device without it is never asked to release by this module, as before.
 """
 
 from __future__ import annotations
@@ -170,8 +172,8 @@ def consider(
     """Ask the device to release the main session of `pair` (task, session) (module docstring, the job); whether it
     was asked. `chosen` is the room the caller computed already (the queue rule of ADR-953, `stuck`)."""
     task_id, session_id = pair
-    if chosen is None:
-        chosen = room.plan(connection, _task(connection, task_id), device, now, online)
+    if chosen is None:  # a move of ADR-631: only between devices that announced `capacity.move` (`room.for_moves`)
+        chosen = room.for_moves(connection, room.plan(connection, _task(connection, task_id), device, now, online))
     state = _locked(connection, device, pair, now) if chosen.candidates else None
     if state is not None and requested_lately(connection, device.device_id, now) >= REBALANCE_PER_ROUND:
         return False
@@ -259,7 +261,9 @@ def prepare(connection: Connection, config: Any, task_id: UUID, now: datetime) -
     source = room.device(connection, row[1], now)
     if not room.is_short(source):
         return None
-    chosen = room.plan(connection, _task(connection, task_id), source, now, config.device_online_seconds)
+    chosen = room.for_moves(
+        connection, room.plan(connection, _task(connection, task_id), source, now, config.device_online_seconds)
+    )
     return Early(str(row[0]), chosen, now) if chosen.candidates else None
 
 
@@ -326,7 +330,9 @@ def prepare_after_turn(
     source = room.device(connection, row[0], now)
     if not queue and not room.is_short(source):
         return AfterTurn(None, now)
-    return AfterTurn(room.plan(connection, TaskRow(*row[3:]), source, now, online), now, queue)
+    chosen = room.plan(connection, TaskRow(*row[3:]), source, now, online)
+    # a flag of ADR-631 moves only between devices that announced `capacity.move`; one of ADR-953 as before
+    return AfterTurn(chosen if queue else room.for_moves(connection, chosen), now, queue)
 
 
 def after_turn(

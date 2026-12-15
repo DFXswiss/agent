@@ -18,7 +18,7 @@ import pytest
 
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import MODEL_ACCESS_ORDER
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.operations import placement, remote
 from agent_hub.scheduler.core import Candidate, Capacity
 from agent_hub.stream.publish import MemoryPublisher
@@ -121,6 +121,98 @@ def test_a_child_of_a_short_parent_device_always_starts_where_there_is_room(ops:
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
 
 
+def _strained(ops: Ops, device: Actor, *, queued: int, children: float = 3) -> None:
+    """The device has the RAM of `children` children and its capacity warning off, but `queued` work VMs wait in its
+    queue: strained by `queue` (`agent_hub.scheduler.core.Capacity.strain`), not short."""
+    ops.desk.set_capacity(
+        device,
+        {
+            **CAPACITY,
+            "vm_memory_budget_mib": BUDGET,
+            "memory_free_mib": int(children * placement.CHILD_MIB),
+            "vms_queued": queued,
+        },
+    )
+
+
+def _third(ops: Ops) -> Actor:
+    """A third org device of the workgroup, online (with the features of a current runner)."""
+    world = ops.desk.scene.world
+    third: Actor = world.device()
+    world.join(ops.desk.scene.draft, third, wgs={ops.desk.wg: "device"})
+    ops.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", ops.desk.org, third.id)
+    ops.desk.online(third)
+    return third
+
+
+def _older(ops: Ops, device: Actor) -> None:
+    """The device's runner has not announced `capacity.move` (ADR-1284 decision 6)."""
+    older = ["log.trust", "log.agents_alongside"]
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", older, device.id)
+
+
+def test_a_child_leaves_a_strained_parent_device_that_is_not_short(ops: Ops) -> None:
+    """ADR-1284 on the database: the parent's device has RAM and its warning off, but work VMs wait in its queue, so
+    the child's work would wait there: the child goes to the device that is not strained."""
+    _task, parent = ops.session()
+    _strained(ops, ops.device, queued=2)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert answer.get("child_elsewhere") is True
+    assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
+
+
+def test_the_least_strained_device_takes_the_child_whatever_the_scores(ops: Ops) -> None:
+    """ADR-1284: of two devices with room, the one that is not strained takes the child before one with queued work
+    VMs, although its load score is higher."""
+    third = _third(ops)
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _strained(ops, ops.scene.other_device, queued=4)
+    _capacity(ops, third, children=3)
+    ops.desk.measure(ops.scene.other_device, 1, 1)  # the lowest score: chosen by the score alone
+    ops.desk.measure(third, 90, 60)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert answer.get("child_elsewhere") is True
+    assert _device_of(ops, answer["child_session_id"]) == third.id
+
+
+def test_without_room_on_another_device_the_child_stays_with_its_parent(ops: Ops) -> None:
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+def test_a_parent_on_an_older_runner_keeps_its_child_and_gets_no_capacity_move(ops: Ops) -> None:
+    """ADR-1284 decision 6, protocol compatibility: a runner that has not announced `capacity.move` refuses the answer
+    `child_elsewhere`, so its child stays with it although another device has room, and its device state carries no
+    `capacity_move`, as before; a current runner gets both."""
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _older(ops, ops.device)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert "capacity_move" not in _state(ops, ops.device)
+    assert _state(ops, ops.scene.other_device)["capacity_move"] == {"api": 1}
+
+
+def test_a_child_never_goes_to_an_older_runner(ops: Ops) -> None:
+    """The only device with room has not announced `capacity.move` (it would not take a remote child): the child
+    stays with its parent."""
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _older(ops, ops.scene.other_device)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
 def test_a_child_stays_on_its_parents_device_while_it_has_room(ops: Ops) -> None:
     _task, parent = ops.session()
     vm = ops.desk.vm(ops.device, "running")
@@ -187,7 +279,10 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on
         ops.hub.clock(),
         "claude-sonnet-5-5",
     )
-    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], ops.device.id)
+    ops.desk.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], ops.device.id
+    )
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CAPACITY_MOVE], ops.scene.other_device.id)
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=3)
     _operation, kept = ops.decide(parent, SUBAGENT)
@@ -196,7 +291,7 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on
     assert _device_of(ops, kept["child_session_id"]) == ops.device.id
     # once the other device announced the feature, the next child goes there
     other = ops.scene.other_device.id
-    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], other)
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], other)
     _operation, moved = ops.decide(parent, SUBAGENT)
     assert moved.get("child_elsewhere") is True
     assert _device_of(ops, moved["child_session_id"]) == other

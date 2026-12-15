@@ -74,7 +74,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "routed": [],
         "renewals": [],
     },
-    "capacity_move": {"api": 1},  # ADR-631: always, no gate since ADR-1284
+    "capacity_move": {"api": 1},  # ADR-631: to a runner of `capacity.move` (the tests' devices, ADR-1284 decision 6)
     "queue_move": {"api": 1},  # ADR-953 decision 4: always
     # CI-RETRY: the hub's retry schedule of the CI controller's checks, always (`agent_hub.capacity.ci_retry`)
     "ci_retry": {
