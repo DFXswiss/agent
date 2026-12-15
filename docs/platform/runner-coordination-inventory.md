@@ -5,7 +5,7 @@ Owner's rule [E-88](KONZEPT.md#e-88) (2026-12-15): hub work runs only on the hub
 This inventory lists, each with its class, what the runner's registries hold (daemon tasks, device request kinds, reconcile steps and WebSocket hints, `agent_runner.registry`), every route of the hub's device API the device's code names and every module of the device that calls GitHub.
 The device's code is `src/agent_runner`, `src/agent_guest` and the legacy modules the runner imports (the list of `test_runner_decisions.py`, ADR-820 section 1).
 It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) (rule [E-76](KONZEPT.md#e-76), decisions) for coordination.
-The guard `tests/platform/test_runner_coordination.py` keeps it true: the files of `tests/platform/runner_coordination/` name every entry, `execution.json` with its class and one file per work package (`P1.json` to `P12.json`, `P11a.json`) for the coordination it moves.
+The guard `tests/platform/test_runner_coordination.py` keeps it true: the files of `tests/platform/runner_coordination/` name every entry, `execution.json` with its class and one file per work package that still has entries (`P2.json` to `P12.json`, `P11a.json`; P1 is done) for the coordination it moves.
 Each package file has its own `ceiling`, which only goes down (`tests/platform/test_runner_coordination_ceiling.py`), so parallel work packages never edit the same file.
 What the guard does not cover (a function inside a module, a path the scan does not know) is listed under "Limits of the guard".
 
@@ -27,7 +27,6 @@ The daemon tasks of the runner's registry (`<area>/tasks.py:TASKS`); `src/agent_
 |---|---|---|
 | `github_branch_keeper` | `github/tasks.py` (watch, keeper, moved target) | P9 |
 | `github_approval_gate` | `github/approval_gate.py` | P10 |
-| `github_repo_overview` | `github/overview.py` | P1 |
 | `github_events` | `github/events.py` | P12 |
 | `github_operator_users` | `github/operator_audit.py` | P12 |
 | `telegram` | `telegram/tasks.py` | P12 |
@@ -132,7 +131,6 @@ The hint kinds of the runner's registry (`<area>/hints.py:HANDLERS`).
 | Hint | Module | Class |
 |---|---|---|
 | `github_events` | `github/hints.py` (wakes the event feed) | P12 |
-| `repo_overview` | `github/hints.py` | P1 |
 | `fix_order_now` | `github/hints.py` | execution:support |
 | `credentials` | `credentials/hints.py` | credential |
 | `browser` | `workvm/hints.py` | execution:session |
@@ -160,8 +158,8 @@ Paths are below `src/agent_runner`, except where a path names its package.
 - **Branch keeper and moved target** (P9, P4): `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py` and the batch reads `github/pullbatch.py`, in the task `github_branch_keeper`.
   - The keeper writes its notices to the session itself (`notice_of`, `github/keeper.py` line 1101, P4).
   - Moves to: the hub (open decisions D-4 and D-5), the hub's notices (P4).
-- **Repository overview** (P1): `github/overview.py`, `GET`/`POST /v1/device/repo-overview` and the hint `repo_overview`, retired by ADR-1137 section 9.
-  - Moves to: nothing; it is deleted.
+- **Repository overview** (P1, done): `github/overview.py`, `GET`/`POST /v1/device/repo-overview` and the hint `repo_overview`, retired by ADR-1137 section 9.
+  - Moves to: nothing; deleted by pull request #1317, together with `runner_coordination/P1.json`.
 - **Pull request state through a device** (P2): the device request `github.pull_status` (`github/requests.py`, `github/pull_status.py`), asked through `GET /v1/me/devices?purpose=pull_status` by `src/agent_platform/pulls.py`.
   - Its callers: `pr show` whenever the kept state is missing or not current (lines 43 and 44; `_with_states` reads stale states by default, `read_stale=True`, lines 613 and 631), with `--fresh` and for every kept conflict (lines 47 and 48, 780 to 782), `pr list --fresh` (lines 44 and 45) and `pr fix-conflicts`.
   - Moves to: answers from the hub's state.
@@ -195,7 +193,6 @@ The routes in the form the guard scans them (every field `{}`), except where a m
 | `GET`/`POST /v1/device/pr-watch` | P3 |
 | `POST /v1/device/auto-merge-attempts` | P6 |
 | `POST /v1/device/pr-outcomes` | P8 |
-| `GET`/`POST /v1/device/repo-overview` | P1 |
 | `PUT /v1/device/monitor/notices/{}` | P4 |
 | `GET /v1/device/github-events` | P12 |
 | `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` (the CI controller's lookup) | P11a |
@@ -213,7 +210,6 @@ Every module the guard finds (a GitHub API path, a GraphQL call or an identity c
 | `github/automerge.py` | P5 |
 | `github/pull_text.py` | P7 |
 | `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py`, `github/pullbatch.py` | P9 |
-| `github/overview.py` | P1 |
 | `github/pull_status.py` | P2 |
 | `contexts/outcomes.py`, `contexts/obligations.py` | P8 |
 | `github/approval_gate.py`, `agent_cli.a38_guard` | P10 |
@@ -229,7 +225,7 @@ Every module the guard finds (a GitHub API path, a GraphQL call or an identity c
 
 Each package is its own pull request: it moves its items to the hub, removes their entries from its own file `runner_coordination/<package>.json` and lowers that file's `ceiling`.
 
-- **P1** Delete the device reader of ADR-1035: `github/overview.py`, the task `github_repo_overview`, the hint `repo_overview` and `/v1/device/repo-overview`.
+- **P1** (done, pull request #1317) Delete the device reader of ADR-1035: `github/overview.py`, the task `github_repo_overview`, the hint `repo_overview` and `/v1/device/repo-overview`; its file `P1.json` is gone with its last entry.
 - **P2** `pr show`, `pr list --fresh` and `pr fix-conflicts` answer from the hub's state, also for a kept conflict; the request kind `github.pull_status` goes.
 - **P3** The watch's state comes from the hub's reader of ADR-1137: `github/watch.py`, `/v1/device/pr-watch`.
 - **P4** One route for orders from the hub to a session; the hub writes every notice (`monitor/notices.py`, the step `monitor`, the watch's `_told` with `automerge.tell_text` and its `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY`, the keeper's `notice_of`).
