@@ -390,7 +390,9 @@ coverage erase && coverage run -m pytest -m "not timing" && coverage combine && 
 pytest -m timing
 ```
 
-The test marked `volume` (`tests/platform/hub/volume`) is the test ADR-1191 section 7 requires: every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms, with its known violations in one list that only shrinks.
+The test marked `volume` (`tests/platform/hub/volume`) is the test ADR-1191 section 7 requires: every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms.
+A call that is not in its list of known violations (`KNOWN_OVER`) fails it with one request or statement over 100 ms; a listed call decides no verdict, because its violations are rare stalls, and is measured with 370 requests and reported at the end of every run.
+Every row of that list names its inventory entry and the run that last showed it over (`tests/platform/test_volume_known_over.py`), and only a person removes a row, after a re-measurement shows the call holding.
 It builds millions of rows and needs the machine alone, so it is heavy and runs only where `-m` names it: by hand with `make platform-volume`, never in a shard, a `timing` part or `make platform-ci` (`tests/platform/conftest.py`, `deselect_volume`).
 No workflow runs it yet; until one does, a person runs it before a merge that changes a call of its table.
 

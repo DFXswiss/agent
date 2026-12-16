@@ -117,6 +117,7 @@ LISTED = {
         "tests/platform/test_runner_only_hosts_vms.py",
         "tests/platform/test_skeleton.py",
         "tests/platform/test_text_only.py",
+        "tests/platform/test_volume_known_over.py",
         "tests/platform/test_without_person.py",
         "tests/platform/tool/test_modes.py",
         "tests/platform/tool/test_task_glance.py",

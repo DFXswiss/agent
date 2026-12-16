@@ -19,19 +19,24 @@ and replaced before the request): the plans and the catalog of that connection a
 pool's renewal. The cold page cache of the operating system is not produced here (the test cannot restart PostgreSQL
 or drop the caches of a runner); `uncertain` in the report says so.
 
-**The verdict** is strict and has one list of exceptions. A call over the bound - one request or one statement of it
-over 100 ms in any cell - fails the test, unless it is in `KNOWN_OVER`, the known violations of this scene with their
-entry of the inventory (`docs/platform/hub-call-inventory.md`, ADR-1191 section 7). A call of `KNOWN_OVER` that holds in
-every cell fails the test too: the list only shrinks. Its violations are sporadic, so it gets `LISTED_WARM` warm
-requests, enough to see a violation at its measured rate with probability 0.99 per run (the arithmetic is there). What
-remains: a listed call whose rate fell below that - repaired, or rarer by chance - is reported as held in this run
-and fails the test; that is the signal to measure it again and remove its row. A person removes the row, the test
-never does. No skip, no retry, no threshold above 100 ms, no percentile. For a listed call the report names its
-requests over 100 ms of all, its worst request and the statement profile of that request in both cells, so a run's
-log is the evidence for the inventory. An open call of ADR-1191 section 5 is no exception either: a call that holds
-by design (a long poll, a stream kept open) is measured as #1199 records it (a long poll to its answer, a stream to
-its start) and, if it is over, belongs in `KNOWN_OVER` with its entry like every other call, until the owner decides
-on it.
+**The verdict.** A call that is not in `KNOWN_OVER` with one request or one statement over 100 ms in any cell fails the
+test: strict, no skip, no retry, no threshold above 100 ms, no percentile. A call of `KNOWN_OVER` - a known violation
+of this scene with its entry of the inventory (`docs/platform/hub-call-inventory.md`, ADR-1191 section 7) - never
+decides the verdict: it is measured every run with `LISTED_WARM` warm requests and reported at the end of the output
+(section "known violations", one line each: over in this run, k of n, worst request and that request's statement
+profile; or held in this run, 0 of n) and as one JSON line (`volume-report-json:`, also written to the file named by
+`AGENT_HUB_VOLUME_REPORT` when set). Why: V1 and V7 break the bound in single stalls of one statement; on the same
+head ae7052b one run saw V1 hold (0 of 370) and the next saw it over (6 of 370), so a verdict that depended on a
+listed call would depend on chance and prove nothing. What the test proves: no unlisted measured call breaks the
+bound at this volume on the machine that ran it, and every listed call is measured and reported every run.
+
+The list stays honest by rule, not by chance: every row names its inventory entry and the run that last showed it
+over (date, head, k of n), and `tests/platform/test_volume_known_over.py` (a light consistency test) fails on a row
+without them or with an entry the inventory does not have. Removing a row is a person's change after a re-measurement
+that shows the call holding; the test never removes one. An open call of ADR-1191 section 5 is no exception: a call
+that holds by design (a long poll, a stream kept open) is measured as #1199 records it (a long poll to its answer, a
+stream to its start) and, if it is over, belongs in `KNOWN_OVER` with its entry like every other call, until the
+owner decides on it.
 
 **Adding a call** is one row of `CALLS`: its inventory entry, the method and route template as the timing labels the
 request, and how to send it (with an unmeasured preparation where the call needs one, such as a prompt to withdraw).
@@ -42,10 +47,12 @@ deselects it unless `-m` names it); it runs alone with `make platform-volume` (C
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -77,8 +84,11 @@ LISTED_WARM = 370
 V7 about 1 in 50 to 80), so 20 requests would often miss one and the call would read as holding. A call that still
 violates at rate p is seen in n requests with probability 1 - (1 - p)^n; 0.99 needs n >= ln(0.01) / ln(1 - p):
 for p = 1/20 n >= 4.605 / 0.0513 = 90, for p = 1/80 n >= 4.605 / 0.01258 = 367. So 370 for every listed call (the
-rarest measured rate); a listed call whose rate fell below 1/80 may hold in a run (module docstring, "The verdict")."""
+rarest measured rate). A listed call decides no verdict; the sample makes its report line say what it does
+(module docstring, "The verdict")."""
 COLD = 5
+REPORT_VARIABLE = "AGENT_HUB_VOLUME_REPORT"
+"""Names a file for the run's JSON document (for a workflow to keep as an artifact); unset: printed only."""
 PROFILED = 6
 """Statement shapes the report names for the slowest warm request of each call."""
 BOUND = timing.BUDGET_SECONDS
@@ -169,18 +179,30 @@ CALLS = (
     Call("M7", "GET", "/v1/workgroups/{wg}/tasks", Bench.workgroup_tasks),
     Call("P3", "GET", "/v1/me/host", Bench.host),
 )
-KNOWN_OVER: dict[str, str] = {
-    "GET /v1/device/state": (
-        "V1: the device state of a large batch (30 tasks, 420 main sessions) with every task's routing start; measured"
-        " here on 2026-12-16 in two runs: 1 of 20 warm requests over 100 ms (105.3 and 121.1 ms), 0 and 1 of 5 on"
-        " fresh connections (111.6 ms), no statement over; its 106 statements take up to 90.5 ms, none above 9.3 ms"
+
+
+@dataclass(frozen=True)
+class Known:
+    """A known violation of this scene (module docstring, "The verdict")."""
+
+    entry: str
+    """Its entry in the inventory (`docs/platform/hub-call-inventory.md`), the same as its row of `CALLS`."""
+    last_over: str
+    """The run that last showed it over the bound: `<date>, <head>, <k> of <n> <cell>` and what it saw."""
+
+
+KNOWN_OVER: dict[str, Known] = {
+    "GET /v1/device/state": Known(
+        "V1",
+        "2026-12-16, ae7052b, 6 of 370 warm (worst 154.7 ms; one read of context objects stalled 88.7 ms); the run"
+        " before on the same head held, 0 of 370",
     ),
-    "POST /v1/tasks": (
-        "V7: a new task; measured here on 2026-12-16 at this volume: 1 of 20 warm requests over 100 ms (102.0 ms) in"
-        " one of four runs (52.4 to 81.3 ms in the others), no statement over, as #1341 found 1 of 50 warm"
+    "POST /v1/tasks": Known(
+        "V7",
+        "2026-12-16, ae7052b, 3 of 370 warm (worst 200.0 ms; one read of credentials and their pool 105.8 ms)",
     ),
 }
-"""The calls of `CALLS` that break the bound in this scene, each with its inventory entry (module docstring)."""
+"""The calls of `CALLS` that break the bound in this scene; checked by `tests/platform/test_volume_known_over.py`."""
 
 
 @dataclass
@@ -332,24 +354,60 @@ def test_every_call_holds_100_ms_at_production_volume(
             for call in CALLS
             for line in cells[(call.name, False)].profile
         ),
-        *(
-            f"listed {call.entry} {call.name} on fresh connections, profile of the slowest request: {line}"
-            for call in CALLS
-            if call.name in KNOWN_OVER
-            for line in cells[(call.name, True)].profile
-        ),
-        *(
-            f"listed {call.entry} {call.name}: {'over the bound' if call.name in broken else 'HELD in this run'}"
-            for call in CALLS
-            if call.name in KNOWN_OVER
-        ),
+        "=== known violations (KNOWN_OVER: measured and reported every run, they decide no verdict) ===",
+        *(line for call in CALLS if call.name in KNOWN_OVER for line in known_lines(call, cells)),
     ]
     print("\n".join(report))
+    document = json.dumps(machine_report(found, cells), sort_keys=True)
+    print(f"volume-report-json: {document}")
+    target = os.environ.get(REPORT_VARIABLE)
+    if target:
+        Path(target).write_text(document + "\n", encoding="utf-8")
     assert set(KNOWN_OVER) <= {call.name for call in CALLS}
     unexpected = sorted(broken - set(KNOWN_OVER))
-    holding = sorted(set(KNOWN_OVER) - broken)
     assert not unexpected, f"over the bound and not in KNOWN_OVER: {unexpected}\n" + "\n".join(report)
-    assert not holding, (
-        f"in KNOWN_OVER but held in this run with {LISTED_WARM} warm requests: {holding} - measure them again and,"
-        " when they hold, a person removes their rows\n" + "\n".join(report)
-    )
+
+
+def known_lines(call: Call, cells: dict[tuple[str, bool], Cell]) -> list[str]:
+    """The report of a listed call: over in this run (k of n, worst, the statement profile of the worst request, per
+    cell) or held in this run (0 of n)."""
+    found: list[str] = []
+    for cold in (False, True):
+        cell = cells[(call.name, cold)]
+        where = "fresh connections" if cold else "warm"
+        if cell.broken:
+            found.append(
+                f"{call.entry} {call.name} {where}: over in this run: {cell.over} of {cell.requests}, worst"
+                f" {cell.longest * 1000:.1f} ms, statements over {cell.statements_over}"
+            )
+            found += [
+                f"{call.entry} {call.name} {where}: profile of the worst request: {line}" for line in cell.profile
+            ]
+        else:
+            found.append(f"{call.entry} {call.name} {where}: held in this run: 0 of {cell.requests}")
+    return found
+
+
+def machine_report(scene_counts: dict[str, int], cells: dict[tuple[str, bool], Cell]) -> dict[str, Any]:
+    """The run as one JSON document (module docstring, "The verdict"): the machine, the scene and every call's cells."""
+    return {
+        "date": datetime.now(UTC).date().isoformat(),
+        "head": os.environ.get("GITHUB_SHA"),
+        "machine": machine(),
+        "scene": scene_counts,
+        "calls": [
+            {
+                "entry": call.entry,
+                "call": call.name,
+                "cell": "fresh" if cold else "warm",
+                "listed": call.name in KNOWN_OVER,
+                "requests": cells[(call.name, cold)].requests,
+                "over": cells[(call.name, cold)].over,
+                "worst_ms": round(cells[(call.name, cold)].longest * 1000, 1),
+                "statements_over": cells[(call.name, cold)].statements_over,
+                "worst_statement_ms": round(cells[(call.name, cold)].longest_statement * 1000, 1),
+            }
+            for call in CALLS
+            for cold in (False, True)
+        ],
+    }
