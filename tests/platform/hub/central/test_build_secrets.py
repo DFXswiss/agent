@@ -123,7 +123,12 @@ def test_the_hub_stores_the_two_kinds_and_hands_them_to_the_executor(desk: Desk)
     items = [
         secretformat.seal(root, {**fields(kind, name, device=executor.id), "id": secret_id}, kem, body)
         for kind, name, secret_id, body in (
-            (secretformat.GITHUB_APP, "example-builds", "01a269d0-0000-7000-8000-0000000000b2", {"secret": PEM, "app_id": 1}),
+            (
+                secretformat.GITHUB_APP,
+                "example-builds",
+                "01a269d0-0000-7000-8000-0000000000b2",
+                {"secret": PEM, "app_id": 1},
+            ),
             (secretformat.REGISTRY_TOKEN, REGISTRY, "01a269d0-0000-7000-8000-0000000000b3", TOKEN),
         )
     ]

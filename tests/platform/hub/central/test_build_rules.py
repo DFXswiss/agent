@@ -201,7 +201,8 @@ def test_the_hub_stores_rules_and_refuses_what_does_not_fit(desk: Desk) -> None:
     answer = _store(desk, signed(other, id=OTHER_ID, label="api-beta", version=2))
     assert (answer["result"], answer.get("reason")) == ("refused", build_rules.LABEL_TAKEN)
     assert _store(desk, signed(other, id=OTHER_ID, label="api-stg"))["result"] == "stored"
-    # a newer version of the first rule; an older one is stale; the removal frees its image, tag and label
+    # a newer version of the first rule; an older one is stale; the removal frees its image and tag, while its label
+    # stays with its ID
     assert _store(desk, signed({**RULE, "cpus": 8}, version=2))["result"] == "stored"
     assert _store(desk, signed({**RULE, "cpus": 2}, version=1))["result"] == "conflict"
     assert _store(desk, signed(None, version=3))["result"] == "stored"

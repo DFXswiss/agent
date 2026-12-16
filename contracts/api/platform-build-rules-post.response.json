@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-build-rules-post.response.json",
   "title": "POST /v1/platform/build-rules response",
-  "description": "stored, kept (the same item again), stale (below the newest stored version), conflict (another item for a stored version) or refused with its reason (the content check, a conflict with another rule in force, or a label another rule in force holds).",
+  "description": "stored, kept (the same item again), stale (below the newest stored version), conflict (another item for a stored version) or refused with its reason (the content check, a conflict with another rule in force, label_taken for a label a version of another rule ID ever carried - a label belongs to one ID for good -, label_changed for a version that renames its rule, or task_unknown for a fixed task the hub does not know).",
   "type": "object",
   "properties": {
     "id": {

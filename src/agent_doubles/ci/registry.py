@@ -14,7 +14,6 @@ request (`pull` for `GET` and `HEAD`, `push` for `POST` and `PUT`); otherwise `4
 realm="<realm>",service="<service>",scope="repository:<image>:pull,push"` (`error="insufficient_scope"` when the token
 lacks the action):
 
-- `GET /v2/`: `401` with the realm and service (no scope) without a valid token, else `200 {}`;
 - `HEAD /v2/<image>/blobs/<digest>`: `200` with its length when the blob exists, else `404`;
 - `POST /v2/<image>/blobs/uploads/`: `202` with `Location` `https://<host>/v2/<image>/blobs/uploads/<id>?_state=<id>`
   as Docker Hub answers (only the path with `relative_location`);
@@ -25,7 +24,7 @@ lacks the action):
 - `HEAD` and `GET /v2/<image>/manifests/<tag or digest>`: `200` with `Content-Type`, `Docker-Content-Digest` (and the
   body for `GET`), `404` when unknown.
 
-`faults` lists one-shot answers by route key (`token`, `v2`, `blob`, `upload`, `upload_put`, `manifest_put`,
+`faults` lists one-shot answers by route key (`token`, `blob`, `upload`, `upload_put`, `manifest_put`,
 `manifest_head`, `manifest_get`, and `challenge` - the next request of an image, before its token is looked at, e.g. a
 challenge that names another realm): `(status, body)` or `(status, body, headers)` instead of the normal answer (e.g.
 `(500, {...})`, `(200, "not json")`, `(TIMEOUT, "")`, or `(201, {}, {"Docker-Content-Digest": <another digest>})` for a
@@ -145,10 +144,8 @@ class Registry:
 
     # -- the registry ------------------------------------------------------------------------------------------------
 
-    def _challenge(self, image: str | None, *, insufficient: bool = False) -> Answer:
-        parts = [f'realm="{self.realm}"', f'service="{self.service}"']
-        if image is not None:
-            parts.append(f'scope="repository:{image}:pull,push"')
+    def _challenge(self, image: str, *, insufficient: bool = False) -> Answer:
+        parts = [f'realm="{self.realm}"', f'service="{self.service}"', f'scope="repository:{image}:pull,push"']
         if insufficient:
             parts.append('error="insufficient_scope"')
         return self._json(
@@ -191,15 +188,9 @@ class Registry:
         answer = {"content-type": media, "docker-content-digest": digest, "content-length": str(len(content))}
         return 200, answer, b"" if method == "HEAD" else content
 
-    def _route(  # noqa: PLR0911, PLR0912 - one return per route and answer
+    def _route(  # noqa: PLR0911 - one return per route and answer
         self, method: str, path: str, query: str, headers: dict[str, str], body: bytes
     ) -> Answer:
-        if path == "/v2/" and method == "GET":
-            fault = self._fault("v2")
-            if fault is not None:
-                return fault
-            token = headers.get("authorization", "").removeprefix("Bearer ")
-            return self._json(200, {}) if token in self.issued else self._challenge(None)
         for pattern in (BLOB, UPLOADS, UPLOAD, MANIFEST):
             match = pattern.fullmatch(path)
             if match is None:

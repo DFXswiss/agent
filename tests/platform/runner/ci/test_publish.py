@@ -431,7 +431,7 @@ def test_an_archive_that_changed_after_its_check_is_not_pushed(tmp_path: Path) -
         publisher(registry()).publish(IMAGE, path, image, SHA, TAG)
 
 
-# -- the token check of `agent-ci registry set` -------------------------------------------------------------------
+# -- the registry double's own answers --------------------------------------------------------------------------
 
 
 def test_the_registry_double_answers_what_the_publisher_never_sends() -> None:
@@ -447,7 +447,7 @@ def test_the_registry_double_answers_what_the_publisher_never_sends() -> None:
         auth=(USERNAME, TOKEN),
     ).json()["token"]
     bearer = {"authorization": f"Bearer {token}"}
-    assert client.get(f"https://{HOST}/v2/", headers=bearer).status_code == 200
+    assert client.get(f"https://{HOST}/v2/", headers=bearer).status_code == 404  # no route the publisher uses
     assert client.put(f"https://{HOST}/v2/{IMAGE}/manifests/x", headers=bearer).status_code == 401  # pull only
     push = client.get(
         f"https://{TOKEN_HOST}/token", params={"scope": f"repository:{IMAGE}:pull,push"}, auth=(USERNAME, TOKEN)
