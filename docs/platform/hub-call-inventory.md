@@ -169,7 +169,7 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
 - Measured by #1300 (merged 2026-12-15).
 
-### M10
+### M33
 
 - Call: `GET /v1/device/pull` of a workgroup scope of 11,800,000 events (the size of the production scope of 2026-12-16 named in ADR-538 section 6a), warm, 40 requests per form, through the route with the device's signed request in the hub's test process.
 - Forms of #1392, with the state kinds one event in 200 / one in 20,000: the begin's first page (`kinds` of the begin, `heads=true`) median 17.3 / 13.8 ms, slowest 76.4 / 56.9 ms; a middle page 17.6 / 12.9 ms, slowest 72.5 / 52.4 ms; the last page 8.1 / 10.3 ms, slowest 11.3 / 12.9 ms.
@@ -480,7 +480,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/device/pr-outcomes` | device | plain | violation [V9](#v9) |
 | GET | `/v1/device/pr-watch` | device | plain | not measured |
 | POST | `/v1/device/pr-watch` | device | plain | open, section 5 |
-| GET | `/v1/device/pull` | device | plain | open, section 5; holds [M10](#m10) |
+| GET | `/v1/device/pull` | device | plain | open, section 5; holds [M33](#m33) |
 | POST | `/v1/device/relay-grants` | device | plain | not measured |
 | POST | `/v1/device/renewal-handovers` | device | plain | open, section 5 |
 | POST | `/v1/device/renewal-handovers/confirm` | device | plain | not measured |
