@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-16), on the owner's order "alles fixen" after develop turned red; the ruleset step of section 4 is a person's.
 Amends [ADR-902](902-no-ci-before-review-1.md) (the event `merge_group`, refused there, is allowed for `platform-pr-check` alone) and [ADR-957](957-fewer-ci-runs-per-head.md) (the canceller leaves the merge queue's branches alone).
 
+- [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60)
+- Deviates from DESIGN.md: no
 - Summary: Every pull request into develop is merged through GitHub's merge queue, which runs the required check `check` of `platform-pr-check` on the pull request's merge result with the newest develop (and with the entries ahead of it in the queue) and merges only when that run passed.
   Two pull requests that each pass alone can no longer turn develop red together.
 
@@ -32,7 +34,7 @@ The first run on the combined content was the push run of develop, after the mer
 ## 3. Decision
 
 1. `platform-pr-check.yml` names the event `merge_group` (`types: [checks_requested]`, `branches: [develop]`); its job runs for a queue run of develop (`startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/')`), and its fail-closed first step compares that branch with case, like the push and dispatch cases.
-2. `platform-static.yml` does not name the event: the ruleset requires `check` only, and a run that gates nothing would only take a runner.
+2. `platform-static.yml` does not name the event: the ruleset of section 4 requires `check` only, and a run that gates nothing would only take a runner.
    Its job condition and first step stay the same as `platform-pr-check`'s (one pinned form for every light job), so they hold the queue case, which never fires there.
 3. No other workflow may name `merge_group`; `tests/platform/test_ci_start_rule.py` keeps refusing it everywhere else (`QUEUE_FILES`, `QUEUE_TRIGGER`).
 4. The canceller `ci-cancel.yml` runs on a push of every branch but `gh-readonly-queue/**`: the queue's run of `check` is keyed by its branch, and a canceller run of the queue's push would join that group and cancel it.
@@ -43,7 +45,9 @@ The first run on the combined content was the push run of develop, after the mer
 The merge queue is a setting of the ruleset of develop, which only a person with admin rights on the repository changes:
 
 1. The merge of the hub (#1433, ADR-695) enqueues a finished pull request (GraphQL `enqueuePullRequest` with `expectedHeadOid` = the head it judged, or the asynchronous REST merge with `merge_action: merge_queue`), since GitHub refuses `PUT .../pulls/{n}/merge` with 405 on a base that requires a merge queue; a person merges with "Merge when ready".
-2. Only then a person turns on "Require merge queue" in the ruleset of develop: merge method squash (as today), the required check `check` (of `platform-pr-check`), "only merge non-failing pull requests", group size 1 to 5, and a check timeout of 30 minutes.
+2. Only then a person changes the ruleset of develop, which today requires no status check at all (its rules are deletion, non-fast-forward and pull request, squash only).
+   The person adds the required status check `check` (of `platform-pr-check`, from GitHub Actions): without a required check the queue would merge without waiting for any run.
+   The person turns on "Require merge queue": merge method squash (as today), "only merge non-failing pull requests", group size 1 to 5, and a check timeout of 30 minutes.
 3. Until step 2 nothing changes: no merge queue exists, so no `merge_group` run starts.
 
 ## 5. Consequences

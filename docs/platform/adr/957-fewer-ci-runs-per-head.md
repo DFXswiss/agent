@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-11); amends [ADR-902](902-no-ci-before-review-1.md) (section 1 points 1, 3 and 4: the light
 workflows' release trigger, the cancellers and the guard's `workflow_run`)
+Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): the canceller runs on a push of every branch but the merge queue's `gh-readonly-queue/**`.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
