@@ -973,6 +973,13 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      third level with a link to "Who used how much",
      the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (every one, never
      cut, ADR-788 §2 l: each group a windowed list, `subscriptions.shared`, §12.4); refreshed every minute.
+     While the hub has `multi_agent` on, the summary also names the user's own subscription login of the second agent
+     program (source `program`): the page shows it with the components of every other row (`programRow` from the
+     summary, as a token file's row comes from its entry), named by its provider's name ("Your <provider> subscription",
+     its record is sealed under the owner's `CK` like the first program's and is managed on "Model access", so this page
+     opens nothing of it), with its figure, its windows and its block in a group and a line of its own, its login on
+     "Model access" (`/subscriptions/access`) when its need asks for one, and "not verifiable" when the hub's verdict
+     does not verify it; the hub names none while the switch is off, so the page shows none.
      Every account names the source of its
      reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
      minutes is marked old.
@@ -3396,6 +3403,11 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
   ended for a log stored before 2026-12-12 (the log viewer of §5.2, text only, one page at a time);
   a check since then names only the size of its output and says "Full log not kept by the hub" (§5.4a).
+  A red check (`failed`, `timed_out`, `error`) whose event carries `tail` shows it in a closed `Disclosure` "Why it
+  failed (last 8 KiB of the output)" / "Warum es fehlschlug (letzte 8 KiB der Ausgabe)": the last 8 KiB of its output
+  with secrets masked by the runner, as text in a `<pre>`, and its check ID only behind the copy control of
+  `NameWithId` (C9) (`FailureTail`, `data-testid="ci.check.tail"`; ADR-080 clarification of 2026-12-16); an event
+  without the field shows nothing of it.
   There is no live log: a running check shows "After
   the end".
   An ended check that names its job (`job_id`) also offers the job's memory and CPU timeline below its row

@@ -16,7 +16,8 @@ registration runs in one transaction:
    the dedupe slot - the lock order events → audit → task → slot of every registration.
 3. Idempotency: the operation row is inserted in state `received` (transition 1, `at` = `requested_at`, by the
    device). An operation ID that exists already is a repetition: with the same content (session, task, workgroup,
-   type, `requested_at`, dedupe slot, params event, local check and its error code) the original decision is
+   type, `requested_at`, dedupe slot, params event, local check and its error code, the hand-over's `boot_key` and
+   `boot_sig`) the original decision is
    answered again with `"replayed": true`, otherwise `409 id_conflict`.
 4. The task row is locked (lock order of `agent_hub.sessions.taskstate`). While the task moves off a device short of
    room (ADR-631, no gate since ADR-1284: a release mark of one of its sessions is open, or its main session is
@@ -69,13 +70,18 @@ registration runs in one transaction:
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
    - H5/H6 with a dedupe slot: a held slot makes the operation a `duplicate` of its holder, otherwise the operation
      takes the slot for the type's window (`agent_hub.operations.dedupe`); without a slot it is accepted directly.
-   - Routing (rule E-62, ADR-538 section 4, step P1; `agent_hub.central.store.route_operation`): an accepted operation
-     that needs a credential goes to a central executor only when the registering runner announced `central.handover`
-     and an online valid central executor that announced `central.operations` serves the workgroup. The answer names it
-     (`executor_id`, also on a repetition): that device executes the operation and reports it, the session's device
-     does not; it gets the hint `reconcile`. Registration, rights and dedupe do not change; without such a pair the
-     session's device executes it as before.
-5. The decision is written: the operation row (`state`, `error_code`, `duplicate_of`, `decided_at`, `executor_id`),
+   - Routing (rule E-62, ADR-538 section 4b point 1, `limits.api` 6; `agent_hub.central.store.route_operation`): an
+     accepted operation goes to a central executor only when its registration names `handover: true` (with the
+     session's `boot_key` and the device's `boot_sig` over it, which the hub stores with the operation and never
+     checks: the executor verifies it), the registering runner announced `central.handover`, and the operation's newest
+     route of the pre-check (`agent_hub.central.transfers`) names that device and an executor that still serves the
+     session under the same certification - that executor. Such a registration the hub cannot route is `rejected` with
+     `params_lost` (nothing ran; a new attempt starts with a new route). The answer names the executor (`executor_id`,
+     also on a repetition): that device executes the operation and reports it, the session's device does not; it gets
+     the hint `reconcile`. Registration, rights and dedupe do not change; a registration without `handover` is executed
+     by the session's device as before.
+5. The decision is written: the operation row (`state`, `error_code`, `duplicate_of`, `decided_at`, `executor_id`;
+   `boot_key` and `boot_sig` of a hand-over come with the row of step 3),
    transition 2 (`at` = hub time, `by_id` NULL = the hub) and the audit row `operation.<state>` (actor: the
    requesting session as `main_agent`/`subagent` on behalf of the registration's `triggered_by` when it names an
    active member of the org, else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check,
@@ -158,10 +164,11 @@ from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
-from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
+from agent_hub.auth.fields import B64u32, B64u64, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device.features import (
     MODEL_ACCESS_ORDER,
     ORCHESTRATOR_LOOKUPS,
@@ -270,11 +277,21 @@ class RegistrationRequest(Strict):
     dispatch_pull: dispatch.DispatchFacts | None = None
     """For a `github.workflow_dispatch` that passed the local checks: the link tags of the open pull requests of its
     branch (ADR-1259 section 3, H4c)."""
+    handover: Literal[True] | None = None
+    """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
+    only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
+    routing of step 4), with `boot_key` and `boot_sig`."""
+    boot_key: B64u32 | None = None
+    """With `handover`: the session's boot key, which the executor seals the result to (04-crypto.md section 4.15f)."""
+    boot_sig: B64u64 | None = None
+    """With `handover`: the device's signature over the boot key (label `handover-boot`), which the executor verifies;
+    the hub only stores it and hands it on."""
 
     def check_form(self) -> None:
         """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` and
         `review_once` only with `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
-        `mac.request` that passed; `dispatch_pull` only with a `github.workflow_dispatch` that passed."""
+        `mac.request` that passed; `dispatch_pull` only with a `github.workflow_dispatch` that passed; `handover`,
+        `boot_key` and `boot_sig` together, and only with `local_check: "passed"`."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
@@ -287,6 +304,21 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/dispatch_pull"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
             raise HubError("request_invalid", detail={"pointers": ["/mac_booking"]})
+        handed = (self.handover, self.boot_key, self.boot_sig)
+        if any(part is not None for part in handed) and (None in handed or self.local_check != "passed"):
+            raise HubError("request_invalid", detail={"pointers": ["/handover"]})
+
+    def handed_over(self) -> central.Handover | None:
+        """The hand-over the registration names, None without one (`check_form` passed)."""
+        if self.handover is None:
+            return None
+        return central.Handover(operation=UUID(self.operation_id), session=UUID(self.session_id))
+
+    def boot(self) -> tuple[bytes | None, bytes | None]:
+        """`boot_key` and `boot_sig` as the operation row stores them, both None without a hand-over."""
+        if self.boot_key is None or self.boot_sig is None:
+            return None, None
+        return b64u_decode(self.boot_key, 32), b64u_decode(self.boot_sig, 64)
 
 
 @dataclass
@@ -477,7 +509,7 @@ def _replay(
     row = _one(
         connection,
         "SELECT session_id, task_id, wg_id, type, created_at, dedupe_epoch, dedupe_tag, params_event_id, duplicate_of,"
-        " github_identity, triggered_by, device_id FROM hub.operation WHERE id = %s",
+        " github_identity, triggered_by, device_id, boot_key, boot_sig FROM hub.operation WHERE id = %s",
         (operation,),
     )
     decision = _one(
@@ -504,6 +536,8 @@ def _replay(
         audited[0],
         _text(row[9]),
         _text(row[10]),
+        None if row[12] is None else bytes(row[12]),
+        None if row[13] is None else bytes(row[13]),
     )
     given = (
         request.session_id,
@@ -516,6 +550,7 @@ def _replay(
         request.local_check,
         request.github_identity,
         request.triggered_by,
+        *request.boot(),
     )
     local_error_matches = request.local_check == "passed" or tuple(decision) == ("rejected", request.error_code)
     if stored != given or not local_error_matches:
@@ -876,6 +911,7 @@ class _Route:
     device: UUID
     wg_id: UUID
     operation_type: str
+    handover: central.Handover | None
     root_key: bytes
 
 
@@ -887,28 +923,36 @@ def _write_decision(
     route: _Route,
     now: datetime,
     online_seconds: int,
-) -> UUID | None:
-    """Step 5: the routing of an accepted operation (step 4), the decision in the operation row and transition 2; the
-    central executor the operation was routed to, None when the session's device executes it."""
+) -> tuple[str, str | None, UUID | None]:
+    """Step 5: the routing of an accepted operation (step 4) - a hand-over the hub cannot route is `rejected` with
+    `params_lost`, and the review row it claimed (H3b) is released -, the decision in the operation row and transition
+    2; the state and error code written and the central executor the operation was routed to, None when the session's
+    device executes it."""
     state, error_code, duplicate_of = decision
     executor = None
     if state == "accepted":
-        executor = central.route_operation(
-            connection,
-            device=route.device,
-            wg_id=route.wg_id,
-            operation_type=route.operation_type,
-            root_key=route.root_key,
-            now=now,
-            online_seconds=online_seconds,
-        )
+        try:
+            executor = central.route_operation(
+                connection,
+                device=route.device,
+                wg_id=route.wg_id,
+                operation_type=route.operation_type,
+                handover=route.handover,
+                root_key=route.root_key,
+                now=now,
+                online_seconds=online_seconds,
+            )
+        except central.HandoverLost:
+            state, error_code = "rejected", central.LOST
+            # the review row H3b claimed for it stops holding (kept, E-66), so the same review can be asked again
+            reviews.release(connection, operation, now)
     connection.execute(
         "UPDATE hub.operation SET state = %s, error_code = %s, duplicate_of = %s, decided_at = %s, executor_id = %s"
         " WHERE id = %s",
         (state, error_code, duplicate_of, now, executor, operation),
     )
     add_transition(connection, operation, state, error_code, at=now, by_id=None)
-    return executor
+    return state, error_code, executor
 
 
 def _mac_decision(
@@ -1036,8 +1080,8 @@ def register(
     operation = UUID(request.operation_id)
     inserted = connection.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
-        " dedupe_epoch, dedupe_tag, params_event_id, created_at, github_identity, triggered_by)"
-        " SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, %s, 'received', %s, %s, %s, %s, %s, %s"
+        " dedupe_epoch, dedupe_tag, params_event_id, created_at, github_identity, triggered_by, boot_key, boot_sig)"
+        " SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, %s, 'received', %s, %s, %s, %s, %s, %s, %s, %s"
         " FROM hub.session WHERE id = %s ON CONFLICT (id) DO NOTHING RETURNING id",
         (
             operation,
@@ -1048,6 +1092,7 @@ def register(
             requested_at,
             request.github_identity,
             request.triggered_by,
+            *request.boot(),
             request.session_id,
         ),
     ).fetchone()
@@ -1082,11 +1127,17 @@ def register(
     state, error_code, device_of_child = _child_placement(
         connection, request, task, parent, (state, error_code), now=now
     )
-    executor = _write_decision(
+    state, error_code, executor = _write_decision(
         connection,
         operation,
         (state, error_code, duplicate_of),
-        route=_Route(device=device, wg_id=session.wg_id, operation_type=request.type, root_key=root_key),
+        route=_Route(
+            device=device,
+            wg_id=session.wg_id,
+            operation_type=request.type,
+            handover=request.handed_over(),
+            root_key=root_key,
+        ),
         now=now,
         online_seconds=online_seconds,
     )
@@ -1138,7 +1189,9 @@ def register(
             **_requested(connection, task, parent, request),
             device=device_of_child,
         )
-        if device_of_child is not None
+        # only for the decision written: a hand-over the hub could not route was accepted when the child's device was
+        # chosen and is written `rejected` with `params_lost` (step 5), and then no child exists
+        if device_of_child is not None and state == "accepted"
         else None
     )
     announced_now = features_of(connection, device)  # one statement for every feature flag of the answer

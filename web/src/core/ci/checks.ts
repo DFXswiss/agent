@@ -91,7 +91,16 @@ export interface CiCheck {
   readonly exit_code: number | null;
   readonly summary: TestSummary | null;
   readonly log: LogRef | null;
+  /**
+   * The failure tail of a red check: the last 8 KiB of the output of its one step, secrets masked by the runner (ADR-080
+   * clarification of 2026-12-16); null for every other check. An event of a runner before it has no field: read as
+   * null (`parseCiCheck`).
+   */
+  readonly tail: string | null;
 }
+
+/** The largest failure tail of the contract (`body_ci_check.tail`: at most 8192 characters). */
+export const TAIL_MAX = 8192;
 
 const SUMMARY_SHAPE: Readonly<Record<keyof TestSummary, Check>> = {
   passed: nullable(count),
@@ -100,7 +109,7 @@ const SUMMARY_SHAPE: Readonly<Record<keyof TestSummary, Check>> = {
   errors: nullable(count),
 };
 
-const SHAPE: Readonly<Record<keyof CiCheck, Check>> = {
+const SHAPE: Readonly<Record<Exclude<keyof CiCheck, 'tail'>, Check>> = {
   repo: pattern(/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/),
   number: integer(1, 2147483647),
   sha: pattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
@@ -118,9 +127,20 @@ const SHAPE: Readonly<Record<keyof CiCheck, Check>> = {
   log: logRef,
 };
 
-/** A `ci.check` body, or null when it does not follow the contract. */
-export const parseCiCheck = (body: unknown): CiCheck | null =>
-  matches(body, SHAPE) ? (body as unknown as CiCheck) : null;
+const validTail = (value: unknown): value is string | null =>
+  value === null || (typeof value === 'string' && value.length > 0 && value.length <= TAIL_MAX);
+
+/**
+ * A `ci.check` body, or null when it does not follow the contract. `tail` is the one optional field (absent from an
+ * event of a runner before it, read as null); every other field is required and no other is allowed.
+ */
+export function parseCiCheck(body: unknown): CiCheck | null {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
+  const { tail, ...rest } = body as Record<string, unknown>;
+  const found = tail === undefined ? null : tail;
+  if (!validTail(found) || !matches(rest, SHAPE)) return null;
+  return { ...(rest as unknown as Omit<CiCheck, 'tail'>), tail: found };
+}
 
 /** One run: a head of a pull request as the CI controller followed it, with the latest state of each check. */
 export interface CiRun {

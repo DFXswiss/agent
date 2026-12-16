@@ -388,6 +388,8 @@ describe('OrchestratorScreen', () => {
       ['claim', 'Still waiting for the orchestrator'],
       ['claim_failed', 'The approval was not taken over'],
       ['changed', 'Your orchestrator changed'],
+      ['expired', 'The approval expired'],
+      ['unfinished', 'This browser did not finish the approval'],
     ] as const) {
       mocks.startHosted.mockReset();
       mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {

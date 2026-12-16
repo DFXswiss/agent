@@ -87,7 +87,7 @@
         },
         "executor_id": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "an operation that needs a credential (ADR-538 section 4, step P1): the central executor the hub routed it to, only for a registering runner that announced central.handover; that device executes and reports the operation, the session's device does not. Absent: the session's device executes it as before"
+          "description": "an operation that needs a credential (ADR-538 section 4, step P1, section 4b point 1): the central executor the hub routed it to: only for a registration that named handover (limits.api 6), from a runner that announced central.handover, the executor of the operation's newest route (POST /v1/device/central-checks/route) while it still serves the session; that device executes and reports the operation, the session's device does not. Absent: the session's device executes it as before"
         },
         "milestone": {
           "description": "milestone.* (ADR-1049 section 8): the hub's answer, computed when it accepted the registration; the executor returns it as the result, or fails with its error",

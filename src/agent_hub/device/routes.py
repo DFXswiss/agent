@@ -8,6 +8,7 @@
 | `GET/POST /v1/device/wraps` | `device` | `wraps` |
 | `GET /v1/device/pull?cursor&kinds&limit` | `device:wg` / `device:org` | `pull` |
 | `GET /v1/device/workgroups/{wg}/tasks?state&before&limit`, `GET /v1/device/tasks/{task}` | `device:wg` | `tasks` |
+| `GET /v1/device/tasks/{task}/ci?before&limit` | `device:wg` | `ci` |
 
 Query values follow `contracts/api/device-*.request.json`; anything else is `400 request_invalid` with the pointer of
 the parameter. Reads run in one repeatable-read transaction in a worker thread (a consistent snapshot of log heads,
@@ -30,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.auth.gate import verify_enrollment
 from agent_hub.auth.keys import Principal, ed25519_verifier
-from agent_hub.device import enroll, logs, pull, state, tasks, wraps
+from agent_hub.device import ci, enroll, logs, pull, state, tasks, wraps
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ACTIVE, PENDING, ActiveDevice, AnyDevice, device_id, key_id_of
 from agent_hub.errors import HubError
@@ -285,5 +286,22 @@ async def get_task(context: Context, principal: ActiveDevice, task: str) -> dict
 
     def work(connection: Any) -> dict[str, Any]:
         return tasks.get_task(connection, device_view(connection, device, root), task_id)
+
+    return await _read(context, work)
+
+
+@router.get("/v1/device/tasks/{task}/ci", auth="device", right="device:wg", read_resource="device.task.ci")
+async def get_task_ci(
+    context: Context, principal: ActiveDevice, task: str, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    task_id = _path_id(task)
+    below = _text("before", before, SEQ_RE)
+    size = _number("limit", limit, LIST_LIMIT_RE, ci.PAGE_DEFAULT)
+    device = device_id(principal)
+    root = context.config.platform_root_key
+
+    def work(connection: Any) -> dict[str, Any]:
+        view = device_view(connection, device, root)
+        return ci.task_checks(connection, view, task_id, before=None if below is None else int(below), limit=size)
 
     return await _read(context, work)

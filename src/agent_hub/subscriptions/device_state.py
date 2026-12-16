@@ -1,5 +1,5 @@
 """The section `subscriptions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-090; ADR-027 section 4
-`<area>/device_state.py:SECTION`): `{api: 7, shared, duplicates}`. `api` tells the runner that this hub accepts
+`<area>/device_state.py:SECTION`): `{api: 8, shared, duplicates}`. `api` tells the runner that this hub accepts
 `quota.subscription_id` and the subscription endpoints of section 6.1 (1), `usage.subscription_id` (2, ADR-103),
 `quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a), so a runner sends them only to such a
 hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub decides the model access of every session
@@ -7,8 +7,8 @@ hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub d
 `access_observation` and `access_refused` and `child_model` of a registration), and that it accepts the renewal of the
 second agent program's subscription login without a request (7, the owner decision of 2026-12-14: `PUT
 /v1/device/credentials/{owner}/openai_subscription` with `renewal: true`, `agent_hub.credentials.renewal`), so a runner
-renews such a login only towards such a hub - only while the feature `multi_agent` is on, else the hub announces 6
-(`api_of`);
+renews such a login only towards such a hub, and that it accepts `quota.family` (8, the readings of that login's quota)
+- both only while the feature `multi_agent` is on, else the hub announces 6 (`api_of`);
 `shared` lists the further subscriptions this device may be asked to use, by the one rule of the list
 (`store.shared_for`, `shared.released_in`: their mirrored use names an organization the device is assigned in that their
 owner is an active member of, or - on a platform device - the operator's pool while their owner holds the platform role
@@ -35,11 +35,14 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.store import shared_for
 
-API = 7
+API = 8
+"""8: the hub accepts `quota.family`, the readings of the second program's own subscription login
+(`agent_hub.usage.outbox`), so a runner reads that login's quota only towards such a hub."""
 FIRST_PROGRAM_API = 6
-"""`api` while the feature `multi_agent` is off (`api_of`): the renewal of the second program's login (7) belongs to it
-(condition 3 of the owner decision of 2026-12-14), so such a hub announces the level before it and a runner renews no
-such login towards it; everything of 1 to 6 stays."""
+"""`api` while the feature `multi_agent` is off (`api_of`): the renewal of the second program's login (7) and the
+readings of its quota (8) belong to it (condition 3 of the owner decision of 2026-12-14), so such a hub announces the
+level before them and a runner neither renews such a login nor reads its quota towards it; everything of 1 to 6
+stays."""
 
 
 def api_of(switches: Switches) -> int:

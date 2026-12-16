@@ -24,6 +24,7 @@ import {
   type Step,
   stopOf,
 } from '../../../src/core/agents/hosted';
+import type { ConfirmGate } from '../../../src/core/agents/pairing';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setAgents } from '../../../src/core/store/slices/agents';
 import { setIdentity } from '../../../src/core/store/slices/me';
@@ -190,7 +191,8 @@ beforeEach(() => {
   mocks.sendFollowUp.mockResolvedValue(SESSION);
   mocks.requestOrchestrator.mockResolvedValue({ sessionId: SESSION });
   mocks.waitForPairing.mockResolvedValue({ sessionId: SESSION, pairing: { pairingId: PAIRING } });
-  mocks.checkSessionPairing.mockResolvedValue({ pairingId: PAIRING });
+  // a pairing that does not expire while a test runs (the tests of the expiry name their own)
+  mocks.checkSessionPairing.mockResolvedValue({ pairingId: PAIRING, expiresAt: Number.MAX_SAFE_INTEGER });
   mocks.pairingGen.mockResolvedValue(2);
   mocks.preparePairing.mockResolvedValue({ pairingId: PAIRING });
   mocks.confirmPairing.mockResolvedValue(undefined);
@@ -582,7 +584,7 @@ function browserLocks(): HostedLocks & { readonly names: string[] } {
 
 describe('startHosted across tabs and waits', () => {
   it('says why a wait ended (stopOf) and knows a pairing another tab confirmed first (isTaken)', () => {
-    for (const kind of ['keys', 'claim', 'claim_failed', 'changed'] as const) {
+    for (const kind of ['keys', 'claim', 'claim_failed', 'changed', 'expired', 'unfinished'] as const) {
       expect(stopOf(new HubError('unavailable', 0, { stop: kind }))).toBe(kind);
     }
     // a real `unavailable` (no answer) has no stop; a foreign or malformed one neither
@@ -658,6 +660,143 @@ describe('startHosted across tabs and waits', () => {
     refused.answers.push(hosted(refused.t, running()));
     mocks.confirmPairing.mockRejectedValueOnce(new HubError('pairing_unknown', 404));
     await expect(startHosted(refused.env)).rejects.toMatchObject({ code: 'pairing_unknown' });
+  });
+
+  it('ends a confirmation that outlasts the pairing with the stop expired and sends nothing more (no silent hang)', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running()));
+    const expiresAt = s.t.clock.now + 10 * 60_000;
+    mocks.checkSessionPairing.mockResolvedValueOnce({ pairingId: PAIRING, expiresAt });
+    // the browser's own jobs never let the confirmation go on (the log job of an org, the credential-key lock)
+    let finish: () => void = () => undefined;
+    mocks.confirmPairing.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+    const caught = await startHosted(s.env).catch((error: unknown) => error);
+    expect(stopOf(caught)).toBe('expired');
+    expect(s.t.clock.now).toBeGreaterThanOrEqual(expiresAt);
+    // a confirmation that ends after the stop hands nothing over
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mocks.handOver).not.toHaveBeenCalled();
+    expect(mocks.loadAgents).not.toHaveBeenCalled();
+  });
+
+  it('sends no confirmation once the pairing expired: the gate refuses right before the request', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running()));
+    const expiresAt = s.t.clock.now + 10 * 60_000;
+    mocks.checkSessionPairing.mockResolvedValueOnce({ pairingId: PAIRING, expiresAt });
+    // the browser's jobs end only after the stop; then the confirmation asks the gate before its request
+    let release: () => void = () => undefined;
+    const refused: unknown[] = [];
+    mocks.confirmPairing.mockImplementationOnce(async (_context, _prepared, gate: ConfirmGate) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      try {
+        gate.before();
+      } catch (error) {
+        refused.push(error);
+        throw error;
+      }
+    });
+    expect(stopOf(await startHosted(s.env).catch((error: unknown) => error))).toBe('expired');
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(refused.map(stopOf)).toEqual(['expired']);
+    expect(mocks.handOver).not.toHaveBeenCalled();
+  });
+
+  it('refuses the request once the clock passed the expiry, also before the next read of the expiry', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running()));
+    mocks.checkSessionPairing.mockResolvedValueOnce({ pairingId: PAIRING, expiresAt: s.t.clock.now + 1 });
+    mocks.confirmPairing.mockImplementationOnce(async (_context, _prepared, gate: ConfirmGate) => {
+      s.t.clock.now += 5; // past the expiry, before the watch read it again
+      gate.before();
+    });
+    expect(stopOf(await startHosted(s.env).catch((error: unknown) => error))).toBe('expired');
+    expect(mocks.handOver).not.toHaveBeenCalled();
+  });
+
+  it('hands over a confirmation the hub accepted shortly before the expiry when its last steps end within CLAIM_MS', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running()));
+    agentsSay(s.t, 'active');
+    const expiresAt = s.t.clock.now + 60_000;
+    mocks.checkSessionPairing.mockResolvedValueOnce({ pairingId: PAIRING, expiresAt });
+    mocks.confirmPairing.mockImplementationOnce(async (_context, _prepared, gate: ConfirmGate) => {
+      gate.before();
+      gate.answered(true);
+      // the log jobs and the credential-key rotation after the request outlast the pairing's expiry, not the claim window
+      await s.env.sleep(CLAIM_MS - 10_000);
+    });
+    expect(await startHosted(s.env)).toMatchObject({ sessionId: SESSION });
+    expect(s.t.clock.now).toBeGreaterThan(expiresAt);
+    expect(mocks.handOver).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends a confirmation whose last steps outlast CLAIM_MS after the acceptance with the stop unfinished and hands nothing over', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running()));
+    let accepted = 0;
+    let finish: () => void = () => undefined;
+    mocks.confirmPairing.mockImplementationOnce(async (_context, _prepared, gate: ConfirmGate) => {
+      gate.before();
+      gate.answered(true);
+      accepted = s.t.clock.now;
+      // the credential-key lock never comes free
+      await new Promise<void>((resolve) => (finish = resolve));
+    });
+    expect(stopOf(await startHosted(s.env).catch((error: unknown) => error))).toBe('unfinished');
+    expect(s.t.clock.now - accepted).toBeGreaterThanOrEqual(CLAIM_MS);
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mocks.handOver).not.toHaveBeenCalled();
+    // a last step that ends after the claim window, before the next read of the bound, hands nothing over either
+    const late = await scene();
+    late.answers.push(hosted(late.t, running()));
+    mocks.confirmPairing.mockImplementationOnce(async (_context, _prepared, gate: ConfirmGate) => {
+      gate.before();
+      gate.answered(true);
+      late.t.clock.now += CLAIM_MS;
+    });
+    expect(stopOf(await startHosted(late.env).catch((error: unknown) => error))).toBe('unfinished');
+    expect(mocks.handOver).not.toHaveBeenCalled();
+  });
+
+  it('never stops while a confirmation is on its way to the hub, and goes on once the hub accepted it', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running()));
+    agentsSay(s.t, 'active');
+    const expiresAt = s.t.clock.now + 10 * 60_000;
+    mocks.checkSessionPairing.mockResolvedValueOnce({ pairingId: PAIRING, expiresAt });
+    mocks.confirmPairing.mockImplementationOnce(async (_context, _prepared, gate: ConfirmGate) => {
+      // a refused first attempt (seq_conflict) is no acceptance
+      gate.before();
+      gate.answered(false);
+      gate.before();
+      // the answer of the second request comes after the expiry
+      while (s.t.clock.now < expiresAt + 60_000) await Promise.resolve();
+      gate.answered(true);
+    });
+    expect(await startHosted(s.env)).toMatchObject({ sessionId: SESSION });
+    expect(mocks.handOver).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the orchestrator when the confirmation ends before the pairing expires, and passes its refusal on', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running()));
+    agentsSay(s.t, 'active');
+    const expiresAt = s.t.clock.now + 10 * 60_000;
+    mocks.checkSessionPairing.mockResolvedValue({ pairingId: PAIRING, expiresAt });
+    expect(await startHosted(s.env)).toMatchObject({ sessionId: SESSION });
+    expect(mocks.handOver).toHaveBeenCalledTimes(1);
+    expect(s.t.clock.now).toBeLessThan(expiresAt);
+    // an organization whose log is blocked refuses the confirmation with its own code, never as unreachable
+    const blocked = await scene();
+    blocked.answers.push(hosted(blocked.t, running()));
+    mocks.checkSessionPairing.mockResolvedValue({ pairingId: PAIRING, expiresAt: blocked.t.clock.now + 10 * 60_000 });
+    mocks.confirmPairing.mockRejectedValueOnce(new HubError('log_fork', 0));
+    await expect(startHosted(blocked.env)).rejects.toMatchObject({ code: 'log_fork' });
+    expect(mocks.handOver).toHaveBeenCalledTimes(1);
   });
 
   it('says that the session registered no keys in time instead of an unreachable platform', async () => {

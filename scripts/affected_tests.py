@@ -118,7 +118,9 @@ may hold: its tests marked `timing`, one at a time (`-n 0`), under `coverage run
 holds the seconds of a serial run on a 4-CPU machine times 1.9, the ratio of the runner's seconds to that machine's in
 the parts of run 49736944530 that named theirs (develop f2d1c1e4: 2136 s in 43 files, the longest file 159 s). A part
 of 180 seconds plus the longest setup seen for the same steps (144 s) stays below 6 minutes (`TIMING_PART_MINUTES`),
-three minutes short of the job's limit of 9: today's table takes thirteen parts of 165 to 167 s. In run 49664884862
+three minutes short of the job's limit of 9: today's table takes sixteen parts of 155 to 167 s. The route tests of the
+second program's login measured 409 s in one file on 16 December; each now stands in a file of its own
+(`tests/platform/hub/credentials/login_timing.py`). In run 49664884862
 three parts dealt by the shard table (seconds of whole files, not of their timing tests) each collected a third of the
 suite and two ran out of their 9 minutes before their last test; in run 49736944530 two of seven parts dealt by a table
 measured without that ratio, and lacking ten new files, ran out of theirs."""
@@ -598,6 +600,34 @@ def timing_files(root: Path, targets: list[str]) -> list[str]:
     return sorted(set(found))
 
 
+def _timing_seconds(root: Path) -> dict[str, float] | None:
+    """The committed table `TIMING_TABLE` of `root`; None in a tree without it."""
+    table = root / TESTS / TIMING_TABLE
+    return cast(dict[str, float], SHARD_PLUGIN.load_seconds(table)) if table.is_file() else None
+
+
+def unmeasured(root: Path, targets: list[str]) -> list[str]:
+    """The test files of `targets` the plan would deal out on a guessed figure, as paths below the repository root,
+    each with the table it lacks: a test file `shard_seconds.json` does not name, and a file with a test marked `timing`
+    (`timing_files`) `TIMING_TABLE` does not name. The plan refuses such a file (`ci_plan.py`): counted at the shard
+    plugin's default of 12 s, the files of the second program's credentials (#1248, 4 tests with seeds of 500,000 rows
+    each) put part 2 of the job `timing` of run 49758868584 past its 9 minutes, and 229 files without an entry put shard
+    7 past its own. A tree without a table (a test's temporary tree) checks nothing against it."""
+    found: list[str] = []
+    shards = root / TESTS / "shard_seconds.json"
+    if shards.is_file():
+        seconds = _seconds(root)
+        found += [
+            f"{TESTS}/{name} (shard_seconds.json)"
+            for name in sorted(set(_test_files(root, targets)))
+            if name not in seconds
+        ]
+    timing = _timing_seconds(root)
+    if timing is not None:
+        found += [f"{TESTS}/{name} ({TIMING_TABLE})" for name in timing_files(root, targets) if name not in timing]
+    return found
+
+
 def timing_parts(root: Path, targets: list[str]) -> list[list[str]]:
     """The parts of the job `timing` for `targets`: the files of `timing_files` dealt out by their measured seconds in
     `TIMING_TABLE` as the shards deal theirs (`pytest_shard.assign`), in the fewest parts that keep each within
@@ -606,8 +636,7 @@ def timing_parts(root: Path, targets: list[str]) -> list[list[str]]:
     files = timing_files(root, targets)
     if not files:
         return []
-    table = root / TESTS / TIMING_TABLE
-    seconds = cast(dict[str, float], SHARD_PLUGIN.load_seconds(table)) if table.is_file() else {}
+    seconds = _timing_seconds(root) or {}
     count = shard_count(files, seconds, TIMING_SECONDS)
     dealt = SHARD_PLUGIN.assign(files, count, seconds)
     parts = [

@@ -49,5 +49,8 @@
   "log.open": "Open log",
   "log.pending": "After the end",
   "log.none": "No log",
+  "tail.open": "Why it failed (last 8 KiB of the output)",
+  "tail.note": "Secrets masked. The rest of the output went with the check's VM.",
+  "tail.check": "Log reference of the check",
   "duration": "{seconds} s"
 }
