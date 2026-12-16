@@ -1,6 +1,6 @@
 """Paths for auto-merge (ADR-1316 P5): the `gitignore`-like globs of the protected paths (ADR-695 section 4) and the
 classes of the trusted `.github/auto-merge.json` - copies of `agent_runner.github.automerge` (`_glob`, `matches`,
-`ChangeClass`, `parse_classes`, `change_class`), compared by `tests/platform/hub/automerge/rules/test_paths_parity.py`.
+`ChangeClass`, `parse_classes`, `change_class`), compared by `tests/platform/hub/automerge/rules/test_rules_parity.py`.
 """
 
 from __future__ import annotations

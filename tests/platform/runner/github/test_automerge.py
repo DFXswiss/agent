@@ -845,8 +845,10 @@ class Merger:
             {
                 ("PUT", f"/repos/{REPO}/pulls/5/merge"): answer or {"merged": True, "sha": MERGE},
                 ("GET", f"/repos/{REPO}/pulls/5"): read_as(),
-                # decision D4 under the lock (`automerge.duties_hold`): the merger's own user and the commits
+                # decision D4 under the lock (`automerge.duties_hold`): the merger's own user, the reviews and the
+                # commits
                 ("GET", "/user"): {"id": MERGER_ID, "login": MERGER_LOGIN},
+                ("ITEMS", f"/repos/{REPO}/pulls/5/reviews"): [],
                 ("ITEMS", f"/repos/{REPO}/pulls/5/commits"): [commit(AUTHOR_ID)],
             }
         )
@@ -1266,12 +1268,12 @@ def test_the_facts_are_read_again_under_githubs_merge_lock_of_the_base(
             AUTHORED,
             ("refused", "rights_denied"),
         ),
-        # the commits do not read: nothing is called and nothing about the head is refused
+        # the commits do not read: nobody is known, nothing merges - refused loudly like a breach (ADR-695 section 10)
         (
             {"id": MERGER_ID, "login": MERGER_LOGIN},
             GitHubError("server_error", status=502),
             AUTHORED,
-            ("outdated", None),
+            ("refused", "rights_denied"),
         ),
     ],
 )
@@ -1308,10 +1310,10 @@ def test_the_merger_is_no_author_or_committer_under_the_lock(
         # a counted comment names no poster, or the reviews do not read: nobody is known, nothing merges
         (review_rule.Reviews("ok", "clean", reviewed(None), reviewed(REVIEWER_TWO)), ("refused", "rights_denied")),
         (review_rule.UNREAD_FACTS, ("refused", "rights_denied")),
-        # a transient failure of the read: nothing is called and nothing about the head is refused
-        (GitHubError("server_error", status=502), ("outdated", None)),
+        # a failure of the read under the lock: nothing is called, refused loudly like a breach (ADR-695 section 10)
+        (GitHubError("server_error", status=502), ("refused", "rights_denied")),
     ],
-    ids=["others", "no-review-2", "merger-review-1", "merger-review-2", "no-poster", "unread", "transient"],
+    ids=["others", "no-review-2", "merger-review-1", "merger-review-2", "no-poster", "unread", "failed-read"],
 )
 def test_the_merger_is_no_reviewer_of_the_head_under_the_lock(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, reviews: Any, expected: tuple[str, Any]
@@ -1329,6 +1331,44 @@ def test_the_merger_is_no_reviewer_of_the_head_under_the_lock(
         assert (await rows(env))[0][2:4] == expected
         assert len(merger.puts()) == (1 if expected[0] == "merged" else 0)
         assert merger.reviewed[0][:3] == (REPO, 5, HEAD)
+
+    with_env(store_dsn, body)
+
+
+def approval(user: dict[str, Any], state: str = "APPROVED", sha: str = HEAD) -> dict[str, Any]:
+    """A review of GitHub's list `GET /pulls/{n}/reviews`."""
+    return {"id": 1, "user": user, "state": state, "commit_id": sha}
+
+
+@pytest.mark.parametrize(
+    ("reviews", "expected"),
+    [
+        # another account approved the head, or the merger approved an older head or only commented: merged
+        ([approval({"id": REVIEWER_ONE, "login": "person"})], ("merged", None)),
+        ([approval({"id": MERGER_ID, "login": MERGER_LOGIN}, sha=OTHER)], ("merged", None)),
+        ([approval({"id": MERGER_ID, "login": MERGER_LOGIN}, "COMMENTED")], ("merged", None)),
+        # the merge account approved exactly the head (by its ID, or by its login without case where no ID is named)
+        ([approval({"id": MERGER_ID, "login": MERGER_LOGIN})], ("refused", "rights_denied")),
+        ([approval({"login": MERGER_LOGIN.lower()}, sha=HEAD.upper())], ("refused", "rights_denied")),
+        # the reviews do not read: nobody is known, nothing merges
+        (GitHubError("server_error", status=502), ("refused", "rights_denied")),
+    ],
+    ids=["other-approver", "older-head", "commented", "merger-approved", "merger-login", "failed-read"],
+)
+def test_the_merger_is_no_approver_of_the_head_under_the_lock(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, reviews: Any, expected: tuple[str, Any]
+) -> None:
+    """Review 2 of #1325 at ea8c256e: the device's facts never counted the merge account's own approval
+    (contracts/changes/ADR-695.md); the hub's facts cannot know the merger's login, so the attempt reads the reviews
+    under the lock and refuses `rights_denied` when the merger approved exactly the ordered head (`approved_by`)."""
+    merger = Merger()
+    merger.client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/reviews")] = reviews
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == expected[0]
+        assert (await rows(env))[0][2:4] == expected
+        assert len(merger.puts()) == (1 if expected[0] == "merged" else 0)
 
     with_env(store_dsn, body)
 

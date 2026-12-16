@@ -403,9 +403,9 @@ A link of a repository outside the core list stays `not_tied` or `not_core` unti
 
 Decision A of the owner (2026-12-15): the hub builds every fact except `criteria`.
 The workgroup's merge criteria, separate duties and protected branches are sealed for the hub, and review verdicts and committers live in the device's store, so `criteria` is enforced only where it always was enforced as well: by `github.merge`'s own checks under the merge lock right before the call (`merge_checks`).
-`merge._decide` does not check decision D4: the merger is none of the people of the head - its author, the posters of the Review 1 and Review 2 comments the guard counts for the head (the merger is no reviewer), the authors and committers of its commits.
-So the attempt reads exactly that under the lock - the counted review comments of the ordered head (`review_rule.facts`, the guard's selection), the pull request's commits and the merge account's own user (`duties_hold`).
-It refuses a breach, or a read that fails, as `refused` with `rights_denied`, which the hub tells the session.
+`merge._decide` does not check decision D4: the merger is none of the people of the head - its author, the posters of the Review 1 and Review 2 comments the guard counts for the head (the merger is no reviewer), an approver of the head (its own approval never counted), the authors and committers of its commits.
+So the attempt reads exactly that under the lock - the counted review comments of the ordered head (`review_rule.facts`, the guard's selection), the pull request's reviews and commits and the merge account's own user (`duties_hold`).
+It refuses a breach, or a read that fails (GitHub's error included), as `refused` with `rights_denied`, which the hub tells the session.
 The other facts only the hub builds (changes requested, approvals, the named and required checks, the guard, the draft hold, the quiet time) are not read again under the lock; their freshness is the hub's (above), and `github.merge`'s own checks still hold the text rule, the A38 review rule and the light checks of the head.
 There is no feature switch and no fallback to the device's facts.
 

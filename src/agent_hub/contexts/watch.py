@@ -83,14 +83,15 @@ itself. It decides centrally **who** watches what and keeps the result:
   with the hub as actor, and the task is booked completed by the rule of `POST /v1/device/pr-outcomes`.
 - **Auto-merge** (ADR-695 section 10): the assignment item of a link that is a candidate carries `auto_merge` (the
   merge account, the protected paths, the release branches, the extra checks and the attempt the hub ordered); the
-  device reports the facts of the head and the outcome of an attempt with the item (`Item.auto_merge`), and the hub
-  decides on them in the same transaction (`agent_hub.automerge.store.decide`, after the item's merge state was kept),
-  answering the item's `auto_merge` with the link's state and the merge it orders now. The report takes the audit lock
-  before any row of an item with `auto_merge` (`_lock`). A link whose outcome is pending (`automerge.OUTCOME_PENDING`:
-  `merging`) stays assigned and its report is found whatever changed since the order - its pull request has an
-  outcome, is reported merged, its task is closed, a person's setting restarted it, nothing wants it any more, the
-  workgroup switch is off or the merge account is no longer valid: the device merges right after the report that
-  ordered it, and these may come before its next report. Such an item carries `auto_merge` with `attempt` null unless
+  device reports the outcome of an attempt with the item (`Item.auto_merge`), and the hub decides on it and on its
+  own facts of the head (ADR-1316 P5, `agent_hub.automerge.hubfacts`) in the same transaction
+  (`agent_hub.automerge.store.decide`, after the item's merge state was kept), answering the item's `auto_merge` with
+  the link's state and the merge it orders now. The report takes the audit lock before any row of an item with
+  `auto_merge` (`_lock`). A link whose outcome is pending (`automerge.OUTCOME_PENDING`: `merging`) stays assigned and
+  its report is found whatever changed since the order - its pull request has an outcome, is reported merged, its task
+  is closed, a person's setting restarted it, nothing wants it any more, the workgroup switch is off or the merge
+  account is no longer valid: the device merges right after the report that ordered it, and these may come before its
+  next report. Such an item carries `auto_merge` with `attempt` null unless
   the link may still carry it out (`automerge.assignment`: a candidate no person's setting restarted since), else
   `pending_attempt` with the attempt's ID only: the device reports the outcome it stored, or `outdated` for an attempt
   it never began; the hub takes it then (`merged`, audit and metric; `outdated` ends the pending state; after a
@@ -367,7 +368,8 @@ class Item:
     told_session_id: str | None
     notice: str | None
     auto_merge: automerge.Report | None = None
-    """The facts and the attempt outcome of a candidate for auto-merge (ADR-695 section 10, module docstring)."""
+    """The attempt outcome of a candidate for auto-merge (ADR-695 section 10, module docstring); the facts are the
+    hub's own (ADR-1316 P5)."""
     reason: str | None = None
     """Why the report did not read the link or did not tell its conflict (`DEVICE_REASONS`), None when it gave none."""
     text: tuple[str, ...] | None = None

@@ -163,6 +163,8 @@ class World:
             async def items(self, path: str, *, key: str | None = None, **_: Any) -> list[Any]:
                 if path.endswith("/commits"):
                     return [{"sha": world.head, "author": {"id": 3}, "committer": {"id": 3}}]
+                if path.endswith("/reviews"):
+                    return []  # no approval of the merge account (decision D4, `automerge.duties_hold`)
                 return list(light_answers.answer(path)[key])
 
         async def migration_refusal(*_args: Any, **_kwargs: Any) -> None:

@@ -70,8 +70,9 @@ request's base and takes `github.merge`'s lock of the repository and base (`merg
 no `github.merge` of this device and no other attempt passes its checks against the same tip; under the lock it reads
 the pull request again, and only when it is open, at exactly the head the hub ordered (`Attempt.head_sha`), on the
 locked base and mergeable without a conflict (`still`), and the merge account is neither its author, nor the poster of
-the Review 1 or Review 2 comment the guard counts for that head, nor the author or committer of a commit of it
-(`duties_hold`, decision D4: the merger is no reviewer; else `refused` `rights_denied`), does it run `github.merge`'s
+the Review 1 or Review 2 comment the guard counts for that head, nor an approver of that head, nor the author or
+committer of a commit of it (`duties_hold`, decision D4: the merger is no reviewer; else, and when one of these reads
+fails, `refused` `rights_denied`), does it run `github.merge`'s
 own checks (`merge_checks`): `merge._decide` with the merger as no
 session - open and not a draft, exactly the head, the workgroup's protected branches, merge criteria and separate
 duties, agent CI's merge gate, the text rule, the A38 review rule of the head (`review_rule.refusal`, ADR-1153) and
@@ -244,9 +245,10 @@ class Order:
     pending: str | None = None
     """The ID of `pending_attempt`: reported, never carried out (module docstring, "Pending attempt")."""
     by_class: bool = False
-    """Neither the setting nor the mode wants the link: its head's class is reported (module docstring, "Classes")."""
+    """Neither the setting nor the mode wants the link: the order names its head's class, which the merge comment names
+    (module docstring, "Classes")."""
     finished: bool = False
-    """The hub decides the owner's rule of 2026-12-14: the facts of it are reported (module docstring, "Finished")."""
+    """The hub merges by the owner's rule of 2026-12-14 on its own facts (ADR-1316 P5); read for its form only."""
 
 
 @dataclass(frozen=True)
@@ -712,6 +714,19 @@ def poster(comment: Mapping[str, Any]) -> int | None:
     return ident if type(ident) is int else None
 
 
+def approved_by(reviews: Iterable[Mapping[str, Any]], merger: int, login: str, head: str) -> bool:
+    """The merge account approved `head` itself: a review `APPROVED` of exactly that head by its own user (by ID, or by
+    login without case where a review names no ID) - its own approval never counts (ADR-695 section 10 point 3)."""
+    for review in reviews:
+        user = review.get("user")
+        ident = user.get("id") if isinstance(user, dict) else None
+        name = user.get("login") if isinstance(user, dict) else None
+        mine = ident == merger if type(ident) is int else isinstance(name, str) and name.casefold() == login.casefold()
+        if mine and review.get("state") == "APPROVED" and str(review.get("commit_id") or "").lower() == head.lower():
+            return True
+    return False
+
+
 def people_of(author_id: object, comments: Iterable[Mapping[str, Any] | None]) -> frozenset[int] | None:
     """The author and the posters of the counted review comments (`comments`, None for a run without one); None when one
     of them names no user."""
@@ -732,24 +747,32 @@ async def duties_hold(client: GitHubClient, repo: str, number: int, pull: Mappin
     """Decision D4 under the lock (ADR-695 section 10, decision A of ADR-1316 P5): the merge account's own GitHub user
     (`FactsApi.resolve_own_user`, in a worker thread) is none of the people of the head - the pull request's author,
     the posters of the Review 1 and Review 2 comments the guard counts for `head` (`people_of`, the guard's selection
-    of `review_rule.facts`: the merger is no reviewer) - and neither the author nor the committer of any of its commits
+    of `review_rule.facts`: the merger is no reviewer), not an approver of `head` (`approved_by`: the device's facts
+    never counted the merge account's own approval) - and neither the author nor the committer of any of its commits
     (`duties_apart`). `merge._decide` does not check it - it judges the workgroup's criteria and separate duties of
-    sessions -, so the attempt reads exactly this: the pull request's review comments and commits and the merger's own
-    user, never a fact the device reports. False when one of them does not read, or the list may be cut (fail
-    closed)."""
+    sessions -, so the attempt reads exactly this: the pull request's review comments, reviews and commits and the
+    merger's own user, never a fact the device reports. False when one of them does not read - GitHub's error as well,
+    so a failed read under the lock is refused `rights_denied` like a breach (ADR-695 addendum of 2026-12-15, ADR-1316
+    P5) - or the list may be cut (fail closed)."""
     api = FactsApi(client, asyncio.get_running_loop())
     try:
-        merger, _login = await asyncio.to_thread(api.resolve_own_user)
+        merger, login = await asyncio.to_thread(api.resolve_own_user)
     except Exception:  # the guard's own error or a failed read: no merger is known, nothing merges
         return False
     user = pull.get("user")
-    reviews = await review_rule.facts(client, repo, number, head, review_rule.Requirement())
-    if review_rule.UNREAD in (reviews.review1, reviews.review2):
-        return False  # the counted review comments do not read: their posters are unknown
-    people = people_of(user.get("id") if isinstance(user, dict) else None, (reviews.first, reviews.second))
-    if people is None or merger in people:
-        return False
-    listed = [ops.obj(item) for item in await client.items(f"/repos/{repo}/pulls/{number}/commits")]
+    try:
+        reviews = await review_rule.facts(client, repo, number, head, review_rule.Requirement())
+        if review_rule.UNREAD in (reviews.review1, reviews.review2):
+            return False  # the counted review comments do not read: their posters are unknown
+        people = people_of(user.get("id") if isinstance(user, dict) else None, (reviews.first, reviews.second))
+        if people is None or merger in people:
+            return False
+        approvals = [ops.obj(item) for item in await client.items(f"/repos/{repo}/pulls/{number}/reviews")]
+        if approved_by(approvals, merger, login, head):
+            return False
+        listed = [ops.obj(item) for item in await client.items(f"/repos/{repo}/pulls/{number}/commits")]
+    except GitHubError:
+        return False  # a read under the lock that fails: nobody is known, nothing merges
     return len(listed) < MAX_COMMITS and duties_apart(merger, listed)
 
 
@@ -1115,14 +1138,15 @@ GUARD_TEXTS: Mapping[str, str] = {
     "status": "the guard's commit status A38 / report on the head is red",
     "approval": "the approval gate's check run agent/approval is red",
 }
-"""The reason `guard` by the fact `guard_source` of the head (module docstring, "Finished")."""
+"""The reason `guard` by the fact `guard_source` of the head the hub's answer names (module docstring, "Told")."""
 REFUSERS: Mapping[str, str] = {
     "upstream_error": "GitHub",
     "github_not_connected": "The device (the workgroup's merge account could not be opened)",
     "rights_denied": (
         "GitHub (its rules, or the merge account's rights) or the device's own check right before the merge call (a"
         " protected base, the merge criteria, the text, the reviews or the light checks, or the merge account is the"
-        " author or a committer of the pull request - decision D4 of ADR-695)"
+        " author, a committer, the poster of a counted Review 1 or Review 2 comment or an approver of the pull"
+        " request, or one of them could not be read - decision D4 of ADR-695)"
     ),
     "merge_outdated": "GitHub (409, the head moved) or the device's own migration check against the base",
 }

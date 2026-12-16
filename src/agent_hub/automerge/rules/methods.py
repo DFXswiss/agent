@@ -1,7 +1,7 @@
 """The merge methods GitHub allows on a base (ADR-1316 P5; owner decision of 2026-12-14): a copy of the judgement of
 `agent_runner.github.automerge.merge_methods` over its two answers - the repository (`GET /repos/{r}`) and the rules
 of the base (`GET /repos/{r}/rules/branches/{base}`) - compared by `tests/platform/hub/automerge/rules/
-test_methods_parity.py`.
+test_rules_parity.py` (`test_merge_methods_agree`).
 
 A repository setting that is `false` forbids its method, and every `pull_request` rule that names
 `allowed_merge_methods` allows only those; at least one source must name the methods, else none (fail closed). An

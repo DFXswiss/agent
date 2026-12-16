@@ -4578,8 +4578,9 @@ the owner still writes in the workgroup.
 The device reads the pull request's base and takes `github.merge`'s lock of the repository and base; under the lock it
 reads the pull request again (`still`: open, at exactly `head_sha`, on the locked base, mergeable without a conflict),
 then decision D4 (`duties_hold`): the merge account is none of the people of the head - its author, the posters of the
-Review 1 and Review 2 comments the guard counts for that head (the merger is no reviewer), the authors and committers
-of its commits; a breach, or one of them that does not read, is `refused` `rights_denied`.
+Review 1 and Review 2 comments the guard counts for that head (the merger is no reviewer), an approver of that head,
+the authors and committers of its commits; a breach, or one of them that does not read (GitHub's error included), is
+`refused` `rights_denied`.
 Then `github.merge`'s own checks (the workgroup's protected branches, merge criteria and separate duties of ADR-094 for
 the merge account, agent CI's merge gate, the text rule, the A38 review rule and the light checks of the head, the
 migration check against the current tip of the base); only then does the device call `PUT …/pulls/{n}/merge` with

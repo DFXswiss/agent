@@ -1,7 +1,7 @@
 """The states of the checks of a head for auto-merge (ADR-1316 P5): copies of `agent_runner.github.automerge`
 (`run_state`, `status_state`, `named_state`, `required_lifecycle`, `check_matches`, `required_state`, `placeholder`,
 `documented_skip`, `ran_state`, `workflows_state`, `checks_with`) and `agent_runner.github.merge.checks_state`, the
-device's words kept, compared with them by `tests/platform/hub/automerge/rules/test_checks_parity.py`.
+device's words kept, compared with them by `tests/platform/hub/automerge/rules/test_rules_parity.py`.
 
 A run is `{name, status, conclusion, suite}` (`suite` the check suite's ID or None), a status `{context, state}`, a
 workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at, id)`).

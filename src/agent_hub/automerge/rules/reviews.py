@@ -1,6 +1,6 @@
 """GitHub's pull request reviews for auto-merge (ADR-1316 P5): copies of `agent_runner.github.automerge.
 changes_requested`, `agent_runner.reviews.criteria.approvals_of` and the reading of one review of
-`agent_runner.github.merge._review`, compared by `tests/platform/hub/automerge/rules/test_reviews_parity.py`.
+`agent_runner.github.merge._review`, compared by `tests/platform/hub/automerge/rules/test_rules_parity.py`.
 
 A review is `(author, state, commit_id)`, oldest first.
 """
