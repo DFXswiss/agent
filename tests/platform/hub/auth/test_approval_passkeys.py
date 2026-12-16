@@ -167,6 +167,27 @@ def test_releasing_an_unaccepted_registration_releases_its_approval_passkeys(
     assert kept == [(1,)]
 
 
+def test_a_finish_after_the_release_of_its_registration_stores_nothing(
+    browser: FakeBrowser, account: Account, client: SignedClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = browser.hub
+    started = begin(browser, client, account).json()
+    credential = browser.authenticator.create(started["options"])
+    verify = approval_passkeys.verify_registration
+
+    def release_meanwhile(**arguments: Any) -> Any:
+        # the release runs after the request was authenticated and its ceremony taken, before anything is stored
+        hub.clock.advance(24 * 3600)
+        assert jobs.release_orphan_registrations(hub.app.state.hub) == 1
+        return verify(**arguments)
+
+    monkeypatch.setattr(approval_passkeys, "verify_registration", release_meanwhile)
+    refused = finish(client, started, credential)
+    assert (refused.status_code, refused.json()["error"]) == (400, "ceremony_invalid")
+    assert rows(hub, "SELECT count(*) FROM hub.approval_passkey") == [(0,)]
+    assert rows(hub, "SELECT count(*) FROM hub.audit WHERE action = 'auth.passkey_add'") == [(0,)]
+
+
 def _with_extensions(browser: FakeBrowser, options: dict[str, Any]) -> dict[str, Any]:
     """An attestation whose authenticator data carries an extensions map (flag ED), otherwise valid."""
     key = ec.generate_private_key(ec.SECP256R1())

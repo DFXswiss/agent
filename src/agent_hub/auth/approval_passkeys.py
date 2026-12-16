@@ -194,7 +194,14 @@ def finish(context: HubContext, principal: Principal, body: ApprovalFinish) -> d
         raise HubError("credential_invalid")
     reference = credential_reference(registration.credential_id)
     with transaction(context.pool) as connection:
-        connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (user_id,))
+        # the caller may have been released or disabled since the request was authenticated (jobs._release
+        # deletes the principal under this lock): nothing is stored then, as in register._store_further
+        user = connection.execute(
+            "SELECT 1 FROM hub.principal WHERE id = %s AND kind = 'user' AND disabled_at IS NULL FOR UPDATE",
+            (user_id,),
+        ).fetchone()
+        if user is None:
+            raise HubError("ceremony_invalid")
         if len(_approval_ids(connection, user_id)) >= PER_USER:
             raise HubError("quota_exceeded")
         # a credential ID that is a sign-in passkey is never also an approval passkey (locked against a parallel

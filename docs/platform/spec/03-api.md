@@ -453,7 +453,7 @@ A user holds at most 20 active ones; the hub stores no name for a key, the authe
   - Options: ES256 only, a resident key and user verification required, a user handle of its own, the purpose as name, no extension; they exclude the caller's active approval passkeys, never the sign-in passkeys, so the authenticator that holds one can hold an approval passkey too
 - Endpoint: `POST /v1/me/approval-passkeys/register/finish`
   - Right: user (the ceremony's)
-  - Request → Response: `{ceremony_id,credential}` → `{credential_id}`; the attestation is checked as for a sign-in passkey, an extension output is `credential_invalid`, a 21st active one `413 quota_exceeded`
+  - Request → Response: `{ceremony_id,credential}` → `{credential_id}`; the attestation is checked as for a sign-in passkey, an extension output is `credential_invalid`, a 21st active one `413 quota_exceeded`, a caller released or disabled meanwhile `400 ceremony_invalid` (nothing stored, as the sign-in registration)
 - Endpoint: `DELETE /v1/me/approval-passkeys/{credential_id}`
   - Right: user
   - Request → Response: → `{}`; sets `retired_at` and deletes nothing; an unknown, foreign or retired one is `404 not_found`
