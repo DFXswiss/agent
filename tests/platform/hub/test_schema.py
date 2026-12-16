@@ -981,6 +981,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("handed_object", U),
         ("handed_mib", INT),
         ("executor_id", U),  # ADR-538 step P1, migration 20261210111730_central_executor
+        ("boot_key", B),  # ADR-538 section 4b point 1, migration 20261216063512_operation_handover
+        ("boot_sig", B),
     ],
     # ADR-631 section 8, migration 0105_handed_runs: CI checks handed to a device with room
     "ci_handover": [
@@ -2603,6 +2605,39 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sig", B),
         ("stored_at", TS),
     ],
+    # the states of the central image builds and the reads of the rules' branches (ADR-538 section 4c, migration
+    # 20261216134418_central_builds)
+    "central_build": [
+        ("id", U),
+        ("seq", INT),
+        ("rule_id", U),
+        ("version", INT),
+        ("label", T),
+        ("image", T),
+        ("head", T),
+        ("state", T),
+        ("reason", T),
+        ("executor_id", U),
+        ("device_id", U),
+        ("placements", INT),
+        ("retries", INT),
+        ("size", BI),
+        ("sha256", T),
+        ("at", TS),
+        ("n", BI),
+    ],
+    "central_build_read": [
+        ("id", BI),
+        ("rule_id", U),
+        ("head", T),
+        ("failure", T),
+        ("failure_text", T),
+        ("status", INT),
+        ("quota_remaining", INT),
+        ("quota_limit", INT),
+        ("quota_reset", TS),
+        ("at", TS),
+    ],
     "platform_key_wrap": [
         ("epoch", INT),
         ("device_id", U),
@@ -2931,6 +2966,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "central_transfer": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
     # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
     "central_secret": ("id", "version", "device_id"),
+    # every state of a build, all kept (ADR-538 section 4c; 20261216134418_central_builds)
+    "central_build": ("id", "seq"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -3939,12 +3976,15 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "central_secret",
             "central_route",
             "central_transfer",
+            "central_build",
+            "central_build_read",
         ):
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
             # migration 20261210111730_central_executor); the same for the boot keys and grants of the central model
             # relay (section 3a, migration 20261212130513_relay_grants), every version of a central secret (section
-            # 5, migration 20261212130514_central_secrets) and the routes and the record of the transfer relay
-            # (section 4b, migration 20261216020141_central_transfer)
+            # 5, migration 20261212130514_central_secrets), the routes and the record of the transfer relay
+            # (section 4b, migration 20261216020141_central_transfer) and the states of the central image builds and
+            # the reads of their branches (section 4c, migration 20261216134418_central_builds)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)

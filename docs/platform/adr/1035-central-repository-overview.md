@@ -79,7 +79,7 @@ Removing an entry sets `removed_at` (rule [E-66](../KONZEPT.md#e-66): the row an
 
 `GET /v1/device/repo-overview` answers a platform device the watched entries it serves: every active entry of every
 organization whose **reader** it is - the online valid central executor with the smallest ID that announced the feature
-`central.repo_overview` and is an active member of the organization (the rule of `central.store.route_operation`).
+`central.repo_overview` and is an active member of the organization (the rule of `central.store.candidates`).
 Each
 entry carries its workgroup and epoch, the sealed name, who added it, and the open pull requests the hub holds for it
 (tag, epoch, sealed body), so the executor knows which ones it must find merged or closed.

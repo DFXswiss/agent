@@ -155,6 +155,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1088",  # section 6: a device fetches the hub's orders to fix a conflict and reports their outcome
         "ADR-1137",  # section 6: the core repositories whose involvement rows name the pull request in the clear
         "ADR-1316",  # P4: a device fetches the hub's notices to its sessions and reports their outcome
+        "CI-LOGS",  # ADR-080 clarification of 2026-12-16: a device reads a task's ci.check events for `get_task`
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

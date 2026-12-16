@@ -626,6 +626,14 @@
       "group": "platform"
     },
     {
+      "action": "central_build.state",
+      "group": "platform"
+    },
+    {
+      "action": "central_build.read",
+      "group": "platform"
+    },
+    {
       "action": "read.platform.central",
       "group": "read"
     },
@@ -695,6 +703,10 @@
     },
     {
       "action": "read.device.task",
+      "group": "read"
+    },
+    {
+      "action": "read.device.task.ci",
       "group": "read"
     },
     {

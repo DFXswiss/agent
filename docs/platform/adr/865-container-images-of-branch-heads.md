@@ -15,6 +15,8 @@ section 5 no longer applies - no registry token and no build rule is set up on a
 able to run on any device.
 No new build is set up until the CI controller and the publishing have left the devices
 (package P4 of ADR-538); sections 4 and 5 describe what is built until then.
+**Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c** (pull request #1396): the hub runs the loop of the build rules, which the root signs, and orders the build VM on any runner device; the registry token and the registry calls are a central record and calls of the central executor, and the archives travel over the archive channel.
+The build command and the checks of the archive of this decision stay, the command with the label `org.opencontainers.image.revision` added; the commit status `agent/image` of section 4 is not written until the hub takes the statuses ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P11a).
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-36](../KONZEPT.md#e-36), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -245,6 +247,7 @@ What follows describes what is built; it is no permission.
   of the central family.
   **With the strip P6** the file is deleted and the token re-issued at the registry, like the
   App key (ADR-538 §5, "Operator's secrets re-issued").
+  Amended 2026-12-16 by ADR-538 section 4c (pull request #1396): the central executor holds a new token of its own, so the pool device's token is revoked and its file deleted in the rollout of ADR-538 section 4c point 9, at the latest with P6, and not re-issued.
   `doctor`'s check `hardware_only` cannot see the file (it is
   named only in the controller's configuration), so the strip procedure of the runbook checks it by hand, as for
   `app.pem`.

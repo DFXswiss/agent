@@ -472,6 +472,20 @@ Every result that names one task carries `url` beside its `task_id`: the link of
 When you report a task to your user - created, captured, started, answered, closed, or a row of a list - give this
 link, never the bare ID.
 
+Why a platform check of a task failed - the task's tab CI as JSON:
+
+```sh
+agent-platform task ci --task <task_id>                   # newest runs, each check's state, exit code, job, check_id
+agent-platform task ci --task <task_id> --log             # and the failure tail of each red check
+agent-platform task ci --task <task_id> --job <check_id>  # one check (or --job <job_id>) with its tail
+agent-platform task ci --task <task_id> --run <run> [--limit 100] [--before <next_before>]
+```
+
+A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
+The `ended` row of `ci.job` in `audit` names the check as `check_id`: pass it to `--job`.
+A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_before`), newest first and not grouped into runs.
+Who may read the task reads its CI.
+
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
 It holds the one state word (`working`, `waiting`, `done`, `failed`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
 Its `pulls` are the task's pull requests of the core repositories, newest first, with `pulls_total`.

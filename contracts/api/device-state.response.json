@@ -764,7 +764,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788), ADR-818 sends 6 (the hub decides the model access of every session: sessions[].access, child_access of a registration answer, and it accepts the outbox items access_observation and access_refused and child_model of a registration), the owner decision of 2026-12-14 sends 7 (the hub accepts the renewal write of an owner's openai_subscription without a request, PUT /v1/device/credentials/{owner}/openai_subscription with renewal true, from the device it names for the owner in quota_poll_owners; a runner renews such a login only towards such a hub)"
+              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788), ADR-818 sends 6 (the hub decides the model access of every session: sessions[].access, child_access of a registration answer, and it accepts the outbox items access_observation and access_refused and child_model of a registration), the owner decision of 2026-12-14 sends 7 (the hub accepts the renewal write of an owner's openai_subscription without a request, PUT /v1/device/credentials/{owner}/openai_subscription with renewal true, from the device it names for the owner in quota_poll_owners; a runner renews such a login only towards such a hub), and 8 (the hub accepts quota.family, the readings of an owner's own openai_subscription login kept under the family's own key; a runner reads that login's quota only towards such a hub); 7 and 8 only while the feature multi_agent is on, else 6"
             },
             "duplicates": {
               "type": "array",
@@ -1003,7 +1003,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1171,7 +1171,7 @@
         },
         "task_modes": {
           "type": "object",
-          "description": "working modes (ADR-098 sections 3 and 4; KOR-75): the modes that are on for every task with a live session on the device, with the driver state last reported for each (a device that takes a task over goes on from it); always sent by a hub of this release, optional in the schema for older hubs",
+          "description": "working modes (ADR-098 sections 3 and 4; KOR-75): the modes that are on for every task with a live session on the device, with the driver state last reported for each (a device that takes a task over goes on from it; always null for a mode without a device driver, whose state the hub keeps, ADR-1417); always sent by a hub of this release, optional in the schema for older hubs",
           "properties": {
             "api": {
               "type": "integer",
@@ -1932,6 +1932,316 @@
                 "additionalProperties": false
               }
             },
+            "builds": {
+              "type": "array",
+              "maxItems": 1000,
+              "description": "ADR-538 section 4c point 2: for a central executor that announced central.builds, its running image builds (agent_hub.centralbuilds.store.executor_orders): the rule's item of the build's version as the root signed it (04-crypto.md section 4.15i; the executor verifies it and refuses a replaced or removed rule, rule_stale), the head, the state and the step it orders (null while the device builds) with the attempt (the retries so far), and while a device works on it the device and the placement, after the build the size and SHA-256 of the image archive",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "build_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "rule": {
+                    "type": "object",
+                    "description": "the rule's item as the root signed it (04-crypto.md section 4.15i)",
+                    "properties": {
+                      "created_at": {
+                        "type": "string",
+                        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+                      },
+                      "id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "label": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9._-]{1,64}$"
+                      },
+                      "removed": {
+                        "type": "boolean"
+                      },
+                      "rule": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "task": {
+                                "$ref": "../common.json#/$defs/uuid"
+                              },
+                              "repo": {
+                                "type": "string",
+                                "maxLength": 140
+                              },
+                              "branch": {
+                                "type": "string",
+                                "maxLength": 1009
+                              },
+                              "app": {
+                                "type": "string",
+                                "maxLength": 64
+                              },
+                              "registry": {
+                                "type": "string",
+                                "maxLength": 253
+                              },
+                              "image": {
+                                "type": "string",
+                                "maxLength": 255
+                              },
+                              "tag": {
+                                "type": "string",
+                                "maxLength": 128
+                              },
+                              "cpus": {
+                                "$ref": "../common.json#/$defs/vm_cpus"
+                              },
+                              "timeout_seconds": {
+                                "type": "integer",
+                                "minimum": 60,
+                                "maximum": 21600
+                              },
+                              "max_bytes": {
+                                "type": "integer",
+                                "minimum": 1048576,
+                                "maximum": 68719476736
+                              }
+                            },
+                            "required": [
+                              "task",
+                              "repo",
+                              "branch",
+                              "app",
+                              "registry",
+                              "image",
+                              "tag",
+                              "cpus",
+                              "timeout_seconds",
+                              "max_bytes"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "version": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "sig": {
+                        "$ref": "../common.json#/$defs/b64u_64"
+                      }
+                    },
+                    "required": [
+                      "created_at",
+                      "id",
+                      "label",
+                      "removed",
+                      "rule",
+                      "version",
+                      "sig"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "head": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40}$"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "judge",
+                      "fetch",
+                      "placing",
+                      "building",
+                      "upload",
+                      "publish"
+                    ]
+                  },
+                  "step": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "judge",
+                          "fetch",
+                          "publish"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "attempt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "device": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "placement": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4
+                  },
+                  "size": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 68719476736
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "sha256": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "build_id",
+                  "rule",
+                  "head",
+                  "state",
+                  "step",
+                  "attempt",
+                  "device",
+                  "placement",
+                  "size",
+                  "sha256"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "build_rules": {
+              "type": "array",
+              "maxItems": 1000,
+              "description": "ADR-538 section 4c point 1: next to builds, the newest signed item of every build rule, removed ones included (agent_hub.centralbuilds.store.executor_section); the executor verifies each, keeps the highest version per label and judges a rule's conflict with the other rules against this set, so a removal or a new version it was never ordered for still reaches it",
+              "items": {
+                "type": "object",
+                "description": "the rule's item as the root signed it (04-crypto.md section 4.15i)",
+                "properties": {
+                  "created_at": {
+                    "type": "string",
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"
+                  },
+                  "id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "label": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,64}$"
+                  },
+                  "removed": {
+                    "type": "boolean"
+                  },
+                  "rule": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "task": {
+                            "$ref": "../common.json#/$defs/uuid"
+                          },
+                          "repo": {
+                            "type": "string",
+                            "maxLength": 140
+                          },
+                          "branch": {
+                            "type": "string",
+                            "maxLength": 1009
+                          },
+                          "app": {
+                            "type": "string",
+                            "maxLength": 64
+                          },
+                          "registry": {
+                            "type": "string",
+                            "maxLength": 253
+                          },
+                          "image": {
+                            "type": "string",
+                            "maxLength": 255
+                          },
+                          "tag": {
+                            "type": "string",
+                            "maxLength": 128
+                          },
+                          "cpus": {
+                            "$ref": "../common.json#/$defs/vm_cpus"
+                          },
+                          "timeout_seconds": {
+                            "type": "integer",
+                            "minimum": 60,
+                            "maximum": 21600
+                          },
+                          "max_bytes": {
+                            "type": "integer",
+                            "minimum": 1048576,
+                            "maximum": 68719476736
+                          }
+                        },
+                        "required": [
+                          "task",
+                          "repo",
+                          "branch",
+                          "app",
+                          "registry",
+                          "image",
+                          "tag",
+                          "cpus",
+                          "timeout_seconds",
+                          "max_bytes"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "sig": {
+                    "$ref": "../common.json#/$defs/b64u_64"
+                  }
+                },
+                "required": [
+                  "created_at",
+                  "id",
+                  "label",
+                  "removed",
+                  "rule",
+                  "version",
+                  "sig"
+                ],
+                "additionalProperties": false
+              }
+            },
             "platform_head": {
               "$ref": "../common.json#/$defs/count",
               "description": "api 2, step P2: for a central executor, the seq of the hub's stored platform-log head (absent while the hub stores none). An executor whose verified copy of the platform log is behind it waits with a handed renewal whose sender its copy shows decertified or whose signature fails, and refuses one only at this head (ADR-471: the sender may be certified again)"
@@ -1946,6 +2256,78 @@
             "routed"
           ],
           "additionalProperties": false
+        },
+        "central_builds": {
+          "type": "array",
+          "maxItems": 1000,
+          "description": "ADR-538 section 4c point 3: for a platform runner device that announced ci.central_build, the central image builds placed on it that it builds or uploads (agent_hub.centralbuilds.store.device_orders): the executor and its archive channel (null while it reports none), the rule's fixed task the VM belongs to and is billed to, the cores, the time limit, the size limit of the image archive, the head and the placement - no repository, branch, image or tag. Absent for every other device",
+          "items": {
+            "type": "object",
+            "properties": {
+              "build_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "executor": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "channel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "cpus": {
+                "$ref": "../common.json#/$defs/vm_cpus"
+              },
+              "timeout_seconds": {
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 21600
+              },
+              "max_bytes": {
+                "type": "integer",
+                "minimum": 1048576,
+                "maximum": 68719476736
+              },
+              "head": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              "placement": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "building",
+                  "upload"
+                ]
+              }
+            },
+            "required": [
+              "build_id",
+              "executor",
+              "channel",
+              "task_id",
+              "cpus",
+              "timeout_seconds",
+              "max_bytes",
+              "head",
+              "placement",
+              "state"
+            ],
+            "additionalProperties": false
+          }
         },
         "mac_bookings": {
           "type": "array",
