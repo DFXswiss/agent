@@ -15,7 +15,8 @@
   one step only; the branch's head, GitHub's comparison and the head's tarball.
 - **The registry** (`registry_of`): `agent_runner.ci.publish.Publisher` with the rule's `registry_token` record.
 
-The records and the verification of a rule come from #1397 (`seams`); until they exist nothing is configured.
+The records and the verification of a rule come from #1397 through `seams`; until a later pull request wires them
+nothing is configured.
 """
 
 from __future__ import annotations

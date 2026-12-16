@@ -2594,6 +2594,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", B),
         ("created_at", TS),
     ],
+    # the root-signed build rules of the image builds (ADR-538 section 4c,
+    # migration 20261216102453_central_build_records)
+    "build_rule": [
+        ("id", U),
+        ("version", INT),
+        ("label", T),
+        ("removed", BOOL),
+        ("rule", J),
+        ("created_at", TS),
+        ("sig", B),
+        ("stored_at", TS),
+    ],
     "central_secret": [
         ("id", U),
         ("version", INT),
@@ -2966,6 +2978,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "central_transfer": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
     # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
     "central_secret": ("id", "version", "device_id"),
+    # every version of a build rule, all kept (ADR-538 section 4c; 20261216102453_central_build_records)
+    "build_rule": ("id", "version"),
     # every state of a build, all kept (ADR-538 section 4c; 20261216134418_central_builds)
     "central_build": ("id", "seq"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
@@ -3976,6 +3990,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "central_secret",
             "central_route",
             "central_transfer",
+            "build_rule",
             "central_build",
             "central_build_read",
         ):

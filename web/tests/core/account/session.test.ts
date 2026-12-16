@@ -12,7 +12,7 @@ import { Persist } from '../../../src/core/persist';
 import { DeviceKeys } from '../../../src/core/persist/device-key';
 import { createStore } from '../../../src/core/store';
 import { setProfile } from '../../../src/core/store/slices/me';
-import { setActiveOrg, setLocale, setPhase, setPrfMissing } from '../../../src/core/store/slices/session';
+import { setActiveOrg, setLiveOrg, setLocale, setPhase, setPrfMissing } from '../../../src/core/store/slices/session';
 import { FakeAuthenticator, giveRecoveryCode } from './authenticator';
 import { CONFIG, HubFailure, ORIGIN, RENEW_MS, SimHub, T0 } from './hub';
 
@@ -88,15 +88,19 @@ describe('session slice', () => {
     setLocale(store, 'de');
     setActiveOrg(store, 'o');
     setPrfMissing(store, true);
+    setLiveOrg(store, 'p');
+    setLiveOrg(store, 'p');
     expect(store.getState().session).toEqual({
       phase: 'locked',
       locale: 'de',
       // the hub named no theme yet (`core/theme/theme.ts`)
       theme: null,
       activeOrg: 'o',
+      // the org of the live channel (`AppSession.show`): its frames belong to it
+      liveOrg: 'p',
       prfMissing: true,
     });
-    expect(listener).toHaveBeenCalledTimes(4);
+    expect(listener).toHaveBeenCalledTimes(5);
   });
 });
 
@@ -630,6 +634,63 @@ describe('AppSession', () => {
     expect(app.landingOrg()).toBe(prepared.org);
     await app.signOut();
     await vi.waitFor(() => expect(stops).toEqual([prepared.org, 'other', 'third']));
+  });
+
+  it('shows an org without making it the active one, and runs the active one again when the showing ends', async () => {
+    const order: string[] = [];
+    const live = vi.fn(async (wiring: LiveWiring) => {
+      order.push(`start ${wiring.org}`);
+      return { channel: {} as never, stop: () => void order.push(`stop ${wiring.org}`) };
+    });
+    const context = await setup({ live });
+    const { app, store } = context;
+    // locked: nothing runs, nothing is shown in the active org's place
+    const early = app.show('early');
+    expect(app.shownOrg).toBe('early');
+    expect(live).not.toHaveBeenCalled();
+    early();
+    early(); // a second end changes nothing
+    expect(app.shownOrg).toBeNull();
+    const { prepared } = await onboarded(context);
+    app.activate(prepared.org);
+    await vi.waitFor(() => expect(order).toEqual([`start ${prepared.org}`]));
+    // the hosted orchestrator's org: its channel runs, the active and the remembered org stay
+    const ended = app.show('private');
+    expect(app.shownOrg).toBe('private');
+    await vi.waitFor(() => expect(order).toEqual([`start ${prepared.org}`, `stop ${prepared.org}`, 'start private']));
+    expect(store.getState().session.activeOrg).toBe(prepared.org);
+    expect(app.landingOrg()).toBe(prepared.org);
+    // the channel's frames belong to the shown org
+    expect(store.getState().session.liveOrg).toBe('private');
+    // leaving the page: the active org's channel runs again
+    ended();
+    expect(app.shownOrg).toBeNull();
+    await vi.waitFor(() => expect(order.slice(3)).toEqual(['stop private', `start ${prepared.org}`]));
+    // leaving it for a page of the shown org (an explicit click): that org becomes active, no stream in between
+    order.length = 0;
+    const again = app.show('private');
+    await vi.waitFor(() => expect(order).toEqual([`stop ${prepared.org}`, 'start private']));
+    again();
+    app.activate('private');
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual([`stop ${prepared.org}`, 'start private']);
+    expect(store.getState().session.activeOrg).toBe('private');
+    // an end after another showing began leaves that showing alone
+    const first = app.show('x');
+    app.show('y');
+    first();
+    expect(app.shownOrg).toBe('y');
+    // a showing that begins right after one ended keeps its channel: the active org does not start in between
+    const y = app.show('y');
+    y();
+    app.show('z');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start z'));
+    expect(order.filter((line) => line === 'start private')).toHaveLength(1);
+    expect(store.getState().session.liveOrg).toBe('z');
+    await app.signOut();
+    expect(store.getState().session.liveOrg).toBeNull();
   });
 
   it("hands the browser profile's sharing to the live channel", async () => {

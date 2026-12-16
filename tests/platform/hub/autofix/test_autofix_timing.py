@@ -37,9 +37,11 @@ from agent_hub.db.pool import transaction as pool_transaction
 from agent_hub.http import limits
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.pulls_double import BASE, HEAD
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.contexts.test_pr_watch import TARGET, item, scene
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED
+from tests.platform.hub.quiet import quiet
 
 CALLS = 200
 WARM = 20
@@ -58,6 +60,18 @@ SELECT gen_random_uuid(), gen_random_uuid(), %(org)s, %(task)s, %(head)s, %(base
   %(now)s, %(now)s, %(now)s, %(now)s FROM generate_series(1, %(settled)s);
 ANALYZE hub.pr_fix, hub.pr_fix_state, hub.pr_fix_setting
 """
+SEEDED_PULLS = (
+    "hub.core_repo",
+    "hub.core_branch",
+    "hub.core_pull",
+    "hub.core_check",
+    "hub.core_pull_change",
+    "hub.core_pull_task",
+    "hub.core_pull_ignore",
+)
+"""The tables the core pull requests' timing seed (`SEED`) fills."""
+SEEDED = (*SEEDED_PULLS, "hub.pr_fix")
+"""The tables `prepare` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 
 
 class Timer:
@@ -242,9 +256,10 @@ def figures(durations: list[float]) -> tuple[float, float, float]:
 
 @pytest.mark.timing
 def test_every_route_of_auto_fix_stays_below_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bench = prepare(checkpoints, owner, monkeypatch)
+    quiet(migrated_db, *SEEDED)
     measured = {name: bench.measure(name) for name in bench.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
@@ -262,7 +277,7 @@ STEPS = 100
 
 @pytest.mark.timing
 def test_a_sweep_step_holds_the_audit_lock_far_below_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 section 3 (ADR-1088 sections 11 and 14): a step of `autofix.sweep` holds the global audit lock, which
     every write of the hub waits for, only from the moment it takes it (`store.try_audit_lock`: before its held rows
@@ -271,6 +286,7 @@ def test_a_sweep_step_holds_the_audit_lock_far_below_100_ms(
     `ordered`) and `STEPS` wake steps (the task's newest main session failed: a new main session is started); every
     hold stays below 100 ms."""
     bench = prepare(checkpoints, owner, monkeypatch)
+    quiet(migrated_db, *SEEDED)
     hub = checkpoints.outbox.hub
     holds: dict[str, list[float]] = {"decide": [], "wake": []}
     step: dict[str, Any] = {"kind": None, "locked": None}

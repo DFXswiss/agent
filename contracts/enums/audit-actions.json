@@ -658,6 +658,14 @@
       "group": "read"
     },
     {
+      "action": "build_rule.put",
+      "group": "platform"
+    },
+    {
+      "action": "read.platform.build_rules",
+      "group": "read"
+    },
+    {
       "action": "read.device.central_secrets",
       "group": "read"
     },
