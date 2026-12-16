@@ -69,6 +69,9 @@ DEVICE_FEATURE = "ci.central_build"
 """Announced by a runner device that carries out the builds of `central_builds`."""
 MIB_PER_CORE = 2048
 RULE_REMOVED = "rule_removed"
+NO_OWNER = "no_owner"
+"""A build of a rule whose fixed task the hub no longer holds or that has no main session (`owners`): nobody would bear
+its VM, so it is not placed, or a placed one ends; judged again on a new head or a re-signed rule like every `error`."""
 AUDIT = "central_build.state"
 READ_AUDIT = "central_build.read"
 LOCK = 538_0005
@@ -439,6 +442,18 @@ def _advance(
         if build.state in loop.ON_DEVICE and build.device is not None:
             count, cores = placed.get(build.device, (0, 0))
             placed[build.device] = (count + 1, cores + _cores(rules, build))
+    owned = {
+        rule_id: str(view.field("task"))
+        for rule_id, build in builds.items()
+        if (build.state == loop.PLACING or build.state in loop.ON_DEVICE)
+        and (view := rules.get(rule_id)) is not None
+        and not view.removed
+    }
+    held = owners(connection, owned.values())
+    for rule_id, task in sorted(owned.items()):
+        build = builds[rule_id]
+        if build.state in loop.ON_DEVICE and task not in held:  # its task lost its owners after the placement
+            builds[rule_id] = changes.add(connection, loop.ended(build, loop.ERROR, NO_OWNER), now)
     for rule_id, build in sorted(builds.items()):
         view = rules.get(rule_id)
         if build.state not in (loop.WAITING, loop.PLACING):
@@ -449,6 +464,9 @@ def _advance(
         if build.state == loop.WAITING:
             others = [other for key, other in builds.items() if key != rule_id]
             started = loop.start(build, executor_for(connection, view, executors), others)
+        elif str(view.field("task")) not in held:  # nobody would bear its VM: never placed (`with_owners`)
+            builds[rule_id] = changes.add(connection, loop.ended(build, loop.ERROR, NO_OWNER), now)
+            continue
         else:
             device = device_for(connection, view, now, online_seconds, placed)
             started = None if device is None else loop.place(build, device)
@@ -532,21 +550,28 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
     return with_owners(connection, out)
 
 
-def with_owners(connection: Connection, orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The device's orders with the organization, workgroup and newest main session of each rule's fixed task
-    (`org_id`, `wg_id`, `session_id`), read in one statement (`TASK_OWNERS`): the device checks and ends a build by the
-    credit of that organization, and the build's CI VM is billed to that session and its `ci.job` rows written under
-    that task, as a build of ADR-865 section 2 belongs to the fixed task and its session (ADR-538 section 4c point 3).
-    An order whose task the hub no longer holds, or that has no main session, is left out: nobody would bear it."""
-    if not orders:
-        return orders
-    tasks = sorted({str(order["task_id"]) for order in orders})
-    owners = {
+def owners(connection: Connection, tasks: Iterable[str]) -> dict[str, dict[str, str]]:
+    """The organization, workgroup and newest main session of each of the fixed tasks `tasks` (`org_id`, `wg_id`,
+    `session_id`), read in one statement (`TASK_OWNERS`); a task the hub no longer holds, or that has no main session,
+    is left out: nobody would bear a build of it."""
+    wanted = sorted(set(tasks))
+    if not wanted:
+        return {}
+    return {
         str(row[0]): {"org_id": str(row[1]), "wg_id": str(row[2]), "session_id": str(row[3])}
-        for row in connection.execute(TASK_OWNERS, (tasks,)).fetchall()
+        for row in connection.execute(TASK_OWNERS, (wanted,)).fetchall()
         if row[3] is not None
     }
-    return [{**order, **owners[order["task_id"]]} for order in orders if order["task_id"] in owners]
+
+
+def with_owners(connection: Connection, orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The device's orders with the owners of each rule's fixed task (`owners`): the device checks and ends a build by
+    the credit of that organization, and the build's CI VM is billed to that session and its `ci.job` rows written
+    under that task, as a build of ADR-865 section 2 belongs to the fixed task and its session (ADR-538 section 4c
+    point 3). A build is placed only while its task has owners, and a placed build whose task lost them ends `error`
+    with `no_owner` at the loop's next pass (`_advance`), so an order is left out here only in between."""
+    found = owners(connection, (str(order["task_id"]) for order in orders))
+    return [{**order, **found[order["task_id"]]} for order in orders if order["task_id"] in found]
 
 
 # -- the reports -----------------------------------------------------------------------------------------------------

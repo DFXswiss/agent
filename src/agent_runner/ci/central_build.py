@@ -46,8 +46,9 @@ from agent_runner.workvm.service import workvms_for
 
 FEATURE = "ci.central_build"
 ERROR = "error"
-OVERSIZED = "oversized"
 """The reason of a build that failed outside its own command: the head's download or the VM (module docstring)."""
+OVERSIZED = "oversized"
+"""The reason of a build whose image archive is larger than the order's `max_bytes`."""
 REPORTS = "/v1/device/central-builds/reports"
 SPOOL = "central-builds"
 

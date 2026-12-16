@@ -335,7 +335,8 @@ Checks after the hub release, each read-only:
    The audit row `central_build.read` carries the same without the message, and `hub.central_build_read` keeps all of it.
    The codes: `not_configured` without the hub's read App, `not_found` for a branch the App cannot see or that does not exist, `rate_limited` or `throttled` while the account's quota is spent until `reset`.
 3. A build's states: the audit rows `central_build.state` with the build's ID, the rule's label, the state and its reason, one per state, and the log line `centralbuilds.loop rows=<n>` of every pass that wrote some.
-4. A build that waits names why by its newest row: `waiting` (no executor that announced `central.builds`, reported its channel and holds the rule's `registry_token` and `github_app` records), `placing` (no runner device of the platform with `ci.central_build` and room for the rule's cores), `error` with `unreachable`, `lost` or `executor_lost`.
+4. A build that waits names why by its newest row: `waiting` (no executor that announced `central.builds`, reported its channel and holds the rule's `registry_token` and `github_app` records), `placing` (no runner device of the platform with `ci.central_build` and room for the rule's cores), `error` with `unreachable`, `lost`, `executor_lost` or `no_owner`.
+   `no_owner`: the rule's fixed task is gone or has no main session, so nobody would bear the build's VM.
 
 Way back of the hub part: a hub release without it; the tables stay and nothing reads them, and the hub orders no build any more.
 No device changes by it, and the channel tags stay on the last image pushed.

@@ -229,6 +229,78 @@ def test_a_failed_read_is_shown_once_until_it_changes(
         }
 
 
+def _fetched(desk: Desk, connection: psycopg.Connection[Any], executor: Actor) -> str:
+    """A build of the rule judged and fetched by the executor, so the loop places it next; its ID."""
+    _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+    [build] = [str(order["build_id"]) for order in store.executor_orders(connection, UUID(executor.id))]
+    now, me = desk.hub.clock(), UUID(executor.id)
+    store.step_report(connection, me, build, step="judge", outcome="build", reason=None, now=now)
+    store.step_report(connection, me, build, step="fetch", outcome="fetched", reason=None, now=now)
+    return build
+
+
+def _room(monkeypatch: pytest.MonkeyPatch, runner: Actor) -> None:
+    room = Capacity(vm_memory_budget_mib=16384, vm_memory_used_mib=0, vm_slots_total=4, vm_slots_free=2)
+    found = [Candidate(device_id=runner.id, online=True, capacity=room)]
+    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
+
+
+def _last_audit(connection: psycopg.Connection[Any]) -> Any:
+    row = connection.execute(
+        "SELECT detail FROM hub.audit WHERE action = 'central_build.state' ORDER BY seq DESC LIMIT 1"
+    ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def test_a_build_whose_fixed_task_has_no_main_session_is_not_placed_and_ends_no_owner(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nobody would bear its VM: the build ends `error` with `no_owner` instead of being placed on a device that would
+    never see its order; a new head is judged again like after every `error`."""
+    _room(monkeypatch, runner)
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection, sessions=False)
+        build = _fetched(desk, connection, executor)
+        _decide(desk, connection, {})
+        assert _rows(connection)[-1][:2] == ("error", store.NO_OWNER)
+        ended = {"build_id": build, "label": "api-beta", "state": "error", "reason": "no_owner"}
+        assert _last_audit(connection) == ended
+        assert store.device_orders(connection, UUID(runner.id)) == []
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})  # the same head: not judged again
+        assert _rows(connection)[-1][:2] == ("error", store.NO_OWNER)
+        _decide(desk, connection, {RULE_ID: store.Read(NEWER)})  # a new head is
+        assert _rows(connection)[-1][0] == "judge"
+
+
+def test_a_placed_build_whose_fixed_task_lost_its_main_sessions_ends_no_owner(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _room(monkeypatch, runner)
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        build = _fetched(desk, connection, executor)
+        _decide(desk, connection, {})
+        assert [order["build_id"] for order in store.device_orders(connection, UUID(runner.id))] == [build]
+        connection.execute("DELETE FROM hub.session WHERE task_id = %s", (TASK_ID,))
+        assert store.device_orders(connection, UUID(runner.id)) == []  # left out until the loop's next pass
+        _decide(desk, connection, {})
+        assert _rows(connection)[-1][:2] == ("error", store.NO_OWNER)
+        assert _last_audit(connection)["reason"] == "no_owner"
+
+
 def test_the_steps_the_placement_and_the_reports(
     desk: Desk,
     executor: Actor,
@@ -343,6 +415,7 @@ def test_losses_and_the_removal_of_a_rule(
 ) -> None:
     monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds, placed: runner.id)
     with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
         now, me = desk.hub.clock(), UUID(executor.id)
         _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
         [build] = [order["build_id"] for order in store.executor_orders(connection, me)]
