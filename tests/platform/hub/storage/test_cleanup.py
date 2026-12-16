@@ -10,11 +10,13 @@ import json
 import os
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 
 import psycopg
 import pytest
+from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
@@ -203,12 +205,26 @@ def test_reclaim_gives_the_space_back(store: Store, migrated_db: HubDatabase) ->
     assert store.objects() == {kept}  # the live rows stay
 
 
-def test_reclaim_skips_a_busy_table(migrated_db: HubDatabase) -> None:
+KEEP_SHARED_DEPENDENCIES = "LOCK TABLE pg_catalog.pg_shdepend IN ACCESS SHARE MODE"
+"""Every `VACUUM FULL` takes `ROW EXCLUSIVE` on the cluster-wide catalog `pg_shdepend` (its new heap records its
+owner there), and an autovacuum worker that truncates `pg_shdepend` holds `ACCESS EXCLUSIVE` on it for a while. On the
+shared test server the parallel test workers create and drop roles and databases all the time, so that truncation is
+frequent, and a `VACUUM FULL` waiting for it beyond a 100 ms lock timeout was reported as a busy table (`platform tests
+42/60` of run 49758868584; 2 of 300 runs of the busy-table test under load). A holder of `ACCESS SHARE` on it blocks
+no one's `ROW EXCLUSIVE`, but autovacuum takes its truncation lock only when it is free at once, and otherwise leaves
+the truncation for later: the tables under test then wait for no other session's lock than the one the test means."""
+
+
+@contextmanager
+def held(migrated_db: HubDatabase, statement: str | sql.Composed) -> Iterator[None]:
+    """`statement` and `KEEP_SHARED_DEPENDENCIES` in an owner's transaction that another thread keeps open for the
+    block."""
     holding, release = threading.Event(), threading.Event()
 
     def hold() -> None:
         with migrated_db.connect(migrated_db.owner_role) as connection, connection.transaction():
-            connection.execute("LOCK TABLE hub.context_object IN ACCESS SHARE MODE")
+            connection.execute(KEEP_SHARED_DEPENDENCIES)
+            connection.execute(statement)
             holding.set()
             release.wait(20)
 
@@ -216,16 +232,40 @@ def test_reclaim_skips_a_busy_table(migrated_db: HubDatabase) -> None:
     thread.start()
     try:
         assert holding.wait(20)
-        out = io.StringIO()
-        with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
-            skipped = reclaim.reclaim(connection, out, tables=("context_object", "context_chunk"), lock_timeout_ms=100)
-        assert skipped == 1
-        lines = [json.loads(line) for line in out.getvalue().splitlines()]
-        assert lines[0] == {"table": "context_object", "skipped": "lock_timeout"}
-        assert lines[1]["table"] == "context_chunk"
+        yield
     finally:
         release.set()
         thread.join(20)
+
+
+def test_reclaim_skips_a_busy_table(migrated_db: HubDatabase) -> None:
+    with held(migrated_db, "LOCK TABLE hub.context_object IN ACCESS SHARE MODE"):
+        out = io.StringIO()
+        with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
+            skipped = reclaim.reclaim(connection, out, tables=("context_object", "context_chunk"), lock_timeout_ms=100)
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert skipped == 1, lines
+        assert lines[0] == {"table": "context_object", "skipped": "lock_timeout"}
+        assert lines[1]["table"] == "context_chunk"
+
+
+def test_reclaim_skips_no_table_for_the_databases_frozen_id_step(migrated_db: HubDatabase) -> None:
+    """The database-wide step after a table's `VACUUM` waits for whoever holds the database's row of `pg_database`
+    (an autovacuum worker updating it, here a `GRANT ON DATABASE` in an open transaction): a table that is not busy is
+    vacuumed and reported, the step's lock timeout is reported on its own and skips no table (`reclaim`'s module
+    docstring). Red before 2026-12-16: `context_chunk` was reported `skipped`."""
+    grant = sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+        sql.Identifier(migrated_db.name), sql.Identifier(migrated_db.writer_role)
+    )
+    with held(migrated_db, grant):
+        out = io.StringIO()
+        with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
+            skipped = reclaim.reclaim(connection, out, tables=("context_chunk",), lock_timeout_ms=100)
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert skipped == 0, lines
+        assert [line.get("table") for line in lines] == ["context_chunk", None]
+        assert "after" in lines[0]
+        assert lines[1] == {"step": "database_stats", "skipped": "lock_timeout"}
 
 
 def test_reclaim_reports_a_missing_table(migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]) -> None:

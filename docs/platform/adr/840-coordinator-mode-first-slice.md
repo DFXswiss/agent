@@ -1,7 +1,7 @@
 # ADR-840: Working mode `coordinator`, first slice – a driver sequences one pull-request task, wakes the model only for bounded work
 
-Status: Proposed (2026-12-09); amends [ADR-098](098-working-modes.md) §5 (the row `coordinator`, section 4) and §9
-(the first slice of step 4 needs step 1 only, section 6)
+Status: Superseded by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (2026-12-16): the driver of this ADR ran on the runner device, which rules E-76 and E-88 forbid; ADR-1417 runs the same process on the hub.
+Proposed 2026-12-09; it amended [ADR-098](098-working-modes.md) §5 (the row `coordinator`, section 4) and §9 (the first slice of step 4 needs step 1 only, section 6).
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: no

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-task-ci.request.json",
+  "title": "GET /v1/device/tasks/{task}/ci request",
+  "description": "query parameters",
+  "type": "object",
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_seq",
+      "description": "next_before of the previous page: the task's older ci.check events (default: the newest)"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

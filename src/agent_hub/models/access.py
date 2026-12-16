@@ -218,7 +218,7 @@ from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Shared, released_in
-from agent_hub.subscriptions.store import reading_of
+from agent_hub.subscriptions.store import family_reading, reading_of
 from agent_hub.urgency import rule as urgency
 from agent_hub.urgency import store as urgency_store
 from agent_hub.usage.binding import online_window
@@ -1164,7 +1164,10 @@ def program_step(connection: Connection, facts: Facts) -> Step:
     the device while its runner refused the record there (`limits.refuse`); an API key is free then. A subscription
     its provider refused (`limits.BLOCKED`) is `refused`, with the release it has besides that; one used up by a streak
     or a provider's wait (`limits.EXHAUSTED`) or refusing the session's model (`limits.REFUSED_MODEL`) is used up until
-    the latest end. The hub reads no quota of this family's records, so nothing else uses one up."""
+    the latest end. A subscription is also used up by its newest reading, as the first program's own subscription
+    (`quotas.subscription_state` over the windows the record's measuring device reported,
+    `agent_hub.subscriptions.store.family_reading`): a window at 100 % or more with a reset in the future until the
+    last such reset, one without a known reset for a time nobody knows (`HELD`, tried again after `limits.PROBE`)."""
     pinned = facts.pinned
     assert pinned is not None
     assert pinned.further
@@ -1188,10 +1191,18 @@ def program_step(connection: Connection, facts: Facts) -> Step:
         if limit.until is not None
         and (limit.kind == limits.EXHAUSTED or (limit.kind == limits.REFUSED_MODEL and limit.model == facts.model))
     ]
-    until = max(ends) if ends else None
+    # the newest reading of the record (own_step's rule for the first program's own subscription): used up until its
+    # last reset, or - a used-up window without a known reset, `subscription_state` answers `now` - for a time nobody
+    # knows, tried again after `limits.PROBE`: a wait, never an order without one
+    reading = family_reading(connection, facts.owner, pinned.family)
+    release = None if reading is None else quotas.subscription_state(reading["windows"], facts.now)
+    if release is not None and release > facts.now:
+        ends.append(release)
+    probe = release is not None and release <= facts.now and not ends
+    until = max(ends) if ends else recheck(facts.now, limits.PROBE, facts.waiting) if probe else None
     if any(limit.kind == limits.BLOCKED for limit in held):
-        return Step(REFUSED, until=until)
-    return Step(FREE) if until is None else Step(USED_UP, until=until)
+        return Step(REFUSED, until=until, lasting=probe, probe=probe)
+    return Step(FREE) if until is None else Step(USED_UP, until=until, probe=probe)
 
 
 def own_step(connection: Connection, facts: Facts, step: str, model: str | None = None) -> Step:

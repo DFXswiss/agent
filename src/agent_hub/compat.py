@@ -16,7 +16,8 @@ field it also fails when the hub accepts that registration from a device that an
 
 - `OPTIONAL`: its absence is a registration every runner may send, and the hub decides without it as it did before the
   field existed (`mac_booking`: a `mac.request` without it books the default duration; the feature `mac.booking` only
-  decides whether the answer names the booking order);
+  decides whether the answer names the booking order; `handover`, `boot_key` and `boot_sig`: without a hand-over the
+  session's device executes the operation, ADR-538 section 4b point 1);
 - `GATED`: the hub needs it only from a device that announced `feature`, the token of the runner that sends it; the
   registration of an older runner without it passes as before the field existed (`review_once` with `review.once`,
   check H3b, ADR-1145 as amended 2026-12-15). A device that announced the feature and still leaves the field out runs
@@ -108,6 +109,10 @@ FACTS: dict[str, Fact] = {
     "mac_booking": Fact(OPTIONAL, "ADR-1106"),
     "dispatch_pull": Fact(WITH_TYPE, "ADR-1259"),
     "merge_release": Fact(OUTDATED, "ADR-695", types=frozenset({"github.merge"}), fallback="rights_denied"),
+    # ADR-538 section 4b point 1: without a hand-over the session's device executes the operation, as before
+    "handover": Fact(OPTIONAL, "ADR-538"),
+    "boot_key": Fact(OPTIONAL, "ADR-538"),
+    "boot_sig": Fact(OPTIONAL, "ADR-538"),
 }
 """The register of the module docstring, by field name; `error_code` names the runner's own refusal and comes exactly
 with `local_check: "rejected"` (the contract's `oneOf`). The `types` equal the modules' own (`labels.LABEL_TYPES`,

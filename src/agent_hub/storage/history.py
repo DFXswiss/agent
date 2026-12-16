@@ -75,6 +75,11 @@ class Kept:
     """`BEFORE` only where a cascade child must find the row's history (`credential`); the row is changed alike."""
     when: str = ""
     """A trigger condition on `OLD` (empty: none)."""
+    changed: bool = False
+    """The trigger fires only for an update that changed a watched column (`changed_condition`), so an update that
+    changes none of them does not call `hub.keep_row()`, which keeps nothing for it (migration
+    `20261216070634_task_history_when`, ADR-1191). Only for a trigger of updates alone with watched columns and no
+    other condition."""
     suffix: str = "history"
     """The trigger is named `<table>_<suffix>`."""
 
@@ -96,6 +101,14 @@ class Kept:
         named |= {kind[1:] for kind, _ in self.sel if kind.startswith("=")}
         named |= set(self.bumped)
         return frozenset(named | set(self.keys) | set(self.excluded) | set(self.watched) | set(self.digested))
+
+    def changed_condition(self) -> str:
+        """The trigger condition of `changed` as PostgreSQL shows it (`pg_get_triggerdef`); empty without one."""
+        if not self.changed:
+            return ""
+        found = " OR ".join(f"(old.{column} IS DISTINCT FROM new.{column})" for column in self.watched)
+        # one comparison stands in the condition's parentheses, several stand in those of their OR
+        return f"WHEN ({found})" if len(self.watched) == 1 else f"WHEN (({found}))"
 
     def covers_update(self) -> bool:
         return "UPDATE" in self.events
@@ -339,8 +352,23 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # no bump column: a repeated `vm_state` moves `state_at` (outbox/handlers_vm.py), and its version keeps the time
         # the VM entered its state, which no other place holds once a later update replaces the row (task 01a2699c)
         "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
+        # an update fires only for a change of what is watched (`changed`): most updates of a session - its state, its
+        # transitions, a stop - change none of these columns; a delete keeps the whole row, as before
         "session": (
-            Kept((("session", "id"),), ("id",), watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM),
+            Kept(
+                (("session", "id"),),
+                ("id",),
+                watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM,
+                events="UPDATE",
+                changed=True,
+            ),
+            Kept(
+                (("session", "id"),),
+                ("id",),
+                watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM,
+                events="DELETE",
+                suffix="history_delete",
+            ),
         ),
         # the current model access order of a session, replaced by its next order (ADR-818 section 5); the history
         # keeps every order it replaced, with `cause` and `placed_at`, which the decision log does not hold
@@ -360,13 +388,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # of 0103_task_move_marks are replaced by the next move or cleared by a new request without an audit row
         # the own status and the resolution are also changed by the row's trigger (a repair for a writer that knows
         # only the status code) and by a change of configuration; every overwrite is kept (ADR-906 section 1)
+        # every trigger of a task fires only for an update that changed what it watches (`changed`): most updates of a
+        # task - a state change, a close, its last activity - change none of these columns
         "task": (
-            Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE"),
+            Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE", changed=True),
             Kept(
                 (("task", "id"),),
                 ("id",),
                 watched=("status_id", "resolution_id"),
                 events="UPDATE",
+                changed=True,
                 suffix="history_workflow",
             ),
             # the type, the parent, the epic's colour and the topic (ADR-906 section 2): also changed by the row's
@@ -376,10 +407,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ("id",),
                 watched=("issue_type", "type_id", "parent_id", "color", "topic_id"),
                 events="UPDATE",
+                changed=True,
                 suffix="history_tree",
             ),
             # the rank (ADR-906 section 3): a move, a move of many and a spread overwrite it; every overwrite is kept
-            Kept((("task", "id"),), ("id",), watched=("rank",), events="UPDATE", suffix="history_rank"),
+            Kept((("task", "id"),), ("id",), watched=("rank",), events="UPDATE", changed=True, suffix="history_rank"),
             # the two time estimates (ADR-906 section 9): overwritten by the fields route and by a work log or its
             # void that changes the remaining estimate; every overwrite is kept (20261214072516_work_logs)
             Kept(
@@ -387,6 +419,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ("id",),
                 watched=("estimate_seconds", "remaining_seconds"),
                 events="UPDATE",
+                changed=True,
                 suffix="history_time",
             ),
             # the start and the due date (ADR-906 section 5): overwritten by the fields route, a cleared date included;

@@ -135,6 +135,9 @@ def test_a_work_vm_call_of_a_session_not_on_this_vm_is_answered_while_the_loop_w
         pending = uuid7()
         call = {"pending_id": pending, "tool": "workvm_status", "arguments": {}}
         kit.skit.guest.emit(sid, "workvm.call", call, NOW_TS)
+        # the named error runs nothing, so the device's work VMs are not needed: the rig's config double has none of
+        # their settings (the real `Config` has them all, `workvms_for` reads them)
+        setattr(kit.env.context, workvm_journal.ATTRIBUTE, workvm_journal.Calls(None))
         async with outbox_lock(rig.dsn) as holder, journal_running(kit, holder):
             await until(lambda: answer_of(kit, pending) is not None, "the named error while the lock is held")
             assert answer_of(kit, pending) == {

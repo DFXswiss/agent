@@ -16,6 +16,7 @@ in §4 and §7 a driver in the runner uses no credential and reads no external s
 in §3 the check of the quote of `task.mode` against the person's prompt moves, with the last steps of P7, from the device to the party open decision D-538-3 names for verifying a prompt (§4a); devices of an organization keep this decision until D-538-1 (§6).
 Amended in part by [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) (2026-12-10, rule [E-74](../KONZEPT.md#e-74), decision 8): §5 - messages the owner's sessions send as the owner from the owner's own mailboxes and accounts (`mail.send`, `telegram.send`) carry content.
 Amended in part by [ADR-840](840-coordinator-mode-first-slice.md) (proposed 2026-12-09): §5 - the row `coordinator` resolves a conflict on a head in a fork by the rebase of the task's own fork branch while the merge commit is refused for it; §9 - the first slice of step 4 needs step 1 only.
+Amended in part by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (2026-12-16, superseding ADR-840): §5 - the mode `coordinator` has no driver; the hub runs the pull-request process of its task as a state machine (rule E-88) and gives the session one bounded job at a time.
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [Idee 34](../KONZEPT.md#k-idee-34)
 - Deviates from DESIGN.md: no

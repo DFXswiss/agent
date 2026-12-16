@@ -55,6 +55,7 @@ OPERATION_ERROR_CODES = frozenset(
         "vm_size_invalid",
         "merge_release_base",
         "runner_outdated",
+        "params_lost",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -81,6 +82,8 @@ HUB_REASONS = {
     " head (ADR-983).",
     "review_duplicate": "The hub refused this review comment: it repeats one of the same kind for the same head with"
     " the same result (ADR-1145).",
+    "params_lost": "The hub could not hand this operation to the central executor that checked it: that executor no"
+    " longer serves the session, so it lost the parameters. Nothing was done; ask again.",
 }
 """The reason of a refusal the hub decided, which answers only its code (`hub_reason`)."""
 

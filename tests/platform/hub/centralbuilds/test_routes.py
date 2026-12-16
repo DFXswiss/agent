@@ -1,0 +1,171 @@
+"""U-HUB-centralbuilds (ADR-538 section 4c; 03-api.md section 6.1): the routes of the executor's steps and the
+device's reports, the job of the loop and the fields of the desired state, through the hub's application."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.centralbuilds import jobs, loop, seams, store
+from agent_hub.pulls.github_app import GitHubAppError, RateGuard, RestAnswer
+from tests.platform.hub.central.test_central import central_state, certificate, features, post
+from tests.platform.hub.central.test_renewals import online
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.orgs.support import Actor
+
+from .test_store import CHANNEL, HEAD, RULE_ID, item
+
+STEPS, REPORTS = "/v1/device/central-builds/steps", "/v1/device/central-builds/reports"
+
+
+def _waiting(desk: Desk, executor: Actor, *, state: str = loop.JUDGE, device: str | None = None) -> str:
+    """One build of the rule in `state` for the executor (written directly, as the loop leaves it)."""
+    build = loop.Build(
+        "01a27e33-0000-7000-8000-0000000000b9",
+        RULE_ID,
+        1,
+        "api-beta",
+        "example-org/api",
+        HEAD,
+        state,
+        executor=executor.id,
+        device=device,
+        placements=0 if device is None else 1,
+    )
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        store.append(connection, build, desk.hub.clock())
+    return build.id
+
+
+@pytest.fixture
+def executor(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Actor:
+    found: Actor = desk.fleet.platform_device()[0]
+    post(desk, certificate(desk, found))
+    features(desk, found, store.FEATURE)
+    online(desk, found)
+    monkeypatch.setattr(seams, "rules", lambda connection: [item()])
+    monkeypatch.setattr(seams, "channel", lambda connection, device: CHANNEL)
+    return found
+
+
+def test_the_executor_reports_its_steps(desk: Desk, executor: Actor) -> None:
+    build = _waiting(desk, executor)
+    client = desk.client(executor)
+    answer = client.post(STEPS, json={"build_id": build, "step": "judge", "outcome": "build"})
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"state": "fetch"}
+    assert client.post(STEPS, json={"build_id": build, "step": "judge", "outcome": "build"}).json() == {
+        "state": "fetch"
+    }
+    other: Actor = desk.fleet.platform_device()[0]
+    refused = desk.client(other).post(STEPS, json={"build_id": build, "step": "fetch", "outcome": "fetched"})
+    assert refused.status_code == 404
+    [order] = central_state(desk, executor)["builds"]
+    assert (order["build_id"], order["step"]) == (build, "fetch")
+
+
+def test_the_device_reports_its_build(desk: Desk, executor: Actor) -> None:
+    runner: Actor = desk.fleet.platform_device()[0]
+    features(desk, runner, store.DEVICE_FEATURE)
+    build = _waiting(desk, executor, state=loop.BUILDING, device=runner.id)
+    client = desk.client(runner)
+    state = client.get("/v1/device/state").json()
+    assert [order["build_id"] for order in state["central_builds"]] == [build]
+    assert "central_builds" not in desk.client(executor).get("/v1/device/state").json()
+    for body in (
+        {"build_id": build, "outcome": "built", "size": 3},  # without its SHA-256
+        {"build_id": build, "outcome": "failed"},  # without its reason
+        {"build_id": build, "outcome": "started", "reason": "exit"},
+    ):
+        assert client.post(REPORTS, json=body).status_code == 400, body
+    assert client.post(REPORTS, json={"build_id": build, "outcome": "started"}).json() == {"state": "building"}
+    done = client.post(REPORTS, json={"build_id": build, "outcome": "built", "size": 3, "sha256": "c" * 64})
+    assert done.json() == {"state": "upload"}
+    assert desk.client(executor).post(REPORTS, json={"build_id": build, "outcome": "started"}).status_code == 404
+
+
+class App:
+    """The read-only App of the job: the head of a branch, or GitHub's refusal."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.paths: list[str] = []
+        self.guard = RateGuard(remaining=4999, reset_at=1797440400.0, limit=5000)
+
+    async def rest(self, path: str) -> RestAnswer:
+        self.paths.append(path)
+        found = self.answers.pop(0)
+        if isinstance(found, GitHubAppError):
+            raise found
+        return RestAnswer(data=found)
+
+
+def test_the_job_reads_the_heads_and_decides(desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch) -> None:
+    limited = GitHubAppError("rate_limited", 403, reset_at=1797441000.0, message="API rate limit exceeded")
+    app = App(
+        {"commit": {"sha": HEAD}},
+        GitHubAppError("not_found", 404, message="Branch not found"),
+        limited,
+        {"commit": {}},
+    )
+    heads = jobs.Heads(app)  # type: ignore[arg-type]
+    monkeypatch.setitem(jobs._state, "heads", heads)
+    rules = [store.RuleView(item())]
+    assert heads.read(rules) == {RULE_ID: store.Read(HEAD)}
+    assert app.paths == ["/repos/example-org/api/branches/develop"]
+    assert heads.read(rules) == {
+        RULE_ID: store.Read(None, "not_found", "Branch not found", 404, 4999, 5000, 1797440400.0)
+    }
+    assert heads.read(rules) == {  # the hold GitHub named is the reset
+        RULE_ID: store.Read(None, "rate_limited", "API rate limit exceeded", 403, 4999, 5000, 1797441000.0)
+    }
+    assert heads.read(rules) == {RULE_ID: store.Read(None, "invalid_answer")}
+    assert jobs.Heads(None).read(rules) == {RULE_ID: store.Read(None, jobs.NOT_CONFIGURED)}
+
+
+def test_the_job_runs_one_pass(desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch) -> None:
+    told: list[UUID] = []
+    monkeypatch.setattr(jobs, "hint", lambda device, kind: told.append(device))
+    answers = App(*[{"commit": {"sha": HEAD}}] * 3)
+    monkeypatch.setitem(jobs._state, "heads", jobs.Heads(answers))  # type: ignore[arg-type]
+
+    class Context:
+        pool = desk.hub.pool
+        config = desk.hub.config
+        clock = staticmethod(desk.hub.clock)
+
+    # without the records (#1397's kinds) no executor takes it: the build waits, one row
+    assert jobs.run(Context()) == 1
+    with desk.hub.pool.connection() as connection:
+        assert store.newest(connection, [RULE_ID])[RULE_ID].state == loop.WAITING
+    assert told == []  # nobody's orders changed
+    # a pass that changed an executor's orders tells it to read its desired state
+    changed = store.Changes(rows=2, told={executor.id})
+    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds: changed)
+    assert jobs.run(Context()) == 2
+    assert told == [UUID(executor.id)]
+    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds: store.Changes())
+    assert jobs.run(Context()) == 0  # nothing written, nobody told
+    assert told == [UUID(executor.id)]
+    monkeypatch.setattr(seams, "rules", lambda connection: [])
+    assert jobs.run(Context()) == 0
+
+
+def test_no_root_key_runs_nothing(desk: Desk) -> None:
+    class Context:
+        config = type("Config", (), {"platform_root_key": None})()
+
+    assert jobs.run(Context()) == 0
+
+
+def test_the_heads_of_one_process_are_made_once(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(jobs._state, "heads", None)
+
+    class Context:
+        config = type("Config", (), {"github_app": None})()
+
+    first = jobs.heads_of(Context())
+    assert first.app is None
+    assert jobs.heads_of(Context()) is first

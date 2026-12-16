@@ -25,7 +25,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   new order is announced with the hint `reconcile {}`, as for every order the hub changes from an outbox item of this
   area.
 - `quota` (an extension after the usage area's handler): a stored reading of a subscription - a further one or the
-  owner's own - is a new reading of its access, as a token file's (`_read`).
+  owner's own - is a new reading of its access, as a token file's (`_read`). A reading of the second program's login
+  (`family`) while `multi_agent` is off is ignored, as the usage area's handler drops it
+  (`agent_hub.usage.binding.family_ignored`).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
   (`agent_hub.models.dfx.issuer` elects among them).
 - `dfx_key_issued`, `dfx_key_usage` (platform devices only): `agent_hub.models.dfx.issued` and `usage_booked`.
@@ -114,6 +116,7 @@ from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.stream.publish import hint
 from agent_hub.subscriptions import history
+from agent_hub.usage import binding
 
 RENEWED = "renewed"
 GITHUB_QUOTA = "github_quota"
@@ -209,10 +212,16 @@ def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
 
 def quota_read(item: ItemContext, body: QuotaBody) -> None:
     """After the usage area stored a reading of a subscription (module docstring): the limits and the sessions on
-    it."""
-    if body.unavailable:
+    it - for a reading of a further program's own login (`family`) under that family's own key
+    (`limits.own_key(owner, family)`, `own:<family>:<owner>`), never the first program's. While `multi_agent` is off
+    such a reading is ignored here as in the usage area's handler (`binding.family_ignored`): it ends no limit and
+    leaves no decision."""
+    if body.unavailable or binding.family_ignored(body.family):
         return
-    key = body.subscription_id or limits.own_key(body.owner_id)
+    if body.family is not None:
+        key = limits.own_key(body.owner_id, body.family)
+    else:
+        key = body.subscription_id or limits.own_key(body.owner_id)
     _read(item, [(key, [entry.model_dump() for entry in body.windows], moment(body.fetched_at))])
 
 

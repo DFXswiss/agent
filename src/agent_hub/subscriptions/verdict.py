@@ -7,7 +7,8 @@ a client cannot decrypt is a matter of its display only.
 
 A record is `verified` when every check below passes, else `unverifiable`:
 
-1. the stored header names the record's ID, its owner and the kind `claude_subscription`;
+1. the stored header names the record's ID, its owner and its stored kind, which is `claude_subscription` or - the
+   second agent program's own login - `openai_subscription` (`KINDS`);
 2. its author is a writer of the owner's records: the owner (its registered identity, `hub.user_identity`), or a
    reader of the owner's `CK` by the verified membership logs of the owner's organizations - the `cred` reader rule W2
    the clients apply (`agent_hub.log.wraps.cred_readers`): an active agent of the owner no log revokes (ADR-082
@@ -56,6 +57,10 @@ from agent_hub.orgs.logs import member_orgs, verified_log
 
 Connection = psycopg.Connection[Any]
 VERIFIED, UNVERIFIABLE = "verified", "unverifiable"
+KINDS = frozenset({SUBSCRIPTION, "openai_subscription"})
+"""The subscription kinds this rule judges, each sealed under the owner's `CK` (`agent_hub.crypto.credential.KINDS`):
+the first program's records and the second agent program's own login (`agent_hub.subscriptions.store.FAMILY_KINDS`,
+`summary.program_rows`). A record is judged against its own stored kind."""
 SIGNED_KEPT = 8192
 """The most signature checks kept (`_signed_epoch`): each by a 32-byte digest with the epoch the check found, never the
 record's bytes - about 2 MB at most per hub process, whatever size the stored records have."""
@@ -194,8 +199,8 @@ def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
 
 
 def _author(identity: Identity) -> str | None:
-    """The author the stored header names, when the header names the record's ID, owner and kind (module docstring,
-    step 1); else None."""
+    """The author the stored header names, when the header names the record's ID, owner and its own stored kind, one
+    of `KINDS` (module docstring, step 1); else None."""
     try:
         header = json.loads(identity.header_text)
     except ValueError:
@@ -203,7 +208,7 @@ def _author(identity: Identity) -> str | None:
     if not isinstance(header, dict):
         return None
     named = (header.get("id"), header.get("owner"), header.get("kind"))
-    if named != (str(identity.id), str(identity.owner.id), SUBSCRIPTION):
+    if identity.kind not in KINDS or named != (str(identity.id), str(identity.owner.id), identity.kind):
         return None
     author = header.get("author")
     return author if isinstance(author, str) else None
