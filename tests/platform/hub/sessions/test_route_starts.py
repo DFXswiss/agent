@@ -487,11 +487,13 @@ def _prompt(connection: psycopg.Connection[Any], task: UUID, moment: datetime) -
     return event
 
 
-def _successor(connection: psycopg.Connection[Any], scene: Scene, created: datetime, reason: str | None) -> UUID:
+def _successor(
+    connection: psycopg.Connection[Any], scene: Scene, created: datetime, reason: str | None, ended: str = "failed"
+) -> UUID:
     """What a path that holds only the task lock does (a device failure's successor, `failover.successor`): the main
-    session ends `failed` and the next one is created with the first transition's `reason`."""
+    session ends (`failed`, or `ended`) and the next one is created with the first transition's `reason`."""
     following = uuid4()
-    connection.execute("UPDATE hub.session SET state = 'failed', ended_at = %s WHERE id = %s", (created, scene.main))
+    connection.execute("UPDATE hub.session SET state = %s, ended_at = %s WHERE id = %s", (ended, created, scene.main))
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
         " VALUES (%s, %s, %s, %s, %s, 0, 'requested', %s)",
@@ -538,6 +540,34 @@ def test_a_prompt_committed_after_the_start_was_recorded_is_routed(migrated_db: 
     with migrated_db.connect(migrated_db.writer_role) as writer:
         # the ended session hands the prompt on, so the successor is no start; nothing new is stored
         assert prompts.record_starts(writer, [scene.task], t_p) == 0
+
+
+def test_the_mark_is_of_the_task_s_own_workgroup(migrated_db: HubDatabase) -> None:
+    """Review 2 of #1341: `scope_seq` is counted per scope, and a prompt event of another workgroup's scope naming the
+    task (stored before #668; the routing reads only the task's own workgroup's prompts) must not lift the mark into
+    that numbering. With such an event at number 1,000,000 the start is recorded; a prompt of the own workgroup received
+    before the start commits afterwards with number 2: the reader does not use the start, and the next session gets
+    the prompt as `routing` routes it."""
+    scene = _scene(migrated_db, pending=False)
+    other = uuid4()
+    with migrated_db.admin() as admin:
+        admin.execute(
+            "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, author_id, author_kind,"
+            " kind, ref, epoch, ts, lh, header_text, ct, sig, size, received_at) VALUES (%s, 1000000, %s, 'wg', %s,"
+            " %s, %s, %s, 'user', 'prompt', 'r', 1, %s, 0, '', '', %s, 0, %s)",
+            (other, uuid4(), ORG, other, scene.task, OWNER, scene.at, bytes(64), scene.at + timedelta(seconds=5)),
+        )
+    created = scene.at + timedelta(minutes=5)
+    with migrated_db.connect(migrated_db.writer_role) as hub:
+        start = _successor(hub, scene, created, None, ended="stopped")
+        assert prompts.record_starts(hub, [scene.task], created) == 1
+        hub.commit()
+        marks = hub.execute("SELECT seq_mark FROM hub.prompt_route_start WHERE session_id = %s", (start,)).fetchall()
+    assert marks == [(1,)]  # the number of the own workgroup's delivered prompt, not 1,000,000
+    with migrated_db.admin() as late:
+        prompt = _prompt(late, scene.task, created - timedelta(seconds=30))
+    routed = _routed_alike(migrated_db, scene, start)
+    assert [item.event_id for item in routed.pending] == [str(prompt)]
 
 
 def test_a_main_session_committed_after_the_start_was_recorded_is_routed(migrated_db: HubDatabase) -> None:

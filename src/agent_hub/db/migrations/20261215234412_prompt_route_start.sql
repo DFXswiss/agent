@@ -13,10 +13,12 @@
 -- may be created outside the task's prompt lock), so each row carries what the hub had seen when it recorded it, and
 -- a reader uses a row only while that still holds:
 --
--- - `seq_mark`: the highest `scope_seq` of the task's prompt events then. Events of one scope commit in the order of
---   their `scope_seq` (the scope head row is held from the number to the commit, `agent_hub.events.store`), so every
---   prompt event that was not visible then has a higher one; a row is used only while no prompt event of the task has a
---   higher `scope_seq` and a receive time before `created_at`.
+-- - `seq_mark`: the highest `scope_seq` of the task's prompt events in its workgroup's scope then - the only prompts the
+--   routing reads, and `scope_seq` is counted per scope (a prompt event of another scope naming the task, stored before
+--   #668, must not lift the mark). Events of one scope commit in the order of their `scope_seq` (the scope head row is
+--   held from the number to the commit, `agent_hub.events.store`), so every such prompt event that was not visible then
+--   has a higher one; a row is used only while no prompt event of the task in that scope has a higher `scope_seq` and a
+--   receive time before `created_at`.
 -- - `sessions_before`: the number of main sessions of the task ordered before it then; a row is used only while that
 --   number is the same.
 --
@@ -63,7 +65,8 @@ GRANT SELECT, INSERT ON hub.prompt_route_start TO {writer};
 
 INSERT INTO hub.prompt_route_start (session_id, task_id, created_at, seq_mark, sessions_before, recorded_at)
 SELECT f.id, f.task_id, f.created_at,
-  COALESCE((SELECT max(e.scope_seq) FROM hub.event e WHERE e.task_id = f.task_id AND e.kind = 'prompt'), 0),
+  COALESCE((SELECT max(e.scope_seq) FROM hub.event e WHERE e.task_id = f.task_id AND e.kind = 'prompt'
+    AND e.scope_id = (SELECT t.wg_id FROM hub.task t WHERE t.id = f.task_id)), 0),
   (SELECT count(*) FROM hub.session b WHERE b.task_id = f.task_id AND b.depth = 0
     AND (b.created_at, b.id) < (f.created_at, f.id)),
   now()

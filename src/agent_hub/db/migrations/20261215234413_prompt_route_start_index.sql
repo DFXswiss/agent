@@ -9,9 +9,9 @@
 -- routing reads (task, receive time, ID, scope, sequence, author) of the prompt events only, in the order of task and
 -- receive time: the read is a range of the index, from the index alone (`autovacuum_vacuum_insert_threshold` of
 -- hub.event, migration `20261215234412_prompt_route_start`, keeps the visibility map current).
--- `event_task_prompt_seq` holds the task's prompt events in the order of their `scope_seq` with their receive time:
--- the check of a stored start (`prompts.STARTS_OF_SESSIONS_SQL`) reads only the prompts numbered after its
--- `seq_mark`, from the index alone.
+-- `event_task_prompt_seq` holds the task's prompt events by scope in the order of their `scope_seq` with their receive
+-- time: the check of a stored start (`prompts.STILL_A_START`) reads only the prompts of the task's workgroup's scope
+-- numbered after its `seq_mark`, from the index alone.
 --
 -- `CREATE INDEX CONCURRENTLY` does not block the writers of hub.event while it reads it and cannot run in a transaction
 -- block: `agent-hub migrate` runs this file after the transaction of the other pending files, one statement at a time
@@ -23,5 +23,5 @@ CREATE INDEX CONCURRENTLY event_task_prompt_route ON hub.event (task_id, receive
   INCLUDE (id, scope_id, scope_seq, author_id) WHERE kind = 'prompt';
 
 DROP INDEX CONCURRENTLY IF EXISTS hub.event_task_prompt_seq;
-CREATE INDEX CONCURRENTLY event_task_prompt_seq ON hub.event (task_id, scope_seq) INCLUDE (received_at)
+CREATE INDEX CONCURRENTLY event_task_prompt_seq ON hub.event (task_id, scope_id, scope_seq) INCLUDE (received_at)
   WHERE kind = 'prompt';

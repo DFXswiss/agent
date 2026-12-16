@@ -68,9 +68,10 @@ The hub keeps no prompt table: everything is derived from rows it already has (a
      session may be created outside that lock while the prompt's transaction is still open (a device failure's
      successor, a carry-over, an attempt: they hold only the task lock), and `POST /v1/events` stores a prompt with the
      hub clock and no lock of the task at all. So each start keeps `seq_mark`, the highest `scope_seq` of the task's
-     prompts it saw; events of one scope commit in the order of their `scope_seq` (the scope head row is held from the
-     number to the commit, `agent_hub.events.store`), so every prompt it did not see has a higher one, and a start is
-     used only while no prompt event of the task above its mark was received before it.
+     prompts in its workgroup's scope it saw (the only prompts the routing reads; `scope_seq` is counted per scope);
+     events of one scope commit in the order of their `scope_seq` (the scope head row is held from the number to the
+     commit, `agent_hub.events.store`), so every such prompt it did not see has a higher one, and a start is used only
+     while no prompt event of the task in that scope above its mark was received before it.
   2. No main session ordered before `F` appears after the record: each start keeps `sessions_before`, the number of
      main sessions before it, and is used only while that number holds.
   3. Every main session from the start before on up to `F`'s predecessor has ended (`stopped`/`failed`) when the start
@@ -396,14 +397,15 @@ ENDED = frozenset({STOPPED, FAILED})
 """End states after which a main session takes no transition (`record_starts`, module docstring "Starts" check 3)."""
 STILL_A_START = (
     " AND NOT EXISTS (SELECT 1 FROM hub.event e WHERE e.task_id = r.task_id AND e.kind = 'prompt'"
+    " AND e.scope_id = (SELECT t.wg_id FROM hub.task t WHERE t.id = r.task_id)"
     " AND e.scope_seq > r.seq_mark AND e.received_at < r.created_at)"
     " AND (SELECT count(*) FROM hub.session b WHERE b.task_id = r.task_id AND b.depth = 0"
     " AND (b.created_at, b.id) < (r.created_at, r.session_id)) = r.sessions_before"
 )
 """SQL over a row `r` of `hub.prompt_route_start`: it is still a start (module docstring, "Starts", checks 1 and 2): no
-prompt event of the task numbered after its mark was received before it (through `event_task_prompt_seq`: only the
-prompts numbered after the mark), and as many main sessions lie before it as when it was recorded (through
-`session_task`)."""
+prompt event of the task in its workgroup's scope (the scope of the mark, `MARKS_SQL`) numbered after its mark was
+received before it (through `event_task_prompt_seq`: only those prompts, from the index alone), and as many main
+sessions lie before it as when it was recorded (through `session_task`)."""
 STARTS_OF_SESSIONS_SQL = (
     "SELECT w.task_id, r.created_at, r.session_id FROM (SELECT DISTINCT ON (s.task_id) s.task_id, s.created_at, s.id"
     " FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id) w"
@@ -421,11 +423,15 @@ STARTS_OF_TASKS_SQL = (
 """Per task its newest start of the routing that is still a start, NULL without one (`record_starts`)."""
 MARKS_SQL = (
     "SELECT w.task_id::text, COALESCE((SELECT max(e.scope_seq) FROM hub.event e WHERE e.task_id = w.task_id"
-    " AND e.kind = 'prompt'), 0), ARRAY(SELECT s.id::text FROM hub.session s WHERE s.task_id = w.task_id"
+    " AND e.kind = 'prompt' AND e.scope_id = (SELECT t.wg_id FROM hub.task t WHERE t.id = w.task_id)), 0),"
+    " ARRAY(SELECT s.id::text FROM hub.session s WHERE s.task_id = w.task_id"
     " AND s.depth = 0 ORDER BY s.created_at, s.id) FROM unnest(%s::uuid[]) AS w(task_id)"
 )
 """Per task what `record_starts` keeps with a start, read before the routing: the highest `scope_seq` of its prompt
-events and its main sessions in their order (module docstring, "Starts", checks 1 and 2)."""
+events in its own workgroup's scope - the only prompts the routing reads (`PROMPTS_SINCE_SQL`), and the one numbering
+the mark belongs to (`scope_seq` is counted per scope; a prompt event of another scope naming the task, stored before
+#668, would lift the mark into another numbering) - and its main sessions in their order (module docstring, "Starts",
+checks 1 and 2)."""
 TRY_PROMPT_LOCK_SQL = "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))"
 """The task's prompt lock (`agent_hub.tasks.service.PROMPT_LOCK`), tried and never waited for: `record_starts` runs
 under the task lock, which a follow-up takes after the prompt lock."""

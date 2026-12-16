@@ -3358,7 +3358,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # 20261215234413_prompt_route_start_index): a task's starts, and its prompts from the index alone
         ("prompt_route_start", "(task_id, created_at, session_id)"),
         ("event", "(task_id, received_at) INCLUDE (id, scope_id, scope_seq, author_id) WHERE (kind = 'prompt'::text)"),
-        ("event", "(task_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)"),
+        ("event", "(task_id, scope_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
