@@ -2588,6 +2588,8 @@ class WorkVms:
                 current.state not in ("running", "stopped") or self.calls[vm.id] or await self._busy(current)
             ):
                 raise InUse  # it stays as it was, never marked
+            if current.state == "stopped" and current.slot in await records.vm_slots(self.deps.db):
+                return await self._delete_parked(current, reason=reason, by=by)
             # the reason goes with the state: a deletion cut off by a stop or crash keeps it (sweep, reconcile); a call
             # that begins now finds the VM not running and starts nothing in it (`ensure_running`)
             await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
@@ -2609,6 +2611,23 @@ class WorkVms:
         self.deps.log(f"runner.workvm deleted workvm_id={vm.id} reason={reason}")
         return True
 
+    async def _delete_parked(self, vm: WorkVm, *, reason: str, by: str | None) -> bool:
+        """Delete a stopped VM whose slot another VM holds now (called under the VM's lock). It cannot be marked
+        `deleting` first: that state holds the slot (`workvm_slot_held`), so the mark failed with a unique violation
+        and every release, replacement or sweep of such a VM ended in an error, the VM kept for good (2026-12-16).
+        Its stopped instance is deleted under the slot lock instead - no resume takes the slot meanwhile - and the row
+        stays `stopped` when Lima fails (`_remove` with `kept`)."""
+        async with self.slot_lock:
+            current = await records.get(self.deps.db, vm.id)
+            if current is None or current.state != "stopped":
+                return False  # it started or went meanwhile
+            if not await self._remove(current, reason=reason, by=by, kept="stopped"):
+                return False
+        if current.scope not in OWNED_SCOPES:
+            await self._emit_state(current, "deleted", reason=reason)
+        self.deps.log(f"runner.workvm deleted workvm_id={vm.id} reason={reason} slot_held=true")
+        return True
+
     async def wait_captures(self, workvm_id: str) -> None:
         """Wait (at most `CAPTURE_TIMEOUT`) for the memory timelines of the VM's ended jobs still being sent."""
         pending = self.captures.get(workvm_id, set())
@@ -2626,19 +2645,20 @@ class WorkVms:
         new install) is not retired: its VM may still run."""
         return self._beyond(vm) and vm.slot in self.deps.settings.retired
 
-    async def _remove(self, vm: WorkVm, *, reason: str, by: str | None = None) -> bool:
-        """Delete the instance and mark the row `deleted`; when Lima fails the row stays `deleting` (no slot is given
-        back for a VM that may still run) and `sweep` tries again. A VM of a retired slot (`_retired`) is only marked:
-        Lima can no longer be asked as its account. A VM of another slot beyond the count (`_beyond`) stays `deleting`
-        (its RAM and slot stay counted, `slot_unavailable`) until a daemon that has its slot again deletes it. A run
-        that was not settled ends with the VM and keeps why (`by`: the releasing session)."""
+    async def _remove(self, vm: WorkVm, *, reason: str, by: str | None = None, kept: str = "deleting") -> bool:
+        """Delete the instance and mark the row `deleted`; when Lima fails the row stays `kept` - `deleting` (no slot
+        is given back for a VM that may still run), or `stopped` for a stopped VM whose slot another VM holds
+        (`_delete_parked`) - and `sweep` tries again. A VM of a retired slot (`_retired`) is only marked: Lima can no
+        longer be asked as its account. A VM of another slot beyond the count (`_beyond`) stays `kept` (its RAM and
+        slot stay counted, `slot_unavailable`) until a daemon that has its slot again deletes it. A run that was not
+        settled ends with the VM and keeps why (`by`: the releasing session)."""
         if self._retired(vm):
             self.deps.log(f"runner.workvm slot_retired workvm_id={vm.id} slot={vm.slot}")
         elif self._beyond(vm):
             if vm.id not in self.unavailable:  # once per VM, not on every sweep
                 self.unavailable.add(vm.id)
                 self.deps.log(f"runner.workvm slot_unavailable workvm_id={vm.id} slot={vm.slot}")
-            await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
+            await records.update(self.deps.db, vm.id, state=kept, delete_reason=_kept_reason(kept, reason))
             return False
         else:
             try:
@@ -2646,7 +2666,7 @@ class WorkVms:
             except Exception as error:  # Lima's failure or any other: the sweep tries again (HOT-59)
                 cause = failure(error) if isinstance(error, LimaError) else self._unexpected(error)
                 self.deps.log(f"runner.workvm delete_failed workvm_id={vm.id} {cause}")
-                await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
+                await records.update(self.deps.db, vm.id, state=kept, delete_reason=_kept_reason(kept, reason))
                 return False
         await records.update(self.deps.db, vm.id, state="deleted", deleted_at=self.deps.now(), delete_reason=reason)
         self._wake()
@@ -5069,6 +5089,12 @@ def sizes_fit(max_cpus: int, vm_class: str = vm_size.DEFAULT_CLASS) -> list[int]
     """The cores a work VM of the device may have (for the harness context): the sizes of its class up to
     `WORKVM_MAX_CPUS`."""
     return [cpus for cpus in vm_size.offered(vm_class) if cpus <= max_cpus]
+
+
+def _kept_reason(kept: str, reason: str) -> str | None:
+    """The `delete_reason` of a row whose deletion did not finish (`WorkVms._remove`): a row left `deleting` keeps why
+    it goes (sweep, reconcile); a stopped VM left stopped keeps none, it is a stopped VM as before."""
+    return reason if kept == "deleting" else None
 
 
 def requested_cpus(params: Mapping[str, Any]) -> int | None:

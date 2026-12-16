@@ -664,6 +664,28 @@ def test_a_stopped_vm_whose_slot_stays_taken_gives_way_to_a_new_one(world: World
     assert any("runner.workvm resume_given_up workvm_id=" in line and "deleted=true" in line for line in world.logs)
 
 
+def test_a_stopped_vm_whose_slot_another_vm_holds_is_released(world: World) -> None:
+    """2026-12-16 (`workvm.release` ended `upstream_error`): the release of a stopped VM whose slot another VM took
+    deletes it without marking it `deleting`, a state that holds the slot. Red before: the mark violated the unique
+    index `workvm_slot_held`, the release failed and the stopped VM stayed for good."""
+    world.settings = dataclasses.replace(world.settings, slots=1)
+    add_session(world, main_of(TASK_B), TASK_B, "working")
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await vms.request(of(TASK), {"cpus": 4})
+        await vms.stop(await vm_of(vms, TASK), reason="idle")
+        await vms.request(of(TASK_B), {"cpus": 4})  # the only slot, the stopped VM's
+        return await vms.release(of(TASK), {})
+
+    answer = world.run(body)
+    assert answer["released"] is True
+    assert TASK not in by_task(world)
+    assert by_task(world)[TASK_B]["state"] == "running"
+    assert [row["delete_reason"] for row in rows(world) if row["task_id"] == TASK] == ["released"]
+    assert ("deleted", "released") in states(world)
+    assert any("reason=released slot_held=true" in line for line in world.logs)
+
+
 def test_a_resume_that_failed_otherwise_keeps_the_stopped_vm(world: World) -> None:
     """Only a resume that ran out of queue time counts towards `RESUME_TIMEOUTS`; another failure (the volume of the
     slot homes away, a busy device) keeps the stopped VM with its disk and resets the count."""
