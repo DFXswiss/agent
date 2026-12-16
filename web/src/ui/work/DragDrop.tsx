@@ -15,7 +15,9 @@
 // - `dropZone`: the attributes of a target;
 // - `Announcer`: the live region that says each step, the hub's answer and a refusal in words;
 // - `PendingMark` and `Refusal`: the mark of an item on its way and the hub's refusal beside the item, back at its old
-//   place.
+//   place;
+// - `LiveRegion` and `RefusalBox`: the live region and the refusal box `Announcer` and `Refusal` show, also for a write
+//   of a place that is no move (a field of the task page, WM-08).
 //
 // After a drop the item holds its drop place with the pending mark until the hub answers; the page shows it there
 // (`placeOf`) and changes no figure meanwhile. Accepted: the store holds the hub's answer and the item stands there.
@@ -727,9 +729,25 @@ export function MoveMenu({
  * so the same words said again (the same refusal twice) are heard again.
  */
 export function Announcer({ drag, testId = 'work.dnd.live' }: { readonly drag: DragDrop; readonly testId?: string }) {
+  return <LiveRegion message={drag.message} round={drag.round} testId={testId} />;
+}
+
+/**
+ * A polite live region: the message of each round stands in a node of its own (keyed by the round), so the same words
+ * said again replace the node and a screen reader says them again; round 0 says nothing.
+ */
+export function LiveRegion({
+  message,
+  round,
+  testId,
+}: {
+  readonly message: string;
+  readonly round: number;
+  readonly testId: string;
+}) {
   return (
     <span className="sr-only" aria-live="polite" role="status" data-testid={testId}>
-      {drag.round > 0 && <span key={drag.round}>{drag.message}</span>}
+      {round > 0 && <span key={round}>{message}</span>}
     </span>
   );
 }
@@ -772,7 +790,6 @@ export function showAboveBottomNav(element: HTMLElement | null): void {
 /** The hub's refusal of a move, beside the item at its old place, with "Dismiss". It brings itself into view when it
  *  appears - the hub's answer, or the place shown again with a kept refusal - above a phone's bottom navigation. */
 export function Refusal({ drag, testId = 'work.dnd.refused' }: { readonly drag: DragDrop; readonly testId?: string }) {
-  const { t } = useI18n();
   const box = useRef<HTMLDivElement>(null);
   const shown = drag.state.phase === 'refused' ? `${drag.state.item} ${drag.state.to} ${drag.state.reason}` : '';
   useEffect(() => {
@@ -782,6 +799,35 @@ export function Refusal({ drag, testId = 'work.dnd.refused' }: { readonly drag: 
   const { item, to, reason, conditions } = drag.state;
   // shown, not announced: the place's live region (`Announcer`) says the refusal once
   return (
+    <RefusalBox
+      box={box}
+      text={drag.refusedWords(reason, conditions, item, to)}
+      reason={reason}
+      item={item}
+      onDismiss={drag.dismiss}
+      testId={testId}
+    />
+  );
+}
+
+/** A refusal in words with "Dismiss" (`onDismiss`): the box of `Refusal`, also beside a control whose write is no move. */
+export function RefusalBox({
+  text,
+  reason,
+  item,
+  onDismiss,
+  testId,
+  box,
+}: {
+  readonly text: string;
+  readonly reason: string;
+  readonly item?: string;
+  readonly onDismiss: () => void;
+  readonly testId: string;
+  readonly box?: RefObject<HTMLDivElement>;
+}) {
+  const { t } = useI18n();
+  return (
     <div
       ref={box}
       className="flex flex-wrap items-center gap-2 rounded border border-theme-danger-border bg-theme-danger-surface px-3 py-2 text-sm text-theme-danger-text"
@@ -789,11 +835,11 @@ export function Refusal({ drag, testId = 'work.dnd.refused' }: { readonly drag: 
       data-reason={reason}
       data-item={item}
     >
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{drag.refusedWords(reason, conditions, item, to)}</span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{text}</span>
       <button
         type="button"
         className="min-h-11 rounded px-2 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus"
-        onClick={drag.dismiss}
+        onClick={onDismiss}
         data-testid={`${testId}.dismiss`}
       >
         {t('work.dnd.dismiss')}

@@ -2238,8 +2238,9 @@ of work management").
 - *Where it is used now.*
   The rows and board cards of every task list, the key before the title at every kind of
   place 06-web.md §12.3a names, the key link in prompts, agent output, whiteboard entries and descriptions, and drag
-  and drop in the task list grouped by status - the first and so far only place that moves a task, by its category;
+  and drop in the task list grouped by status - the first place that moves a task, by its category;
   WM-20, WM-21 and WM-22 put the same behaviour on the board, the backlog and the timeline.
+  The task page of WM-08 moves a task with the same behaviour: its status button and the rank arrows of its children.
 - *Settled here because the design left it open.* (1) A place that names a task by its ID only - a notification in
   the center and in a toast, an audit row, a monitoring row, a session of "Who used how much" - has the row of a task
   the store does not hold read (`GET /v1/tasks/{task}` once per task and sign-in, through the client's one throttle,

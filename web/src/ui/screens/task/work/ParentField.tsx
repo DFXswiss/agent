@@ -33,11 +33,12 @@ import { loadTypes } from '../../../../core/work/types';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { PendingMark } from '../../../work/DragDrop';
+import { LiveRegion, PendingMark, RefusalBox } from '../../../work/DragDrop';
 import { useOwnType } from '../../../work/hooks';
 import { TaskKey } from '../../../work/TaskName';
 import { useRowInfo, useTitle, useTitles } from '../../tasks/hooks';
-import { DetailItem, focusBack, RefusedNote, refusedText, Said, useTaskWords } from './parts';
+import { ScanStatus } from '../../tasks/TaskTable';
+import { DetailItem, focusBack, refusedText, useTaskWords } from './parts';
 import { useFieldWrite } from './useFieldWrite';
 import { useKeyLookup } from './useKeyLookup';
 import '../../../../core/i18n/lazy/work';
@@ -275,9 +276,7 @@ function Picker({
         {statusText}
       </p>
       {/* the live region says a search once it settled, never "Searching" with every key */}
-      <span className="sr-only" role="status" aria-live="polite" data-testid="task.parent.announce">
-        {announced}
-      </span>
+      <LiveRegion message={announced} round={announced === '' ? 0 : 1} testId="task.parent.announce" />
       {numberFailed !== null && (
         <button
           type="button"
@@ -294,38 +293,34 @@ function Picker({
         </button>
       )}
       {lookup.status === 'none' && number === null && (
-        <div className="flex flex-wrap items-center gap-2 text-sm text-theme-text-muted" data-testid="task.parent.scan">
-          {page.status === 'error' ? (
-            <span className="text-theme-danger-text" data-code={page.code}>
-              {t('work.page.parent.failed', { reason: error(page.code).title })}
-            </span>
-          ) : (
-            <span>
-              {page.next === null && page.status === 'ready'
+        // the shared status of a bounded search; while a page is read "Search further" stays focusable (a disabled
+        // control would drop the focus) and ignores activation
+        <ScanStatus
+          scan={{
+            scanned: page.ids.length,
+            total: null,
+            hasMore: page.status === 'error' || (page.next !== null && page.pages < PARENT_PAGES),
+            loading: page.status === 'loading',
+            searchFurther: () => {
+              furthered.current = true;
+              setPage((was) => ({ ...was, status: 'loading' }));
+              setRound((value) => value + 1);
+            },
+          }}
+          own={{
+            said:
+              page.next === null && page.status === 'ready'
                 ? t('work.page.parent.all')
-                : t('work.page.parent.searched', { count: formatNumber(page.ids.length, locale) })}
-            </span>
-          )}
-          {(page.status === 'error' || (page.next !== null && page.pages < PARENT_PAGES)) && (
-            <button
-              ref={further}
-              type="button"
-              className="min-h-11 rounded border border-theme-border px-3 text-theme-text aria-disabled:opacity-50"
-              // while a page is read the button stays focusable (a disabled control would drop the focus) and ignores
-              // activation
-              aria-disabled={page.status === 'loading' || undefined}
-              onClick={() => {
-                if (page.status === 'loading') return;
-                furthered.current = true;
-                setPage((was) => ({ ...was, status: 'loading' }));
-                setRound((value) => value + 1);
-              }}
-              data-testid="task.parent.further"
-            >
-              {t('work.page.parent.further')}
-            </button>
-          )}
-        </div>
+                : t('work.page.parent.searched', { count: formatNumber(page.ids.length, locale) }),
+            failed:
+              page.status === 'error'
+                ? { text: t('work.page.parent.failed', { reason: error(page.code).title }), code: page.code }
+                : null,
+            further,
+            testId: 'task.parent.scan',
+            furtherTestId: 'task.parent.further',
+          }}
+        />
       )}
       <div className="flex flex-wrap gap-2">
         {onRemove !== null && (
@@ -518,7 +513,7 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
         />
       )}
       {refused !== null && (
-        <RefusedNote
+        <RefusalBox
           text={refused.text}
           reason={refused.refused.reason}
           onDismiss={() => {
@@ -528,7 +523,7 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
           testId="task.parent.refused"
         />
       )}
-      <Said said={said} testId="task.parent.live" />
+      <LiveRegion message={said.text} round={said.round} testId="task.parent.live" />
     </DetailItem>
   );
 }

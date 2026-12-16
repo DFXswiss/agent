@@ -24,13 +24,13 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { ToggleGroup } from '../../../responsive/ToggleGroup';
 import { useAppEnv } from '../../../shell/context';
-import { PendingMark } from '../../../work/DragDrop';
+import { LiveRegion, PendingMark, RefusalBox } from '../../../work/DragDrop';
 import { EpicBadge } from '../../../work/EpicBadge';
 import { useOwnType, useWorkNames } from '../../../work/hooks';
 import { useTaskLabel } from '../../../work/TaskName';
 import { COLOR_SURFACE, TypeIcon } from '../../../work/TypeIcon';
 import { ChoiceMenu, type Choice } from './ChoiceMenu';
-import { DetailItem, RefusedNote, refusedText, Said, useTaskWords } from './parts';
+import { DetailItem, refusedText, useTaskWords } from './parts';
 import { useFieldWrite } from './useFieldWrite';
 import '../../../../core/i18n/lazy/ticketing';
 import '../../../../core/i18n/lazy/work';
@@ -147,7 +147,7 @@ export function TypeField({ row, writer }: { readonly row: WorkRow; readonly wri
       )}
       {pending && <PendingMark testId="task.type.pending" />}
       {refused !== null && (
-        <RefusedNote
+        <RefusalBox
           text={refused.text}
           reason={refused.refused.reason}
           onDismiss={() => {
@@ -157,7 +157,7 @@ export function TypeField({ row, writer }: { readonly row: WorkRow; readonly wri
           testId="task.type.refused"
         />
       )}
-      <Said said={said} testId="task.type.live" />
+      <LiveRegion message={said.text} round={said.round} testId="task.type.live" />
     </DetailItem>
   );
 }
@@ -215,7 +215,7 @@ function EpicColour({ row, writer }: { readonly row: WorkRow; readonly writer: b
       )}
       {pending && <PendingMark testId="task.color.pending" />}
       {refused !== null && (
-        <RefusedNote
+        <RefusalBox
           text={refused.text}
           reason={refused.refused.reason}
           onDismiss={() => {
@@ -225,7 +225,7 @@ function EpicColour({ row, writer }: { readonly row: WorkRow; readonly writer: b
           testId="task.color.refused"
         />
       )}
-      <Said said={said} testId="task.color.live" />
+      <LiveRegion message={said.text} round={said.round} testId="task.color.live" />
     </DetailItem>
   );
 }

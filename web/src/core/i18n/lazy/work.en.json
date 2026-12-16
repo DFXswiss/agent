@@ -91,7 +91,6 @@
   "page.parent.searching": "Searching …",
   "page.parent.no-match": "No task one level above matches.",
   "page.parent.searched": "{count} tasks one level above searched.",
-  "page.parent.further": "Search further",
   "page.parent.all": "Every task one level above was searched.",
   "page.parent.failed": "The tasks could not be read: {reason}",
   "page.parent.retry": "Search again",

@@ -91,7 +91,6 @@
   "page.parent.searching": "Suche läuft …",
   "page.parent.no-match": "Kein Task eine Ebene darüber passt.",
   "page.parent.searched": "{count} Tasks eine Ebene darüber durchsucht.",
-  "page.parent.further": "Weiter suchen",
   "page.parent.all": "Alle Tasks eine Ebene darüber wurden durchsucht.",
   "page.parent.failed": "Die Tasks konnten nicht gelesen werden: {reason}",
   "page.parent.retry": "Erneut suchen",

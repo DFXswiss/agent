@@ -2711,6 +2711,7 @@ blocks (§12.3c).
   filtered by a word of the title (titles are sealed: D-906-11 case 1), a number (`12`, `#12`: the hub's query) or a
   key (resolved through the hub, §5.2e "Keys"); a key of another level or workgroup says so, a former key is named
   one.
+  How far its search went is said by the shared status of a bounded search (`ScanStatus` of the task lists), which keeps "Search further" while a page of the picker is read.
   "Remove the parent" for a standard task; a sub-task always keeps one.
   `PUT …/fields` with `parent_id`; `409 hierarchy` reads "… is not one level above it in the same workgroup."
 - **Epic** (`task.epic`, `task.color`): on an epic, a writer chooses its colour among the eight label colours (buttons
@@ -2758,6 +2759,7 @@ blocks (§12.3c).
   Each event (pending, accepted, refused) is said once by the part's polite live region (for the status and the
   children the `Announcer` of the drag and drop), also an event that says the same as the one before (its text stands
   in a node of its own); a refusal is no alert.
+  The live region and the refusal box of a field (type, colour, parent) are those of the drag and drop (`LiveRegion`, `RefusalBox`), which its `Announcer` and `Refusal` show.
   A move is said in the words of the drag and drop ("… moved to …, waiting for confirmation.", "… is now in ….") by
   the status it leads to, as the lozenge shows it, never by the transition's name; a type, a colour and a parent are
   said in words of their own change.
