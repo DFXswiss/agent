@@ -39,10 +39,10 @@ the next one, and the entry is tried again with the next round.
 - The archive channel (D-538-6) is not built: an item that names an upward transfer (`transfer`) is answered `rejected`
   with `upstream_error` (`NO_CHANNEL`), and `deliver` refuses a result or git metadata answer above the relay's bound
   with `size_exceeded` instead of the chunked form.
-- Its copies live only in the memory of this daemon (`Kept`), `KEEP_S` after the hub took the result while the process
-  lives; a restart loses them, and a re-delivery then answers `result_gone`, which the session's device reports
-  `answer_lost` (it ran; its effect is checked before it is asked again). The persistent table that keeps them at least
-  30 minutes follows with the execution part.
+- Its copies live only in the memory of this daemon (`Kept`), until `KEEP_S` after the hub no longer lists their
+  operation in `central.operations`, while the process lives; a restart loses them, and a re-delivery then answers
+  `result_gone`, which the session's device reports `answer_lost` (it ran; its effect is checked before it is asked
+  again). The persistent table that keeps them at least 30 minutes after the end follows with the execution part.
 - The items of a pre-check (`Kept.params`) are kept `KEEP_S` from the moment they came, the time the hub's relay keeps
   them too; the protocol asks only that they last for the execution. An operation registered so late that its execution
   starts more than 30 minutes after its pre-check finds them gone (`params_lost` once the execution part is built):
@@ -86,10 +86,14 @@ GITSTATE_TYPES = frozenset({"github.checkout", "github.merge_base", "github.comm
 point 4)."""
 LOST_CODES = frozenset({"params_lost", "check_lost", "gitstate_lost", "result_lost"})
 KEEP_S = 30 * 60
-"""How long this executor keeps a copy of a result: 30 minutes after the operation ended (ADR-538 section 4b point 3),
-counted from the moment the hub took the result - the executor reports the result event only after that, so the
-operation cannot end earlier -, and while the post is still due from the moment it was kept. The items of a pre-check
-are kept the same time from the moment they came (module docstring, "What this part does not do yet")."""
+"""How long this executor keeps a copy of a result after its operation ended (ADR-538 section 4b point 3, 03-api.md
+section 4.16a). The hub decides the end (rule E-76): the operation ended once the hub no longer lists it in
+`central.operations`, and the 30 minutes count from the first round that found it absent (`Kept.mark`); while it is
+listed, the copy is kept, also while its post is still due. The items of a pre-check are kept this time from the moment
+they came (module docstring, "What this part does not do yet")."""
+OPERATIONS_PAGE = 500
+"""The most entries the hub lists in `central.operations` (`maxItems` of the contract): a list this long may be cut, so
+an operation missing from it is not taken as ended."""
 ATTRIBUTE = "central_operations"
 ENTRY_ERRORS = (HubRefusal, HubTransportError, wire.ResponseInvalid, CryptoError, handover.ItemRefused)
 """What ends one entry of a round, never the round."""
@@ -239,17 +243,18 @@ class Params:
 @dataclass
 class Copy:
     """This executor's own copy of a result and of its git metadata answer, sealed to its own device key, with the
-    device and boot key it goes to and whether its post is still due (module docstring). `kept_at` is the moment the
-    hub took the result, before that the moment the copy was kept (`KEEP_S`)."""
+    device and boot key it goes to and whether its post is still due (module docstring). `ended_at` is the first round
+    that found its operation no longer listed in `central.operations` (the hub's end of it, `KEEP_S`), None while the
+    hub lists it."""
 
     session: str
     type: str
     result: bytes
     gitstate: bytes | None
-    kept_at: float
     device: str
     boot_key: str
     due: bool = True
+    ended_at: float | None = None
 
 
 @dataclass
@@ -259,15 +264,25 @@ class Kept:
     params: dict[str, Params] = field(default_factory=dict)
     copies: dict[str, Copy] = field(default_factory=dict)
 
+    def mark(self, listed: frozenset[str], now: float) -> None:
+        """Note the end of every copy's operation the hub no longer lists (`KEEP_S`): the first round that finds it
+        absent sets `ended_at`; a listed operation has none."""
+        for operation, copy in self.copies.items():
+            if operation in listed:
+                copy.ended_at = None
+            elif copy.ended_at is None:
+                copy.ended_at = now
+
     def prune(self, now: float) -> int:
-        """Drop what was kept `KEEP_S` ago or earlier; the number dropped."""
-        dropped = 0
-        for table in (self.params, self.copies):
-            stale = [op for op, held in table.items() if now - held.kept_at >= KEEP_S]
-            for op in stale:
-                del table[op]
-            dropped += len(stale)
-        return dropped
+        """Drop the items of a pre-check that came `KEEP_S` ago or earlier and every copy whose operation ended `KEEP_S`
+        ago or earlier; the number dropped."""
+        stale = [op for op, held in self.params.items() if now - held.kept_at >= KEEP_S]
+        ended = [op for op, copy in self.copies.items() if copy.ended_at is not None and now - copy.ended_at >= KEEP_S]
+        for op in stale:
+            del self.params[op]
+        for op in ended:
+            del self.copies[op]
+        return len(stale) + len(ended)
 
 
 @dataclass
@@ -467,9 +482,7 @@ class Executor:
             copy.due = what == "result"
             self._failed(f"{what}_failed", operation, exc)
             return "post_failed"
-        if what == "result":  # the operation ends after this: its 30 minutes count from here (`KEEP_S`)
-            copy.kept_at = self.wall()
-        copy.due = False
+        copy.due = False  # the copy stays until `KEEP_S` after the hub no longer lists its operation (`Kept.mark`)
         self.log(f"{what}_delivered operation={operation} gitstate={down is not None}")
         return "delivered"
 
@@ -482,7 +495,7 @@ class Executor:
         kept = None
         if gitstate is not None:
             kept = handover.seal_answer(own, GITSTATE, handover.answer_fields(**ids), gitstate)
-        return Copy(routed.session, routed.type, sealed, kept, self.wall(), routed.device, routed.boot_key)
+        return Copy(routed.session, routed.type, sealed, kept, routed.device, routed.boot_key)
 
     def _sealed(
         self, copy: Copy, operation: str, device: DeviceKeys
@@ -578,8 +591,13 @@ class Executor:
     # -- a round -----------------------------------------------------------------------------------------------------
 
     async def round(self, desired: Mapping[str, Any] | None) -> None:
-        """One pass over the lists of the desired state, then the due posts."""
-        dropped = self.memory.kept.prune(self.wall())
+        """One pass over the lists of the desired state, then the due posts. The end of a copy's operation is the hub's:
+        only a whole list `central.operations` (shorter than `OPERATIONS_PAGE`) tells which operations ended."""
+        now = self.wall()
+        listed = _operation_ids(desired)
+        if listed is not None:
+            self.memory.kept.mark(listed, now)
+        dropped = self.memory.kept.prune(now)
         if dropped:
             self.log(f"kept_pruned count={dropped}")
         await self.checks(_listed(desired, "checks", _check))
@@ -647,6 +665,20 @@ def routed(item: object) -> Routed | None:
         type=_text(data, "type", what),
         boot_key=_text(data, "boot_key", what),
         boot_sig=_text(data, "boot_sig", what),
+    )
+
+
+def _operation_ids(desired: Mapping[str, Any] | None) -> frozenset[str] | None:
+    """The IDs of the operations the hub lists open for this executor in `central.operations`, or None when the list
+    does not tell which ended: no list (an older hub) or a list of `OPERATIONS_PAGE` entries or more, which may be cut.
+    An entry without a text ID is skipped."""
+    listed = role.section(desired).get("operations")
+    if not isinstance(listed, list) or len(listed) >= OPERATIONS_PAGE:
+        return None
+    return frozenset(
+        item["operation_id"]
+        for item in listed
+        if isinstance(item, Mapping) and isinstance(item.get("operation_id"), str)
     )
 
 

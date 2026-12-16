@@ -618,17 +618,25 @@ def test_a_due_copy_for_a_device_unknown_to_the_platform_log_waits() -> None:
     run(body)
 
 
-def test_the_30_minutes_of_a_copy_count_from_its_delivery_not_from_deliver() -> None:
+LISTED = {"central": {"api": 3, "operations": [{"operation_id": OPERATION}]}}
+"""A desired state whose `central.operations` lists the operation: it is open."""
+ENDED = {"central": {"api": 3, "operations": []}}
+"""A desired state whose whole `central.operations` no longer lists it: the hub ended it."""
+
+
+def test_a_copy_stays_while_its_operation_is_listed_and_30_minutes_after_the_hub_ended_it() -> None:
     async def body(rig: Rig) -> None:
         start = rig.now[0]
-        rig.hub.fail[ops.ANSWER] = HubTransportError("hub_unreachable")
-        assert await rig.executor.deliver(rig.routed(), result={"n": 1}, gitstate=None) == "post_failed"
-        rig.now[0] = start + 29 * 60  # the post comes through at minute 29: the operation ends after it
-        await rig.executor.round({"central": {"api": 3}})
-        assert rig.lines[-1] == f"result_delivered operation={OPERATION} gitstate=False"
-        assert rig.executor.memory.kept.copies[OPERATION].kept_at == start + 29 * 60
+        assert await rig.executor.deliver(rig.routed(), result={"n": 1}, gitstate=None) == "delivered"
+        for minute in (10, 30, 49):  # listed for 50 minutes: kept, whatever the time since the post
+            rig.now[0] = start + minute * 60
+            await rig.executor.round(LISTED)
+            assert rig.executor.memory.kept.copies[OPERATION].ended_at is None
+        rig.now[0] = start + 50 * 60  # the first round that finds it absent: the operation ended here
+        await rig.executor.round(ENDED)
+        assert rig.executor.memory.kept.copies[OPERATION].ended_at == start + 50 * 60
         rig.hub.calls.clear()
-        rig.now[0] = start + 40 * 60  # 11 minutes after the end: the copy is still kept
+        rig.now[0] = start + 70 * 60  # 20 minutes after the end: a re-delivery is served
         new_boot = identity()
         listed = {
             "operation_id": OPERATION,
@@ -638,24 +646,49 @@ def test_the_30_minutes_of_a_copy_count_from_its_delivery_not_from_deliver() -> 
             "boot_sig": rig.boot_sig(rig.moved_keys, new_boot),
             "at": AT,
         }
-        await rig.executor.round({"central": {"api": 3, "redeliveries": [listed]}})
+        await rig.executor.round({"central": {"api": 3, "operations": [], "redeliveries": [listed]}})
         [answer] = rig.hub.answers()
         assert rig.opened_result(answer, new_boot) == ("github.get_pull_request", {"n": 1})
-        assert rig.executor.memory.kept.copies[OPERATION].kept_at == start + 29 * 60  # a re-delivery restarts nothing
-        rig.now[0] = start + 59 * 60  # 30 minutes after the end
-        await rig.executor.round({"central": {"api": 3}})
+        assert rig.executor.memory.kept.copies[OPERATION].ended_at == start + 50 * 60  # a re-delivery restarts nothing
+        rig.now[0] = start + 79 * 60
+        await rig.executor.round(ENDED)
+        assert OPERATION in rig.executor.memory.kept.copies
+        rig.now[0] = start + 80 * 60  # 30 minutes after the end
+        await rig.executor.round(ENDED)
         assert rig.executor.memory.kept.copies == {}
+        assert rig.lines[-1] == "kept_pruned count=1"
 
     run(body)
 
 
-def test_a_due_copy_ends_with_its_time() -> None:
+def test_a_round_without_a_whole_list_of_operations_never_ends_a_copy() -> None:
     async def body(rig: Rig) -> None:
+        await rig.executor.deliver(rig.routed(), result={}, gitstate=None)
+        full = {"central": {"api": 3, "operations": [{"operation_id": OTHER_OPERATION}] * ops.OPERATIONS_PAGE}}
+        for desired in ({"central": {"api": 3}}, full):
+            rig.now[0] += 10 * ops.KEEP_S
+            await rig.executor.round(desired)
+            assert rig.executor.memory.kept.copies[OPERATION].ended_at is None
+
+    run(body)
+
+
+def test_a_due_copy_is_posted_while_listed_and_after_its_end_until_its_30_minutes_passed() -> None:
+    async def body(rig: Rig) -> None:
+        start = rig.now[0]
         rig.hub.fail[ops.ANSWER] = HubTransportError("hub_unreachable")
         await rig.executor.deliver(rig.routed(), result={}, gitstate=None)
+        rig.now[0] = start + 40 * 60  # still listed at minute 40: kept and due
+        rig.hub.fail[ops.ANSWER] = HubTransportError("hub_unreachable")
+        await rig.executor.round(LISTED)
+        assert rig.executor.memory.kept.copies[OPERATION].due
+        rig.now[0] = start + 45 * 60  # the hub ended it (for example `expired`) while the post was due
+        rig.hub.fail[ops.ANSWER] = HubTransportError("hub_unreachable")
+        await rig.executor.round(ENDED)
+        assert rig.executor.memory.kept.copies[OPERATION].due
         rig.hub.calls.clear()
-        rig.now[0] += ops.KEEP_S
-        await rig.executor.round({"central": {"api": 3}})
+        rig.now[0] = start + 75 * 60  # 30 minutes after the end: dropped unposted
+        await rig.executor.round(ENDED)
         assert rig.hub.calls == []
         assert rig.executor.memory.kept.copies == {}
         assert rig.lines[-1] == "kept_pruned count=1"
@@ -780,13 +813,43 @@ def test_a_re_delivery_for_an_unknown_device_waits_and_a_failed_gone_is_tried_ag
 def test_the_kept_values_end_only_after_keep_s_however_many_there_are() -> None:
     kept = ops.Kept()
     kept.params["old"] = ops.Params(SESSION, "github.commit", [], 0.0)
-    kept.copies["old"] = ops.Copy(SESSION, "github.commit", b"", None, 0.0, DEVICE, "k")
+    kept.copies["old"] = ops.Copy(SESSION, "github.commit", b"", None, DEVICE, "k", ended_at=0.0)
+    kept.copies["open"] = ops.Copy(SESSION, "github.commit", b"", None, DEVICE, "k")  # still listed: never ends here
     for index in range(5000):
         kept.params[f"p{index}"] = ops.Params(SESSION, "github.commit", [], 1.0)
-        kept.copies[f"c{index}"] = ops.Copy(SESSION, "github.commit", b"", None, 1.0, DEVICE, "k")
+        kept.copies[f"c{index}"] = ops.Copy(SESSION, "github.commit", b"", None, DEVICE, "k", ended_at=1.0)
     assert kept.prune(ops.KEEP_S) == 2
-    assert (len(kept.params), len(kept.copies)) == (5000, 5000)
+    assert (len(kept.params), len(kept.copies)) == (5000, 5001)
     assert kept.prune(ops.KEEP_S + 1.0) == 10000
+    assert list(kept.copies) == ["open"]
+    assert kept.prune(10 * ops.KEEP_S) == 0
+
+
+def test_the_end_of_an_operation_is_marked_once_and_cleared_while_it_is_listed() -> None:
+    kept = ops.Kept()
+    kept.copies["a"] = ops.Copy(SESSION, "github.commit", b"", None, DEVICE, "k")
+    kept.copies["b"] = ops.Copy(SESSION, "github.commit", b"", None, DEVICE, "k")
+    kept.mark(frozenset({"a"}), 10.0)
+    assert (kept.copies["a"].ended_at, kept.copies["b"].ended_at) == (None, 10.0)
+    kept.mark(frozenset({"a"}), 20.0)
+    assert kept.copies["b"].ended_at == 10.0  # the first round that found it absent counts
+    kept.mark(frozenset({"a", "b"}), 30.0)
+    assert kept.copies["b"].ended_at is None  # listed again: open as the hub says
+
+
+@pytest.mark.parametrize(
+    ("desired", "found"),
+    [
+        (None, None),
+        ({"central": {"api": 3}}, None),  # no list: an older hub tells nothing about the end
+        ({"central": {"operations": "x"}}, None),
+        ({"central": {"operations": [{"operation_id": OPERATION}] * ops.OPERATIONS_PAGE}}, None),  # may be cut
+        ({"central": {"operations": []}}, frozenset()),
+        ({"central": {"operations": [{"operation_id": OPERATION}, {"operation_id": 7}, "x"]}}, frozenset({OPERATION})),
+    ],
+)
+def test_only_a_whole_list_of_operations_tells_which_ended(desired: Any, found: Any) -> None:
+    assert ops._operation_ids(desired) == found
 
 
 # -- the lists of the desired state ----------------------------------------------------------------------------------
