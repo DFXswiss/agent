@@ -74,6 +74,24 @@ def test_a_sprint_takes_only_a_live_scrum_board_of_the_organization(desk: Desk) 
     assert put_sprint(desk, "0193a000-0000-4000-8000-000000000001", board_id=board).status_code == 404
 
 
+def test_the_id_of_another_organization_s_sprint_is_taken(desk: Desk) -> None:
+    """An ID the client chose that a sprint of another organization holds is `409 id_conflict`, and that sprint stays
+    as it was; a read of it is `404` like an unknown one."""
+    board, _topic = scrum(desk)
+    taken = new_id()
+    desk.execute(
+        "INSERT INTO hub.sprint (id, org_id, board_id, number, created_by, created_at)"
+        " VALUES (%s, %s, %s, 7, %s, now())",
+        taken,
+        new_id(),
+        board,
+        new_id(),
+    )
+    assert refusal(put_sprint(desk, taken, board_id=board))[:2] == (409, "id_conflict")
+    assert desk.rows("SELECT number FROM hub.sprint WHERE id = %s", taken) == [(7,)]
+    assert get(desk, f"/sprints/{taken}").status_code == 404
+
+
 def test_days_are_both_or_neither_in_order_and_bounded(desk: Desk) -> None:
     board, _topic = scrum(desk)
     sprint = sprint_of(desk, board)

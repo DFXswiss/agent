@@ -134,6 +134,31 @@ def test_a_list_over_several_pages_with_its_filters(monkeypatch: pytest.MonkeyPa
     ]
 
 
+def test_the_lists_read_at_most_pages_max_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    _events(monkeypatch, [])
+    monkeypatch.setattr(sprints, "PAGES_MAX", 2)
+    hub = Hub({"GET /v1/orgs/": {"sprints": [_sprint()], "total": 9, "next_before": 5}})
+    assert len(sprints.sprint_list(hub, ORG, BOARD)["sprints"]) == 2  # type: ignore[arg-type]
+    assert len(hub.calls) == 2
+    hub = Hub({"GET /v1/orgs/": {"tasks": [{"task_id": TASK}], "total": 9, "estimate": 9, "next_cursor": "c"}})
+    assert len(sprints.board_backlog(hub, ORG, BOARD, rest=True)["tasks"]) == 2  # type: ignore[arg-type]
+    assert len(hub.calls) == 2
+
+
+def test_a_start_without_an_end_is_the_hubs_to_refuse(monkeypatch: pytest.MonkeyPatch) -> None:
+    _events(monkeypatch, [])
+    hub = Hub({"PUT /v1/orgs/": lambda body: {"sprint": _sprint(**body)}})
+    sprints.sprint_save(hub, ORG, sprint=SPRINT, start="2026-12-14")  # type: ignore[arg-type]
+    assert hub.calls[0][2] == {"start_date": "2026-12-14", "end_date": None}
+
+
+def test_a_board_view_names_its_sprint(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(boards, "profiles", lambda _account, _org: {})
+    hub = Hub({"GET /v1/orgs/": {"tasks": [], "total": 0, "next_cursor": None}})
+    boards.board_view(hub, ORG, BOARD, column=TASK, sprint=SPRINT)  # type: ignore[arg-type]
+    assert hub.calls[0][1].endswith(f"/columns/{TASK}/cards?sprint={SPRINT}&limit=200")
+
+
 def test_show_reads_the_health_on_this_machines_day(monkeypatch: pytest.MonkeyPatch) -> None:
     _events(monkeypatch, [])
     hub = Hub(

@@ -97,12 +97,9 @@ def followed(connection: Connection, parent: UUID) -> UUID | None:
     return None if found is None else cast(UUID, found[0])
 
 
-def _topic(connection: Connection, current: Mapping[str, Any], changes: Mapping[str, Any], level: str) -> Any:
-    """The topic of the task as the request leaves it: a sub-task's is its parent's."""
-    parent = changes.get(PARENT, current[PARENT])
-    if level == SUBTASK and parent is not None:
-        found = connection.execute("SELECT topic_id FROM hub.task WHERE id = %s", (parent,)).fetchone()
-        return None if found is None else found[0]
+def _topic(current: Mapping[str, Any], changes: Mapping[str, Any]) -> Any:
+    """The topic of the task as the request leaves it. A sub-task with a parent never asks: it follows its parent's
+    sprint (`settle`), whose board is of the parent's topic, which the sub-task shares."""
     return changes.get(TOPIC, current[TOPIC])
 
 
@@ -133,7 +130,7 @@ def settle(
             raise _invalid(f"/{SPRINT}")
         return result
     if value is not None and value != current[SPRINT]:
-        _check(connection, task, value, _topic(connection, current, result, level))
+        _check(connection, task, value, _topic(current, result))
     return result
 
 
