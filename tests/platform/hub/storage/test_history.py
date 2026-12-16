@@ -105,6 +105,7 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
             assert f" FOR EACH ROW {kept.changed_condition()} EXECUTE " in definition, definition
         else:
             assert " WHEN " not in definition, definition
+            assert kept.changed_condition() == "", name
         assert kept.columns() <= {column for column, _, _ in _columns(owner, table)}, table
         for sel_kind, _ in kept.sel:
             assert sel_kind.startswith("=") or sel_kind in {*RESOLVED_KINDS, *SEL_KINDS}, (table, sel_kind)
