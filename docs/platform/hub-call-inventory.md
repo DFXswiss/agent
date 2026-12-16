@@ -447,6 +447,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - With the rollups and back-fills done and the pass 10 minutes back: `1h` median 7.0 → 6.6 ms, slowest 10.4 → 7.7 ms; `5h` median 9.0 → 8.9 ms, slowest 11.6 → 9.5 ms; `24h` median 9.0 → 8.9 ms, slowest 10.7 → 11.3 ms.
 - Volume: as V15, and the 10 devices of the organization sampled every 15 s for 7 hours (16,800 more raw samples).
 - Measured: 2026-12-16 by #1415, through the hub's application in a test process on a work VM with 2 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
+- The core-weighted total of #1457 with 50 devices (the database's path above the device lines), the slowest of 20 reads per range, the worst of 2 runs before → of 3 runs with it: `1h` 5.4 → 5.7 ms, `5h` 20.8 → 22.3 ms, `24h` 14.7 → 15.7 ms, `7d` 15.5 → 19.1 ms, `30d` 17.4 → 18.8 ms, `90d` 20.2 → 23.8 ms.
+- Volume of that measurement: raw samples of 7 hours and 5-minute rollups of 91 days for every device, the two-hour rollups and device steps back-filled; `tests/platform/hub/monitoring/test_capacity_timing.py` on a work VM with 4 cores and PostgreSQL 16, the read in the hub's process without HTTP.
 
 ### M20
 

@@ -159,7 +159,16 @@ describe('Net free over time', () => {
     const heads = within(table)
       .getAllByRole('columnheader')
       .map((cell) => cell.textContent);
-    expect(heads).toEqual(['Time', 'Total', 'Mac Studio M5 Ultra', 'Device 2']);
+    // the total is the hub's average of the devices weighted by their cores, and its column says so
+    expect(heads).toEqual(['Time', 'All devices (weighted by cores)', 'Mac Studio M5 Ultra', 'Device 2']);
+    expect(screen.getByTestId('monitoring.capacity.intro')).toHaveTextContent(
+      'in total the average of the devices that sent measurements in the step, each weighted by its CPU cores',
+    );
+    expect(screen.getByTestId('monitoring.capacity.intro')).not.toHaveTextContent('product');
+    // measured headroom, told apart from what the scheduler can still place
+    expect(screen.getByTestId('monitoring.capacity.headroom')).toHaveTextContent(
+      'This is measured headroom, not schedulable capacity',
+    );
     // newest first: the gap step of the total and the first device, then the measured one
     const rows = within(table).getAllByTestId('monitoring.chart.table.row');
     expect(
@@ -292,7 +301,12 @@ describe('Net free over time', () => {
       within(screen.getByTestId('monitoring.chart.table'))
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
-    ).toEqual(['Zeit', 'Gesamt', 'Mac Studio M5 Ultra', 'Gerät 2']);
+    ).toEqual(['Zeit', 'Alle Geräte (nach Kernen gewichtet)', 'Mac Studio M5 Ultra', 'Gerät 2']);
+    expect(screen.getByTestId('monitoring.capacity.intro')).toHaveTextContent('jedes nach seinen CPU-Kernen gewichtet');
+    expect(screen.getByTestId('monitoring.capacity.intro')).not.toHaveTextContent('Produkt');
+    expect(screen.getByTestId('monitoring.capacity.headroom')).toHaveTextContent(
+      'Das ist gemessener Spielraum, keine planbare Kapazität',
+    );
   });
 });
 
