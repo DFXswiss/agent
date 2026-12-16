@@ -62,7 +62,7 @@ from agent_hub.registry import ExtensionPoint, RegistryError, callables, merge_m
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import CLOSED, IDLE
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit, close_task, write_state
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit, close_task, lock_task, write_state
 
 Connection = psycopg.Connection[Any]
 STATUSES = ("todo", "inProgress", "completed")
@@ -315,8 +315,8 @@ def update(
     now: datetime,
     actor: Actor,
     effects: Effects,
+    current: Mapping[str, Any],
     workflows: bool = False,
-    current: Mapping[str, Any] | None = None,
 ) -> TaskRow:
     """`PUT /v1/tasks/{task}/fields` on a locked, writable task (module docstring); the caller checked the values'
     form (`requested`), this runs each named field's check against the stored data (person and topic against the
@@ -324,15 +324,13 @@ def update(
     completed task through `stop`. `workflows` (the feature `work_management` is on): the status of the request is
     settled in the workflow of the task's topic first, with its transition and conditions
     (`agent_hub.workflows.status.settle`, ADR-906 section 1); without it a status code is written as before the
-    feature and the row's trigger leaves the task in the default status of its category. `current`: the stored values
-    the caller read already under the task's row lock (`agent_hub.watchers.changes.snapshot`), not read again."""
+    feature and the row's trigger leaves the task in the default status of its category. `current` is the stored value
+    of every registered field (`stored`) as the caller read it under the task's row lock."""
     known = registered()
     for name, value in changes.items():
         check = known[name].check
         if check is not None:
             check(connection, task, value, f"/{name}")
-    if current is None:
-        current = stored(connection, task.id)
     changes = _settled(connection, task, current, changes, workflows, actor)
     if TOPIC in changes and changes[TOPIC] != current[TOPIC]:
         changes = _after_move(connection, task, changes)
@@ -385,7 +383,7 @@ def put_fields(
 ) -> tuple[dict[str, Any], Effects]:
     """The route's transaction: the answer `{task}` and the effects to send after the commit."""
     from agent_hub.boards import ranks  # noqa: PLC0415 - the boards area imports this module
-    from agent_hub.tasks.service import task_for_write, writable  # noqa: PLC0415 - the service imports this module
+    from agent_hub.tasks.service import writable  # noqa: PLC0415 - the service imports this module
     from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
     from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
 
@@ -399,16 +397,17 @@ def put_fields(
     guard = ranks.concurrent() if rank_only else trees.concurrent()
     with guard, context.pool.connection() as connection, connection.transaction():
         # the right first, without a lock (the answers of `task_for_write`: `404` unknown, `403` without the right), so
-        # a caller who may not write the task takes no lock of its workgroup or organization; then steps 1 and 2 of
+        # a caller who may not write the task takes no lock of its workgroup or organization; then steps 1, 2 and 2b of
         # `agent_hub.workitems.store.LOCK_ORDER`, before the task's row and the audit lock - only a request that names
-        # a field of the hierarchy or the keys takes them -, and `task_for_write` checks both again under the row lock
-        writable(connection, user, task_id)
-        trees.lock_fields(connection, task_id, changes)
-        task = task_for_write(connection, user, task_id)
+        # a field of the hierarchy, the keys or the rank takes them -, then the task's row. The right is checked once:
+        # a second check before the row lock (as `task_for_write` would make it) guards nothing the first does not
+        place = writable(connection, user, task_id)
+        trees.lock_fields(connection, changes, place)
+        task = cast(TaskRow, lock_task(connection, task_id))
         before = watched.snapshot(connection, switches, task_id)
         on = switches.enabled(WORK_MANAGEMENT)
         # the stored values the watchers' snapshot read under the row lock are the ones `update` starts from
-        current = None if before is None else before[0]
+        current = stored(connection, task_id) if before is None else before[0]
         actor = Actor("user", user)
         update(connection, task, changes, now=now, actor=actor, effects=effects, workflows=on, current=current)
         # the watchers hear of the change, and a new assignee watches the task (ADR-906 section 9)

@@ -41,7 +41,7 @@ from agent_hub.audit.generic_routes import GENERIC
 from agent_hub.audit.placement import named_ids, target
 from agent_hub.audit.recorder import Recording, committed
 from agent_hub.auth.keys import Principal
-from agent_hub.db.pool import transaction
+from agent_hub.db.pool import single
 from agent_hub.errors import ERROR_STATUSES
 from agent_hub.http.readlog import ReadLog
 
@@ -104,10 +104,14 @@ def guard_row(
     )
 
 
-def _recorded(connection: psycopg.Connection[Any], recorded: Recording, status: int) -> bool:
+def _recorded(pool: ConnectionPool[psycopg.Connection[Any]], recorded: Recording, status: int) -> bool:
     """The request's committed rows record its outcome (any row for a success, a row that is not `ok` for a
-    refusal)."""
-    rows = committed(connection, recorded.rows)
+    refusal). The rows are read in one statement outside a transaction (`single`), and not at all when the request
+    noted none."""
+    rows = []
+    if recorded.rows:
+        with single(pool) as connection:
+            rows = committed(connection, recorded.rows)
     if status < 400:
         return bool(rows) or recorded.deferred
     return any(row.result != "ok" for row in rows)
@@ -124,9 +128,8 @@ def settle(
 ) -> bool:
     """Write `row` (of a request answered with `status`, whose query has the fingerprint `query`) through the windowed
     log unless the request's committed rows record its outcome; True when it was written or counted."""
-    with transaction(pool) as connection:
-        if _recorded(connection, recorded, status):
-            return False
+    if _recorded(pool, recorded, status):
+        return False
     if status < 400 and not recorded.unchanged:
         method, route = str(row.detail["method"]), str(row.detail["route"])
         if (method, route) not in GENERIC:
