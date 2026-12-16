@@ -10,12 +10,13 @@ so a receiver tells "not there yet" from "lost" by the hub's answer and applies 
   announced `central.handover`, else `403 forbidden`): `{operation_id, session_id, type}` -> `{executor_id, seq,
   channel}`. For a type that needs a credential the hub names the online valid central executor that serves the
   session's workgroup by the rule of the routing (`agent_hub.central.store.candidates`, 03-api.md section 8.3) and
-  records it with the operation's ID and the executor's certification `seq`; the same request again answers the same
-  executor while it still serves the session under the same certification, else a new route (a new row, also for the
-  same executor certified again, whose new `seq` the guest seals to). `executor_id` null: none serves the session
-  now (or the type needs no credential), and the device registers the operation as before. `channel`, the executor's
-  archive channel, is null until an executor reports one (outbox item `central_channel`, not built yet). An operation
-  ID already routed for another session or type is `409 id_conflict`.
+  records it with the operation's ID, the asking device and the executor's certification `seq`; the same request again
+  answers the same route while the same device asks and its executor still serves the session under the same
+  certification, else a new route (a new row: for the device the session moved to, which then alone sends the
+  pre-check and reads its answer, and for the same executor certified again, whose new `seq` the guest seals to).
+  `executor_id` null: none serves the session now (or the type needs no credential), and the device registers the
+  operation as before. `channel`, the executor's archive channel, is null until an executor reports one (outbox item
+  `central_channel`, not built yet). An operation ID already routed for another session or type is `409 id_conflict`.
 - **Pre-check request** (`check_request`, `POST /v1/device/central-checks`, the device the newest route of the
   operation named, else `404 not_found`): `{operation_id, items}` - exactly one item of kind `params` and at most one
   of kind `gitstate` (04-crypto.md section 4.15g), each naming the operation and its session and holding one key
@@ -49,7 +50,8 @@ so a receiver tells "not there yet" from "lost" by the hub's answer and applies 
 `content`, a seal, a key item. A value above it is refused with `params_invalid` and its pointer; a result, a git
 metadata answer and a `gitstate` item get the reason `chunked_form`, since they take the chunked form over the archive
 channel (04-crypto.md section 4.15f), while a pre-check answer and a `params` item have no chunked path yet
-(`CHUNKED_KINDS`). The relay never refuses a value only because its plaintext lies between 192 and 256 KiB.
+(`CHUNKED_KINDS`). So a value holds at most 196608 bytes (192 KiB) of sealed content; a larger result or git metadata
+answer takes the chunked form, a larger pre-check answer or `params` item is refused.
 
 **The format** of the items, seals, key items and signatures is the one of `agent_runner.central.handover` (04-crypto.md
 sections 4.15f and 4.15g, pull request #1357): an item is `{fields, content, keys}` with exactly one key entry and
@@ -249,14 +251,16 @@ def route(
     )
     if (
         newest is not None
+        and newest.device_id == device
         and newest.executor_id in found
         and newest.executor_seq == certified_seq(connection, newest.executor_id, presence.root_key)
     ):
         return {"executor_id": str(newest.executor_id), "seq": newest.executor_seq, "channel": None}
     if not found:
         return none
-    # the first candidate, also the executor of the newest route when it was certified again: a new route names its
-    # current certification, which the guest seals to (`candidates` names only executors with a valid certification)
+    # the first candidate, also for the device the session moved to and for an executor certified again: a new route
+    # names the asking device, which alone sends the pre-check and reads its answer, and the executor's current
+    # certification, which the guest seals to (`candidates` names only validly certified executors)
     executor = found[0]
     seq = cast(int, certified_seq(connection, executor, presence.root_key))
     connection.execute(
