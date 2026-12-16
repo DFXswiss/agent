@@ -3,6 +3,8 @@ board, started with its days, completed, archived and restored -, its bounds and
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from agent_hub.workplan import store
@@ -75,7 +77,7 @@ def test_a_sprint_takes_only_a_live_scrum_board_of_the_organization(desk: Desk) 
 def test_days_are_both_or_neither_in_order_and_bounded(desk: Desk) -> None:
     board, _topic = scrum(desk)
     sprint = sprint_of(desk, board)
-    cases = [
+    cases: list[tuple[dict[str, Any], str]] = [
         ({"start_date": START}, "/end_date"),
         ({"end_date": END}, "/start_date"),
         ({"start_date": END, "end_date": START}, "/end_date"),

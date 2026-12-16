@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_hub.workplan import store
-from agent_platform import boards, querydays, sprints
+from agent_platform import boards, querydays, sprints, taskkeys
 from agent_platform.errors import PlatformError
 
 ORG = "0193a000-0000-7000-8000-000000000001"
@@ -54,7 +54,7 @@ def _events(monkeypatch: pytest.MonkeyPatch, opened: list[Any]) -> list[Any]:
 @pytest.fixture(autouse=True)
 def _plain(monkeypatch: pytest.MonkeyPatch) -> None:
     """Cards as the rows came, and no key lookup."""
-    monkeypatch.setattr(sprints.taskkeys, "Keys", lambda _account: None)
+    monkeypatch.setattr(taskkeys, "Keys", lambda _account: None)
     monkeypatch.setattr(boards, "cards", lambda _keys, _org, rows: [dict(row) for row in rows])
     monkeypatch.setattr(querydays, "machine_zone", lambda: "Europe/Zurich")
 
@@ -170,13 +170,13 @@ def test_save_creates_a_sprint_and_seals_its_profile(monkeypatch: pytest.MonkeyP
     posted = _events(monkeypatch, [])
     hub = Hub({"PUT /v1/orgs/": lambda body: {"sprint": _sprint(**body)}})
     found = sprints.sprint_save(
-        hub,
+        hub,  # type: ignore[arg-type]
         ORG,
         board=BOARD,
         name="Sprint 1",
         goal="Ship it",
         start="2026-12-14",
-        end="2026-12-27",  # type: ignore[arg-type]
+        end="2026-12-27",
     )
     ((_method, path, body),) = hub.calls
     ref = path.rsplit("/", 1)[1]

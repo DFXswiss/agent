@@ -293,7 +293,8 @@ def list_sprints(
     held = board_row(connection, board)
     if held is None or held[0] != org:
         raise HubError("not_found")
-    clauses, params = ["board_id = %s"], [board]
+    clauses: list[str] = ["board_id = %s"]
+    params: list[Any] = [board]
     if state is not None:
         clauses.append("state = %s")
         params.append(state)
@@ -480,7 +481,7 @@ def units(members: Sequence[_Member]) -> list[list[_Member]]:
     found = {root.id: [root] for root in roots}
     for member in members:
         if member.level == "subtask" and member.parent_id in held:
-            found[cast(UUID, member.parent_id)].append(member)
+            found[member.parent_id].append(member)
     return [found[root.id] for root in roots]
 
 

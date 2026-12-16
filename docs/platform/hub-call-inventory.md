@@ -23,10 +23,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
-- Partly measured: 5 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Routes: 529 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since); #1393 (WM-07) adds 10.
+- Measured per request: 28 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 17 that held in every measured cell (10 of them by #1393, [M8](#m8)).
+- Partly measured: 8 rows (3 of them by #1393, [P4](#p4)).
+- Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -169,6 +169,17 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
 - Measured by #1300 (merged 2026-12-15).
 
+### M8
+
+- Calls: the sprint routes of WM-07 (#1393) and the board routes it changed, on a scene of 200,001 tasks of one organization, 20,001 of them in the topic of a Scrum board counting in points, an active sprint of 100 tasks (the bound `CAPACITY`), 18 planned sprints of 50 tasks and the rest in the backlog.
+- 30 requests each, the first one after the scene was seeded included (median, p95, slowest): `GET .../boards/{board}/sprints` 11.1, 19.4, 23.3 ms; `GET /v1/orgs/{org}/sprints/{sprint}` 6.7, 8.4, 16.1 ms; `GET .../health` 8.3, 11.0, 19.0 ms.
+- The same for writes and the board: `GET .../boards/{board}/view` of the Scrum board 14.8, 17.8, 30.5 ms; `PUT /v1/orgs/{org}/sprints/{sprint}` (days) 9.5, 11.7, 14.5 ms; `PUT /v1/tasks/{task}/fields` with `sprint_id` 16.2, 20.3, 20.6 ms and with `points` 10.4, 11.8, 14.0 ms (that route's other fields are not measured here).
+- Once each: a new sprint 10.9 ms, a start 16.6 ms, an unarchive 19.1 ms, the completion of the full sprint (100 tasks moved) 75.3 ms, of a sprint of 50 tasks 41.3 ms, an archive of 50 tasks 39.9 ms; fifteen more archives of 50 tasks each median 40.2 ms, slowest 45.6 ms; the archive of the board that settles its planned sprints (51 tasks) 53.7 ms.
+- An earlier run of the same scene gave figures of the same order (the completion of the full sprint 80.3 ms with a profiler running, the board's archive 60.6 ms).
+- The statements of migration `20261216091619_sprints` that read `hub.task`, three runs each: the column `points` with its CHECK 24.6 to 31.5 ms, the column `sprint_id` with its foreign key 0.9 to 3.7 ms, the index `task_sprint` 15.9 to 18.1 ms, the index `task_backlog` 51.6 to 54.5 ms.
+- Before the bound of 100 tasks per sprint, the completion of a sprint of 1,000 tasks took 1,755.8 ms (one audit append per task) and 687.3 ms (one append for all); #1393 bounds every act on sprints to 100 tasks for this rule.
+- Measured: 2026-12-16 by #1393, through the hub's application in a test process on a work VM with 8 cores, PostgreSQL 16.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only before its repair, only on a small scene, or only as a percentile: neither a violation of the current code nor held at a volume like production's.
@@ -191,6 +202,15 @@ A call measured per request only on an older version of its code, only before it
 - Before the recording (the code of fc514f6): 160.8 ms in an earlier three-run measurement (300 requests per call and run), and the slowest request of 128.8 ms in the run at 2147f95.
 - After the recording: the slowest request of the run at 2147f95 43.1 ms; for the run at 70f64ff #1199 gives no slowest value of this route, only that no measured sample of that run came near the bound.
 - So the requests over 100 ms were measured only on the code before #1199, and the code since then only on a small scene; the cause of the slow requests is not examined.
+
+### P4
+
+- Calls: `GET /v1/orgs/{org}/boards/{board}/backlog`, `GET /v1/orgs/{org}/boards/{board}/backlog/tasks` (WM-07, #1393) and `GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards` with the sprint WM-07 added, on the scene of [M8](#m8).
+- 30 requests each (median, p95, slowest): the backlog 49.2, 51.8, 141.0 ms; the tasks of the backlog proper (`limit=200`) 52.8, 57.8, 220.6 ms; the tasks of the active sprint 18.1, 22.9, 93.7 ms; the cards of a column of the Scrum board (`limit=200`) 19.4, 22.9, 94.7 ms.
+- Every request over 100 ms was the first request of its route in the test process after the scene was seeded: the backlog 141.0 ms and the backlog proper 220.6 ms in this run.
+- In two earlier runs of the same scene also the first request of the sprint's tasks (185.6 and 201.6 ms) and of the column (233.8 and 287.5 ms, before #1393 bounded a sprint to 100 tasks) took longer; every later request stayed below 100 ms.
+- So the warm requests hold and the first request of a route did not, in some runs; the cause of the slow first requests (the first plan of the statements, cold pages, the first use of code in the process) is not examined.
+- Measured: 2026-12-16 by #1393.
 
 ## Findings
 
@@ -595,14 +615,14 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/orgs/{org}/billing` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
-| POST | `/v1/orgs/{org}/boards/{board}/archive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/backlog` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/backlog/tasks` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/boards/{board}/archive` | browser | plain | holds [M8](#m8) |
+| GET | `/v1/orgs/{org}/boards/{board}/backlog` | browser | plain | partly measured [P4](#p4) |
+| GET | `/v1/orgs/{org}/boards/{board}/backlog/tasks` | browser | plain | partly measured [P4](#p4) |
+| GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | partly measured [P4](#p4) |
 | GET | `/v1/orgs/{org}/boards/{board}/lanes` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/sprints` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/sprints` | browser | plain | holds [M8](#m8) |
 | POST | `/v1/orgs/{org}/boards/{board}/unarchive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | holds [M8](#m8) |
 | GET | `/v1/orgs/{org}/catch-up` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/costs` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/costs/people/{user}` | browser | plain | not measured |
@@ -654,13 +674,13 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/archive` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/unarchive` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/session-starts` | browser | plain | holds [M6](#m6) |
-| GET | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | not measured |
-| PUT | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | not measured |
-| POST | `/v1/orgs/{org}/sprints/{sprint}/archive` | browser | plain | not measured |
-| POST | `/v1/orgs/{org}/sprints/{sprint}/complete` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/sprints/{sprint}/health` | browser | plain | not measured |
-| POST | `/v1/orgs/{org}/sprints/{sprint}/start` | browser | plain | not measured |
-| POST | `/v1/orgs/{org}/sprints/{sprint}/unarchive` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | holds [M8](#m8) |
+| PUT | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | holds [M8](#m8) |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/archive` | browser | plain | holds [M8](#m8) |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/complete` | browser | plain | holds [M8](#m8) |
+| GET | `/v1/orgs/{org}/sprints/{sprint}/health` | browser | plain | holds [M8](#m8) |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/start` | browser | plain | holds [M8](#m8) |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/unarchive` | browser | plain | holds [M8](#m8) |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
