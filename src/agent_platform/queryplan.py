@@ -43,7 +43,7 @@ from typing import Any, cast
 
 from agent_platform import querydays
 
-ID, USER, TASK, CODE, NUMBER, TIME = "id", "user", "task", "code", "number", "time"
+ID, USER, TASK, CODE, NUMBER, TIME, DAY = "id", "user", "task", "code", "number", "time", "day"
 TEXT, LABELS, CUSTOM = "text", "labels", "custom"
 DURATION = "duration"
 HUB, CLIENT = "hub", "client"
@@ -149,6 +149,10 @@ HUB_FIELDS: Mapping[str, Field] = {
         NUMBER, nullable=True, row="time.remaining", order=True, aliases=("remainingestimate",)
     ),
     "time_spent": Field(NUMBER, row="time.spent", aliases=("timespent",)),
+    # the start and the due date of a task (ADR-906 section 5, WM-09): calendar days without a time zone; a duration
+    # and a function of the reader's day name the day of their instant in the zone the client sends
+    "start": Field(DAY, nullable=True, row="start_date", order=True, aliases=("startdate",)),
+    "due": Field(DAY, nullable=True, row="due_date", order=True, aliases=("duedate",)),
 }
 CLIENT_FIELDS: Mapping[str, Field] = {
     "title": Field(TEXT, CLIENT, nullable=True, row="title", aliases=("summary",), sort=True),
@@ -194,9 +198,9 @@ def operators(entry: Field) -> tuple[str, ...]:
     if entry.kind == LABELS:
         return SET_OPERATORS
     found = [EQ, NE]
-    if entry.kind in (NUMBER, TIME) or entry.ranked:
+    if entry.kind in (NUMBER, TIME, DAY) or entry.ranked:
         found += ORDERED
-    if entry.kind != TIME:
+    if entry.kind not in (TIME, DAY):
         found += [IN, NOT_IN]
     return (*found, EMPTY, NOT_EMPTY)
 
@@ -389,9 +393,18 @@ def _moment(value: Mapping[str, Any], name: str, names: Names) -> Any:
     raise PlanError("value", name)
 
 
+def _day_value(value: Mapping[str, Any], name: str, names: Names) -> Any:
+    """A value where a day stands - a day field of the hub or a custom field of type date: a time value that is no
+    instant (a date field holds days)."""
+    found = _moment(value, name, names)
+    if isinstance(found, str) and querydays.parse_day(found) is None:
+        raise PlanError("value", name)
+    return found
+
+
 def _hub_value(value: Mapping[str, Any], entry: Field, name: str, names: Names) -> Any:
-    if entry.kind == TIME:
-        return _moment(value, name, names)
+    if entry.kind in (TIME, DAY):
+        return _moment(value, name, names) if entry.kind == TIME else _day_value(value, name, names)
     if entry.kind == TASK:
         return _task(value, name, names)
     if entry.kind == NUMBER:
@@ -427,10 +440,7 @@ def _custom_value(value: Mapping[str, Any], definition: Mapping[str, Any], name:
     if kind == "integer":
         return _integer(value, name)
     if kind == "date":
-        found = _moment(value, name, names)
-        if isinstance(found, str) and querydays.parse_day(found) is None:
-            raise PlanError("value", name)  # an instant: a date field holds days
-        return found
+        return _day_value(value, name, names)
     text = _text_of(value, name)
     if kind == "bool":
         return _yes_no(text, name)
@@ -677,7 +687,8 @@ def _held(row: Mapping[str, Any], path: str) -> Any:
 
 def row_problem(row: Mapping[str, Any]) -> str | None:
     """The first hub field whose value in a task row is not of the field's kind, None for a row the evaluator can
-    read: a number is an integer, a time an instant in the API's form, every other value a text; a field the row
+    read: a number is an integer, a time an instant in the API's form, a day a calendar day `YYYY-MM-DD`, every other
+    value a text; a field the row
     does not hold (a hub from before the field) has no value and is no problem. The evaluator compares and orders
     only rows this accepted, so a row of another shape - a hub of another version - is refused where the rows are
     read (`agent_platform.tasksearch`: `response_invalid`), never compared."""
@@ -689,6 +700,8 @@ def row_problem(row: Mapping[str, Any]) -> str | None:
             fits = type(held) is int
         elif entry.kind == TIME:
             fits = isinstance(held, str) and _row_time(held) is not None
+        elif entry.kind == DAY:
+            fits = _a_day(held) is not None
         else:
             fits = isinstance(held, str)
         if not fits:
@@ -784,6 +797,9 @@ def _held_matches(entry: Field, held: Any, leaf: Mapping[str, Any], row: Mapping
         return held in accepted_codes(entry.codes, op, wanted)
     if entry.kind == TIME:
         return _time_matches(cast(datetime, _row_time(held)), op, wanted[0], reader)
+    if entry.kind == DAY:
+        # two days of the calendar in the one form YYYY-MM-DD compare as their texts
+        return bool(_COMPARE[op](held, _day_of(wanted[0], reader)))
     if entry.kind == TASK:
         named = any(row.get("number") == ref["number"] if isinstance(ref, dict) else held == ref for ref in wanted)
         return named == (op in (EQ, IN))

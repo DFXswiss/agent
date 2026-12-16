@@ -266,7 +266,7 @@ def encode_cursor(data: dict[str, Any]) -> str:
     return b64u_encode(canonical(data))
 
 
-def _decode(text: str) -> dict[str, Any]:
+def decode_cursor(text: str) -> dict[str, Any]:
     """The object of a cursor of this module; anything else - of any length - is `400 request_invalid` at `/cursor`."""
     try:
         if len(text) > CURSOR_MAX:
@@ -283,7 +283,7 @@ def _card_cursor(connection: Connection, org: UUID, readable: Sequence[UUID], te
     """The rank after which the next page of cards starts: the rank the cursor's task - the last card of the page
     before - holds now. The cursor names that task, never a rank (the rank is hub-internal); a cursor whose task is no
     task of the organization the caller reads is `400 request_invalid` at `/cursor`."""
-    data = _decode(text)
+    data = decode_cursor(text)
     try:
         task = UUID(data.get("id"))
         if set(data) != {"id"} or str(task) != data["id"]:
@@ -300,7 +300,7 @@ def _card_cursor(connection: Connection, org: UUID, readable: Sequence[UUID], te
 
 
 def _lane_cursor(text: str) -> tuple[int, int, str]:
-    data = _decode(text)
+    data = decode_cursor(text)
     empty, count, key = data.get("e"), data.get("n"), data.get("k")
     if (
         empty not in (0, 1)

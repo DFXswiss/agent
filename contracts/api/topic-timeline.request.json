@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/topic-timeline.request.json",
+  "title": "GET /v1/orgs/{org}/topics/{topic}/timeline request",
+  "description": "Query of GET /v1/orgs/{org}/topics/{topic}/timeline (03-api.md section 4.6.13, ADR-906 section 5; contracts/changes/WM-09.md): the window (from and to together, at most 731 days; without both the 91 days from the reader's day), parent (the children of one epic instead of the epics), tz (the reader's time zone), cursor and limit (1 to 200, default 50).",
+  "type": "object",
+  "properties": {
+    "from": {
+      "$ref": "../common.json#/$defs/work_day"
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/work_day"
+    },
+    "parent": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "tz": {
+      "$ref": "../common.json#/$defs/reader_tz"
+    },
+    "cursor": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,256}$",
+      "description": "query parameter text: the next_cursor of the page before"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,2}$",
+      "description": "query parameter text: 1 to 200 rows"
+    }
+  },
+  "additionalProperties": false
+}

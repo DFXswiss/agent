@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/topic-timeline.response.json",
+  "title": "GET /v1/orgs/{org}/topics/{topic}/timeline response",
+  "description": "The timeline the hub computes (ADR-906 section 5; contracts/changes/WM-09.md): the epics of the topic the caller reads by rank, or the children of one epic, each with its span; readers beside the rows in their order; the blocks links between two rows of the page; the summary over the epics of the topic the caller reads and their children; the window; the cursor of the next page and the number of all rows.",
+  "type": "object",
+  "properties": {
+    "rows": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "objects.json#/$defs/timeline_row"
+      }
+    },
+    "readers": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "objects.json#/$defs/task_reader"
+      }
+    },
+    "links": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "objects.json#/$defs/timeline_link"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "properties": {
+        "epics_open": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "due_in_window": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "late_links": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "epics_open",
+        "due_in_window",
+        "late_links"
+      ],
+      "additionalProperties": false
+    },
+    "window": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "$ref": "../common.json#/$defs/work_day"
+        },
+        "to": {
+          "$ref": "../common.json#/$defs/work_day"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,256}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "rows",
+    "readers",
+    "links",
+    "summary",
+    "window",
+    "next_cursor",
+    "total"
+  ],
+  "additionalProperties": false
+}

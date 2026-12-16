@@ -2775,7 +2775,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
-    "read.device.notices": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
@@ -2783,6 +2782,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.model_credential": {"properties": {}, "required": []},
     "read.device.monitor.check": {"properties": {}, "required": []},
     "read.device.monitor.run": {"properties": {}, "required": []},
+    "read.device.notices": {"properties": {}, "required": []},
     "read.device.orchestrator": {"properties": {}, "required": []},
     "read.device.personal_rules": {"properties": {}, "required": []},
     "read.device.platform_key": {"properties": {}, "required": []},
@@ -2885,6 +2885,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.tasks.counts": {"properties": {}, "required": []},
     "read.org.topic.boards": {"properties": {}, "required": []},
     "read.org.topic.key": {"properties": {}, "required": []},
+    "read.org.topic.timeline": {"properties": {}, "required": []},
     "read.org.topic.types": {"properties": {}, "required": []},
     "read.org.topic.work": {"properties": {}, "required": []},
     "read.org.topics.work": {"properties": {}, "required": []},
@@ -3738,6 +3739,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "notify_status": [{"type": "boolean"}],
             "notify_changed": [{"type": "boolean"}],
             "notify_mentioned": [{"type": "boolean"}],
+            "notify_due": [{"type": "boolean"}],
         },
         "required": ["model_access", "model_id", "locale"],
     },
@@ -3859,6 +3861,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["origin"],
     },
+    "task.due": {
+        "properties": {
+            "day": [{"type": "string", "pattern": "^(19[0-9]{2}|2[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"}],
+            "notified": [{"type": "integer", "minimum": 0, "maximum": 1}],
+        },
+        "required": ["day", "notified"],
+    },
     "task.fields": {
         "properties": {
             "status": [{"type": "string", "enum": ["todo", "inProgress", "completed"]}],
@@ -3906,6 +3915,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "estimate_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
             "remaining_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+            "start_date": [
+                {"type": "string", "pattern": "^(19[0-9]{2}|2[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"},
+                {"type": "null"},
+            ],
+            "due_date": [
+                {"type": "string", "pattern": "^(19[0-9]{2}|2[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"},
+                {"type": "null"},
+            ],
         },
         "required": [],
     },
