@@ -96,6 +96,45 @@ CATALOG: tuple[Mapping[str, Any], ...] = (
             "test": False,
         }
     ),
+    MappingProxyType(
+        {
+            # ADR-1417: the hub runs the pull-request process (`agent_hub.coordinator`, rule E-88), so no driver
+            "name": "coordinator",
+            "version": 1,
+            "title": {"de": "Koordinator", "en": "Coordinator"},
+            "summary": {
+                "de": (
+                    "Der Hub führt den Pull-Request-Ablauf der Aufgabe als feste Zustandsmaschine: Reviews, CI,"
+                    " Konflikte, Abschlusskommentar und Ready. Die Sitzung bekommt pro Schritt einen begrenzten"
+                    " Auftrag."
+                ),
+                "en": (
+                    "The hub runs the pull-request process of the task as a fixed state machine: reviews, CI,"
+                    " conflicts, closing comment and Ready. The session gets one bounded job per step."
+                ),
+            },
+            "brief": "Working mode: coordinator",
+            "operations": [
+                "subagent.request",
+                "github.update_pull_request",
+                "github.get_pull_request",
+                "github.get_job_logs",
+                "github.rerun",
+                "github.merge_base",
+                "github.rebase",
+                "github.commit",
+                "github.push",
+                "github.comment",
+                "human.question",
+            ],
+            "drivers": [],
+            "settings": {"type": "object", "properties": {}, "additionalProperties": False},
+            "needs": {"modes": [], "prerequisites": []},
+            "accesses": [],
+            "passes_on": False,
+            "test": False,
+        }
+    ),
 )
 """The entries of `contracts/modes/INDEX.json`, in its order (`contracts/modes/<name>.json` each)."""
 
@@ -144,6 +183,13 @@ def needs_all(name: str) -> list[str]:
 
     visit(name)
     return found
+
+
+def driven(name: str) -> bool:
+    """Whether the catalogue lists a device driver for the mode: only then does a device report its driver state and
+    get it back (`modes.store.store_driver`, `modes.device_state`); a mode the hub runs itself (`drivers: []`, for
+    example `coordinator`, ADR-1417) keeps its state at the hub only."""
+    return any(entry["name"] == name and entry["drivers"] for entry in CATALOG)
 
 
 def find(name: str, test: bool) -> Mode | None:
