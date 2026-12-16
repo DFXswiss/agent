@@ -266,9 +266,10 @@ describe('layout', () => {
         ) as TaskRow,
       ]),
     );
-    await act(async () => harness.router.navigate(`/o/${org}/t/${task}?tab=chat`));
+    await act(async () => harness.router.navigate(`/o/${org}/t/${task}?tab=chat#end`));
     await waitFor(() => expect(harness.router.state.location.pathname).toBe('/orchestrator'));
     expect(harness.router.state.location.search).toBe('?tab=chat');
+    expect(harness.router.state.location.hash).toBe('#end');
     expect(harness.app.store.getState().session.activeOrg).toBe(other);
     expect(harness.live).toHaveBeenCalledOnce();
   });
