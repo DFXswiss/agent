@@ -298,8 +298,10 @@ def test_the_budget_is_raised(where: str) -> None:
     if where == "file":
         read, changed = Read({HEAD: holding}), CODE
     else:
-        read = Read({HEAD: features(new_view=(False, False))}, holding)
-        changed = [*CODE, Changed(declared.FEATURES_PATH)]
+        read, changed = (
+            Read({HEAD: features(new_view=(False, False))}, holding),
+            [*CODE, Changed(declared.FEATURES_PATH)],
+        )
     with pytest.raises(GitHubAppError, match="rate_limited"):
         check(read, FEATURE, changed)
 

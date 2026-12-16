@@ -263,7 +263,13 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1332 (merged 2026-12-15): the route of a 50-task page 71 to 95 ms before, 61 to 69 ms after, on its VM; the client measures about 20 ms more.
 - #1353 (closed without merge): develop 60392bf9 failed the bound three times in three CI parts of platform-runner run 49664884862, and earlier rounds on its VM gave it 77 to 119 ms; in its last session develop 60392bf9 had 0 of 96 pages over 100 ms (pages of 50 tasks: min 58.2 ms, median 79.5 ms, max 98.4 ms).
 - #1353 was closed without merge on 2026-12-16: its gain lay within the measuring noise, the test passed on develop 9893904f on a build host, and a change with real margin belongs in a pull request of its own; its audit append part became #1372 (merged 2026-12-16).
-- Volume: the test's own seeded workgroup, not a production-like volume.
+- #1428 (merged 2026-12-16) reads two more columns of the reported links and may write GitHub's time over a merge the hub booked from the conflict watch; its test `test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_100_ms` (production volume of `VOLUME` and `OWN`, 50 such merges per page, every task completing) on a work VM with 4 cores, slowest page by tasks per page.
+- Before #1428 (base 622e8601, same pages): 5 tasks 63.3 ms, 25 tasks 74.4 ms, 50 tasks 101.0 ms (1 of 12 pages over 100 ms).
+- After #1428 (head b6332e60): 5 tasks 60.2 ms, 25 tasks 65.7 ms, 50 tasks 86.4 ms (0 of 12 pages over 100 ms); Review 1 of its head measured 94.3 ms as the slowest page on another VM.
+- #1442 adds two conditions to the fix check `_FIX` (`agent_hub.tasks.obligations`), which runs behind the call; `test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_100_ms` (a page of 50 merged items with obligations in every state, its volume of `SEED`) on a work VM with 4 cores, 8 first and 30 repeated reports each.
+- Before #1442 (develop d8abf3ca): first reports 52.7 to 65.4 ms, repeated 19.3 to 35.4 ms.
+- After #1442 (head of its Review 2): first reports 57.8 to 86.7 ms, repeated 22.4 to 37.1 ms; 0 reports over 100 ms; the test of #1428 above in the same run: slowest page of 50 tasks 72.2 ms before, 69.9 ms after.
+- Volume: the test's own seeded workgroup, not a production-like volume, except the #1428 test above.
 - State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the entry stays until a measurement at production-like volume shows that the call holds.
 - Repair: none yet.
 
@@ -466,13 +472,13 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `POST /v1/platform/build-rules` with one new version of a rule (stored, with its audit row): 100 requests, median 13.0 ms, p99 18.3 ms, slowest 23.4 ms; 0 of 100 over 100 ms.
 - Volume and measurement: as M23; the reads of a label's versions use the index `build_rule_label`, those of an ID's versions the primary key.
 
-### M16
+### M30
 
 - Call: `POST /v1/device/central-checks/route` (#1384: the answer names `channel` by `channel.NEWEST`), at one million operations routed to the executor, 300 certified platform devices, three executors and 10,000 channel addresses.
 - 200 requests per run (a new route and the same again), three runs: median 6.2 to 8.9 ms, p99 11.7 to 15.2 ms, slowest 19.1 ms; `channel.NEWEST` 0.02 ms, the statement of the candidates 0.16 ms.
 - Measured: 2026-12-16 by #1384 with the timing test named in [V1](#v1), on a work VM with 4 cores; the figures of the build host follow when it runs the test.
 
-### M17
+### M31
 
 - Call: `POST /v1/device/operations`, the registration of an operation (#1371: with `handover` it reads the operation's newest route and the executors that may take it, `agent_hub.central.store.route_operation`), at one million operations spread over 8,680 sessions in 620 tasks as in [V1](#v1).
 - 100 requests of each kind per run, three runs: with the hand-over median 14.1 to 19.5 ms, p99 31.3 to 31.9 ms, slowest 35.3 ms; a hand-over without a route (`params_lost`) 11.6 to 16.5 ms, p99 20.3 to 27.4 ms, slowest 30.5 ms; without a hand-over 12.1 to 16.1 ms, p99 18.4 to 25.5 ms, slowest 31.0 ms; 0 over 100 ms.
@@ -615,7 +621,7 @@ A search of the routes the app is built from found no other route with a body li
 Every route of the hub, one row per route and method (`HEAD` of a `GET` left out), as `python scripts/hub_routes.py` prints them, with the state described in [How it is kept](#how-it-is-kept).
 Auth is the route's auth class, kind the kind the hub's request timing gives its requests.
 `POST /v1/device/central-checks/route` is changed by #1384 (open on 2026-12-16): its answer names `channel`, the executor's newest archive channel address, read by the statement `channel.NEWEST` on the index (`executor_id`, `id` DESC) of `hub.central_channel`.
-Its figures with that change are [M16](#m16).
+Its figures with that change are [M30](#m30).
 
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
@@ -754,7 +760,7 @@ Its figures with that change are [M16](#m16).
 | POST | `/v1/device/central-builds/reports` | device | plain | holds [M12](#m12) |
 | POST | `/v1/device/central-builds/steps` | device | plain | holds [M11](#m11) |
 | POST | `/v1/device/central-checks` | device | plain | not measured |
-| POST | `/v1/device/central-checks/route` | device | plain | holds [M16](#m16) |
+| POST | `/v1/device/central-checks/route` | device | plain | holds [M30](#m30) |
 | GET | `/v1/device/central-secrets` | device | plain | not measured |
 | POST | `/v1/device/central-transfers/answer` | device | plain | not measured |
 | POST | `/v1/device/central-transfers/peek` | device | plain | not measured |
@@ -789,7 +795,7 @@ Its figures with that change are [M16](#m16).
 | PUT | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
 | GET | `/v1/device/notices` | device | plain | partly measured [P4](#p4) |
 | POST | `/v1/device/notices/{id}` | device | plain | partly measured [P4](#p4) |
-| POST | `/v1/device/operations` | device | plain | holds [M17](#m17) |
+| POST | `/v1/device/operations` | device | plain | holds [M31](#m31) |
 | POST | `/v1/device/orchestrator-pairings` | device | plain | not measured |
 | POST | `/v1/device/outbox` | device | plain | open, section 5; violation [V2](#v2) |
 | GET | `/v1/device/personal-rules/{owner}` | device | plain | not measured |

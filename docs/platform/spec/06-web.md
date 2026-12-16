@@ -301,7 +301,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a)
     The page belongs to no organization (ADR-763 §3a): once the orchestrator runs it shows its task here, and opening or using it never changes the selected organization.
     While the task is shown the live channel of the private organization runs without making it the active one (`AppSession.show`), and its frames belong to that organization (`session.liveOrg`).
-    A click on a link of the page to the orchestrator's own task stays at `/orchestrator`, "← Tasks" leads to the start page of the selected organization, and an old link `/o/<private org>/t/<task>` to it is redirected to `/orchestrator` with its search.
+    A click on a link of the page to the orchestrator's own task stays at `/orchestrator`, "← Tasks" leads to the start page of the selected organization, and an old link `/o/<private org>/t/<task>` to it is redirected to `/orchestrator` with its search and fragment.
+    The parts of the task page (authors, attachments, the links of a browser session, key links) work in the task's org, not in the selected one (`ui/task-org.ts`).
   - Right: user
 - Route: `/monitors`
   - Screen: the monitors of the tasks the user reads: the hub's six figures and the ten most recently changed monitors, "Show all {total}" (§5.1d, ADR-940 §8, ADR-796); outside the navigation tree, reached from a task's monitor block (§5.2b)

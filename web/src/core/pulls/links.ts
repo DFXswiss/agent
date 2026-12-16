@@ -10,8 +10,9 @@
 //   hub must not slip another task's link into a task's list: rows of other tasks are left out - except a closed
 //   task's link the hub marks `watching_task_id` with this task (ADR-608, adopted links: the task works on it, and its
 //   conflict and `untold` are this task's); its body stays bound to the task that opened it.
-// - Every row carries the hub's `outcome` (`merged`, `closed`) and `outcome_at` (GitHub's time), both null while the
-//   pull request is open or nothing was reported; a row without them (an older hub) is refused as the old form. A link
+// - Every row carries the hub's `outcome` (`merged`, `closed`) and `outcome_at` (GitHub's time; the hub's time of the
+//   conflict watch's read for a merge the hub booked before the device reported it), both null while the pull request
+//   is open or nothing was reported; a row without them (an older hub) is refused as the old form. A link
 //   with an outcome is shown as it is and no device is asked for its state (`core/pulls/view.ts` `displayOf`).
 // - `openLink`: a row as the browser shows it. The sealed body is opened with the workgroup key of the row's epoch,
 //   bound to the row's workgroup, epoch, tag, task and origin (`device:<session_id>` or `user:<linked_by>`) and its
