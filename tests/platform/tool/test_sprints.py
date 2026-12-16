@@ -305,7 +305,7 @@ def test_a_full_sprint_names_the_hubs_bound() -> None:
         with pytest.raises(PlatformError) as refused:
             sprints.sprint_start(hub, ORG, SPRINT, start="2026-12-14", end="2026-12-27")  # type: ignore[arg-type]
         assert refused.value.to_json()["limit"] == limit
-        assert "`limit`" in refused.value.to_json()["next"]
+        assert "`limit`" in str(refused.value.to_json()["next"])
 
 
 @pytest.mark.parametrize(
