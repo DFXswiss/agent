@@ -320,7 +320,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: user
 - Route: `/subscriptions`
   - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796)
-  - Screen: below the hub's figures, the line of the urgency rule while its switch is on (ADR-1148).
+  - Screen: right below the header and the state of the load, above the hub's figures, the line of the urgency rule while its switch is on (ADR-1148).
   - Right: user
 - Route: `/subscriptions/all`
   - Screen: its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754)

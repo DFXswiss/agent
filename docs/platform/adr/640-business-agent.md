@@ -233,8 +233,10 @@ under "VM move" above); before, it never left the workspace checkpoint, sealed f
   `GET /v1/tasks/{task}` names the hold.
   The rule holds only a main session on the organization's subscriptions: on another access kind it is not held.
   A raise of the task's urgency whose threshold the figure reaches lifts the hold at once, and so does `urgent` always.
-  While it is held the driver's wakes wait (they are prompts of the held session and are never lost) and the report
-  is replaced by a **fixed-text mail** the driver itself requests (§4.4) – no model is needed for it.
+  While it is paused the
+  driver's wakes wait (they are never lost) and the report is replaced by a **fixed-text mail** the driver itself
+  requests (§4.4) – no model is needed for it.
+  The driver's wakes are prompts of the held session.
   The hub names the hold, the driver does not judge the figure (rule E-76): it reads the hold from the hub's answer.
 - **Credit:** the operator's organization is billed like every organization (ADR-062 §6); an exhausted organization
   pauses it like every task.

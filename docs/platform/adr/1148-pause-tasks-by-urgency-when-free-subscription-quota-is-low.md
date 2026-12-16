@@ -68,7 +68,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    - in the decision made for a change of its task's urgency (the trigger `urgency` of §4 point 3), when that change raised the urgency above the one before it and the figure is at the threshold of the new urgency or above (cause `urgency`);
    - its task's urgency is `urgent`, at any decision (cause `urgency`): the hold ends without a figure being read, because a task that is `urgent` is never held;
    - the organization has no figure (cause `no_figure`);
-   - the switch is off (cause `switch_off`): the job `urgency.sweep` ends every open hold of a live session within 60 s and decides again for its session, and a decision that meets an order still held ends its hold (§9 point 2);
+   - the switch is off (cause `switch_off`): the job `urgency.sweep` ends every open hold of a live session within 60 s and decides again for its session, and a decision after the answer that meets an order still held ends its hold (§4 point 4, §9 point 2);
    - the session is no longer one of §2 point 1 for any reason - the walk gives it another access than the organization's subscriptions or none, or it is a hosted orchestrator, a subagent or on a runner that does not carry out orders (cause `access`);
    - the walk gives it a wait of its own, a used-up access of ADR-081 §4 point 3 (cause `quota_wait`).
 4. The immediate release of a raise belongs to the change of the urgency itself: only the decision made for that change knows the urgency before it (`previous` of the extension point `agent_hub.tasks.fields.TASK_AFTER`, carried as `raised_from` through `access.decide_again` to `agent_hub.urgency.rule.judge`).
@@ -102,7 +102,19 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    After its commit the worker sends the decision's frames and hints and publishes the notification `model.switched` of a move to another access (`notifications.rules.publish_rows`), as every other caller of `access.decide_again` does after its commit.
    The periodic review judges the same without a lock first (`access.changes`) and decides only for a session whose order or hold would change.
    It never carries `raised_from`: a review that runs between the request's commit and the worker's decision ends a hold only by the figure after the minimum hold (cause `figure`), and the immediate release of a raise stays the worker's decision (cause `urgency`).
-4. The decision is recorded like every decision (`hub.session_access`, `hub.access_decision` with the reason `urgency_hold`, the log line `access.chosen`).
+4. **Where a hold begins and ends (rule E-87, ADR-1191 §4 and §6).**
+   A hold begins and ends only in a decision made after every answer: the notification worker of point 3, the periodic review (`models.access_review`) and the job `urgency.sweep`; they call `access.decide_again` with `after_answer`.
+   Every other decision - inside a request, a device call, a placement or a call of the agent tool, and every caller that does not name the mode - only reads the rule (`access.decide` without `after_answer`, the default).
+   Such a decision keeps an open hold that stands, with its held order, as every decision does, and writes nothing of the rule.
+   Where its verdict would begin a hold, it gives the walk's order without the hold; where it would end one, it keeps the held order as it is.
+   In both cases it records the signal `urgency.changed` of the session's task once on the request's effects (`urgency.signals.after_answer`, one entry in memory, no statement), and the worker of point 3 decides the task's live main sessions again right after the answer, where the hold begins or ends with its row, audit, frame and notification.
+   So `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model`, a credential store, `POST /v1/device/outbox`, a consent and a placement write no row, audit or frame of the rule; in the steady case they record no signal either.
+   With the switch off such a decision reads nothing of the rule, also for an order still carrying the reason `urgency_hold`: it stays as it is, and the job ends its hold (§9 point 2).
+   The default is the reading mode, so a caller added later cannot write a hold inside a request by forgetting the mode.
+   The consequence: between a decision inside a request and the worker's decision, a session that should be held can run for a moment, and one that should be released stays held for a moment.
+   If the signal is lost (a failure of the worker, a restart of the hub, a worker without context), the periodic review covers both within 60 s: it looks at every live session whose order is on the organization's subscriptions, held or not (`occasions._DUE`).
+   A placement on a device that does not obey the orders is never held anyway (§2 point 5).
+5. The decision is recorded like every decision (`hub.session_access`, `hub.access_decision` with the reason `urgency_hold`, the log line `access.chosen`).
 
 ### 5. How the hold reaches the device, and what waits
 
@@ -178,10 +190,11 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    The job `timing` of the workflow `platform-runner` measures it: it runs every test marked `timing`, this file included, one at a time (`-n 0`) on a runner of its own, its calls without the coverage tracer.
    Three later changes are not measured: an order held by the rule no longer asks for the outage of its organization (`access._outage`, §4), the summary counts the held tasks by the workgroup of the session instead of joining the task (`urgency.store.ORGS_HELD`), and the decision's reads of the rule below.
    All three take reads away from a decision or from the summary; how much they change the figures below is not known until that job has measured them.
-   What the rule adds to a decision now, by the code: with the switch off nothing - no statement of the rule and no read of a rights profile (§9 point 2), except for an order still held, whose open hold is read once and ended.
+   What the rule adds to a decision now, by the code: with the switch off nothing - no statement of the rule and no read of a rights profile (§9 point 2); only a decision after the answer reads and ends the open hold of an order still held.
    With the switch on and nothing near a hold (the steady case): no statement per session; per pass one statement for the open holds of all the sessions the pass decides for (`urgency.store.Holds` in `access.Pass`) and one read of the kept figure per organization (`urgency.rule.Kept`).
    The effective rights profile (`access._orchestrator`, `profiles.store.effective`, a recursive lookup) is read only for a session the rule would otherwise hold or keeps holding: its organization's kept figure exists, is fresh and is below the threshold of its task's urgency, or an open hold of it stands.
-   Where a hold begins or ends, the decision writes its row and its audit (§6 point 4, §8) and changes the order, as an order change of the base does.
+   A decision inside a request only reads the rule (§4 point 4): where a hold would begin or end it writes nothing of the rule and records one signal in memory per task.
+   Only the decision after the answer writes the row and the audit of a hold that begins or ends (§6 point 4, §8) and changes the order.
    The figures below were measured before these changes.
    The reads of points 2 and 3 compute nothing and answer within 100 ms: `GET /v1/tasks/{task}` about 12 to 15 ms median (base 14 ms), the summary about 26 to 34 ms median against 17 to 24 ms on the base, the difference being the statement of the holds (`urgency.store.summary_holds`, about 10 ms).
    The attention derivation reads the open holds of all its tasks in one statement on the partial index of the open hold (`urgency.store.held_sessions`, under 1 ms).
@@ -209,7 +222,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 1. `urgency_quota_pause` in `src/agent_hub/features.json` and `agent_hub.features.FEATURES`; `GET /v1/config` publishes it (`features.urgency_quota_pause`).
 2. The rule reads it from the bound hub configuration (`agent_hub.scheduler.settings.AccessSettings.features`).
    Switched off, the rule adds no work to a decision: no statement of the rule, no read of a rights profile, no verdict (`access._over`).
-   Only a decision whose current order is still held (its reason `urgency_hold`) reads that session's open hold and ends it with the cause `switch_off`.
+   Only a decision after the answer (§4 point 4) whose current order is still held (its reason `urgency_hold`) reads that session's open hold and ends it with the cause `switch_off`; a decision inside a request leaves such an order as it is.
    Every other open hold of a live session is ended by the job `urgency.sweep` within 60 s, which runs whatever the switch says (`urgency.jobs.switched_off`).
    It reads the open holds without a lock and then works one task at a time, in a short transaction of its own, as the periodic review decides one session at a time (`occasions.review`).
    In that transaction it ends the task's holds with one `UPDATE ... RETURNING` each under the task's row lock, audited as every release (`urgency.store.end_task`), and decides again for their sessions (`access.decide_again`).
@@ -251,8 +264,9 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 
 ## Consequences
 
-- Hub migration `20261214121724_urgency_hold`: the table of §6, additive.
+- Hub migrations `20261214121724_urgency_hold` and `20261215092422_urgency_figure`: the two tables of §6, additive.
 - A new hub area `agent_hub.urgency` (`rule`, `store`, `task_fields`, `signals`, `jobs`); `agent_hub.subscriptions.summary` gains `org_rows` and `org_figure`; `agent_hub.models.access` lays the hold over the walk and records it.
+- `access.decide`, `decide_again` and `decide_placed` take the mode `after_answer` (§4 point 4); without it, the default, the rule only reads.
 - Two new hub tables, `hub.urgency_hold` and `hub.urgency_figure` (§6); the reads of §7 show a stored figure at most about a minute old, never one of an earlier period of holds, instead of computing it per request.
 - The agent tool reads the two fields in `agent_platform.urgencyhold`.
 - No change of the runner or the guest.

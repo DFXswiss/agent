@@ -303,8 +303,8 @@ Size limits from `04-crypto.md` E8.
     `observation`, `reading`, `refusal`, `runner`, `setting`, `consent`, `model`, `credential`, `release`, `timer`, `urgency` - `agent_hub.models.access`, ADR-818 §6), the chosen access and every candidate among the organization's subscriptions `{key, source, eligible, reason, free, measured_at, placements, rank, until}`; append-only by its grants (SELECT and INSERT only) and never deleted (E-66);
     partial index `access_decision_served` (`org_id`,`decided_at`) WHERE `wait` IS NULL AND `source` IN (`shared`,`file`) (hub migration `20261214221240_model_access_none`: the newest order of an organization on one of its subscriptions without a wait, `agent_hub.notifications.rules._SERVED`);
     exported with the org
-    The `reason` `urgency_hold` names an order the urgency rule holds: it keeps the access the walk gave and waits until the hub's next look (ADR-1148 §4)
-    The trigger `urgency` is the decision made again after a change of a task's urgency (ADR-1148 §4).
+    The `reason` `urgency_hold` names an order the urgency rule holds: it keeps the access the walk gave and waits until the hub's next look (ADR-1148 §4).
+    The trigger `urgency` is the decision made again after the answer for the rule of the hold by urgency: after a change of a task's urgency, or for a hold that a decision inside a request would begin or end (ADR-1148 §4).
 - Table: `urgency_hold`
   - Columns: `id` PK, `session_id`, `task_id`, `org_id` (no FK), `urgency` CHECK in (`low`,`normal`,`high`), `threshold` real (0 < x ≤ 100), `variant` CHECK in (`general`,`fable`), `free_percent` real (0–100), `measured_at`, `held_at`,
     `released_at` NULL (≥ `held_at`), `release_cause` NULL CHECK in (`figure`,`urgency`,`no_figure`,`switch_off`,`access`,`quota_wait`,`ended`), `release_percent` real NULL (0–100);
@@ -316,6 +316,7 @@ Size limits from `04-crypto.md` E8.
     `release_percent` is the figure at its end (NULL where the hub read none: `no_figure`, `switch_off`, `access`, `quota_wait`, `urgency` of a task that is `urgent`, `ended`);
     written and ended in the transaction that records the session's order (`agent_hub.models.access.decide`), ended with `ended` by the job `urgency.sweep` for a session that ended, and with `switch_off` by the same job for a live session while the switch `urgency_quota_pause` is off (the job then decides that session's access again), the job one task per short transaction of its own;
     every end is one `UPDATE ... WHERE released_at IS NULL RETURNING`, and only a row the writer really ended is audited (`session.urgency_released`) and counted; the writer may select, insert and set the end of a row, never delete (E-66); exported with the org
+    A row is written and ended only by a decision after every answer - the notification worker, the periodic access review or the job `urgency.sweep` (ADR-1148 §4 point 4) -, never inside a request or a device call.
 - Table: `urgency_figure`
   - Columns: (`org_id`,`variant`) PK, `org_id` (no FK), `variant` CHECK in (`general`,`fable`), `free_percent` real NULL (0–100), `measured_at` NULL, `computed_at`;
     CHECK `free_percent` and `measured_at` both NULL or both set; grants SELECT, INSERT, UPDATE (hub migration `20261215092422_urgency_figure`)

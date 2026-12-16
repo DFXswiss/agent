@@ -2695,6 +2695,7 @@ owner's own subscription is used up until `wait_until`; `task model-consent` let
 `blocked/urgency_hold` (agent state `paused`, next action `urgency`) is a task paused by its urgency.
 While the net free figure of the subscriptions its organization's sessions may use is below the threshold of its urgency, the hub holds its main session: `low` below 10 %, `normal` below 6 %, `high` below 3 %, `urgent` never.
 No agent works on it meanwhile, and its prompts wait; it continues by itself once the figure is back at its threshold and the pause lasted at least 15 minutes.
+A pause begins and ends right after the hub's answer to the call that made it due, at the latest within a minute.
 Raising the urgency lifts the pause at once when the figure reaches the new threshold at that moment, and always with `urgent`: `agent-platform task edit --task <task_id> --urgency urgent`.
 A figure that reaches the threshold only after the raise lifts it after the 15 minutes, and lowering the urgency never lifts it.
 Raise it only on your user's order: the pause protects the quota every task of the organization shares.
