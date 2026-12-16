@@ -26,7 +26,7 @@ Interface:
   connecting UID holds, ``authguard.py``), ``append(kind, body, session_id=None) -> int``,
   ``pending_create(session_id, kind, body) -> str``,
   ``pending_wait(pending_id, session_id, timeout, final=False) -> dict | None`` (a wait whose connection broke after it was sent is asked again for the rest of its time: it only reads the
-  pending call, which the control process keeps in its journal across a restart)
+  pending call - a ``final`` wait ends it only at its own time limit, never before the client's -, which the control process keeps in its journal across a restart)
 """
 
 from __future__ import annotations
@@ -357,7 +357,8 @@ class ApiClient:
         self, pending_id: str, session_id: str, timeout: float, final: bool = False
     ) -> dict[str, Any] | None:
         """The runner's answer to a pending call, None after `timeout`. A wait whose connection broke after it was sent
-        (the control process ended under it) is asked again for the rest of `timeout`: it only reads. One that broke
+        (the control process ended under it) is asked again for the rest of `timeout`: it only reads (a `final` wait ends the call only at its own time limit,
+        never before the client's end). One that broke
         when its time was over is None as well (no answer in time): the time a wait for the control process took
         before the send may have made the client stop reading before the control process answered. `final`: the
         tool's only wait for a read or work VM call - the control process ends the call when it stays unanswered

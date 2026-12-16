@@ -966,7 +966,7 @@ def test_handler_gives_the_profile_check_the_machine_target_only(
     assert env.answers == [(PENDING, refusal)]
 
 
-def test_handler_ignores_a_session_of_another_vm(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_handler_ignores_an_invalid_call_of_a_session_of_another_vm(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(journal, "workvms_for", lambda context: pytest.fail("no Calls needed"))
     env = FakeEnv()
     target = FakeJournal(env, None)

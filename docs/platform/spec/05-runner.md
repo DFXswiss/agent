@@ -2002,7 +2002,8 @@ missing or refusing, or a new connection broken before the request left: it is s
 0.25 s, at most 10 s and never longer than its own time limit (`apisock.RECONNECT_SECONDS`); nothing was sent, so this
 holds for every op.
 A `pending.wait` whose connection ended after it was sent is asked again for the rest of its time
-(it only reads; the pending call is in the journal).
+(it only reads; the pending call is in the journal; a `final` wait - the tool's only wait for a read or work VM call -
+ends a call still unanswered only at its own time limit, with `guest.error pending_unanswered`).
 So a control process that is back within that wait (a restart:
 about one to three seconds) ends no session through a failed hook (`hook_unavailable`) and fails no platform tool
 with "The platform is not reachable right now" (2026-12-04).

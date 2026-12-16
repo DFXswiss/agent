@@ -480,6 +480,7 @@ def test_waiting_reads_wait_for_the_runner_up_to_the_route_limit(
             load_tools()[tool].handler(call)
         assert caught.value.code == "timeout"
     assert control.waits == [expected]
+    assert control.finals == [True]  # its only wait: unanswered, the call ends then (pending_unanswered)
     # a call without `wait_seconds` waits 30 s: the runner gets that value and holds its answer as long
     forwarded_arguments = {**arguments, "wait_seconds": 30 if wait_seconds is None else wait_seconds}
     assert control.created == [(SESSION_ID, "query", {"tool": tool, "arguments": forwarded_arguments})]
@@ -493,6 +494,7 @@ def test_reads_wait_ten_seconds(schemas: SchemaSet) -> None:
         with pytest.raises(ToolError):
             load_tools()[tool].handler(ToolCall(tool, SESSION_ID, arguments, control, schemas))  # type: ignore[arg-type]
         assert control.waits == [10.0], tool
+        assert control.finals == [True], tool  # its only wait: unanswered, the call ends then (pending_unanswered)
 
 
 def test_waiting_read_answered_late_by_the_runner(

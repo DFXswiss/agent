@@ -32,7 +32,7 @@ Every call is answered within the time its guest waits (`guest_waits`: `wait_sec
 answer's way to the guest. A call that has not ended by then is answered with the tool error `timeout` (`SLOW`) and
 goes on without its caller; its own result is not sent (the guest no longer waits for it) and its end is logged
 (`runner.workvm call_slow`, with its seconds). A guest gave up on a call it no longer knows (`404 not_found`, its
-pending call expired): that answer is late, logged once (`runner.workvm answer_late`) and never sent again. A guest
+pending call expired, or ended unanswered at its tool's time limit, `pending_unanswered`): that answer is late, logged once (`runner.workvm answer_late`) and never sent again. A guest
 that refuses the answer itself (`400 request_invalid`: its contracts do not take it) gets the tool error `unavailable`
 (`REFUSED`) instead, once, so the session is not left waiting; the refusal is logged with the guest's code and
 pointers (`runner.workvm answer_refused`). Only a guest that could not be reached is asked again (`ANSWER_ATTEMPTS`).
@@ -607,16 +607,21 @@ def calls_for(context: Any) -> Calls:
     return calls
 
 
+def elsewhere(env: Any, vm: VmRow, record: JournalRecord) -> None:
+    """A call of a session of another VM (moved) or of none of this runner: nothing runs, but a valid call is answered
+    with a named error at once (`ELSEWHERE`) instead of waiting until its tool gives up; an invalid one is left as it
+    was (the loop's fact line). Also the priority lane's path (`sessions.lookahead`)."""
+    try:
+        pending_id, tool, _ = parse(record.body)
+    except JournalRecordInvalid:
+        return
+    calls_for(env.context).elsewhere(env, vm, pending_id=pending_id, tool=tool)
+
+
 async def workvm_call(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
     session = await journal.session(conn, record)
     if session is None:
-        # a session of another VM (moved) or none of this runner: nothing runs, but the guest's call is answered with
-        # a named error at once instead of waiting until its tool gives up (`ELSEWHERE`)
-        try:
-            pending_id, tool, _ = parse(record.body)
-        except JournalRecordInvalid:
-            return
-        calls_for(journal.env.context).elsewhere(journal.env, journal.vm, pending_id=pending_id, tool=tool)
+        elsewhere(journal.env, journal.vm, record)
         return
     pending_id, tool, arguments = parse(record.body)
     refused = await profile_check.tool(conn, session, tool, machine(tool, arguments))

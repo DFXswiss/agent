@@ -397,7 +397,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/ATS-02.md #9; agent-core: contracts/changes/ATS-02.md; ADR-044
   - Handling: as built
 - §: §8 (MCP transport)
-  - As built: `GET`/`DELETE /mcp` answer 405 with `Allow: POST`; only forwarded calls are journaled as pending records, refused calls are journaled as `platform.refused` (KOR-07), and pending rows expire after 1 h with `guest.error pending_expired` (KOR-02) (agent: `src/agent_guest/api_routes/mcp.py:57-58`, `src/agent_guest/journal.py:46`).
+  - As built: `GET`/`DELETE /mcp` answer 405 with `Allow: POST`; only forwarded calls are journaled as pending records, refused calls are journaled as `platform.refused` (KOR-07), and pending rows expire after 1 h with `guest.error pending_expired` (KOR-02) - a read or work VM call already at the end of its tool's only wait, with `guest.error pending_unanswered` (PENDING-UNANSWERED) (agent: `src/agent_guest/api_routes/mcp.py:57-58`, `src/agent_guest/journal.py:46`).
   - Source: agent: decisions/GST-04.md #17; agent: decisions/GST-04.md #21; agent: decisions/GST-04.md #27; agent: decisions/GST-07.md #10; agent: decisions/GST-07.md #11; agent: decisions/KOR-02.md #15; agent-core: decisions/KOR-07.md #9
   - Handling: as built
 - §: §8 (MCP tool errors)

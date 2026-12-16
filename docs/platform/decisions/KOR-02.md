@@ -175,6 +175,9 @@ section 11; 04-crypto.md section 6.4 E8; 08-monitoring.md section 3).
     A later answer of the
     runner is refused `not_found`; the runner counts a refusal as delivered and still pings the session with
     `operation.finished`, so nothing is lost.
+    Addendum 2026-12-16 (PENDING-UNANSWERED): a read or work VM call no longer waits for this expiry - its tool's only
+    wait ends it at its time limit with `guest.error pending_unanswered` (`state.Pending.unanswered`); the expiry stays
+    for operation requests and for calls whose last wait never reached the control process.
     The record carries only the code (the contract allows no `pending_id`),
     also for sessions that already ended.
     The age is measured on the wall clock (a forward jump of more than an hour
