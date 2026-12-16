@@ -1,0 +1,178 @@
+"""U-HUB-tasks (completion, HOT-53; the owner on 2026-12-16: "es sollte nicht notwendig sein dass du die tasks manuell
+schliessen musst"): a task whose pull requests all ended closes by itself, also when no report arrives after its
+agent went idle (the job `contexts.pulls_done`, `agent_hub.tasks.completion.pulls_ended`) and when the device that
+opened a pull request does not report it (the watch's `merged` or `closed`, `completion.settle_watched`).
+
+Red on the old state: the rule ran only when a device reported an outcome (`POST /v1/device/pr-outcomes`). A report
+that came while the agent still worked - the merge notice wakes it - answered `agent`, and the task stayed open until
+the device reported again, which a gone device never did; and the watch's read of a merged or closed pull request was
+booked only for a link no device reports (a `github.merge_base` row), so the pull request stayed "open" (`pr_open`).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.attention import store as attention
+from agent_hub.contexts import jobs
+from agent_hub.db.pool import transaction
+from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import completion
+from tests.platform.hub.autofix.support import without_auto_fix
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
+from tests.platform.hub.contexts.test_pr_links import post as device_link
+from tests.platform.hub.contexts.test_pr_outcomes import answer, idle, task_row
+from tests.platform.hub.contexts.test_pr_outcomes import item as outcome
+from tests.platform.hub.contexts.test_pr_outcomes import report as outcomes
+from tests.platform.hub.contexts.test_pr_watch import checkpoints_wg, item, report
+from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
+from tests.platform.hub.tasks.support import audit_rows
+
+pytestmark = without_auto_fix
+"""The conflict watch as ADR-608 specifies it: auto-fix off (ADR-1088 section 1; `tests.platform.hub.autofix`)."""
+
+NONE = {"review1": "none", "review2": "none"}
+"""The review facts of a base whose rule asks no A38 reviews (a repository outside the approval policy, ADR-1153)."""
+
+
+def settle(checkpoints: Checkpoints, task: str, session: str) -> None:
+    """The agent ended its turn: session and task idle and the task's attention record derived again, as the device's
+    transition leaves them (`agent_hub.sessions.taskstate.refresh_task`)."""
+    idle(checkpoints, task, session)
+    hub = checkpoints.outbox.hub
+    with transaction(hub.pool) as connection:
+        attention.refresh(connection, UUID(task), hub.clock(), Effects())
+
+
+def working(checkpoints: Checkpoints, task: str, session: str) -> None:
+    """A prompt woke the agent again (as a merge notice does)."""
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", session)
+    desk.execute("UPDATE hub.task SET state = 'working' WHERE id = %s", task)
+
+
+def candidates(checkpoints: Checkpoints) -> list[UUID]:
+    with transaction(checkpoints.outbox.hub.pool) as connection:
+        return completion.pulls_ended(connection)
+
+
+def closed_by_system(checkpoints: Checkpoints, task: str) -> bool:
+    found = task_row(checkpoints, task)
+    return (found["state"], found["status"], found.get("completed_by")) == ("closed", "completed", "system")
+
+
+def test_the_last_pull_request_merged_while_the_agent_worked_closes_once_it_is_idle(
+    checkpoints: Checkpoints, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Case 2 of 2026-12-16: the device reported the merge of the task's last pull request while its agent worked (the
+    merge notice woke it), so the rule waited for the agent - and no device reported again. The job books the task as
+    soon as the agent is idle."""
+    caplog.set_level("INFO", logger="agent_hub.contexts")
+    job = jobs.JOBS[3]
+    assert (job.name, job.interval_seconds, job.run) == ("contexts.pulls_done", 60.0, jobs.pulls_done)
+    context = context_of(checkpoints)
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session)[0] == 200
+    assert outcomes(checkpoints, outcome(session)) == (200, {"items": [answer(TAG, task, "open", "agent")]})
+    assert candidates(checkpoints) == []  # the agent still works
+    assert jobs.pulls_done(context) == 0
+    settle(checkpoints, task, session)
+    assert task_row(checkpoints, task)["state"] == "idle"  # nothing else would ever close it
+    assert candidates(checkpoints) == [UUID(task)]
+    assert jobs.pulls_done(context) == 1
+    assert closed_by_system(checkpoints, task)
+    [close] = audit_rows(checkpoints.outbox.desk, "task.close")
+    assert (close[0], close[3]["reason"], close[3]["pulls"], close[3]["tag"]) == ("hub", "pulls_done", 1, TAG)
+    assert caplog.messages == ["contexts.pulls_done completed=1"]
+    assert jobs.pulls_done(context) == 0  # closed once
+    assert candidates(checkpoints) == []
+
+
+def test_a_task_whose_first_pull_request_merged_early_closes_after_the_second(checkpoints: Checkpoints) -> None:
+    """Case 1 of 2026-12-16: the first pull request merged while the second was open (the task waits for it, idle for
+    a day), then the second merged while the agent worked. The job books the task once the agent is idle, naming both
+    pull requests and the last that ended."""
+    context = context_of(checkpoints)
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session)[0] == 200
+    assert device_link(checkpoints, session, tag=OTHER)[0] == 200
+    settle(checkpoints, task, session)
+    assert outcomes(checkpoints, outcome(session)) == (200, {"items": [answer(TAG, task, "open", "pulls_open")]})
+    assert candidates(checkpoints) == []  # the second is still open
+    assert jobs.pulls_done(context) == 0
+    working(checkpoints, task, session)
+    later = "2026-12-16T18:45:42.000Z"
+    assert outcomes(checkpoints, outcome(session, tag=OTHER, at=later)) == (
+        200,
+        {"items": [answer(OTHER, task, "open", "agent")]},
+    )
+    settle(checkpoints, task, session)
+    assert jobs.pulls_done(context) == 1
+    assert closed_by_system(checkpoints, task)
+    [close] = audit_rows(checkpoints.outbox.desk, "task.close")
+    assert (close[3]["pulls"], close[3]["tag"], close[3]["at"]) == (2, OTHER, later)
+
+
+def test_a_merge_its_device_does_not_report_is_booked_from_the_watch(checkpoints: Checkpoints) -> None:
+    """The device that opened the pull request has not reported its merge (it reads only every 15 minutes, never while
+    the agent works, not at all once it is gone): the watch's `merged` is booked at once - the pull request no longer
+    counts as open - and the task waits for that device's review facts (ADR-1153); with them it closes. A pull request
+    closed without a merge needs no facts: the watch's `closed` closes its idle task at once."""
+    context = context_of(checkpoints)
+    desk = checkpoints.outbox.desk
+    checkpoints_wg[0] = str(desk.wg)
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session, sealed=sealed(task, f"device:{session}"))[0] == 200
+    settle(checkpoints, task, session)
+    assert report(checkpoints, item("merged", tag=TAG))[0] == 200
+    assert jobs.pr_watch_outcomes(context) == 1
+    assert desk.rows("SELECT outcome FROM hub.pr_link WHERE tag = %s", TAG) == [("merged",)]
+    assert [(row[0], row[3]) for row in audit_rows(desk, "pr.outcome")] == [("hub", {"epoch": 1, "outcome": "merged"})]
+    assert task_row(checkpoints, task)["state"] == "idle"  # waits for the review facts
+    assert candidates(checkpoints) == [UUID(task)]
+    assert jobs.pulls_done(context) == 0  # still waits for them
+    merged = {**outcome(session), "reviews": NONE}
+    status, body = outcomes(checkpoints, merged)
+    assert (status, body["items"][0]["task"]) == (200, {"task_id": task, "state": "completed"})
+    assert closed_by_system(checkpoints, task)
+    # a pull request closed without a merge
+    second, other = checkpoints.outbox.session()
+    assert device_link(checkpoints, other, tag=OTHER, sealed=sealed(second, f"device:{other}", tag=OTHER))[0] == 200
+    settle(checkpoints, second, other)
+    assert report(checkpoints, item("closed", tag=OTHER))[0] == 200
+    assert jobs.pr_watch_outcomes(context) == 1
+    assert closed_by_system(checkpoints, second)
+
+
+def test_what_keeps_a_task_out_of_the_reconciliation(checkpoints: Checkpoints) -> None:
+    """A task is no candidate while its attention record is not the overview's "No agent", while a merge owes reviews
+    (an open obligation, ADR-1153) or once a person reopened it after its last outcome; the job leaves them all."""
+    context = context_of(checkpoints)
+    # the record not derived since the agent went idle (a transition the hub has not taken yet)
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session)[0] == 200
+    assert outcomes(checkpoints, outcome(session, "closed"))[0] == 200
+    idle(checkpoints, task, session)
+    assert candidates(checkpoints) == []
+    # booked, then reopened by a person: it stays open until a pull request ends again
+    settle(checkpoints, task, session)
+    assert jobs.pulls_done(context) == 1
+    reopened = checkpoints.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "inProgress"})
+    assert reopened.status_code == 200, reopened.text
+    settle(checkpoints, task, session)
+    assert candidates(checkpoints) == []
+    # a merge whose reviews were missing opens an obligation
+    second, other = checkpoints.outbox.session()
+    assert device_link(checkpoints, other, tag=OTHER)[0] == 200
+    missing = {**outcome(other, tag=OTHER), "reviews": {"review1": "missing", "review2": "missing"}}
+    status, body = outcomes(checkpoints, missing)
+    assert (status, body["items"][0]["task"]["waiting"]) == (200, "obligation")
+    settle(checkpoints, second, other)
+    assert candidates(checkpoints) == []
+    assert jobs.pulls_done(context) == 0
+    found: dict[str, Any] = task_row(checkpoints, second)
+    assert found["state"] == "idle"

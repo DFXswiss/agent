@@ -765,6 +765,9 @@ def views(connection: Connection, wg_id: UUID, keys: Iterable[tuple[int, str]]) 
 
 
 _UNMET = "NOT EXISTS (SELECT 1 FROM hub.merge_obligation_step m WHERE m.obligation_id = o.id AND m.kind = 'met')"
+UNMET = _UNMET
+"""SQL that holds for an obligation `hub.merge_obligation o` that is not `met` (`agent_hub.tasks.completion.
+pulls_ended` leaves such a task to the reports that settle it)."""
 OPEN_FILTER = (
     " AND (pr_link.epoch, pr_link.tag) IN (SELECT o.epoch, o.tag FROM hub.merge_obligation o WHERE o.wg_id = %s"
     f" AND o.tag IS NOT NULL AND {_UNMET} UNION ALL SELECT s.epoch, s.tag FROM hub.merge_obligation o"

@@ -488,6 +488,11 @@ The decision is now:
    audited `pr.outcome {epoch, outcome}` with the hub as actor, and the task is booked completed by the rule of
    HOT-53.
    An outcome recorded at or after the watch's read wins over that read.
+   The same job books the watch's `merged` or `closed` of every other link of a session as long as its device has
+   not reported it (HOT-53, the owner on 2026-12-16): the watch follows the task's newest main session, while the
+   device that opened the pull request reads it rarely and not at all once it is gone.
+   A merged link of that kind keeps its task open until its device reported the review facts at the merged head
+   (ADR-1153).
 
 The bound replaces the open end of "Worst-case delay".
 A conflict of a live session on an online device is told within
