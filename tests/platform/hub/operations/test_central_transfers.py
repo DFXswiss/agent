@@ -286,6 +286,25 @@ def test_a_moved_session_routes_its_pre_check_from_the_new_device(scene: Scene, 
     assert len(routes(ops, operation)) == 2
 
 
+def test_a_device_the_session_left_neither_sends_nor_reads_a_pre_check(scene: Scene, ops: Ops) -> None:
+    """The session moved and the new device has not asked for a route yet: the route still names the old device, but
+    the pre-check follows the session - the old device's request, peek and take of the answer are 404."""
+    session = scene.session()
+    operation = new_id()
+    old = scene.device
+    scene.route(operation, session)
+    scene.request(operation, session)
+    scene.answer(operation, "check", **scene.sealed())
+    newer = scene.platform()
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", newer.id, session)
+    items = {"operation_id": operation, "items": [scene.item(operation, session)]}
+    assert scene.post(old, CHECKS, items).status_code == 404
+    read = {"operation_id": operation, "kind": "check"}
+    assert scene.post(old, PEEK, read).status_code == 404
+    assert scene.post(old, TAKE, read).status_code == 404
+    assert RELAY.held() == 2  # nothing was taken or replaced
+
+
 def test_only_the_session_device_that_hands_over_asks_for_a_route(scene: Scene, ops: Ops) -> None:
     session = scene.session()
     body = {"operation_id": new_id(), "session_id": session, "type": "github.commit"}

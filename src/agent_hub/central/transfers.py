@@ -18,11 +18,12 @@ so a receiver tells "not there yet" from "lost" by the hub's answer and applies 
   operation as before. `channel`, the executor's archive channel, is null until an executor reports one (outbox item
   `central_channel`, not built yet). An operation ID already routed for another session or type is `409 id_conflict`.
 - **Pre-check request** (`check_request`, `POST /v1/device/central-checks`, the device the newest route of the
-  operation named, else `404 not_found`): `{operation_id, items}` - exactly one item of kind `params` and at most one
-  of kind `gitstate` (04-crypto.md section 4.15g), each naming the operation and its session and holding one key
-  entry for exactly the executor and certification of the route, else `400 params_invalid` and nothing is kept. The
-  hub records that the items came (kind `params`) and keeps them in the relay for the executor, drops a pre-check
-  answer of an earlier attempt still held, and hints `reconcile` to the executor.
+  operation named while the session runs on it, else `404 not_found`): `{operation_id, items}` - exactly one item of
+  kind `params` and at most one of kind `gitstate` (04-crypto.md section 4.15g), each naming the operation and its
+  session and holding one key entry for exactly the executor and certification of the route, else
+  `400 params_invalid` and nothing is kept. The hub records that the items came (kind `params`) and keeps them in the
+  relay for the executor, drops a pre-check answer of an earlier attempt still held, and hints `reconcile` to the
+  executor.
 - **Answer** (`answer`, `POST /v1/device/central-transfers/answer`): `check` from the executor of the operation's
   newest route after its pre-check request came; `gitstate`, `result` and `result_gone` from the executor the
   operation was routed to at its registration (`hub.operation.executor_id`) - else `404 not_found`. `gitstate` only for
@@ -31,8 +32,9 @@ so a receiver tells "not there yet" from "lost" by the hub's answer and applies 
   re-delivery last, else the registering device; for `check` the device of the route) and hints `reconcile` to it.
   `result_gone` holds no value.
 - **Peek** (`peek`, `POST /v1/device/central-transfers/peek`, the receiver - the route's executor for `params`, the
-  route's device for `check`, the recipient for `gitstate` and `result`, else `404 not_found`): the value without
-  taking it, or `{pending: true}`, `{lost: <code>}` or `{gone: true}` decided from the record (`_decide`).
+  route's device for `check` while the session runs on it, the recipient for `gitstate` and `result`, else
+  `404 not_found`): the value without taking it, or `{pending: true}`, `{lost: <code>}` or `{gone: true}` decided
+  from the record (`_decide`).
 - **Take** (`take`, `POST /v1/device/central-transfers/take`, as `peek`): the receiver took the value it read; the
   relay drops it and the hub records it. A repetition (nothing held) changes nothing.
 - **Re-delivery** (`redeliver`, `POST /v1/device/central-transfers/redeliver`, the device the session of a handed-over
@@ -297,12 +299,19 @@ def _check_items(items: Sequence[Mapping[str, Any]], operation: UUID, route_foun
         _decoded(key["sealed"], f"/items/{index}/keys/0/sealed", KEY_CHARS)
 
 
+def _runs_on(connection: Connection, session: UUID, device: UUID) -> bool:
+    """The session runs on `device` now (one lookup of `hub.session` by its primary key): a device the session left
+    neither sends its pre-check nor reads its answer, also before the new device asked for a route."""
+    row = connection.execute("SELECT device_id FROM hub.session WHERE id = %s", (session,)).fetchone()
+    return row is not None and row[0] == device
+
+
 def check_request(
     connection: Connection, device: UUID, *, operation: UUID, items: Sequence[Mapping[str, Any]], now: datetime
 ) -> UUID:
     """`POST /v1/device/central-checks` (module docstring): the executor to tell."""
     found = _newest_route(connection, operation)
-    if found is None or found.device_id != device:
+    if found is None or found.device_id != device or not _runs_on(connection, found.session_id, device):
         raise HubError("not_found")
     _check_items(items, operation, found)
     _write(connection, operation, found.session_id, CAME, PARAMS, device=device, executor=found.executor_id, at=now)
@@ -398,6 +407,8 @@ def _reading(connection: Connection, device: UUID, operation: UUID, kind: str) -
         receiver = None if found is None else (found.executor_id if kind == PARAMS else found.device_id)
         if found is None or receiver != device:
             raise HubError("not_found")
+        if kind == CHECK and not _runs_on(connection, found.session_id, device):
+            raise HubError("not_found")  # the pre-check answer follows the session (`_runs_on`)
         record = _record(connection, operation)
         if kind == CHECK and _newest(record, CAME, PARAMS) is None:
             raise HubError("not_found")

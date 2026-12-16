@@ -3582,7 +3582,7 @@ judges only the newest of each device, the one with the highest `seq`.
     The device checks the named executor's central certificate and device key at `seq` against its own verified platform log (a check, never a choice) and the guest seals to exactly that executor.
     `executor_id` null: no executor serves the session now, and the device checks and registers the operation without `handover` as before.
 - Method and path: `POST /v1/device/central-checks` **(ADR-538 §4b, step P4; `agent_hub.central.transfers`)**
-  - Auth, right: device (the device of the session; the operation must have a route of this device, else `404 not_found`)
+  - Auth, right: device (the device the session runs on now; the operation's newest route must be of this device, else `404 not_found`)
   - Answer: body `{operation_id, items}` (`items` of 04-crypto.md §4.15g, kinds `params` and `gitstate`, each with one key entry, for the executor the route named; the body within the default limit of 1 MiB) → `{}`: the pre-check request of a handed-over session.
     The request holds exactly one item of kind `params` and at most one of kind `gitstate`, each naming the operation, the route's session and the sender of its kind (`guest`, `runner`), and always with a content within the relay's bound (below); a `gitstate` item above that bound seals only its transfer envelope (04-crypto.md §4.15g), so it has a content as well.
     An item whose key entry names another device or certification, or that breaks this form, is `400 params_invalid` and nothing is kept; otherwise the hub records the request's metadata without its items, keeps the items in the transfer relay, drops a pre-check answer of an earlier attempt it still holds and hints `reconcile` to the executor.
@@ -3608,7 +3608,7 @@ judges only the newest of each device, the one with the highest `seq`.
     The executor posts the `gitstate` and the `result` before it reports the operation's result event and steps, so a result event the session's device sees has both in the relay unless the hub lost them.
     The session's device takes the `gitstate` first and holds it unapplied, hands the `result` to the guest, and writes the held values to its store only once the guest opened the result and imported its archive (05-runner.md §12.5).
 - Method and path: `POST /v1/device/central-transfers/peek` **(ADR-538 §4b, step P4; `agent_hub.central.transfers`)**
-  - Auth, right: device (the executor of the newest route for `params`, the device of the route for `check` once its pre-check request came, the session's device of the answer above for `gitstate` and `result`, else `404 not_found`)
+  - Auth, right: device (the executor of the newest route for `params`, the device of the route for `check` once its pre-check request came and while the session runs on it, the session's device of the answer above for `gitstate` and `result`, else `404 not_found`)
   - Answer: body `{operation_id, kind}` → `{sealed}` or `{items}` without taking it, or one of:
     - `{pending: true}`: the hub's recorded request is open and no value came yet (a pre-check not answered, a result or a re-delivery not posted yet) - not a loss;
     - `{lost}` with `params_lost`, `check_lost`, `gitstate_lost` or `result_lost`: the hub recorded that the value came but no longer holds it (a restart), or the executor named for it went offline or lost its certificate before it answered;
