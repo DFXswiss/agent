@@ -247,6 +247,7 @@ What follows describes what is built; it is no permission.
   of the central family.
   **With the strip P6** the file is deleted and the token re-issued at the registry, like the
   App key (ADR-538 §5, "Operator's secrets re-issued").
+  Amended 2026-12-16 by ADR-538 section 4c (pull request #1396): the central executor holds a new token of its own, so the pool device's token is revoked and its file deleted in the rollout of ADR-538 section 4c point 9, at the latest with P6, and not re-issued.
   `doctor`'s check `hardware_only` cannot see the file (it is
   named only in the controller's configuration), so the strip procedure of the runbook checks it by hand, as for
   `app.pem`.

@@ -880,7 +880,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 **3. The hub orders the build VM.**
 
 - Once the executor fetched the head, the hub places the build VM like every VM it hands out: on a runner device of the platform that announced `ci.central_build`, runs the minimum runner version ([E-89](../KONZEPT.md#e-89)) and has room for the cores (`agent_hub.scheduler.load`), never on a central executor or a device of an organization.
-- It names the build in that device's desired state (`central_builds[]`: the build ID, the executor, its channel, the rule's fixed task, the cores, the time limit and the size limit of the rule) - no repository, branch, image or tag.
+- It names the build in that device's desired state (`central_builds[]`: the build ID, the head's commit SHA, the executor, its channel, the rule's fixed task, the cores, the time limit and the size limit of the rule) - no repository, branch, image or tag.
 - No device with room: the build waits at the hub and is placed once a device has room.
 - The build VM belongs to the rule's fixed task, as in ADR-865 §2 and §3: the hub attributes and bills it to that task's organization with the `ci.job` audit rows of today, and the organization's credit ends a build there as it ends one today; the order to the device names the task, never the repository.
 - The device runs the platform's fixed build command (`agent_runner.ci.build.command`) in a fresh CI VM of scope `ci`, as its CI area runs a build today: no credential enters the VM, base images are pulled anonymously, and the VM writes an OCI archive and nothing else.
@@ -1058,7 +1058,8 @@ Until then they stay with the CI controller on the pool device, which takes no b
     and a new registry token of the CI controller's image builds (the old one revoked at the registry);
     the new values exist only as records of the central family.
     P6 counts as done when they are re-issued.
-    Amended 2026-12-16 (pull request #1396): the image builds' registry token and App key at the central executor are new values of section 4c point 1, issued with P4; for these two P6 only revokes the registry token and deletes the App key a pool device still holds, where the rollout of section 4c point 9 has not done so already.
+    Amended 2026-12-16 (pull request #1396): the registry token of the image builds at the central executor is a new value of section 4c point 1, issued with P4, so P6 only revokes the token a pool device still holds, where the rollout of section 4c point 9 has not done so already.
+    The image builds read GitHub with an App of their own, whose key is a new central record of section 4c point 1; the re-issue of the key of the App "agent CI" above stays as it is.
   - **Long-lived secrets of persons and organizations** that runner devices opened in plaintext are not re-issued by
     the platform; each stays a residual (section 8) with its remedy, which the P6 release names to the owner in the
     web: a person's or company's commit signing key (a new key, the old one removed at GitHub), an organization's
@@ -1128,6 +1129,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
     Its residual is named in section 8.
     With the strip P6 the file is deleted and the token is
     re-issued at the registry (section 5).
+    Amended 2026-12-16 (pull request #1396): the central executor's token is a new one of section 4c point 1, so nothing is re-issued at P6; the rollout of section 4c point 9, at the latest P6, deletes the file and revokes the token a pool device still holds.
     The exception is an open deviation in
     [KONZEPT part D](../KONZEPT.md#d-offen).
 - Removed from the runner of a platform device: the `login` area, the quota, renewal and DFX key issuer tasks, the
@@ -1443,7 +1445,7 @@ path is removed only after every running session moved over by itself.
   Corrected 2026-12-16 (pull request #1396): that bound does not keep production's tag out of reach - the token can write every tag of those repositories, also one production follows (section 4c point 5).
   It ends with P4 (the central executor
   holds the token) and the re-issue of P6; its remedy is to revoke the token at the registry and issue a new one.
-  Corrected 2026-12-16 (pull request #1396): the central executor gets a token of its own (section 4c point 1), so a token on a pool device is not ended by P4; its reach lasts until the rollout of section 4c revokes it (point 9), at the latest until P6.
+  Corrected 2026-12-16 (pull request #1396): the central executor gets a token of its own (section 4c point 1), so a token on a pool device is not ended by P4 and not re-issued at P6; its reach lasts until the rollout of section 4c revokes it (point 9), at the latest until P6.
 - *Image builds on the central executor* (section 4c, pull request #1396), residual risks:
   - The registry token can write every tag of its image repository, also a tag production follows (for example `latest`); the executor writes only commit SHAs and the channel tags of signed rules, but whoever controls the central executor, or its host, can write any tag; remedy: revoke the token at the registry and issue a new one.
   - If the central executor runs on the hub host (the decision pull request #1387 records), whoever controls the hub host reaches that token, the App key of the `github_app` record and the root-signed build rules in clear as well; the rules give such a party no reach of their own, since it cannot sign a new one.
