@@ -4400,7 +4400,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Anweisungen je Anfrage 23 bis 32 (49 bis 58); ganz kalt kostet jede rund 1 ms, weil eine frische Verbindung ihren Plan und den Katalog erst lädt.
     `agent-platform pr responsible` von Anfang bis Ende gegen den lokalen Hub, je 20 Läufe: 6 Anfragen (7), Wanduhr 236 ms, p95 251 ms (246 ms, 269 ms); die Anfragen 36 ms (43 ms), das Werkzeug 202 ms (204 ms), davon der Import von `agent_platform.cli` 102 ms und der Parser aller Befehle 18 ms.
     Offen über 100 ms bleibt der Befehl als Ganzes, durch das Werkzeug selbst; jede Anfrage des Hubs darin hält 100 ms.
-    Offen für eigene Pull Requests: die festen Kosten jeder signierten Anfrage (Nonce einfügen und alte löschen, die Prüfung der Orchestrator-Session beim Schlüssel, `last_used_at`, drei Transaktionen und 13 der 32 Anweisungen), ein Zwischenspeicher der Logs und Wraps im Werkzeug und ein Werkzeug, das nur die Module seines Befehls lädt.
+    Offen für eigene Pull Requests: die festen Kosten jeder signierten Anfrage (Nonce einfügen und alte löschen, die Prüfung der Orchestrator-Session beim Schlüssel, `last_used_at`: drei Transaktionen und 13 der 35 Anweisungen, die die Datenbank für eine Anfrage dieser Route protokolliert), ein Zwischenspeicher der Logs und Wraps im Werkzeug und ein Werkzeug, das nur die Module seines Befehls lädt.
   - Schließt: der Befehl in 100 ms, mit den drei offenen Pull Requests und Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
