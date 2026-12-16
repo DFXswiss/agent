@@ -30,6 +30,7 @@ from agent_runner.workvm import records, service
 from agent_runner.workvm.manager import (
     RELEASE_FAILED,
     RESUME_TIMEOUTS,
+    RUN_SCOPE,
     CallFailed,
     Ended,
     SlotState,
@@ -773,6 +774,73 @@ def test_a_stopped_vm_that_lima_did_not_delete_stays_and_its_release_says_so(one
     assert released["released"] is True
     assert TASK not in by_task(one_slot)
     assert any("runner.workvm release_failed" in line for line in one_slot.logs)
+
+
+def test_a_stopped_vm_in_use_when_its_resume_gives_up_stays(one_slot: World) -> None:
+    """A call reaches the stopped VM just as its resume gives up (`InUse`): it stays, nothing is logged as given up."""
+
+    async def body(vms: WorkVms) -> bool:
+        vm = await parked(vms)
+        vms.calls[vm.id] += 1
+        vms.resume_blocked[vm.id] = vms.deps.now() - timedelta(hours=1)
+        return await vms._resume_given_up(vm, TIMED_OUT)
+
+    assert one_slot.run(body) is False
+    assert by_task(one_slot)[TASK]["state"] == "stopped"
+    assert not any("resume_given_up" in line for line in one_slot.logs)
+
+
+def test_a_stopped_vm_that_started_meanwhile_is_not_marked(one_slot: World) -> None:
+    """The stopped VM started after its deletion read it (`_mark_deleting` under the slot lock looks again): it is
+    neither marked nor remembered as being deleted."""
+
+    async def body(vms: WorkVms) -> bool | None:
+        vm = await parked(vms, slot_taken=False)
+        await records.update(vms.deps.db, vm.id, state="starting")
+        return await vms._mark_deleting(vm, "released")
+
+    assert one_slot.run(body) is None
+    assert [(row["state"], row["delete_reason"]) for row in rows(one_slot) if row["task_id"] == TASK] == [
+        ("starting", None)
+    ]
+
+
+def test_a_stopped_vm_of_an_owned_scope_goes_without_a_state_event(one_slot: World) -> None:
+    """A VM of an owned scope (a test run, a browser, a login, a CI job) sends no `workvm.state`, also when it is
+    deleted while another VM holds its slot."""
+
+    async def body(vms: WorkVms) -> bool:
+        vm = await parked(vms)
+        with psycopg.connect(one_slot.dsn, autocommit=True) as conn:
+            conn.execute(  # an owned VM names its session
+                "UPDATE runner.workvm SET scope = %s, session_id = %s WHERE id = %s", (RUN_SCOPE, main_of(TASK), vm.id)
+            )
+        owned = await records.get(vms.deps.db, vm.id)
+        assert owned is not None
+        return await vms.delete(owned, reason="failed")
+
+    assert one_slot.run(body) is True
+    assert ("deleted", "failed") not in states(one_slot)
+    assert any("reason=failed slot_held=true" in line for line in one_slot.logs)
+
+
+def test_a_resume_in_between_starts_the_count_anew(one_slot: World) -> None:
+    """A stopped VM that started again (through `workvm.request`) and stopped once more counts its blocked queue times
+    from its own first time-out: one time-out after an older one does not give it up."""
+
+    async def body(vms: WorkVms) -> bool:
+        vm = await parked(vms)
+        assert await vms._resume_given_up(vm, TIMED_OUT) is False  # the first time-out with the slot held
+        await vms.release(of(TASK_B), {})
+        await vms.request(of(TASK), {"cpus": 4})  # resumed
+        assert vm.id not in vms.resume_blocked
+        await vms.stop(await vm_of(vms, TASK), reason="idle")
+        await vms.request(of(TASK_B), {"cpus": 4})  # the slot is taken again
+        one_slot.now += timedelta(hours=1)
+        return await vms._resume_given_up(await vm_of(vms, TASK), TIMED_OUT)
+
+    assert one_slot.run(body) is False
+    assert by_task(one_slot)[TASK]["state"] == "stopped"
 
 
 def test_a_stopped_vm_whose_slot_is_free_is_marked_deleting_as_before(one_slot: World) -> None:

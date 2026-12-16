@@ -3162,6 +3162,7 @@ class WorkVms:
                 raise
             else:
                 self.resume_failures.pop(vm.id, None)
+                self.resume_blocked.pop(vm.id, None)  # it started: a later block counts from its own first time-out
                 # shielded: a cancel waits for the row to be `running` (the instance runs) and is raised afterwards
                 running = await _to_the_end(
                     records.update(self.deps.db, vm.id, state="running", stopped_at=None, last_used_at=self.deps.now())
@@ -4163,8 +4164,6 @@ class WorkVms:
                         "unavailable", f"The stopped work VM could not start yet: {failed.message}"
                     ) from None
                 vm = None  # it went: the call gets a new VM like one without any (`_implicit`)
-            else:
-                self.resume_blocked.pop(stopped.id, None)
         start = self._in_flight(session, vm)
         found: WorkVm | dict[str, Any] | None = vm
         if tool in IMPLICIT_TOOLS and (vm is None or start is not None):
