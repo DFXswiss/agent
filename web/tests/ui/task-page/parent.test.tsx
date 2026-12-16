@@ -208,6 +208,31 @@ describe('the parent picker', () => {
     }
   });
 
+  it('says a failed first page of a changed query, with none of the tasks of the earlier query', async () => {
+    const { t, row, epic1 } = await world({ issue_type: 'custom', type_id: 'own-sub' });
+    const types = held<unknown>();
+    t.client.on(`GET /v1/orgs/${t.org}/issue-types`, () => types.promise);
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      if (new URL(target, 'https://x').searchParams.get('query')!.includes('own_type')) {
+        throw new HubError('unavailable', 503);
+      }
+      return { tasks: [{ ...epic1, task_id: 'earlier' }], next_before: null };
+    });
+    mountWork(t, <ParentField row={row} writer />);
+    fireEvent.click(change());
+    await waitFor(() => expect(candidates()).toHaveLength(1));
+    await act(async () =>
+      types.resolve({
+        types: [
+          { type_id: 'own-sub', level: 'subtask', icon: 'chore', color: null, archived_at: null },
+          { type_id: 'own-std', level: 'standard', icon: 'spike', color: null, archived_at: null },
+        ],
+      }),
+    );
+    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('could not be read'));
+    expect(candidates()).toHaveLength(0);
+  });
+
   it('says a parent whose read failed, with a retry', async () => {
     const { t, row } = await world();
     const unknown = '0190f000-0000-7000-8000-00000000e0e9';

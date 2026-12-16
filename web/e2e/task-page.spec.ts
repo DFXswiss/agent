@@ -367,6 +367,19 @@ test('the full list of the children pages by the opaque cursor, by keyboard, and
   const rows = bob.page.getByTestId('task.children.page.rows').getByTestId('task.children.item');
   await expect(bob.page.getByTestId('task.children.page.title')).toHaveText(/^Children of PAY-\d+ Billing$/);
   await expect(rows.first()).toBeVisible();
+  // on the desktop a row's parts stand on one line: type icon, key and title, status
+  if (!phone(info)) {
+    const row = rows.first();
+    const boxes = await Promise.all(
+      ['task.children.type', 'task.children.link', 'task.children.status'].map(
+        async (id) => (await row.getByTestId(id).boundingBox())!,
+      ),
+    );
+    const middles = boxes.map((box) => box.y + box.height / 2);
+    expect(Math.max(...middles) - Math.min(...middles)).toBeLessThan(12);
+    expect(boxes[0]!.x).toBeLessThan(boxes[1]!.x);
+    expect(boxes[1]!.x).toBeLessThan(boxes[2]!.x);
+  }
   const first = new URLSearchParams(pages[0]);
   expect(first.get('order')).toBe('rank');
   expect(first.get('limit')).toBe('200');
