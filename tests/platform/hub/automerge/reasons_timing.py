@@ -40,14 +40,16 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
-from tests.platform.hub.autofix.test_autofix_timing import Timer, figures
+from tests.platform.hub.autofix.test_autofix_timing import SEEDED_PULLS, Timer, figures
 from tests.platform.hub.automerge.support import LINK_ONLY
 from tests.platform.hub.automerge.test_decision import facts, merge_item, ready, setting
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG, sealed
 from tests.platform.hub.contexts.test_pr_links_timing import seed as seed_links
 from tests.platform.hub.contexts.test_pr_watch import TARGET
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED
+from tests.platform.hub.quiet import quiet
 
 CALLS = 200
 WARM = 20
@@ -69,6 +71,17 @@ SELECT wg_id, epoch, tag, 'waiting', 'checks', 0, now() FROM hub.pr_link WHERE w
 ON CONFLICT DO NOTHING;
 ANALYZE hub.auto_merge_state
 """
+SEEDED = (
+    *SEEDED_PULLS,
+    "hub.core_pull_facts",
+    "hub.pr_involvement",
+    "hub.pr_link",
+    "hub.pr_link_watch",
+    "hub.pr_link_auto_merge",
+    "hub.task_mode",
+    "hub.auto_merge_state",
+)
+"""The tables `prepare` fills, quieted before the first call of `measure` (`tests/platform/hub/quiet.py`)."""
 
 
 def ok(response: Any) -> Any:
@@ -251,12 +264,17 @@ WATCH = ("GET /v1/device/pr-watch", "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{t
 
 
 def measured_route(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, route: str
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    database: HubDatabase,
 ) -> None:
-    """Seed the volume (`prepare`), measure the one route `route` (`measure`), print its figures and hold its bound:
-    every call below `BOUND_SECONDS`, for the report of `CANDIDATES` links the median per link below
-    `PER_LINK_SECONDS`."""
+    """Seed the volume (`prepare`), quiet the database (`tests/platform/hub/quiet.py`), measure the one route `route`
+    (`measure`), print its figures and hold its bound: every call below `BOUND_SECONDS`, for the report of `CANDIDATES`
+    links the median per link below `PER_LINK_SECONDS`."""
     timer, routes = prepare(checkpoints, owner, monkeypatch)
+    quiet(database, *SEEDED)
     many = next(name for name in routes if name.startswith(MANY) and "candidates" in name)
     name = many if route == MANY else route
     durations = measure(timer, routes[name])

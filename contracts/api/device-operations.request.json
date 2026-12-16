@@ -384,6 +384,19 @@
             "tags"
           ],
           "additionalProperties": false
+        },
+        "handover": {
+          "type": "boolean",
+          "const": true,
+          "description": "only to a hub with limits.api >= 6, only from a device that announced central.handover (ADR-538 section 4b point 1): the operation is handed over to the central executor that the operation's newest route (POST /v1/device/central-checks/route) names for this device and that answered its pre-check; exactly together with boot_key and boot_sig (the hub refuses anything else with request_invalid). The hub routes the operation to that executor while it still serves the session under the same certification, and rejects the registration with params_lost otherwise (nothing ran; a new attempt starts with a new route); absent: the session's device executes the operation"
+        },
+        "boot_key": {
+          "$ref": "../common.json#/$defs/b64u_32",
+          "description": "with handover, exactly then: the session's boot key, which the executor seals the result to (04-crypto.md section 4.15f); the hub stores it with the operation"
+        },
+        "boot_sig": {
+          "$ref": "../common.json#/$defs/b64u_64",
+          "description": "with handover, exactly then: the device's signature over boot_key, operation_id and session_id (label handover-boot, 04-crypto.md section 4.15f); the hub stores it with the operation and only hands it on, the executor verifies it"
         }
       },
       "required": [

@@ -1,0 +1,489 @@
+{
+  "at": "2026-11-21T12:00:00.723Z",
+  "fable": {
+    "ahead": null,
+    "history": null,
+    "orders": {
+      "least_free": [
+        {
+          "key": "0193002d-0000-7000-8000-0000000000b1",
+          "rank": 0
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a1",
+          "rank": 1
+        }
+      ],
+      "usable_again": [
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a1",
+          "rank": 0
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000b1",
+          "rank": 0
+        }
+      ]
+    },
+    "preview": {
+      "from": "2026-11-21T12:00:00.723Z",
+      "lines": [
+        {
+          "category": "workspace",
+          "held": [],
+          "milestones": [
+            {
+              "at": "2026-11-21T12:00:00.723Z",
+              "mark": 50
+            },
+            {
+              "at": "2026-11-24T12:00:00.123Z",
+              "mark": 75
+            },
+            {
+              "at": "2026-11-24T12:00:00.123Z",
+              "mark": 100
+            }
+          ],
+          "provider": "claude",
+          "values": [
+            63.0,
+            70.0,
+            100.0,
+            100.0
+          ]
+        },
+        {
+          "category": "workspace",
+          "held": [],
+          "milestones": [
+            {
+              "at": "2026-11-21T14:00:00.123Z",
+              "mark": 50
+            },
+            {
+              "at": "2026-11-21T14:00:00.123Z",
+              "mark": 75
+            },
+            {
+              "at": "2026-11-24T12:00:00.123Z",
+              "mark": 100
+            }
+          ],
+          "provider": "openai",
+          "values": [
+            48.0,
+            80.0,
+            100.0,
+            100.0
+          ]
+        }
+      ],
+      "to": "2026-11-28T12:00:00.723Z",
+      "x": [
+        "2026-11-21T12:00:00.723Z",
+        "2026-11-21T14:00:00.123Z",
+        "2026-11-24T12:00:00.123Z",
+        "2026-11-28T12:00:00.723Z"
+      ]
+    },
+    "sections": [
+      {
+        "category": "workspace",
+        "counted": 2,
+        "groups": [
+          {
+            "counted": 1,
+            "headline": {
+              "accounts": 1,
+              "free_percent": 63.0,
+              "measured_at": "2026-11-21T11:59:59.123Z"
+            },
+            "next_release": null,
+            "provider": "claude",
+            "subscriptions": [
+              {
+                "free_percent": 63.0,
+                "key": "0193002d-0000-7000-8000-0000000000a1",
+                "left": null
+              }
+            ],
+            "unreadable": 0,
+            "unverifiable": 0,
+            "usable": 1,
+            "view_only": 0
+          },
+          {
+            "counted": 1,
+            "headline": {
+              "accounts": 1,
+              "free_percent": 48.0,
+              "measured_at": "2026-11-21T11:59:00.423Z"
+            },
+            "next_release": null,
+            "provider": "openai",
+            "subscriptions": [
+              {
+                "free_percent": 48.0,
+                "key": "0193002d-0000-7000-8000-0000000000b1",
+                "left": null
+              }
+            ],
+            "unreadable": 0,
+            "unverifiable": 0,
+            "usable": 1,
+            "view_only": 0
+          }
+        ],
+        "headline": {
+          "accounts": 2,
+          "free_percent": 55.5,
+          "measured_at": "2026-11-21T11:59:00.423Z"
+        },
+        "next_release": null,
+        "subscriptions": [
+          {
+            "free_percent": 63.0,
+            "key": "0193002d-0000-7000-8000-0000000000a1",
+            "left": null
+          },
+          {
+            "free_percent": 48.0,
+            "key": "0193002d-0000-7000-8000-0000000000b1",
+            "left": null
+          }
+        ],
+        "unreadable": 0,
+        "unverifiable": 0,
+        "usable": 2,
+        "view_only": 0
+      }
+    ],
+    "subscriptions": [
+      {
+        "by_file": false,
+        "category": "workspace",
+        "factors": [
+          {
+            "binds": true,
+            "free": 90.0,
+            "reset": false,
+            "resets_at": "2026-11-21T14:00:00.123Z",
+            "used_percent": 10.0,
+            "window": "five_hour"
+          },
+          {
+            "binds": true,
+            "free": 70.0,
+            "reset": false,
+            "resets_at": "2026-11-24T12:00:00.123Z",
+            "used_percent": 30.0,
+            "window": "seven_day"
+          }
+        ],
+        "figure": {
+          "at": "2026-11-24T12:00:00.123Z",
+          "free_percent": 63.0,
+          "usable": true
+        },
+        "key": "0193002d-0000-7000-8000-0000000000a1",
+        "measured_at": "2026-11-21T11:59:59.123Z",
+        "provider": "claude",
+        "release": null,
+        "source": "record",
+        "state": "usable",
+        "uncounted": [],
+        "unreadable": false,
+        "verdict": "verified"
+      },
+      {
+        "by_file": false,
+        "category": "workspace",
+        "factors": [
+          {
+            "binds": true,
+            "free": 60.0,
+            "reset": false,
+            "resets_at": "2026-11-21T14:00:00.123Z",
+            "used_percent": 40.0,
+            "window": "five_hour"
+          },
+          {
+            "binds": true,
+            "free": 80.0,
+            "reset": false,
+            "resets_at": "2026-11-24T12:00:00.123Z",
+            "used_percent": 20.0,
+            "window": "seven_day"
+          }
+        ],
+        "figure": {
+          "at": "2026-11-21T14:00:00.123Z",
+          "free_percent": 48.0,
+          "usable": true
+        },
+        "key": "0193002d-0000-7000-8000-0000000000b1",
+        "measured_at": "2026-11-21T11:59:00.423Z",
+        "program": {
+          "need": null
+        },
+        "provider": "openai",
+        "release": null,
+        "source": "program",
+        "state": "usable",
+        "uncounted": [],
+        "unreadable": false,
+        "verdict": "verified"
+      }
+    ]
+  },
+  "general": {
+    "ahead": null,
+    "history": null,
+    "orders": {
+      "least_free": [
+        {
+          "key": "0193002d-0000-7000-8000-0000000000b1",
+          "rank": 0
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a1",
+          "rank": 1
+        }
+      ],
+      "usable_again": [
+        {
+          "key": "0193002d-0000-7000-8000-0000000000a1",
+          "rank": 0
+        },
+        {
+          "key": "0193002d-0000-7000-8000-0000000000b1",
+          "rank": 0
+        }
+      ]
+    },
+    "preview": {
+      "from": "2026-11-21T12:00:00.723Z",
+      "lines": [
+        {
+          "category": "workspace",
+          "held": [],
+          "milestones": [
+            {
+              "at": "2026-11-21T12:00:00.723Z",
+              "mark": 50
+            },
+            {
+              "at": "2026-11-24T12:00:00.123Z",
+              "mark": 75
+            },
+            {
+              "at": "2026-11-24T12:00:00.123Z",
+              "mark": 100
+            }
+          ],
+          "provider": "claude",
+          "values": [
+            63.0,
+            70.0,
+            100.0,
+            100.0
+          ]
+        },
+        {
+          "category": "workspace",
+          "held": [],
+          "milestones": [
+            {
+              "at": "2026-11-21T14:00:00.123Z",
+              "mark": 50
+            },
+            {
+              "at": "2026-11-21T14:00:00.123Z",
+              "mark": 75
+            },
+            {
+              "at": "2026-11-24T12:00:00.123Z",
+              "mark": 100
+            }
+          ],
+          "provider": "openai",
+          "values": [
+            48.0,
+            80.0,
+            100.0,
+            100.0
+          ]
+        }
+      ],
+      "to": "2026-11-28T12:00:00.723Z",
+      "x": [
+        "2026-11-21T12:00:00.723Z",
+        "2026-11-21T14:00:00.123Z",
+        "2026-11-24T12:00:00.123Z",
+        "2026-11-28T12:00:00.723Z"
+      ]
+    },
+    "sections": [
+      {
+        "category": "workspace",
+        "counted": 2,
+        "groups": [
+          {
+            "counted": 1,
+            "headline": {
+              "accounts": 1,
+              "free_percent": 63.0,
+              "measured_at": "2026-11-21T11:59:59.123Z"
+            },
+            "next_release": null,
+            "provider": "claude",
+            "subscriptions": [
+              {
+                "free_percent": 63.0,
+                "key": "0193002d-0000-7000-8000-0000000000a1",
+                "left": null
+              }
+            ],
+            "unreadable": 0,
+            "unverifiable": 0,
+            "usable": 1,
+            "view_only": 0
+          },
+          {
+            "counted": 1,
+            "headline": {
+              "accounts": 1,
+              "free_percent": 48.0,
+              "measured_at": "2026-11-21T11:59:00.423Z"
+            },
+            "next_release": null,
+            "provider": "openai",
+            "subscriptions": [
+              {
+                "free_percent": 48.0,
+                "key": "0193002d-0000-7000-8000-0000000000b1",
+                "left": null
+              }
+            ],
+            "unreadable": 0,
+            "unverifiable": 0,
+            "usable": 1,
+            "view_only": 0
+          }
+        ],
+        "headline": {
+          "accounts": 2,
+          "free_percent": 55.5,
+          "measured_at": "2026-11-21T11:59:00.423Z"
+        },
+        "next_release": null,
+        "subscriptions": [
+          {
+            "free_percent": 63.0,
+            "key": "0193002d-0000-7000-8000-0000000000a1",
+            "left": null
+          },
+          {
+            "free_percent": 48.0,
+            "key": "0193002d-0000-7000-8000-0000000000b1",
+            "left": null
+          }
+        ],
+        "unreadable": 0,
+        "unverifiable": 0,
+        "usable": 2,
+        "view_only": 0
+      }
+    ],
+    "subscriptions": [
+      {
+        "by_file": false,
+        "category": "workspace",
+        "factors": [
+          {
+            "binds": true,
+            "free": 90.0,
+            "reset": false,
+            "resets_at": "2026-11-21T14:00:00.123Z",
+            "used_percent": 10.0,
+            "window": "five_hour"
+          },
+          {
+            "binds": true,
+            "free": 70.0,
+            "reset": false,
+            "resets_at": "2026-11-24T12:00:00.123Z",
+            "used_percent": 30.0,
+            "window": "seven_day"
+          }
+        ],
+        "figure": {
+          "at": "2026-11-24T12:00:00.123Z",
+          "free_percent": 63.0,
+          "usable": true
+        },
+        "key": "0193002d-0000-7000-8000-0000000000a1",
+        "measured_at": "2026-11-21T11:59:59.123Z",
+        "provider": "claude",
+        "release": null,
+        "source": "record",
+        "state": "usable",
+        "uncounted": [],
+        "unreadable": false,
+        "verdict": "verified"
+      },
+      {
+        "by_file": false,
+        "category": "workspace",
+        "factors": [
+          {
+            "binds": true,
+            "free": 60.0,
+            "reset": false,
+            "resets_at": "2026-11-21T14:00:00.123Z",
+            "used_percent": 40.0,
+            "window": "five_hour"
+          },
+          {
+            "binds": true,
+            "free": 80.0,
+            "reset": false,
+            "resets_at": "2026-11-24T12:00:00.123Z",
+            "used_percent": 20.0,
+            "window": "seven_day"
+          }
+        ],
+        "figure": {
+          "at": "2026-11-21T14:00:00.123Z",
+          "free_percent": 48.0,
+          "usable": true
+        },
+        "key": "0193002d-0000-7000-8000-0000000000b1",
+        "measured_at": "2026-11-21T11:59:00.423Z",
+        "program": {
+          "need": null
+        },
+        "provider": "openai",
+        "release": null,
+        "source": "program",
+        "state": "usable",
+        "uncounted": [],
+        "unreadable": false,
+        "verdict": "verified"
+      }
+    ]
+  },
+  "owner_requests": {
+    "count": 0,
+    "subscriptions": []
+  },
+  "urgency_holds": {
+    "orgs": [],
+    "thresholds": {
+      "high": 3.0,
+      "low": 10.0,
+      "normal": 6.0
+    }
+  }
+}

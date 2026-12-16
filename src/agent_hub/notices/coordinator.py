@@ -27,7 +27,6 @@ from agent_hub.errors import HubError, busy
 
 KIND = "coordinator"
 LINE = "the coordinator of the task's pull request has a job for this session."
-LIST_MAX = 100
 LOCK_WAIT_MS = 50
 _NEWEST = (
     "JOIN LATERAL (SELECT s.id, s.device_id, s.state FROM hub.session s WHERE s.task_id = tm.task_id AND s.depth = 0"
@@ -42,9 +41,10 @@ _LISTED = (
 )
 
 
-def listed(connection: Any, device: UUID) -> list[dict[str, Any]]:
-    """The jobs the device is to hand now (module docstring), the oldest first."""
-    rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), LIST_MAX)).fetchall()
+def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
+    """At most `limit` jobs the device is to hand now (module docstring), the oldest first: the room the route's answer
+    leaves (`routes._listed`); none for a `limit` below one."""
+    rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), max(limit, 0))).fetchall()
     found = []
     for _task, value, session in rows:
         state = State.of(value)

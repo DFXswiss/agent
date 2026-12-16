@@ -40,8 +40,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "limits": {
         # ADR-983: the hub takes `label_ci` in a registration (2); ADR-1145: and `review_once` (3); ADR-1259:
         # `dispatch_pull` (4); ADR-695 addendum of 2026-12-14: it names the release branches and takes
-        # `merge_release` (5)
-        "api": 5,
+        # `merge_release` (5); ADR-538 section 4b point 1: the hand-over of a registration (6)
+        "api": 6,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -52,7 +52,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
     # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
-    "subscriptions": {"api": 7, "shared": [], "duplicates": []},
+    "subscriptions": {"api": 8, "shared": [], "duplicates": []},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
@@ -71,9 +71,11 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "exclude": dict(contexts_state.EXCLUDE),
     },
     # ADR-538 step P1: without a central executor no function is central; step P2 (api 2) adds `renewals`; step P4
-    # adds `minted` (#1321); `platform_head` is absent, the hub names it to a central executor only
+    # adds `minted` (#1321) and `api` 3 (the operation protocol, ADR-538 section 4b); `platform_head`, `checks` and
+    # `redeliveries` are absent, the hub names them to a central executor only, and `transfers` to a device that
+    # announced `central.handover` only
     "central": {
-        "api": 2,
+        "api": 3,
         "functions": [],
         "executor": False,
         "certificates": [],
@@ -116,7 +118,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 5,
+        "api": 6,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,

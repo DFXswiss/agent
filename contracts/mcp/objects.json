@@ -60,6 +60,19 @@
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "ci": {
+          "type": "boolean",
+          "description": "true: add ci, one page of the task's ci.check events of the platform's own CI checks, newest first, each with its run, state, exit code and the failure tail of a red check, and next_before for the older ones"
+        },
+        "ci_check": {
+          "type": "string",
+          "description": "the check_id (ck-<12 hex>) of one check, for example the log reference of a ci.job audit row: ci holds that check's events alone",
+          "pattern": "^ck-[0-9a-f]{12}$"
+        },
+        "ci_before": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "next_before of ci: the older ci.check events of the task"
         }
       },
       "required": [
@@ -771,6 +784,10 @@
           },
           "minItems": 0,
           "maxItems": 10000
+        },
+        "ci": {
+          "description": "only with the input ci, ci_check or ci_before: one page of the task's ci.check events of the platform's own CI, newest first (agent_runner.queries.ci; ADR-080 clarification of 2026-12-16)",
+          "$ref": "#/$defs/task_ci"
         }
       },
       "required": [
@@ -781,6 +798,207 @@
         "created_at",
         "sessions",
         "operations"
+      ],
+      "additionalProperties": false
+    },
+    "task_ci": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "description": "the task's ci.check events of one page, newest first, in the hub's order; with ci_check only those of that check",
+          "items": {
+            "$ref": "#/$defs/task_ci_check"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        },
+        "next_before": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ci_before of the next older page; null without one"
+        },
+        "unverified": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "ci.check events left out because they did not verify, open or have the contract's form"
+        }
+      },
+      "required": [
+        "events",
+        "next_before",
+        "unverified"
+      ],
+      "additionalProperties": false
+    },
+    "task_ci_check": {
+      "type": "object",
+      "description": "one ci.check event of the task, as its body names it (events/objects.json#/$defs/body_ci_check), with its run and position",
+      "properties": {
+        "seq": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "the event's position in the workgroup scope"
+        },
+        "run": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the run: one head of a pull request as the CI controller followed it"
+        },
+        "repo": {
+          "type": "string",
+          "description": "the repository as owner/name",
+          "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "sha": {
+          "type": "string",
+          "description": "the head commit",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "check": {
+          "type": "string",
+          "description": "the name of the check in .agent/ci.json (status context agent/<name>)",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "held",
+            "queued",
+            "running",
+            "passed",
+            "failed",
+            "timed_out",
+            "cancelled",
+            "error",
+            "superseded"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]{0,39}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "check_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^ck-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^j-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queued_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "$ref": "../ops/objects.json#/$defs/test_run_summary"
+        },
+        "log": {
+          "$ref": "../ops/objects.json#/$defs/log_ref"
+        },
+        "tail": {
+          "description": "the failure tail of a red check: the last 8 KiB of the output of its one step, secrets masked (ADR-080 clarification of 2026-12-16); null for every other check and for an event of a runner before it",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "seq",
+        "run",
+        "repo",
+        "number",
+        "sha",
+        "check",
+        "state",
+        "reason",
+        "check_id",
+        "job_id",
+        "queued_at",
+        "started_at",
+        "ended_at",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "log",
+        "tail"
       ],
       "additionalProperties": false
     },

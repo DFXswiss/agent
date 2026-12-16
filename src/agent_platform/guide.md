@@ -472,6 +472,20 @@ Every result that names one task carries `url` beside its `task_id`: the link of
 When you report a task to your user - created, captured, started, answered, closed, or a row of a list - give this
 link, never the bare ID.
 
+Why a platform check of a task failed - the task's tab CI as JSON:
+
+```sh
+agent-platform task ci --task <task_id>                   # newest runs, each check's state, exit code, job, check_id
+agent-platform task ci --task <task_id> --log             # and the failure tail of each red check
+agent-platform task ci --task <task_id> --job <check_id>  # one check (or --job <job_id>) with its tail
+agent-platform task ci --task <task_id> --run <run> [--limit 100] [--before <next_before>]
+```
+
+A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
+The `ended` row of `ci.job` in `audit` names the check as `check_id`: pass it to `--job`.
+A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_before`), newest first and not grouped into runs.
+Who may read the task reads its CI.
+
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
 It holds the one state word (`working`, `waiting`, `done`, `failed`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
 Its `pulls` are the task's pull requests of the core repositories, newest first, with `pulls_total`.
@@ -1245,11 +1259,22 @@ Since the owner decision of 2026-12-14 it is on by default: the hub merges every
 by itself (Review 1 and Review 2 without defects on the head, the checks green, no conflict, a valid pull request
 text), with the method the base allows, and tells the task's session when it merged and why a finished one cannot be
 merged; a person keeps one pull request out with `pr auto-merge ... off`.
-Since the owner's rule of 2026-12-15 (ADR-1276) it merges only a head in a class that changes nothing in production -
-today tests only -, whatever the pull request's setting or the task's working mode `auto_merge` (`task create
---auto-merge`) say; the hub reads the class itself (ADR-1316 P5), and for a head in no class `pr show` prints
-`Auto-merge: waiting - not_eligible: <class_reason>` (`no_class`, `not_asked`, `unread`), a person merges such a pull
-request, and the session is not told of it.
+Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) it merges only a head in a class
+that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that
+stays off on staging and production -, whatever the pull request's setting or the task's working mode `auto_merge`
+(`task create --auto-merge`) say.
+A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
+`Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
+`src/agent_hub/features.json`.
+The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
+`Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
+The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
+fix, for a feature the switch exists and no value of `stg` or `prd` changes and it is off there, no CI, deploy,
+dependency or migration file.
+For a head in no class `pr show` prints `Auto-merge: waiting - not_eligible: <class_reason>` (`no_class`, `not_asked`,
+`unread`, or why the declared class does not hold: `class_declaration`, `class_unconfirmed`, `class_paths`,
+`bugfix_without_test`, `switch_on`, `switch_unread`), a person merges such a pull request, and the session is not told
+of it.
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).

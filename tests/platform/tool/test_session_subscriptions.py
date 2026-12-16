@@ -84,10 +84,12 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
 
 
-def test_an_own_record_is_named_with_its_address_or_that_it_is_unknown(tool: Tool, hub: HubFake, account: User) -> None:
+def test_an_own_record_is_named_with_its_address_or_without_one(tool: Tool, hub: HubFake, account: User) -> None:
     """The owner's order of 2026-12-15: an own record names the address of its account, in the served subscriptions
-    and in the line of the decision, word for word as the page (`fullName`, `emailText`); one that names none says
-    "e-mail unknown"; one without a name is named by its address once; one that does not verify says nothing of it."""
+    and in the line of the decision, word for word as the page (`fullName`, `emailText`). One that names none shows no
+    placeholder (owner's instruction of 2026-12-16: "e-mail unknown" beside an expired login read as a lost account),
+    and never the address of another of the user's records; one without a name is named by its address once; one that
+    does not verify says nothing of it."""
     named = add(hub, account.id, sealed(hub, account, body(name="Team", email=None)), reading(40.0))
     unnamed = add(hub, account.id, sealed(hub, account, body()), reading(30.0))
     stranger = add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
@@ -101,9 +103,12 @@ def test_an_own_record_is_named_with_its_address_or_that_it_is_unknown(tool: Too
         return found["subscriptions"]
 
     found = show(named, _served(named, account.id, 0.5), _served(stranger, account.id, 0.5))
-    assert found["decision"]["text"].startswith("Runs on Team (e-mail unknown) \N{EN DASH} 40% free")
+    # no placeholder, and not the address `team@example.com` of the user's other record `unnamed`
+    assert found["decision"]["text"].startswith("Runs on Team \N{EN DASH} 40% free")
+    assert "unknown" not in found["decision"]["text"]
+    assert "team@example.com" not in found["decision"]["text"]
     first, second = found["served"]
-    assert (first["name"], first["email"], first["email_text"]) == ("Team", None, "e-mail unknown")
+    assert (first["name"], first["email"], first["email_text"]) == ("Team", None, None)
     # one that does not verify says nothing of its address
     assert "email" not in second
     assert "email_text" not in second
@@ -117,8 +122,14 @@ def test_an_own_record_is_named_with_its_address_or_that_it_is_unknown(tool: Too
 def test_email_text_and_with_email() -> None:
     assert subscriptions.email_text({}) is None
     assert subscriptions.email_text({"status": "unverifiable", "email": "a@example.com"}) is None
-    assert subscriptions.email_text({"status": "logged_in", "email": None}) == subscriptions.EMAIL_UNKNOWN_TEXT
+    # no address: nothing, no placeholder - also for a login that expired or needs a new login
+    for status in ("logged_in", "not_logged_in", "login_needed"):
+        assert subscriptions.email_text({"status": status, "email": None}) is None, status
+    assert not hasattr(subscriptions, "EMAIL_UNKNOWN_TEXT")
     assert subscriptions.email_text({"status": "logged_in", "email": "a@example.com"}) == "a@example.com"
+    # an expired login keeps the address of its own record
+    for status in ("not_logged_in", "login_needed"):
+        assert subscriptions.email_text({"status": status, "email": "a@example.com"}) == "a@example.com", status
     assert subscriptions.with_email("Team", None) == "Team"
     assert subscriptions.with_email("a@example.com", "a@example.com") == "a@example.com"
     assert subscriptions.with_email("Team", "a@example.com") == "Team (a@example.com)"

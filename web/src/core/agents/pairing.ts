@@ -21,7 +21,8 @@
 //    every org runs first (with the jobs it starts: agents, credential-key rotation), and the batches and CK wraps are
 //    built and sent under the CK lock (`exclusive`), so a rotation the jobs owe never races the confirmation; after
 //    `seq_conflict`, `agent_batches_incomplete` or `epoch_stale` the logs and CK epochs are read again and the
-//    confirmation rebuilt (at most `BATCH_ATTEMPTS` times). Then the logs are read again from the hub (the hub may have
+//    confirmation rebuilt (at most `BATCH_ATTEMPTS` times). A caller's `ConfirmGate` is asked right before each request
+//    (and may refuse it) and told whether the hub accepted it. Then the logs are read again from the hub (the hub may have
 //    answered a repeat without applying its batches), the confirmed agent and its certificate are remembered in this
 //    browser's preferences (`Prefs.confirmedAgents`; an `alongside` batch rotates no scope, so it brings no new scope
 //    keys), and the user's `CK` is rotated when the verified logs owe it (an agent revoked meanwhile lost its entitlement:
@@ -225,11 +226,23 @@ export async function confirmationBatches(context: ConfirmContext, prepared: Pre
   return { batches, cred_wraps: credWraps, built };
 }
 
+/** What a caller that bounds the confirmation in time learns and decides around each `POST /v1/me/agents` (the hosted
+ * orchestrator's start, `hosted.ts`): `before` runs right before each one, under the CK lock, and a throw ends the
+ * confirmation without sending it; `answered` learns whether the hub accepted it (true) or refused it (false). */
+export interface ConfirmGate {
+  readonly before: () => void;
+  readonly answered: (accepted: boolean) => void;
+}
+
 /**
  * `POST /v1/me/agents` with the batches of the current logs (module comment, step 5); the hub answers with the agent
- * ID, which is the pairing ID.
+ * ID, which is the pairing ID. `gate` (optional) is asked before each request and told its outcome.
  */
-export async function confirmPairing(context: ConfirmContext, prepared: PreparedPairing): Promise<void> {
+export async function confirmPairing(
+  context: ConfirmContext,
+  prepared: PreparedPairing,
+  gate?: ConfirmGate,
+): Promise<void> {
   const { store } = context;
   const orgs = () => profileOrgs(store);
   let confirmation: Confirmation | null = null;
@@ -240,11 +253,14 @@ export async function confirmPairing(context: ConfirmContext, prepared: Prepared
     confirmation = await exclusive(store, async () => {
       const built = await confirmationBatches(context, prepared);
       const body = { ...prepared.body, batches: built.batches, cred_wraps: built.cred_wraps };
+      gate?.before();
       try {
         const answer = await context.client.request('POST', '/v1/me/agents', { body });
         if (!isRecord(answer) || answer.agent_id !== prepared.pairingId) fail('header_invalid');
+        gate?.answered(true);
         return built;
       } catch (error) {
+        gate?.answered(false);
         const again = error instanceof HubError && RETRY_CODES.has(error.code) && attempt < BATCH_ATTEMPTS;
         if (!again) throw error;
         return null;

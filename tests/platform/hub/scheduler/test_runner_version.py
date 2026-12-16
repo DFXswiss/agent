@@ -200,8 +200,9 @@ def test_no_child_starts_on_a_parent_device_below_the_minimum(world: World) -> N
 def test_a_central_executor_below_the_minimum_is_handed_no_operation(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`central.store.route_operation`: an operation that needs a credential goes to the online executor that serves
-    the workgroup; one whose runner is below the minimum gets none, and the session's own device executes it (None)."""
+    """`central.store.candidates`, the executors the route of a pre-check names and the registration of a hand-over
+    takes (`route_operation`): an operation that needs a credential goes to the online executor that serves the
+    workgroup; one whose runner is below the minimum is none, and the session's own device executes it (None)."""
     desk = Desk(org_device_scene(world))
     device, executor = desk.scene.device, desk.scene.other_device
     desk.execute(
@@ -213,15 +214,15 @@ def test_a_central_executor_below_the_minimum_is_handed_no_operation(
 
     def routed() -> UUID | None:
         with desk.hub.pool.connection() as connection:
-            return central.route_operation(
+            found = central.candidates(
                 connection,
                 device=UUID(device.id),
                 wg_id=UUID(desk.wg),
-                operation_type="github.comment",
                 root_key=desk.hub.config.platform_root_key,
                 now=desk.hub.clock(),
                 online_seconds=desk.hub.config.device_online_seconds,
             )
+        return found[0] if found else None
 
     assert routed() == UUID(executor.id)
     _set(desk, executor.id, None)

@@ -305,6 +305,10 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 - Do not run it during a backup (`agent-hub export`, [export-restore.md](export-restore.md) §1a): the backup holds `ACCESS SHARE` on every exported table for its whole run, so the `VACUUM FULL` of every table waits its lock timeout and is skipped, and the hub's queries on that table queue behind each wait.
   `--plain` does not wait for these locks, but it frees no row that was deleted after the backup's snapshot began.
 - One JSON line per table: `{"table", "before", "after", "seconds"}` in bytes with indexes and TOAST.
+- After the tables, one `VACUUM (ONLY_DATABASE_STATS)` updates the database's frozen-ID bookkeeping, which each table's
+  `VACUUM` leaves out (`SKIP_DATABASE_STATS`): it waits for an autovacuum worker doing the same, and its lock timeout
+  is reported as `{"step": "database_stats", "skipped": "lock_timeout"}` without skipping a table or changing the exit
+  code - nothing to do, the next `VACUUM` of the database makes up for it.
 - Why not `pg_repack`: ADR-111 §1.
 
 ## 5. The growth alert

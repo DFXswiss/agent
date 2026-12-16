@@ -76,7 +76,10 @@ def _listed(connection: Any, device: UUID) -> list[dict[str, Any]]:
     # the outcome of a notice it was handed before
     if runner_version.device_below(connection, device):
         return []
-    return [*monitor.listed(connection, device), *coordinator.listed(connection, device)]
+    # one answer holds at most LIST_MAX notices: the coordinator's jobs take the room the monitor notices leave, and
+    # the rest are listed with a later fetch once these are delivered
+    found = monitor.listed(connection, device)
+    return [*found, *coordinator.listed(connection, device, LIST_MAX - len(found))]
 
 
 @router.post("/v1/device/notices/{id}", auth="device", right="device:any")

@@ -148,8 +148,19 @@ AUTO_MERGE_REASONS = (
 AUTO_MERGE_KEYS = frozenset({"setting", "conditions", "effective", "state", "reason", "refusals", "updated_at"})
 """The keys of every `pr_link_auto_merge`; `detail` comes only with a reason without facts (contracts/changes/
 ADR-695.md, "Reasons without facts"), `class_reason` only with `not_eligible` (ADR-1276)."""
-AUTO_MERGE_CLASS_REASONS = ("unread", "no_class", "not_asked")
-"""`auto_merge_class_reason` of contracts/api/objects.json (ADR-1276): why a head is in no class."""
+AUTO_MERGE_CLASS_REASONS = (
+    "unread",
+    "no_class",
+    "not_asked",
+    "class_declaration",
+    "class_unconfirmed",
+    "class_paths",
+    "bugfix_without_test",
+    "switch_on",
+    "switch_unread",
+)
+"""`auto_merge_class_reason` of contracts/api/objects.json (ADR-1276 and its correction of 2026-12-16): why a head is in
+no class, also why the class its pull request declares does not hold."""
 READ_DETAIL_KEYS = frozenset(
     {"source", "code", "status", "message", "at", "remaining", "reset_at", "reconcile_seconds"}
 )

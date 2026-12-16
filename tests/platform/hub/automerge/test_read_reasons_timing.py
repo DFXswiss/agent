@@ -12,12 +12,17 @@ import psycopg
 import pytest
 
 from tests.platform.hub.automerge.reasons_timing import REPORTS, measured_route
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 
 
 @pytest.mark.timing
 @pytest.mark.parametrize("route", REPORTS)
 def test_the_reports_of_the_reasons_without_facts_stay_below_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, route: str
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
 ) -> None:
-    measured_route(checkpoints, owner, monkeypatch, route)
+    measured_route(checkpoints, owner, monkeypatch, route, migrated_db)

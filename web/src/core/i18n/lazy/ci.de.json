@@ -49,5 +49,8 @@
   "log.open": "Log öffnen",
   "log.pending": "Nach dem Ende",
   "log.none": "Kein Log",
+  "tail.open": "Warum es fehlschlug (letzte 8 KiB der Ausgabe)",
+  "tail.note": "Geheimnisse maskiert. Der Rest der Ausgabe ging mit der VM der Prüfung.",
+  "tail.check": "Log-Referenz der Prüfung",
   "duration": "{seconds} s"
 }

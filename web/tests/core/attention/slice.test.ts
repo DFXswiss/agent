@@ -33,7 +33,7 @@ import {
   queueAttention,
   staleRow,
 } from '../../../src/core/store/slices/attention';
-import { setActiveOrg } from '../../../src/core/store/slices/session';
+import { frameOrg, setActiveOrg, setLiveOrg } from '../../../src/core/store/slices/session';
 import { at, record } from './rows';
 
 const ids = (store: Store, category: ListKind, org = 'o') =>
@@ -478,6 +478,23 @@ describe('live frames', () => {
     expect(store.getState().attention.orgs.q1).toBe('o');
     expect(ids(store, 'needs_decision')).toEqual(['q2', 'w']);
     expect(store.getState().attention.changes).toBe(2);
+  });
+
+  it("belong to the channel's org while a page shows an org that is not the active one (the hosted orchestrator)", () => {
+    const store = createStore();
+    setActiveOrg(store, 'acme');
+    page(store, 'needs_decision', []);
+    // the channel of the private org runs, the active org stays Acme (`AppSession.show`)
+    setLiveOrg(store, 'private');
+    expect(frameOrg(store.getState())).toBe('private');
+    queueAttention(store, record('p1', { since: at(2) }));
+    flushAttention(store);
+    expect(store.getState().attention.orgs.p1).toBe('private');
+    // never in the active org's start-page groups
+    expect(attentionGroup(store.getState().attention, 'acme', 'needs_decision').ids).not.toContain('p1');
+    // without a channel the active org stands for it
+    setLiveOrg(store, null);
+    expect(frameOrg(store.getState())).toBe('acme');
   });
 
   it('are dropped after a sign-out and without a known org', () => {

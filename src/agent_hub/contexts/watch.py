@@ -80,7 +80,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   `contexts.pr_watch_outcomes` takes its outcome from the watch's report instead (`agent_hub.tasks.completion.
   settle_watched`): `merged` or `closed` becomes the link's outcome, a later read `clean` or `conflict` of a link it
   booked `closed` makes it open again (such a link stays assigned while its task is open), each audited `pr.outcome`
-  with the hub as actor, and the task is booked completed by the rule of `POST /v1/device/pr-outcomes`.
+  with the hub as actor, and the task is booked completed by the rule of `POST /v1/device/pr-outcomes`. The job books
+  the watch's `merged` of every other link of a session as well while its device has not reported it (HOT-53,
+  2026-12-16), never its `closed`; such a merge waits for that device's review facts (ADR-1153).
 - **Auto-merge** (ADR-695 section 10): the assignment item of a link that is a candidate carries `auto_merge` (the
   merge account, the protected paths, the release branches, the extra checks and the attempt the hub ordered); the
   device reports the outcome of an attempt with the item (`Item.auto_merge`), and the hub decides on it and on its
@@ -157,6 +159,7 @@ from agent_hub.sessions.derive import ENDING, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
+from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.conflict"
@@ -303,16 +306,12 @@ the later of both counts (PostgreSQL's `GREATEST` skips a null, so a row without
 `conflict_at` counts from `conflict_since`). A newer key that code reports within a running conflict keeps
 `conflict_since` and counts from the earlier key's `conflict_at`: told and bounded sooner, never later (migration
 `20261212151132_pr_watch_bound`)."""
-HUB_OUTCOME = (
-    "l.session_id IS NOT NULL AND EXISTS (SELECT 1 FROM hub.pr_involvement r WHERE r.wg_id = l.wg_id"
-    " AND r.epoch = l.epoch AND r.tag = l.tag AND r.session_id = l.session_id AND r.role = 'resolved_conflicts')"
-    " AND NOT EXISTS (SELECT 1 FROM hub.pr_involvement r WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch"
-    " AND r.tag = l.tag AND r.session_id = l.session_id AND r.role IN ('created', 'adopted'))"
-)
+HUB_OUTCOME = obligations.HUB_OUTCOME
 """A link of `hub.pr_link l` whose outcome the hub settles from the watch's reports (module docstring, "Outcomes the
 watch settles"):a device's link whose session ran `github.merge_base` on the pull request (`resolved_conflicts`) and
 neither created nor adopted it - the link `involvement.register` made, which no device reports to
-`POST /v1/device/pr-outcomes` (a device reports only the links of its own `github.create_pull_request`)."""
+`POST /v1/device/pr-outcomes` (a device reports only the links of its own `github.create_pull_request`). Kept in
+`agent_hub.tasks.obligations`, whose fix check leaves such a link out (its time is always the hub's)."""
 _ASSIGNED = (
     f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
     " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"

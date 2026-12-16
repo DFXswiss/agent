@@ -255,10 +255,6 @@ class FakeGitHub:
     async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int:
         raise AssertionError("nothing is ahead: `ahead` answers 0")
 
-    async def branch_head(self, repository: Repository, branch: str) -> str | None:
-        """No build rule here: the image builds of ADR-865 are tested in `test_builds.py`."""
-        raise AssertionError("no build rule")
-
 
 def _controller(tmp_path: Path, **changes: Any) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[str]]:
     spool = tmp_path / "spool"
@@ -390,6 +386,23 @@ def test_an_ended_check_of_an_older_area_is_audited_without_the_job_key(tmp_path
         "duration_ms",
         "workvm_id",
     }
+
+
+def test_an_ended_check_names_its_check_as_the_log_reference_when_the_area_does(tmp_path: Path) -> None:
+    """CI-LOGS (ADR-080 clarification of 2026-12-16): an area that names the check in its answer gets its `check_id` in
+    the `ended` row, the reference of the check's `ci.check` event with the failure tail; an area before it names none
+    (the test above), so it never gets the key it would refuse."""
+    control, link, _github, _clock, _logs = _controller(tmp_path)
+    _tick(control)
+    link.finish("ck-000000000001", "failed")
+    link.results["ck-000000000001"]["check_id"] = "ck-000000000001"
+    _tick(control, poll=False)
+    (ended,) = [audit for audit in link.audits if audit["detail"]["stage"] == "ended"]
+    assert (ended["result"], ended["detail"]["check_id"]) == ("failed", "ck-000000000001")
+    link.finish("ck-000000000002")
+    link.results["ck-000000000002"]["check_id"] = 5  # not a text: no key
+    _tick(control, poll=False)
+    assert all("check_id" not in audit["detail"] for audit in link.audits if audit is not ended)
 
 
 def test_an_ended_check_is_audited_once_and_only_under_a_task(tmp_path: Path) -> None:

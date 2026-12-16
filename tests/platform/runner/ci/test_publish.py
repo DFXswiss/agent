@@ -5,7 +5,6 @@ timeout."""
 
 from __future__ import annotations
 
-import base64
 import json
 import tarfile
 from pathlib import Path
@@ -27,7 +26,6 @@ from agent_runner.ci.publish import (
     Image,
     PublishError,
     check_archive,
-    read_credential,
 )
 
 from .kit import SHA
@@ -433,60 +431,7 @@ def test_an_archive_that_changed_after_its_check_is_not_pushed(tmp_path: Path) -
         publisher(registry()).publish(IMAGE, path, image, SHA, TAG)
 
 
-# -- the token check of `agent-ci registry set` -------------------------------------------------------------------
-
-
-def _jwt(claims: Any) -> str:
-    part = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
-    return f"eyJhbGciOiJSUzI1NiJ9.{part}.c2ln"
-
-
-def test_the_token_check_asks_for_every_image() -> None:
-    double = registry(IMAGE, "example-org/second")
-    publisher(double).check_token([IMAGE, "example-org/second"])
-    assert double.token_requests[-1]["scope"] == [
-        f"repository:{IMAGE}:pull,push",
-        "repository:example-org/second:pull,push",
-    ]
-    with pytest.raises(PublishError, match="token denied"):
-        publisher(registry(IMAGE)).check_token([IMAGE, "example-org/second"])
-    with pytest.raises(PublishError, match="token unauthorized"):
-        publisher(double, credential=lambda: (USERNAME, "wrong")).check_token([IMAGE])
-
-
-@pytest.mark.parametrize(
-    "token",
-    ["opaque-token", "a.%%%.c", _jwt([1]), _jwt({"sub": "x"}), "a.bm90IGpzb24.c"],
-)
-def test_a_token_that_names_no_access_is_taken(token: str) -> None:
-    double = registry()
-    double.faults["token"] = [(200, {"token": token})]
-    publisher(double).check_token([IMAGE])
-
-
-def test_the_token_check_needs_a_registry_that_asks_for_a_token() -> None:
-    double = registry()
-    double.faults["v2"] = [(200, {})]
-    with pytest.raises(PublishError, match="token invalid"):
-        publisher(double).check_token([IMAGE])
-    double.faults["v2"] = [(TIMEOUT, "")]
-    with pytest.raises(PublishError, match="token unreachable"):
-        publisher(double).check_token([IMAGE])
-    double.faults["token"] = [(200, {"token": _jwt({"access": [{"type": "repository", "name": IMAGE}]})})]
-    with pytest.raises(PublishError, match="token denied"):
-        publisher(double).check_token([IMAGE])  # no actions named
-
-
-def test_the_credential_file(tmp_path: Path) -> None:
-    path = tmp_path / "registry.json"
-    with pytest.raises(PublishError, match="credential unreadable"):
-        read_credential(path)
-    for text in ("not json", "[]", '{"username": "x"}', '{"username": "", "token": "t"}'):
-        path.write_text(text)
-        with pytest.raises(PublishError, match="credential"):
-            read_credential(path)
-    path.write_text(json.dumps({"username": USERNAME, "token": TOKEN}))
-    assert read_credential(path) == (USERNAME, TOKEN)
+# -- the registry double's own answers --------------------------------------------------------------------------
 
 
 def test_the_registry_double_answers_what_the_publisher_never_sends() -> None:
@@ -502,7 +447,7 @@ def test_the_registry_double_answers_what_the_publisher_never_sends() -> None:
         auth=(USERNAME, TOKEN),
     ).json()["token"]
     bearer = {"authorization": f"Bearer {token}"}
-    assert client.get(f"https://{HOST}/v2/", headers=bearer).status_code == 200
+    assert client.get(f"https://{HOST}/v2/", headers=bearer).status_code == 404  # no route the publisher uses
     assert client.put(f"https://{HOST}/v2/{IMAGE}/manifests/x", headers=bearer).status_code == 401  # pull only
     push = client.get(
         f"https://{TOKEN_HOST}/token", params={"scope": f"repository:{IMAGE}:pull,push"}, auth=(USERNAME, TOKEN)

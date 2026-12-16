@@ -52,6 +52,15 @@ describe('BootLoader', () => {
     expect(screen.getByRole('status', { name: 'Wird geladen' })).toBeInTheDocument();
   });
 
+  it('gives the mark a length as its height, never "auto", which the browser refuses for an svg attribute', () => {
+    loader('en');
+    const mark = screen.getByTestId('boot.loader.mark');
+    // 136 wide at the viewBox's 552:178, so the browser logs no "attribute height: Expected length" error
+    expect(mark.getAttribute('width')).toBe('136');
+    expect(mark.getAttribute('height')).toMatch(/^[0-9]+$/);
+    expect(Math.round((136 * 178) / 552)).toBe(Number(mark.getAttribute('height')));
+  });
+
   it('does not pause the loader without matchMedia', () => {
     const stubs = smilStubs();
     try {

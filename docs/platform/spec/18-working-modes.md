@@ -120,6 +120,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 - The test driver requests `github.list_identities` once and wakes the session with it.
 - A mode without a driver (`drivers: []`, as `auto_merge`) is never worked by `run_once`: what it changes is decided
   elsewhere (section 8).
+  The hub takes no driver report for it (`404 not_found`) and sends its `driver` in `task_modes` as null: a state the
+  hub keeps for such a mode (the coordinator's, ADR-1417) stays at the hub.
 
 ## 8. The mode `auto_merge`
 
@@ -135,7 +137,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   Since the owner's rule of 2026-12-15 ([ADR-1276](../adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md))
   the hub merges only a head in a class that changes nothing in production, with the mode on or off; since ADR-1316
   P5 the hub reads the class of every link itself (ADR-1276, addendum of 2026-12-16), and a head in no class waits
-  `not_eligible` (`no_class`) and a person merges it.
+  `not_eligible` (`no_class`, or why a declared class does not hold) and a person merges it.
+  The classes are tests only, a bug fix with its test and a feature behind a switch that stays off on staging and
+  production (ADR-1276, correction of 2026-12-16).
 - Every pull-request link whose own setting is `inherit` (the default) wants auto-merge, with or without the mode; a
   link set `on` wants it as well, a link set `off` never - `off` is the opt-out, and the link wins.
   A link is a **candidate** only when

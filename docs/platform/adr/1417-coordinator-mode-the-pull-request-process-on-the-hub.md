@@ -8,6 +8,7 @@ Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-s
   From then on the hub, not the model, decides every step of the task's pull request: it reads the head, the conflict state, both review runs and the checks from its own pull request state (ADR-1137), decides the next step with a fixed state machine and gives the task's session one bounded job at a time.
   The model only writes code, fixes findings and red checks, resolves conflicts and carries out the GitHub writes the hub names.
   Version 1 moves today's process 1:1 from the model to the hub: same steps, same order, same review, CI and Ready rules.
+  The one addition is the closing comment of a finished head, which the owner ordered for this mode (section "Owner decisions of 2026-12-16").
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -19,6 +20,8 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 - "alles, was statisch geht soll statisch sein": every step that needs no model is decided and sequenced by the hub.
 - "Zuerst auf statisch umbauen und dann optimieren.": version 1 ports today's process without redesigning it; optimizations come later in separate tasks (section "Later").
 - The reduction of the session brief for tasks in this mode comes in a follow-up pull request, not in this one.
+- The hub's static work includes the closing comment, in the words of the task's order: "write the closing comment from a template filled from the verdicts and check results".
+  Today's process has no such comment, so it is the one deliberate addition of version 1; everything else is ported unchanged.
 
 ## Context
 
@@ -46,10 +49,13 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 ### 2. Where it runs: only on the hub
 
 - The job `coordinator.sweep` of the hub (`agent_hub.coordinator.jobs`) decides every task with the mode on once a minute, each task in a transaction of its own, so no request waits behind it longer than one decision (ADR-1191 section 3).
+  It takes at most 500 tasks a pass, each pass going on after the last task of the one before, so none starves.
 - It reads only the hub's own tables (section "Context"); it calls no device and reads nothing on GitHub itself.
 - It keeps its state in `hub.task_mode.driver_state` of the task's mode row: the step, the pull request, the head, the round counter, the tries of a review run, the time the step began, whether the head got its closing comment, and the current job.
   The hub deletes nothing (E-66): the history of the row keeps every earlier state.
 - A new step is audited `task.mode_driver {mode, step}` by the hub.
+- The state stays at the hub: a mode without a device driver (`drivers: []`, `agent_hub.modes.catalog.driven`) gets no driver state in the device state (`driver` null) and takes no driver report of a device (`404`), so no device reads or overwrites what the hub decided.
+- A task whose decision fails is logged with its ID and left; the pass goes on with the other tasks.
 - The device decides nothing (E-76) and coordinates nothing (E-88): it fetches the job like every other notice and hands the hub's text unchanged to the session (section 5).
 - The task's pull request is the highest number among the pull requests it opened (link role `created`) or names in its title, among those the hub's reader keeps.
 
@@ -69,12 +75,17 @@ The steps, in the order of today's process:
 - Step: `review_1`, `review_2`
   - The hub: no valid Review 1 (then Review 2) comment names the head.
     It gives the job `review_1` / `review_2`.
+    As today, a review run posts its A38 comment only without a defect: its findings go to the session in the job, which fixes them and pushes a new head, whose review the hub orders again.
     No result within `REVIEW_WAIT`, or an invalid record posted after the job, gives the job once more; the second time it asks the person (`no_verdict`).
 - Step: `fixing`
-  - The hub: a review comment of the head reports defects (job `fix_review`), or a check of the head failed (job `fix_checks`); each counts a round.
+  - The hub: a review comment of the head reports defects (job `fix_review`; a Review 2 record or one a person posted), or a check of the head failed (job `fix_checks`); each counts a round.
     No new head within `FIX_WAIT` after the job asks the person (`no_push`).
 - Step: `checks`
   - The hub: both reviews of the head are clean and its checks are pending or not started; after `CHECKS_WAIT` it asks the person (`checks`).
+    The checks of the head are those auto-merge judges (`hub.core_pull_facts`, ADR-1316 P5), taken only while auto-merge itself may decide on them (`hubfacts.fresh`).
+    `fix_checks` comes only for a red check of the head (`red_checks`, the A38 verdicts left out), `closing` only when every check ran and passed (`checks`) and the light checks of the trusted lifecycle have a run (`light_missing` false); everything else waits.
+    The raw rollup `hub.core_pull.ci`, which counts the cancellers' skipped runs, never decides.
+    Auto-merge's build of these facts also takes the pull request of a task with the mode (`hubfacts._COORDINATED`), whatever auto-merge's setting of a link says and also for a pull request linked only by its title; the facts merge nothing by themselves.
 - Step: `closing`, `done`
   - The hub: both reviews are clean and the checks of the head passed: the job `closing` once per head, then `done`.
     From there the existing auto-merge of the hub takes over where it applies (ADR-695, ADR-1276); a person merges everything else.
@@ -90,6 +101,7 @@ Every new head goes through both review runs again, as today; the reduced review
 
 `ROUNDS` 10, `REVIEW_TRIES` 2, `REVIEW_WAIT` 4 hours, `FIX_WAIT` 2 hours, `CHECKS_WAIT` 6 hours, one pass a minute.
 They are the hub's decisions, constants of version 1, the values of ADR-840; they become settings with the first mode version that has settings (ADR-098 §4).
+A wait counts from the delivery of the job that started its step, since a job waits for a session whose turn has ended.
 
 ### 5. The jobs and how they reach the session
 
@@ -107,7 +119,8 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
 - Job: `conflict`
   - The session: `github.merge_base`, resolves the conflicts, commits with `merge: true` and pushes to the same branch; for a fork head it uses `github.rebase` of its own fork branch.
 - Job: `closing`
-  - The session: posts the closing comment the hub wrote, filled from the review comments and the checks of the head, and requests Ready (`github.update_pull_request` with `draft: false`), which the platform grants only under ADR-1298.
+  - The session: posts the closing comment the hub wrote, filled from the review comments and the checks of the head (the owner's addition above).
+    Ready follows the repository's own rules, as today: where the trusted `.github/pr-guard.json` gives Ready to its guard (`lifecycle.auto_ready`, as in DFXswiss/agent), the session requests nothing; elsewhere it requests `github.update_pull_request` with `draft: false`, which the platform grants only under ADR-1298.
 - Job: `ask`
   - The session: asks the person with `human.question` in the hub's words.
 
@@ -136,6 +149,7 @@ The session does not decide the next step; it ends its turn after each job.
 One line each, for separate tasks after the comparison with established systems:
 
 - The hub writes the label `ci`, the closing comment and Ready itself once D-1 is decided.
+- The hub keeps whether a repository's guard owns Ready (`lifecycle.auto_ready`) as a fact, so the closing job names the Ready step only where it applies.
 - The hub starts the review subagents itself instead of the session.
 - Review 1 and Review 2 in parallel where the rules allow it.
 - A merge queue or batching of finished pull requests.

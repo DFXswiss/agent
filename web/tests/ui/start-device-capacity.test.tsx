@@ -99,12 +99,13 @@ describe('the device capacity on the start page', () => {
       'Pro Stunde nach Person: du, Name noch nicht bekannt',
       'Pro Stunde nach Art: Claude-Sessions, Ubuntu-VMs, CI',
     ]);
-    // the axis of both in core hours: 7,200 core seconds are 2
+    // the axis of both in core hours, each label with its unit, so it reads without the data table: 7,200 core
+    // seconds are 2 core hours
     expect(
       within(hours)
         .getAllByTestId('uplot')
         .map((item) => item.getAttribute('data-axis')),
-    ).toEqual(['2', '2']);
+    ).toEqual(['2 Kernstunden', '2 Kernstunden']);
     // no figure of its own beside the six of the start page (C14)
     expect(within(hours).queryByTestId('monitoring.hours.figure')).toBeNull();
     expect(within(hours).queryByTestId('monitoring.hours.pending')).toBeNull();

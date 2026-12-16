@@ -49,12 +49,14 @@ BASE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,74}")
 class Guarded:
     """The facts of the guard (`automerge.Guarded` without the merge account): `draft_hold` (`none`, `held`, `pending`,
     `unavailable`), `review1` and `review2` (`clean`, `defects`, `missing`), and the people of the head (`people`: the
-    author and the posters of the counted comments, None when they cannot be read)."""
+    author and the posters of the counted comments, None when they cannot be read), and the texts of the counted
+    Review 1 and Review 2 comments (`bodies`, for the class they confirm: `declared.confirmation`)."""
 
     draft_hold: str
     review1: str = "missing"
     review2: str = "missing"
     people: frozenset[int] | None = None
+    bodies: tuple[str | None, str | None] = (None, None)
 
 
 @dataclass(frozen=True)
@@ -207,7 +209,7 @@ async def guarded(read: GitHubRead, repo: str, number: int, pull: Mapping[str, A
         first_head=reviews.first_head,
         first_created_at=reviews.first_created_at,
     )
-    return Guarded(hold, reviews.review1, reviews.review2, reviews.people)
+    return Guarded(hold, reviews.review1, reviews.review2, reviews.people, reviews.bodies)
 
 
 def _base_ref(pull: Mapping[str, Any]) -> object:

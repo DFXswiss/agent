@@ -4702,7 +4702,7 @@
     },
     "body_ci_check": {
       "type": "object",
-      "description": "one check of a pull request head on the platform's own CI, written by the CI area of the device that runs it whenever its state changes (ADR-691, docs/platform/spec/16-ci-runners.md section 18.1); the header's ref is the run (one head as the CI controller follows it), the session the one that bears the check. Only names, closed codes, times and counts: never the command, its environment or a line of its output; log names the size of the output, which goes with the check's VM (ADR-080 addendum of 2026-12-12); an event written before names the encrypted log (04-crypto.md section 4.12, its ref the job_id)",
+      "description": "one check of a pull request head on the platform's own CI, written by the CI area of the device that runs it whenever its state changes (ADR-691, docs/platform/spec/16-ci-runners.md section 18.1); the header's ref is the run (one head as the CI controller follows it), the session the one that bears the check. Only names, closed codes, times and counts, never the command or its environment; of the output only the masked failure tail of a red check (tail, at most 8 KiB, ADR-080 clarification of 2026-12-16); log names the size of the output, whose rest goes with the check's VM (ADR-080 addendum of 2026-12-12); an event written before names the encrypted log (04-crypto.md section 4.12, its ref the job_id)",
       "properties": {
         "repo": {
           "type": "string",
@@ -4840,6 +4840,19 @@
         },
         "log": {
           "$ref": "../ops/objects.json#/$defs/log_ref"
+        },
+        "tail": {
+          "description": "the failure tail of a check that ended failed, timed_out or error with a job: the last 8 KiB (8192 bytes of UTF-8) of the output of its one step, the check's command, secrets masked as [masked] by the runner before sealing (ADR-080 clarification of 2026-12-16, owner decision; agent_runner.ci.tail); absent (or null) for every other state, for a check without output and in an event of a runner before it. The hub stores no full log.",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,

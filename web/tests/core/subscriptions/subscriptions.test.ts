@@ -15,7 +15,6 @@ import { buildPlatformEntries } from '../../../src/core/log/entries';
 import { appendPlatform } from '../../../src/core/log/platform';
 import {
   ageParts,
-  emailUnknown,
   freeLevel,
   FULLEST,
   isFable,
@@ -36,6 +35,7 @@ import {
   sharedGroups,
   sharedOrg,
   sharedRows,
+  shownEmail,
 } from '../../../src/core/subscriptions/subscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../credentials/world';
 import { actor, idOf, seed } from '../log/world';
@@ -709,7 +709,7 @@ describe('names, colours, times and token files', () => {
     });
   });
 
-  it('calls the address unknown only for an own record that opened without one', () => {
+  it('shows the address of an own record, also once its login expired, and no placeholder without one', () => {
     const opened = operatorRow(
       operatorSubscription({
         label: 'x',
@@ -723,15 +723,25 @@ describe('names, colours, times and token files', () => {
       })!,
     );
     const record = { ...opened, key: id(1), source: 'record' as const, status: 'logged_in' as const, name: null };
-    expect(emailUnknown(record)).toBe(true);
-    expect(emailUnknown({ ...record, email: 'a@example.com' })).toBe(false);
+    const known = { ...record, email: 'a@example.com' };
+    // no address of its own (a setup token): nothing, no placeholder
+    expect(shownEmail(record)).toBeNull();
+    expect(shownEmail({ ...record, status: 'login_needed' })).toBeNull();
+    expect(shownEmail(known)).toBe('a@example.com');
+    // an expired login, one that needs a new login or holds no token any more keeps the address of its record
+    expect(
+      shownEmail({ ...known, status: 'login_needed', need: { cause: 'token_expired', blocker: 'manual', since: 0 } }),
+    ).toBe('a@example.com');
+    expect(shownEmail({ ...known, status: 'not_logged_in' })).toBe('a@example.com');
+    expect(shownEmail({ ...known, status: 'renewing' })).toBe('a@example.com');
     // the browser could not load it now, it does not verify, or it is still opening: nothing is said
-    expect(emailUnknown({ ...record, code: 'unavailable' })).toBe(false);
-    expect(emailUnknown({ ...record, status: 'unverifiable' })).toBe(false);
-    expect(emailUnknown({ ...record, opening: true })).toBe(false);
-    // a token file or a subscription of another owner has no address of its own
-    expect(emailUnknown(opened)).toBe(false);
-    expect(emailUnknown({ ...record, source: 'shared' })).toBe(false);
+    expect(shownEmail({ ...known, code: 'unavailable' })).toBeNull();
+    expect(shownEmail({ ...known, status: 'unverifiable' })).toBeNull();
+    expect(shownEmail({ ...known, opening: true })).toBeNull();
+    // a token file or a subscription of another owner shows no address
+    expect(shownEmail(opened)).toBeNull();
+    expect(shownEmail({ ...known, source: 'shared' })).toBeNull();
+    expect(shownEmail({ ...known, source: 'operator' })).toBeNull();
   });
 
   it('colours by what is left', () => {

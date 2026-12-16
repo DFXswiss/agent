@@ -13,10 +13,14 @@ The order of the steps is today's process of the harness rules, moved unchanged 
 4. A conflict GitHub reports for the head: the job `conflict` - unless auto-fix (ADR-1088) orders it, then the machine
    waits in `conflict`.
 5. Review 1, then Review 2 of the head (the newest comment of each run that names the head): none yet - the job
-   `review_1` / `review_2`, which the session starts as a subagent; no result within `REVIEW_WAIT`, or an invalid
-   record, starts the run once more, then `asked`; defects - the job `fix_review`.
-6. Both clean: the checks of the head. `success` - the job `closing` once per head, then `done`; `failure` - the job
-   `fix_checks`; still pending or none - `checks`, and `asked` after `CHECKS_WAIT`.
+   `review_1` / `review_2`, which the session starts as a subagent and whose findings it fixes in the same job (a run
+   posts its comment only without a defect, as today); no result within `REVIEW_WAIT`, or an invalid record, starts
+   the run once more, then `asked`; a record with defects (Review 2, or one a person posted) - the job `fix_review`.
+6. Both clean: the checks of the head as auto-merge judges them (`store.checks_of`). `success` - the job `closing` once
+   per head, then `done`; `failure` - the job `fix_checks`; still pending or none - `checks`, and `asked` after
+   `CHECKS_WAIT`.
+
+Every wait counts from the delivery of the job that started its step (`_began`).
 
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
@@ -241,9 +245,9 @@ def _review(facts: Facts, state: State, run: int, now: datetime, make_id: MakeId
     kind, review = (REVIEW_1, facts.review1) if run == 1 else (REVIEW_2, facts.review2)
     if state.step != kind:
         return _order(state, now, make_id, kind, tries=1, **_review_facts(facts, run))
-    since = cast(datetime, state.since)  # every step after `start` has its time
-    fresh_invalid = review is not None and review.at >= since  # an invalid record from before the job is no result
-    if not fresh_invalid and now - since <= REVIEW_WAIT:
+    began = _began(state)
+    fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
+    if not fresh_invalid and now - began <= REVIEW_WAIT:
         return state
     if state.tries >= REVIEW_TRIES:
         return _ask(state, now, make_id, NO_VERDICT, run=run)
@@ -286,9 +290,19 @@ def _step(state: State, step: str, now: datetime) -> State:
     return replace(state, step=step, since=now, tries=0)
 
 
+def _began(state: State) -> datetime:
+    """When the step's wait began: the delivery of the job that started the step (a job waits for a session whose
+    turn has ended, which can take long), else the step's own time (a step without a job: `checks`, `conflict` while
+    auto-fix orders it). The machine decides only on a delivered job (`decide`), so a step's job has its delivery."""
+    order, since = state.order, cast(datetime, state.since)  # every step after `start` has its time
+    if order is not None and order.at == since:
+        return cast(datetime, order.delivered_at)
+    return since
+
+
 def _waited(state: State, now: datetime, limit: timedelta, reason: str, make_id: MakeId) -> State:
-    """Wait in the step until `limit` after it began, then ask the person."""
-    if now - cast(datetime, state.since) <= limit:
+    """Wait in the step until `limit` after it began (`_began`), then ask the person."""
+    if now - _began(state) <= limit:
         return state
     return _ask(state, now, make_id, reason)
 

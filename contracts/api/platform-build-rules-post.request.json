@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-build-rules-post.request.json",
+  "title": "POST /v1/platform/build-rules request",
+  "description": "One version of a build rule of the image builds, signed by the platform root (03-api.md section 4.16a, ADR-538 section 4c point 1, 04-crypto.md section 4.15i); removed true (and rule null) ends the rule.",
+  "type": "object",
+  "properties": {
+    "item": {
+      "$ref": "#/$defs/build_rule"
+    }
+  },
+  "required": [
+    "item"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
+        },
+        "branch": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,1099}$"
+        },
+        "app": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "registry": {
+          "type": "string",
+          "pattern": "^[a-z0-9.-]{1,64}$"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[a-z0-9._/-]{3,255}$"
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 21600
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 1048576,
+          "maximum": 68719476736
+        }
+      },
+      "required": [
+        "task",
+        "repo",
+        "branch",
+        "app",
+        "registry",
+        "image",
+        "tag",
+        "cpus",
+        "timeout_seconds",
+        "max_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "build_rule": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "label": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "removed": {
+          "type": "boolean"
+        },
+        "rule": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/rule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "sig": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "label",
+        "removed",
+        "rule",
+        "created_at",
+        "sig"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

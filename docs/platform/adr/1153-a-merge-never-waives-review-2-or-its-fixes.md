@@ -73,6 +73,7 @@ Why they passed:
    Its state is `review` ("merged, review pending") while a review of the merged head is missing, stale, unread or of another model, `fix` ("merged, fix pending") once both reviews are there and Review 2 found a defect, and `met` when the reviews are there and, after a defect, the fix pull request merged.
    The fix pull request is another pull request of the same task whose merge came after the Review 2 defect was first seen (the first facts with `review2` `defects`), whenever it was opened; a pull request that merged before the defect was known fixes nothing.
    For a link that is its merge time at GitHub (`outcome_at`); the base of a link is repository data that stays on the device, and the task's pull requests target the base branch.
+   A link whose `outcome_at` may be the hub's time of a read of the conflict watch (ADR-608) is no fix: a link no device reports (a `github.merge_base` row), and a merge the hub booked from the watch while it waits for its device's review facts.
    For an obligation of a core pull request it is a core pull request of the same task into the same base, by its `merged_at`.
    The obligation and every change of it are append-only rows (E-66); nothing is removed.
 5. **The instruction.**

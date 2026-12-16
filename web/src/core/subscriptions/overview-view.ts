@@ -46,10 +46,11 @@ export function rowState({ row, account }: Entry): RowState {
   return account.figure.usable ? 'usable' : 'unusable';
 }
 
-/** The login a row offers: `check` or `login` for one that asks its owner (a record only: a token file is replaced by
- *  the operator on the device), `login` for a further subscription that holds no token, else none. */
+/** The login a row offers: `check` or `login` for one that asks its owner (a record or the second agent program's own
+ *  login: a token file is replaced by the operator on the device), `login` for a further subscription that holds no
+ *  token, else none. */
 export function rowAction(row: SubscriptionRow): 'login' | 'check' | null {
-  if (row.source !== 'record') return null;
+  if (row.source !== 'record' && row.source !== 'program') return null;
   if (asksOwner(row.status)) return row.status === 'check_needed' ? 'check' : 'login';
   return row.status === 'not_logged_in' && !row.primary ? 'login' : null;
 }

@@ -197,7 +197,9 @@ def store_driver(
 ) -> bool:
     """Keep the driver state a device reported while the mode is on; whether the mode is on. A report older than the
     stored one changes nothing; a new step name is audited (`task.mode_driver`), a report within the same step only
-    stored (the drivers' operations carry their own audit, ADR-098 section 4)."""
+    stored (the drivers' operations carry their own audit, ADR-098 section 4). Its only caller, the device route, takes
+    no report of a mode without a device driver (`catalog.driven`, ADR-1417), so no device ever overwrites what the
+    hub decided (rule E-76)."""
     row = connection.execute(
         "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'on' FOR UPDATE",
         (task.id, name),

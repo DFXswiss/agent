@@ -43,6 +43,7 @@ import {
   providerName,
   sharedGroups,
   sharedOrg,
+  startLoginPath,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
@@ -143,8 +144,9 @@ export function NeedLine({
   if (need === null) return null;
   const action = row.status === 'check_needed' ? 'check' : 'login';
   const label = t(`subscriptions.action.${action}`);
-  // a token file is replaced by the operator on the device: no login here
-  const asking = asksOwner(row.status) && row.source === 'record';
+  // a token file is replaced by the operator on the device: no login here (a record and the second agent program's
+  // own login log in, `startLoginPath`)
+  const asking = asksOwner(row.status) && (row.source === 'record' || row.source === 'program');
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
       <span>
@@ -155,7 +157,7 @@ export function NeedLine({
           <>
             {' – '}
             {onLogin === undefined ? (
-              <Link to={loginPath(row)} className={ACTION} data-testid="subscriptions.need.action">
+              <Link to={startLoginPath(row)} className={ACTION} data-testid="subscriptions.need.action">
                 {label}
               </Link>
             ) : (
@@ -226,12 +228,22 @@ export function Bar({
  * Why a subscription is "not verifiable" (ADR-082 section 9.14): that it is never usable and offered to no session,
  * and what the error catalog (06-web.md section 2.5) says about its code – for `author_not_writer` the one step that
  * re-signs a record a replaced agent of the user wrote last. The status with the code stands once, in place of the
- * figure (`subscriptions.account.none`). Nothing for any other subscription.
+ * figure (`subscriptions.account.none`). A row without a code - the hub's verdict alone, the second agent program's
+ * own login (`programRow`) - names no reason of the catalog: only that it is never usable. Nothing for any other
+ * subscription.
  */
 export function UnverifiableLine({ row }: { readonly row: SubscriptionRow }) {
   const { t, error } = useI18n();
   if (!unverifiable(row)) return null;
-  const code = String(row.code);
+  if (row.code === null)
+    return (
+      <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable">
+        <span className="text-xs text-gray-700" data-testid="subscriptions.unverifiable.why">
+          {t('subscription-login.status.unverifiable')}
+        </span>
+      </span>
+    );
+  const code = row.code;
   const reason = error(code);
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable" data-code={code}>
@@ -323,7 +335,7 @@ function Account({
   /** `li` in a plain list; `div` inside the `<li>` of a windowed list (`SharedRow`). */
   readonly as?: 'li' | 'div';
 }) {
-  const { t, age, rowName, rowTitle, emailText, sharedText, netText } = useTexts();
+  const { t, age, rowName, rowTitle, emailText, sharedText, netText, statusText } = useTexts();
   const when = useWhen();
   const { open, button, id } = useOpen();
   const { row, account } = entry;
@@ -334,7 +346,7 @@ function Account({
   // the accessible name of its bars (with the ID of another owner's subscription) and the name its line shows
   const name = rowName(row);
   const shownName = rowTitle(row);
-  // the address of its account, or "e-mail unknown" for an own record that names none
+  // the address its own record names, nothing without one (`shownEmail`)
   const email = emailText(row);
   // a subscription that needs something says since when itself (`NeedLine`), never "old"
   const old = read !== null && now - read > OLD_MS && row.need === null;
@@ -358,11 +370,7 @@ function Account({
         <span className="font-medium">{shownName}</span>
         {/* the address once: an unnamed subscription is named by it already */}
         {email !== null && email !== name && (
-          <span
-            className="text-gray-600"
-            data-testid="subscriptions.account.email"
-            data-known={row.email !== null ? 'yes' : 'no'}
-          >
+          <span className="text-gray-600" data-testid="subscriptions.account.email">
             {' '}
             {email}
           </span>
@@ -443,9 +451,7 @@ function Account({
           </span>
           {none !== null ? (
             <span className={NONE} data-testid="subscriptions.account.none">
-              {none === 'status'
-                ? t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })
-                : t(`subscriptions.${none}`)}
+              {none === 'status' ? statusText(row) : t(`subscriptions.${none}`)}
             </span>
           ) : (
             <>
@@ -477,9 +483,7 @@ function Account({
               data-testid="subscriptions.account.facts"
             >
               {/* the status where the line does not say it already (its need, or in place of the figure) */}
-              {row.need === null && none !== 'status' && (
-                <Fact name="status">{t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })}</Fact>
-              )}
+              {row.need === null && none !== 'status' && <Fact name="status">{statusText(row)}</Fact>}
               <Fact name="note">{row.note ?? '—'}</Fact>
               <Fact name="use">{sharing(t, row)}</Fact>
               <Fact name="listed">{t(`subscriptions.source.${row.source}`)}</Fact>
@@ -496,15 +500,15 @@ function Account({
                 {t('subscriptions.mine.link')}
               </Link>
             )}
-            {row.source === 'record' && (
+            {(row.source === 'record' || row.source === 'program') && (
               <Link
-                // the own subscription where its login lives (`loginPath`), a further one on the page "Manage
-                // subscriptions" of the category (ADR-642)
-                to={row.primary ? loginPath(row) : '/subscriptions/manage'}
+                // the own subscription and the second agent program's own login where their login lives
+                // (`loginPath`), a further one on the page "Manage subscriptions" of the category (ADR-642)
+                to={row.primary || row.source === 'program' ? loginPath(row) : '/subscriptions/manage'}
                 className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
                 data-testid="subscriptions.account.manage"
               >
-                {t(row.primary ? 'subscriptions.manage.own' : 'subscriptions.manage')}
+                {t(row.primary || row.source === 'program' ? 'subscriptions.manage.own' : 'subscriptions.manage')}
               </Link>
             )}
             {row.source === 'record' && (
