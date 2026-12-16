@@ -8,6 +8,7 @@ Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-s
   From then on the hub, not the model, decides every step of the task's pull request: it reads the head, the conflict state, both review runs and the checks from its own pull request state (ADR-1137), decides the next step with a fixed state machine and gives the task's session one bounded job at a time.
   The model only writes code, fixes findings and red checks, resolves conflicts and carries out the GitHub writes the hub names.
   Version 1 moves today's process 1:1 from the model to the hub: same steps, same order, same review, CI and Ready rules.
+  The one addition is the closing comment of a finished head, which the owner ordered for this mode (section "Owner decisions of 2026-12-16").
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -19,6 +20,8 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 - "alles, was statisch geht soll statisch sein": every step that needs no model is decided and sequenced by the hub.
 - "Zuerst auf statisch umbauen und dann optimieren.": version 1 ports today's process without redesigning it; optimizations come later in separate tasks (section "Later").
 - The reduction of the session brief for tasks in this mode comes in a follow-up pull request, not in this one.
+- The hub's static work includes the closing comment, in the words of the task's order: "write the closing comment from a template filled from the verdicts and check results".
+  Today's process has no such comment, so it is the one deliberate addition of version 1; everything else is ported unchanged.
 
 ## Context
 
@@ -114,7 +117,8 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
 - Job: `conflict`
   - The session: `github.merge_base`, resolves the conflicts, commits with `merge: true` and pushes to the same branch; for a fork head it uses `github.rebase` of its own fork branch.
 - Job: `closing`
-  - The session: posts the closing comment the hub wrote, filled from the review comments and the checks of the head, and requests Ready (`github.update_pull_request` with `draft: false`), which the platform grants only under ADR-1298.
+  - The session: posts the closing comment the hub wrote, filled from the review comments and the checks of the head (the owner's addition above).
+    Ready follows the repository's own rules, as today: where the trusted `.github/pr-guard.json` gives Ready to its guard (`lifecycle.auto_ready`, as in DFXswiss/agent), the session requests nothing; elsewhere it requests `github.update_pull_request` with `draft: false`, which the platform grants only under ADR-1298.
 - Job: `ask`
   - The session: asks the person with `human.question` in the hub's words.
 
@@ -143,6 +147,7 @@ The session does not decide the next step; it ends its turn after each job.
 One line each, for separate tasks after the comparison with established systems:
 
 - The hub writes the label `ci`, the closing comment and Ready itself once D-1 is decided.
+- The hub keeps whether a repository's guard owns Ready (`lifecycle.auto_ready`) as a fact, so the closing job names the Ready step only where it applies.
 - The hub starts the review subagents itself instead of the session.
 - Review 1 and Review 2 in parallel where the rules allow it.
 - A merge queue or batching of finished pull requests.

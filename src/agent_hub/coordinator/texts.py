@@ -74,12 +74,21 @@ CONFLICT_STEPS = (
     "3. Commit with merge: true and push to the same branch. A refusal (merge_unsupported for a fork head): use"
     " github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
 )
+READY = (
+    "2. Ready follows the repository's own rules, as today: where its trusted .github/pr-guard.json on the default"
+    " branch gives Ready to its guard (lifecycle.auto_ready), request nothing - the guard or a person marks it ready;"
+    " otherwise, while the pull request is a draft, request github.update_pull_request with draft false (the platform"
+    " grants it only under ADR-1298)."
+)
+"""Ready as today's rules have it (images/harness/RULES.md: "the draft stays open until the repository's own rules
+make it ready"; ADR-1298: the platform never marks ready where the guard owns Ready)."""
 CLOSING_STEPS = (
     "1. Both reviews of this head report no defect and every check of the head passed. Post this closing comment with"
     " github.comment, unchanged:",
-    "2. If the pull request is a draft, request github.update_pull_request with draft false; a refusal with ready_rule"
-    " means a person marks it ready: say so in one sentence.",
+    READY,
 )
+"""The closing job: the closing comment is the owner's order of 2026-12-16 for this mode (ADR-1417, "Owner decisions"),
+Ready follows the repository's own rules as today (`READY`)."""
 
 
 def _steps(order: Order, repo: str, number: int) -> list[str]:

@@ -251,6 +251,9 @@ def test_every_job_has_the_hub_s_text() -> None:
         f"Finished at head {HEAD[:12]}: Review 1 and Review 2 report no defect and every check of the head passed."
     )
     assert "- Review 2: comment 102" in comment
+    # Ready as today: nothing is requested where the repository's guard owns Ready (lifecycle.auto_ready)
+    assert texts.READY in closing
+    assert "request nothing - the guard or a person marks it ready" in closing
 
 
 def test_every_question_names_its_reason() -> None:
