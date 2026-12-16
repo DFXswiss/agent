@@ -2214,6 +2214,39 @@ def test_a_class_decides_and_the_audit_names_it(checkpoints: Checkpoints) -> Non
     ]
 
 
+@pytest.mark.parametrize("change", ["bugfix", "feature_off"])
+def test_a_declared_bug_fix_and_a_switched_feature_are_merged(checkpoints: Checkpoints, change: str) -> None:
+    """The owner's correction of 2026-12-16 (ADR-1276): "bug fixes und features hinter einem feature schalter soll er
+    auch direkt mergen". A finished head the hub's facts put in `bugfix` or `feature_off` is merged like `tests`; the
+    order names no class (the device words only `markdown` and `tests`), the audit does. Red before: `not_eligible`."""
+    by_default(checkpoints)
+    [found] = full(checkpoints, merge_item(facts(change_class=change)))
+    assert found["state"] == "merging"
+    assert "change_class" not in found["attempt"]
+    assert audit_rows(checkpoints.outbox.desk, store.AUDIT)[-1][3]["change_class"] == change
+
+
+def test_a_switch_turned_on_for_production_and_a_protected_path_are_not_merged(checkpoints: Checkpoints) -> None:
+    """A head whose declared `feature_off` turns a switch on for production is in no class and waits `not_eligible`
+    with the reason (`switch_on`) on the link, in the state and in the audit; a declared bug fix that changes a
+    protected path waits `protected_path`. A person merges both."""
+    by_default(checkpoints)
+    turned_on = facts(change_class="none", class_check="switch_on")
+    assert decided(checkpoints, merge_item(turned_on)) == [
+        {"state": "waiting", "reason": "not_eligible", "attempt": None}
+    ]
+    assert shown(checkpoints)["class_reason"] == "switch_on"
+    protected = facts(change_class="bugfix", head_key=NEW_HEAD, protected=True)
+    assert decided(checkpoints, merge_item(protected)) == [
+        {"state": "waiting", "reason": "protected_path", "attempt": None}
+    ]
+    rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
+    assert [(row[3]["reason"], row[3].get("change_class"), row[3].get("class_reason")) for row in rows] == [
+        ("not_eligible", None, "switch_on"),
+        ("protected_path", "bugfix", None),
+    ]
+
+
 @pytest.mark.parametrize(("value", "change", "named"), [("inherit", "markdown", True), ("on", "tests", False)])
 def test_the_order_of_a_classed_link_names_the_class_of_its_head(
     checkpoints: Checkpoints, value: str, change: str, named: bool

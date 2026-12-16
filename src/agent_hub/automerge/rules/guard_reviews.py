@@ -218,13 +218,16 @@ class Snapshot:
 class GuardReviews:
     """The review facts (`automerge.Guarded` without the merge account): `review1` and `review2` (`clean`, `defects`,
     `missing`), the people of the head (`people`: the author and the posters of the counted comments; None when they
-    cannot be read), and the head and time of the counted first run, which release a draft hold."""
+    cannot be read), the head and time of the counted first run, which release a draft hold, and the texts of the
+    counted first and second run (`bodies`, the hub's own: the class they confirm, `declared.confirmation`, ADR-1276
+    correction of 2026-12-16; None where none counts)."""
 
     review1: str = "missing"
     review2: str = "missing"
     people: frozenset[int] | None = None
     first_head: str = ""
     first_created_at: str = ""
+    bodies: tuple[str | None, str | None] = (None, None)
 
 
 def judged(comment: Mapping[str, Any] | None, head: str) -> str:
@@ -254,6 +257,12 @@ def poster(comment: Mapping[str, Any]) -> int | None:
     user = comment.get("user")
     ident = user.get("id") if isinstance(user, dict) else None
     return ident if type(ident) is int else None
+
+
+def _body(comment: Mapping[str, Any] | None) -> str | None:
+    """The text of a counted comment; None without one or without a text."""
+    body = None if comment is None else comment.get("body")
+    return body if isinstance(body, str) else None
 
 
 def people_of(author_id: object, comments: Iterable[Mapping[str, Any] | None]) -> frozenset[int] | None:
@@ -317,6 +326,7 @@ async def guard_reviews(
             people_of(snap.author_id, (first, second)),
             record.get("first_head", ""),
             record.get("first_created_at", ""),
+            (_body(first), _body(second)),
         )
     except RateLimited:
         raise

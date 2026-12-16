@@ -47,13 +47,14 @@ the condition's reason.
 - `quiet_time`: only when the link sets a quiet time; it passes once at least that many minutes have passed since the
   head's commit.
 
-`classed` is the class of the head (ADR-1276, rule of the owner of 2026-12-15): it holds only for a `change_class` of
-`CLASSES` - `markdown` or `tests`, which the hub's facts carry from the paths of the head (`hubfacts.change_class`)
-for every link (ADR-1316 P5) - and fails closed for `none`, facts without a class (None) and any other value. Every
-link a person did not set `off` is a candidate (owner decision of 2026-12-14, `agent_hub.automerge.store`
-"Candidate"), but only a head in a class may merge: `not_eligible` is missing while the head is in no class, right
-after the reasons without facts, so a head that can never merge shows why at once (`class_reason`). The classes
-`feature_off` and `bugfix` of ADR-1276 section 3 are not built yet: such a head is in no class and a person merges it.
+`classed` is the class of the head (ADR-1276, rule of the owner of 2026-12-15, corrected by the owner on 2026-12-16):
+it holds only for a `change_class` of `CLASSES` - `markdown` or `tests`, which the hub's facts carry from the paths of
+the head, or `bugfix` or `feature_off`, which the pull request declares, both reviews of the head confirm and the hub
+checks on mechanical facts only (`hubfacts.head_class`, `declared`), for every link (ADR-1316 P5) - and fails closed
+for `none`, facts without a class (None) and any other value. Every link a person did not set `off` is a candidate
+(owner decision of 2026-12-14, `agent_hub.automerge.store` "Candidate"), but only a head in a class may merge:
+`not_eligible` is missing while the head is in no class, right after the reasons without facts, so a head that can
+never merge shows why at once (`class_reason`, with the reason of a declared class that does not hold).
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -104,11 +105,23 @@ the reason is one of `agent_hub.automerge.reads.READ_REASONS`, which name why (A
 reason before them, is never decided any more and stays only on rows a previous hub wrote."""
 OUTCOMES = ("refused", "outdated", "stopped")
 """The reasons after an attempt (`refused`, `outdated`) and after three refusals of one head (`stopped`)."""
-CLASSES = ("markdown", "tests")
-"""The classes of a head that may merge automatically today (module docstring, ADR-1276): tests only, and the
-Markdown records of tests."""
-CLASS_REASONS = ("unread", "no_class", "not_asked")
-"""Why a head is in no class (`class_reason`, contracts/changes/ADR-1276.md), shown after `not_eligible`."""
+CLASSES = ("markdown", "tests", "bugfix", "feature_off")
+"""The classes of a head that may merge automatically (module docstring, ADR-1276 and its correction of 2026-12-16):
+tests only and the Markdown records of tests, which the paths decide, and a bug fix and a feature behind a switch that
+stays off on staging and production, which the pull request declares and the hub checks (`declared`)."""
+CLASS_REASONS = (
+    "unread",
+    "no_class",
+    "not_asked",
+    "class_declaration",
+    "class_unconfirmed",
+    "class_paths",
+    "bugfix_without_test",
+    "switch_on",
+    "switch_unread",
+)
+"""Why a head is in no class (`class_reason`, contracts/changes/ADR-1276.md), shown after `not_eligible`: the last six
+name why the class the pull request declares does not hold (`declared.REASONS`)."""
 METHODS = ("merge", "squash")
 """The merge methods the hub orders, in the order it prefers them (`method_of`): a merge commit keeps the reviewed,
 signed commits; a squash commit holds exactly the reviewed tree. A rebase is never ordered: it writes new commits that
@@ -143,8 +156,11 @@ class Facts:
     named_checks: str
     head_at: datetime
     change_class: str | None = None
-    """The class of the head (`markdown`, `tests`, `none`); None when the report carried none (a runner before the
-    classes)."""
+    """The class of the head (`markdown`, `tests`, `bugfix`, `feature_off`, `none`); None when the kept facts carry
+    none."""
+    class_check: str | None = None
+    """Why the class the pull request declares does not hold (`declared.REASONS`); None when it holds or none is
+    declared."""
     review1: str | None = None
     """The Review 1 comment the guard counts on the head: `clean`, `defects` or `missing`; None from a device that does
     not report it (module docstring)."""
@@ -178,9 +194,12 @@ def classed(facts: Facts) -> bool:
 def class_reason(facts: Facts, *, asked: bool = True) -> str:
     """The reason shown after `not_eligible` for a head in no class: without a reported class `not_asked` for a link
     whose class the hub asks no device for (`asked` false: set `on` or of a task with the mode) and `unread` for one it
-    asked (a runner before the classes); else `no_class` (`none`, or a word the hub does not know)."""
+    asked (a runner before the classes); the reason of a declared class that does not hold (`class_check`, one of
+    `CLASS_REASONS`); else `no_class` (`none`, or a word the hub does not know)."""
     if facts.change_class is None:
         return "unread" if asked else "not_asked"
+    if facts.class_check in CLASS_REASONS[3:]:
+        return str(facts.class_check)
     return "no_class"
 
 
