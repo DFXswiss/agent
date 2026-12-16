@@ -45,8 +45,8 @@ situations of the display.
   `outcome` `merged`, `closed` or `open` and GitHub's time `at`.
   The hub stores the outcome with the link
   (`pr_link.outcome`, `outcome_at`, `outcome_seen_at`).
-  While that device has not reported it, the hub books the outcome the conflict watch read (ADR-608), at the hub's
-  time of that read, and the device's later report brings GitHub's time.
+  While that device has not reported it, the hub books a merge the conflict watch read (ADR-608), at the hub's time of
+  that read, and the device's later report brings GitHub's time; a closed pull request waits for its device.
   A merged pull request booked so keeps its task open until the device reported the review facts (ADR-1153).
   Every minute the job `contexts.pulls_done` applies the rule below again to the tasks it may book, so a task closes
   also when no report arrives after its agent went idle.

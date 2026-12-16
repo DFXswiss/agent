@@ -671,11 +671,15 @@ def observe_core(connection: Connection, pull: Pull, now: datetime) -> Obligatio
 
 
 _FIX = (
-    "SELECT epoch, tag FROM hub.pr_link WHERE task_id = %s AND session_id IS NOT NULL AND outcome = 'merged'"
-    " AND outcome_at > %s AND NOT (wg_id = %s AND epoch = %s AND tag = %s) ORDER BY outcome_at, epoch, tag LIMIT 1"
+    "SELECT l.epoch, l.tag FROM hub.pr_link l WHERE l.task_id = %s AND l.session_id IS NOT NULL"
+    " AND l.outcome = 'merged' AND l.outcome_at > %s AND NOT (l.wg_id = %s AND l.epoch = %s AND l.tag = %s)"
+    f" AND NOT ({_UNREAD}) ORDER BY l.outcome_at, l.epoch, l.tag LIMIT 1"
 )
 """A fix pull request of an obligation: another link of the same task whose merge (`outcome_at`) came after the Review 2
-defect was first seen (`Obligation.defect_at`; module docstring, "State"), whenever it was opened."""
+defect was first seen (`Obligation.defect_at`; module docstring, "State"), whenever it was opened. A merged link that
+waits for its review facts (`_UNREAD`) is none yet: the hub may have booked it from the conflict watch, at its own time
+of the read, which says nothing of when GitHub merged it (`agent_hub.tasks.completion.settle_watched`); its device's
+report brings GitHub's time with the facts."""
 _CORE_FIX = (
     "SELECT p.number FROM hub.core_pull p JOIN hub.core_pull o ON o.repo_id = p.repo_id AND o.number = %s"
     " WHERE p.repo_id = %s AND p.number <> o.number AND p.state = 'merged' AND p.base = o.base AND p.merged_at > %s"

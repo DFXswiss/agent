@@ -9,8 +9,8 @@ and it derives the attention record of those tasks again (`blocked/conflict_unto
 
 `contexts.pr_watch_outcomes` (ADR-608, "Outcomes the watch settles"), every `UNTOLD_INTERVAL_SECONDS`, books the outcome
 of a session's link from the watch's kept state - of a link a device's `github.merge_base` made, which no device reports
-to `POST /v1/device/pr-outcomes`, and of every other one its device has not reported yet - and books its task completed
-by that route's rule (`completion.settle_watched`).
+to `POST /v1/device/pr-outcomes`, and the merge of every other one its device has not reported yet - and books its
+task completed by that route's rule (`completion.settle_watched`).
 
 `contexts.pulls_done` (HOT-53, "Reconciliation" of `agent_hub.tasks.completion`), every `UNTOLD_INTERVAL_SECONDS`,
 applies that rule again to the open tasks whose pull requests all ended and on which no agent works, so a task closes

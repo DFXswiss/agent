@@ -81,8 +81,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   settle_watched`): `merged` or `closed` becomes the link's outcome, a later read `clean` or `conflict` of a link it
   booked `closed` makes it open again (such a link stays assigned while its task is open), each audited `pr.outcome`
   with the hub as actor, and the task is booked completed by the rule of `POST /v1/device/pr-outcomes`. The job books
-  the watch's `merged` or `closed` of every other link of a session as well while its device has not reported it
-  (HOT-53, 2026-12-16); a merged one waits for that device's review facts (ADR-1153).
+  the watch's `merged` of every other link of a session as well while its device has not reported it (HOT-53,
+  2026-12-16), never its `closed`; such a merge waits for that device's review facts (ADR-1153).
 - **Auto-merge** (ADR-695 section 10): the assignment item of a link that is a candidate carries `auto_merge` (the
   merge account, the protected paths, the release branches, the extra checks and the attempt the hub ordered); the
   device reports the outcome of an attempt with the item (`Item.auto_merge`), and the hub decides on it and on its
