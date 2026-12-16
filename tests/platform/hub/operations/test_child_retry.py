@@ -16,7 +16,9 @@ import pytest
 from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.operations import placement
 from agent_hub.scheduler import jobs, settings
+from agent_hub.sessions.child_retry import RECONCILE_HINT as RECONCILE
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor
@@ -71,6 +73,19 @@ def _attempts(ops: Ops, first: str) -> list[tuple[str, str, str | None, str | No
     ]
 
 
+def _reconciles(published: MemoryPublisher, device: Actor | None = None) -> list[dict[str, Any]]:
+    """The `reconcile` hints sent (to `device`), checked against their contract. `hints` of the tasks suites keeps only
+    the hints of its `HINT_SCHEMAS` (`session.start`, `session.control`, `prompt`), never `reconcile`."""
+    found = []
+    for entry in published.items():
+        if entry.audience.kind == "device" and entry.frame == RECONCILE:
+            frame = {"type": entry.frame, **entry.data}
+            contracts_registry().validate("ws/device/reconcile.json", frame)
+            if device is None or str(entry.audience.id) == device.id:
+                found.append(frame)
+    return found
+
+
 def _state(ops: Ops, device: Actor) -> dict[str, Any]:
     response = ops.fleet.client(device).get("/v1/device/state")
     assert response.status_code == 200, response.text
@@ -97,7 +112,7 @@ def test_a_refused_child_gets_an_attempt_on_another_device(ops: Ops, published: 
         (attempt,)
     ]
     assert hints(published, other, "session.start") == [{"type": "session.start", "session_id": attempt}]
-    assert hints(published, ops.device, "reconcile") != []
+    assert _reconciles(published, ops.device) != []
     # the parent's device sees the attempt with the chain and the request
     listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
     assert (listed[attempt]["retry_of"], listed[attempt]["operation_id"]) == (child, operation)
@@ -162,6 +177,36 @@ def test_a_device_that_reads_its_state_only_after_hours_still_gets_the_decision(
     assert _state(ops, ops.device)["refused_children"] == []
 
 
+def test_the_decision_names_the_attempt_of_each_refusal_whatever_the_clock_of_the_childs_creation(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The attempt of a refused child is found by the time of its refusal, which the refusal's transaction also gives
+    the attempt (`agent_hub.operations.remote.REFUSED_SQL`), never by the child's own creation: a child created by a
+    hub process whose clock ran ahead still names its attempt, and each refusal of a chain names its own next
+    attempt."""
+    monkeypatch.setattr(settings, "capacity_refusals", lambda: 5)
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, other, 3)
+    _task, _parent, _operation, child = _child(ops)
+    _refuse(ops, child)
+    (first_attempt,) = [found[0] for found in _attempts(ops, child)]
+    # the child's creation as a hub process saw it whose clock ran a minute ahead of the one that stored the refusal
+    ops.desk.execute(
+        "UPDATE hub.session SET created_at = created_at + interval '1 minute' WHERE id = %s", child
+    )
+    assert _state(ops, ops.device)["refused_children"] == [{"session_id": child, "attempt_id": first_attempt}]
+    # the attempt is refused in turn: the child keeps its attempt, the attempt names the next one
+    ops.scene.sessions[first_attempt] = ops.scene.sessions[child]
+    ops.hub.clock.advance(1)
+    _refuse(ops, first_attempt, device=other)
+    second_attempt = _attempts(ops, child)[1][0]
+    assert _state(ops, ops.device)["refused_children"] == [
+        {"session_id": child, "attempt_id": first_attempt},
+        {"session_id": first_attempt, "attempt_id": second_attempt},
+    ]
+
+
 def test_no_attempt_for_a_closed_task_or_an_ending_parent(ops: Ops) -> None:
     other = ops.scene.other_device
     _announce(ops, ops.device, other)
@@ -171,7 +216,8 @@ def test_no_attempt_for_a_closed_task_or_an_ending_parent(ops: Ops) -> None:
     _refuse(ops, child)
     assert _attempts(ops, child) == []
     task2, _parent2, _operation2, child2 = _child(ops)
-    ops.desk.execute("UPDATE hub.task SET state = 'closed' WHERE id = %s", task2)
+    # closed as the store closes a task: `closed_at` with the state (the check `task_check` of hub.task, 0001_hub.sql)
+    ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task2)
     _refuse(ops, child2)
     assert _attempts(ops, child2) == []
     assert task != task2
@@ -267,7 +313,7 @@ def test_a_waiting_attempt_takes_instructions_and_ends_with_its_parent(ops: Ops,
     assert ops.desk.rows("SELECT session_id::text FROM hub.child_prompt WHERE operation_id = %s", instruct) == [
         (attempt,)
     ]
-    assert hints(published, kind="reconcile") == []
+    assert _reconciles(published) == []
     ops.desk.walk(parent, "stopping", "stopped")
     assert ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", attempt) == [("stopped",)]
 
