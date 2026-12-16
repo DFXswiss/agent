@@ -2726,7 +2726,18 @@ blocks (§12.3c).
 - **Focus and announcements**: the control a write came from keeps the focus through the pending state, after the
   hub's answer and after "Dismiss" of a refusal; a picker or menu that closes gives it back to its button; the focus
   never falls to the body.
-  Each event (pending, accepted, refused) is said once by the part's polite live region; a refusal is no alert.
+  The step that asks for a resolution takes the focus on its group while the resolutions are read, the retry when
+  their read failed ("Read the resolutions again"), the first resolution once they arrive while the focus is still in
+  the step; Escape cancels it from anywhere in it and gives the focus back to the status button.
+  Each event (pending, accepted, refused) is said once by the part's polite live region, also an event that says the
+  same as the one before (its text stands in a node of its own); a refusal is no alert.
+  A move is said by the status it leads to, as the lozenge shows it, never by the transition's name; a type, a colour
+  and a parent are said in words of their own change.
+  An open status menu keeps its items until it closes, also when the task changes meanwhile; a move chosen from it the
+  hub judges again.
+  The parent picker's live region says where a search stands once the typing rested, never "Searching" with every key.
+  While the children are read their block keeps the space of the rows the hub counted (the per-reader object), so the
+  page below does not jump.
   Motion follows `prefers-reduced-motion` (the pending mark of WM-06).
 - **Reads**: the page waits for nothing new: the children and the types are read beside the page's reads, each part
   shows its own loading state, and the content stands as before.

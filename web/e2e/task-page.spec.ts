@@ -81,8 +81,27 @@ test('the tab Details in two columns shows status, type, parent, epic, key and t
   page,
   baseURL,
 }, info) => {
+  // no attribute the browser refuses (the boot loader's SVG height was "auto", logged at the page's load)
+  const refusedAttributes: string[] = [];
+  page.on('console', (message) => {
+    if (/attribute .*Expected/.test(message.text())) refusedAttributes.push(message.text());
+  });
   const { seed } = await setUp(page, baseURL!);
+  // the children's read answers after 400 ms: the block keeps the space of the rows the hub counted meanwhile, so the
+  // page below does not jump when they arrive (calm pages)
+  const childrenRead = (url: URL) => url.pathname.endsWith('/tasks') && url.searchParams.get('order') === 'rank';
+  await page.route(childrenRead, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await route.continue();
+  });
   await openTask(page, seed, seed.story);
+  const block = page.getByTestId('task.details.content').getByTestId('task.children');
+  await expect(block.getByTestId('task.children.skeleton.row')).toHaveCount(2);
+  const waiting = (await block.boundingBox())!.height;
+  await expect(block.getByTestId('task.children.item')).toHaveCount(2);
+  const shown = (await block.boundingBox())!.height;
+  expect(Math.abs(shown - waiting)).toBeLessThanOrEqual(shown * 0.35);
+  await page.unroute(childrenRead);
   await expect(page.getByTestId('task.title')).toHaveText('PAY-2 Checkout page');
   const status = page.getByTestId('task.details.status');
   const content = page.getByTestId('task.details.content');
@@ -112,6 +131,7 @@ test('the tab Details in two columns shows status, type, parent, epic, key and t
   await picture(page, info, '01-two-columns', page.getByTestId('task.tabs'));
   await picture(page, info, '02-detail-column', side);
   await picture(page, info, '03-children', children);
+  expect(refusedAttributes).toEqual([]);
 });
 
 test('the status button moves through the hub by keyboard: pending, accepted, refused in words, a resolution asked for', async ({
@@ -193,14 +213,45 @@ test('the status button moves through the hub by keyboard: pending, accepted, re
   await expect(refused).toHaveCount(0);
   expect(await focused(page)).toBe('task.status.button');
 
-  // "Ship it" needs a resolution: the page asks for one and moves with it
+  // "Ship it" needs a resolution. While the resolutions are read the step holds the focus (never the body) and Escape
+  // cancels; when their read fails, the focus is on the retry, which names what it reads
   await openTask(page, seed, seed.bug);
   await openTask(page, seed, seed.story);
+  const step = page.getByTestId('task.status.resolution');
+  const resolutions = `**/v1/orgs/${seed.org}/resolutions`;
+  let resume: () => void = () => undefined;
+  const slow = new Promise<void>((resolve) => (resume = resolve));
+  await page.route(resolutions, async (route) => {
+    await slow;
+    await route.continue();
+  });
   await button.focus();
   await page.keyboard.press('Enter');
   await menu.getByRole('menuitem', { name: 'Ship it' }).focus();
   await page.keyboard.press('Enter');
-  const step = page.getByTestId('task.status.resolution');
+  await expect(page.getByTestId('task.status.resolution.loading')).toBeVisible();
+  expect(await focused(page)).toBe('task.status.resolution.group');
+  await page.keyboard.press('Escape');
+  await expect(step).toHaveCount(0);
+  expect(await focused(page)).toBe('task.status.button');
+  resume();
+  await page.unroute(resolutions);
+  await page.route(resolutions, (route) => route.abort());
+  await page.keyboard.press('Enter');
+  await menu.getByRole('menuitem', { name: 'Ship it' }).focus();
+  await page.keyboard.press('Enter');
+  const retry = page.getByTestId('task.status.resolution.retry');
+  await expect(retry).toHaveText('Read the resolutions again');
+  await expect.poll(() => focused(page)).toBe('task.status.resolution.retry');
+  await page.keyboard.press('Escape');
+  await expect(step).toHaveCount(0);
+  expect(await focused(page)).toBe('task.status.button');
+  await page.unroute(resolutions);
+
+  // with the resolutions read, the page asks for one and moves with it
+  await page.keyboard.press('Enter');
+  await menu.getByRole('menuitem', { name: 'Ship it' }).focus();
+  await page.keyboard.press('Enter');
   await expect(step.getByRole('group', { name: 'Resolution for Ship it' })).toBeVisible();
   await expect(step.getByLabel("Won't do")).toBeFocused();
   await picture(page, info, '07-resolution-asked', step);
@@ -211,7 +262,8 @@ test('the status button moves through the hub by keyboard: pending, accepted, re
   await expect(page.getByTestId('task.status.lozenge')).toHaveText('Shipped');
   expect(await focused(page)).toBe('task.status.button');
   // the move into a done status closed the task, as "completed" does (ADR-906 section 1)
-  await expect(page.getByTestId('task.status.live')).toHaveText('PAY-2 Checkout page is now in Ship it.');
+  // the announcement names the status the task is in, as the lozenge shows it, never the transition "Ship it"
+  await expect(page.getByTestId('task.status.live')).toHaveText('PAY-2 Checkout page is now in Shipped.');
 });
 
 test('the type, the parent and the epic colour change through the hub, by keyboard, and the hub refusals are words', async ({

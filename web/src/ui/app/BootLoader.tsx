@@ -27,7 +27,8 @@ export function BootLoader() {
         ref={svg}
         xmlns="http://www.w3.org/2000/svg"
         width="136"
-        height="auto"
+        // the height of the view box at that width (an SVG length: "auto" is none, and the browser logs an error)
+        height="44"
         viewBox="-4 -4 552 178"
         fill="none"
         aria-hidden="true"
