@@ -2261,6 +2261,17 @@
   },
   "src/agent_runner/notices/delivery.py": {
    "TEXT_MAX": "size"
+  },
+  "src/agent_hub/workplan/routes.py": {
+   "NUMBER_MAX": "integer"
+  },
+  "src/agent_hub/workplan/store.py": {
+   "DAYS_MAX": "time",
+   "LIST_MAX": "page",
+   "POINTS_MAX": "integer"
+  },
+  "src/agent_hub/workplan/view.py": {
+   "PAGE_MAX": "page"
   }
  },
  "slices": {
@@ -2981,7 +2992,23 @@
    "/$defs/workflow_summary/properties/live_statuses/maximum": "open",
    "/$defs/workflow_summary/properties/live_transitions/maximum": "open",
    "/$defs/workflow_summary/properties/version/maximum": "integer",
-   "/$defs/workflow_transition/properties/conditions/maxItems": "open"
+   "/$defs/workflow_transition/properties/conditions/maxItems": "open",
+   "/$defs/board_summary/properties/estimate/maximum": "integer",
+   "/$defs/board_view_column/properties/estimate/maximum": "integer",
+   "/$defs/sprint/properties/number/maximum": "open",
+   "/$defs/sprint_health/properties/days/anyOf/0/properties/elapsed/maximum": "time",
+   "/$defs/sprint_health/properties/days/anyOf/0/properties/remaining/maximum": "time",
+   "/$defs/sprint_health/properties/days/anyOf/0/properties/total/maximum": "time",
+   "/$defs/sprint_health/properties/estimate/properties/completed/maximum": "integer",
+   "/$defs/sprint_health/properties/estimate/properties/inProgress/maximum": "integer",
+   "/$defs/sprint_health/properties/estimate/properties/todo/maximum": "integer",
+   "/$defs/sprint_health/properties/estimate/properties/total/maximum": "integer",
+   "/$defs/sprint_health/properties/tasks/properties/completed/maximum": "integer",
+   "/$defs/sprint_health/properties/tasks/properties/inProgress/maximum": "integer",
+   "/$defs/sprint_health/properties/tasks/properties/todo/maximum": "integer",
+   "/$defs/sprint_health/properties/tasks/properties/total/maximum": "integer",
+   "/$defs/task_reader/properties/points_children/anyOf/0/maximum": "integer",
+   "/$defs/task_reader/properties/points_total/anyOf/0/maximum": "integer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -3448,7 +3475,8 @@
    "/$defs/vm_upgrade/properties/sessions/maxItems": "answer",
    "/$defs/board_wip/maximum": "integer",
    "/$defs/estimate_seconds/maximum": "integer",
-   "/$defs/work_seconds/maximum": "time"
+   "/$defs/work_seconds/maximum": "time",
+   "/$defs/story_points/maximum": "integer"
   },
   "contracts/credentials/claude_subscription.json": {
    "/$defs/mailbox/properties/imap_port/maximum": "integer",
@@ -4438,6 +4466,41 @@
   "contracts/api/device-notices.response.json": {
    "/properties/notices/items/properties/covers/maxItems": "answer",
    "/properties/notices/maxItems": "page"
+  },
+  "contracts/api/org-board-backlog-tasks.response.json": {
+   "/properties/estimate/maximum": "integer",
+   "/properties/readers/maxItems": "page",
+   "/properties/tasks/maxItems": "page",
+   "/properties/total/maximum": "integer"
+  },
+  "contracts/api/org-board-backlog.response.json": {
+   "/properties/backlog/properties/count/maximum": "integer",
+   "/properties/backlog/properties/estimate/maximum": "integer",
+   "/properties/backlog/properties/tasks/maxItems": "page",
+   "/properties/readers/maxItems": "page",
+   "/properties/sprints/items/properties/count/maximum": "integer",
+   "/properties/sprints/items/properties/estimate/maximum": "integer",
+   "/properties/sprints/items/properties/tasks/maxItems": "page",
+   "/properties/sprints/maxItems": "open",
+   "/properties/sprints_planned/maximum": "open"
+  },
+  "contracts/api/org-board-sprints.response.json": {
+   "/properties/next_before/anyOf/0/maximum": "open",
+   "/properties/sprints/maxItems": "page",
+   "/properties/total/maximum": "integer"
+  },
+  "contracts/api/org-sprint-archive.response.json": {
+   "/properties/to_backlog/maximum": "integer"
+  },
+  "contracts/api/org-sprint-complete.response.json": {
+   "/properties/moved/maximum": "integer",
+   "/properties/to_backlog/maximum": "integer"
+  },
+  "contracts/api/org-sprint-unarchive.response.json": {
+   "/properties/to_backlog/maximum": "integer"
+  },
+  "contracts/audit/sprint.put.json": {
+   "/properties/number/maximum": "open"
   }
  }
 }

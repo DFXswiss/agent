@@ -212,5 +212,5 @@ def test_the_trigger_keeps_a_previous_release_s_writes_valid(desk: Desk) -> None
     closed = active(desk, board)
     ok(act(desk, closed, "complete"))
     (task,) = in_topic(desk, topic_id, 1)
-    with pytest.raises(Exception, match="task_sprint_closed|closed or archived"):
+    with pytest.raises(Exception, match=r"task_sprint_closed|closed or archived"):
         desk.execute("UPDATE hub.task SET sprint_id = %s WHERE id = %s", closed, task)

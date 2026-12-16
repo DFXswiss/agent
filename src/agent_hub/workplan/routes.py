@@ -2,23 +2,25 @@
 the feature `work_management`: while it is off in the hub's environment the app is built without them
 (`agent_hub.http.routing.served_routes`).
 
-| Route | Right | |
-|---|---|---|
-| `GET /v1/orgs/{org}/boards/{board}/sprints?state&archived&before&limit` | `org:member` | → `{sprints, next_before, total}`, newest number first |
-| `GET /v1/orgs/{org}/sprints/{sprint}` | `org:member` | → `{sprint}` |
-| `PUT /v1/orgs/{org}/sprints/{sprint}` | `org:member`, write | `{board_id?, start_date?, end_date?}` → `{sprint}` |
-| `POST /v1/orgs/{org}/sprints/{sprint}/start` | `org:member`, write | `{start_date, end_date}` → `{sprint}` |
-| `POST /v1/orgs/{org}/sprints/{sprint}/complete` | `org:member`, write | `{to_sprint_id?}` → `{sprint, moved, to_backlog}` |
-| `POST /v1/orgs/{org}/sprints/{sprint}/archive`, `…/unarchive` | `org:member`, write | `{}` → `{sprint, to_backlog}` |
-| `GET /v1/orgs/{org}/sprints/{sprint}/health?tz` | `org:member` | → `{health}` |
-| `GET /v1/orgs/{org}/boards/{board}/backlog?query&tz` | `org:member` | → `{board, sprints, backlog, sprints_planned, readers}` |
-| `GET /v1/orgs/{org}/boards/{board}/backlog/tasks?sprint&query&tz&cursor&limit` | `org:member` | → `{tasks, readers, next_cursor, total, estimate}` |
+Every route needs `org:member`; a write needs write access as well (`agent_hub.workplan.store`).
+
+- `GET /v1/orgs/{org}/boards/{board}/sprints?state&archived&before&limit` -> `{sprints, next_before, total}`, newest
+  number first.
+- `GET /v1/orgs/{org}/sprints/{sprint}` -> `{sprint}`.
+- `PUT /v1/orgs/{org}/sprints/{sprint}` (write) `{board_id?, start_date?, end_date?}` -> `{sprint}`.
+- `POST /v1/orgs/{org}/sprints/{sprint}/start` (write) `{start_date, end_date}` -> `{sprint}`.
+- `POST /v1/orgs/{org}/sprints/{sprint}/complete` (write) `{to_sprint_id?}` -> `{sprint, moved, to_backlog}`.
+- `POST /v1/orgs/{org}/sprints/{sprint}/archive` and `.../unarchive` (write) `{}` -> `{sprint, to_backlog}`.
+- `GET /v1/orgs/{org}/sprints/{sprint}/health?tz` -> `{health}`.
+- `GET /v1/orgs/{org}/boards/{board}/backlog?query&tz` -> `{board, sprints, backlog, sprints_planned, readers}`.
+- `GET /v1/orgs/{org}/boards/{board}/backlog/tasks?sprint&query&tz&cursor&limit` -> `{tasks, readers, next_cursor,
+  total, estimate}`.
 
 Unknown, malformed and forbidden IDs of a read answer `404 not_found` alike; a write runs in one transaction, its
 frames and notifications are sent after the commit, and a deadlock with another writer of the tasks it moves is `409
 conflict` (`agent_hub.workitems.store.concurrent`), never a failure. Every number, text and list of a request is
-bounded by the constants of `agent_hub.workplan.store` and `agent_hub.workplan.view` (`400 request_invalid` beyond them).
-The rules are `agent_hub.workplan.store` and `agent_hub.workplan.view`.
+bounded by the constants of `agent_hub.workplan.store` and `agent_hub.workplan.view` (`400 request_invalid` beyond
+them). The rules are `agent_hub.workplan.store` and `agent_hub.workplan.view`.
 """
 
 from __future__ import annotations
@@ -39,10 +41,10 @@ from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.sessions.effects import Effects
-from agent_hub.workplan import store, view
 from agent_hub.tasks import days
 from agent_hub.workgroups.routes import path_id
 from agent_hub.workitems.store import concurrent
+from agent_hub.workplan import store, view
 
 router = HubRouter()
 Day = Annotated[str, Field(max_length=10)]

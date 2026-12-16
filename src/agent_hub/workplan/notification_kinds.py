@@ -1,9 +1,8 @@
 """The notification kind of a sprint's start and end (ADR-906 section 9; work package WM-07), registered with the
 mechanism of WM-16a (`agent_hub.notifications.kinds`, `<area>/notification_kinds.py:KINDS`).
 
-| kind | to | `ref` | `detail` | preference |
-|---|---|---|---|---|
-| `sprint.state` | the assignees of a sprint's tasks: the sprint started or was completed | `<by>:<state>:<sprint>` | `{by, state, sprint_id}` | `sprint` |
+- kind `sprint.state`, preference `sprint`: to the assignees of a sprint's tasks when the sprint started or was
+  completed; `ref` `<by>:<state>:<sprint>`, `detail` `{by, state, sprint_id}`.
 
 `<by>` is the person who started or completed the sprint; `<state>` is `started` or `completed`; `<sprint>` the
 sprint's ID, whose name the client opens from the sealed `sprint.profile`. A row names the first task of the

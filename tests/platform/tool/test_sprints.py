@@ -101,7 +101,9 @@ def test_profiles_that_are_locked_unopened_or_out_of_form(monkeypatch: pytest.Mo
         ],
     )
     assert sprints.profiles(Hub({}), ORG) == {SPRINT: None, NEXT: None, BOARD: None, TASK: None, ORG: None}  # type: ignore[arg-type]
-    _events(monkeypatch, [{"ref": SPRINT, "body": {"name": "Sprint 1"}}, {"ref": NEXT, "body": {"name": "B", "goal": "G"}}])
+    _events(
+        monkeypatch, [{"ref": SPRINT, "body": {"name": "Sprint 1"}}, {"ref": NEXT, "body": {"name": "B", "goal": "G"}}]
+    )
     found = sprints.profiles(Hub({}), ORG)  # type: ignore[arg-type]
     assert found == {SPRINT: {"name": "Sprint 1"}, NEXT: {"name": "B", "goal": "G"}}
     assert sprints.named({"sprint_id": SPRINT}, found) == {
@@ -141,7 +143,11 @@ def test_show_reads_the_health_on_this_machines_day(monkeypatch: pytest.MonkeyPa
         }
     )
     found = sprints.sprint_show(hub, ORG, SPRINT)  # type: ignore[arg-type]
-    assert (found["health"], found["tz"], found["sprint"]["names_locked"]) == ({"days": {"total": 14}}, "Europe/Zurich", False)
+    assert (found["health"], found["tz"], found["sprint"]["names_locked"]) == (
+        {"days": {"total": 14}},
+        "Europe/Zurich",
+        False,
+    )
     assert hub.calls[1][1].endswith("/health?tz=Europe%2FZurich")
 
 
@@ -164,7 +170,13 @@ def test_save_creates_a_sprint_and_seals_its_profile(monkeypatch: pytest.MonkeyP
     posted = _events(monkeypatch, [])
     hub = Hub({"PUT /v1/orgs/": lambda body: {"sprint": _sprint(**body)}})
     found = sprints.sprint_save(
-        hub, ORG, board=BOARD, name="Sprint 1", goal="Ship it", start="2026-12-14", end="2026-12-27"  # type: ignore[arg-type]
+        hub,
+        ORG,
+        board=BOARD,
+        name="Sprint 1",
+        goal="Ship it",
+        start="2026-12-14",
+        end="2026-12-27",  # type: ignore[arg-type]
     )
     ((_method, path, body),) = hub.calls
     ref = path.rsplit("/", 1)[1]
@@ -321,7 +333,7 @@ def test_plan_writes_the_named_fields(fields: dict[str, Any], body: dict[str, An
         ({"points": "2.5"}, "points_out_of_range"),
         ({"points": "many"}, "points_out_of_range"),
         ({"points": "²"}, "points_out_of_range"),
-        ({"points": "５"}, "points_out_of_range"),
+        ({"points": chr(0xFF15)}, "points_out_of_range"),  # a full-width five
     ],
 )
 def test_plan_arguments_out_of_form_are_refused(fields: dict[str, Any], reason: str) -> None:

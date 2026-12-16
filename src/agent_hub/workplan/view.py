@@ -26,7 +26,7 @@ where a task has no remaining one -, or the number of tasks; `agent_hub.workplan
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -36,9 +36,9 @@ from agent_hub.attention.read import readable_workgroups
 from agent_hub.boards import store as boards
 from agent_hub.boards import view as boards_view
 from agent_hub.orgs import rights
+from agent_hub.tasks import query as task_query
 from agent_hub.workplan import store
 from agent_hub.workplan.health import health_of
-from agent_hub.tasks import query as task_query
 
 Connection = psycopg.Connection[Any]
 SPRINT_ROWS = 5
@@ -59,7 +59,11 @@ def _part(
         clauses.append("t.sprint_id = %s")
         params.append(sprint)
     elif board["mode"] == "scrum" and not board["computed"]:
-        clauses += ["t.sprint_id IS NULL", "t.status <> 'completed'", "hub.task_level(t.issue_type, t.type_id) <> 'epic'"]
+        clauses += [
+            "t.sprint_id IS NULL",
+            "t.status <> 'completed'",
+            "hub.task_level(t.issue_type, t.type_id) <> 'epic'",
+        ]
     else:
         clauses += ["t.status = 'todo'", "hub.task_level(t.issue_type, t.type_id) <> 'epic'"]
     sql = (
@@ -97,7 +101,9 @@ def backlog(connection: Connection, user: UUID, org: UUID, ref: boards.BoardRef,
     board, readable = _board(connection, user, org, ref)
     asked = where(readable)
     unit = board["estimate_unit"]
-    sprints = [] if board["computed"] or board["mode"] != "scrum" else store.open_of(connection, UUID(board["board_id"]))
+    sprints = (
+        [] if board["computed"] or board["mode"] != "scrum" else store.open_of(connection, UUID(board["board_id"]))
+    )
     sections = []
     shown: list[UUID] = []
     with task_query.bounded(connection, True):

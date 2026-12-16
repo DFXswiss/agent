@@ -48,7 +48,7 @@ def _normal(value: Any) -> str:
 
     def strip(node: Any) -> Any:
         if isinstance(node, dict):
-            return {key: ("*" if key in SKIPPED and node[key] is not None else strip(item)) for key, item in node.items()}
+            return {key: ("*" if key in SKIPPED and item is not None else strip(item)) for key, item in node.items()}
         if isinstance(node, list):
             return [strip(item) for item in node]
         return node
@@ -110,4 +110,6 @@ def test_nothing_of_a_sprint_tells_of_unseen_tasks(world: World) -> None:
     for other in found[1:]:
         if other != found[0]:
             at = next(index for index, (a, b) in enumerate(zip(found[0], other, strict=False)) if a != b)
-            raise AssertionError(f"differs at {at}: {found[0][at - 300 : at + 200]!r} != {other[at - 300 : at + 200]!r}")
+            raise AssertionError(
+                f"differs at {at}: {found[0][at - 300 : at + 200]!r} != {other[at - 300 : at + 200]!r}"
+            )

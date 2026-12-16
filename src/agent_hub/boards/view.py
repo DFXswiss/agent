@@ -55,11 +55,11 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
-from agent_hub.workplan import store as sprints
-from agent_hub.workplan.health import health_of
 from agent_hub.tasks import query as task_query
 from agent_hub.tasks import reader
 from agent_hub.tasks.fields import URGENCIES
+from agent_hub.workplan import store as sprints
+from agent_hub.workplan.health import health_of
 
 Connection = psycopg.Connection[Any]
 CARDS = 10

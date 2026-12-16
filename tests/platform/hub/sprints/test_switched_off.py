@@ -10,8 +10,8 @@ import json
 from typing import Any
 
 from tests.platform.hub.conftest import switched_off
-from tests.platform.hub.sprints.support import capture, fields, refusal
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.sprints.support import capture, fields, refusal
 from tests.platform.hub.tasks.support import Desk
 
 OFF: dict[str, Any] = {"extensions": {"contract": False}}
@@ -53,7 +53,7 @@ def test_switched_off_the_routes_the_fields_and_the_kind_are_unknown(desk: Desk)
     never = scene.post(scene.writer, scene.org_event(scene.writer, "nope.kind", ref=new_id()), **OFF)
     assert (found.status_code, found.content) == (never.status_code, never.content)
     row = scene.reader.browser.get(f"/v1/tasks/{task}").json()["task"]
-    assert "sprint_id" not in row and "points" not in row
+    assert {"sprint_id", "points"}.isdisjoint(row)
 
 
 def test_switched_on_the_kind_is_written_by_a_member(desk: Desk) -> None:

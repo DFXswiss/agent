@@ -1183,7 +1183,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: sprints
   - Screen: – (agent only until the backlog and sprint pages of work package WM-21: the sprints of a Scrum board with their sealed name and goal, created, started, completed into the next sprint or the backlog, archived and restored; sprint health; the backlog the hub computes; a task planned into a sprint with its story points; behind the feature `work_management`; ADR-906 §4, work package WM-07)
-  - Command: `sprint list --org --board --state --archived`, `sprint show --org --sprint`, `sprint save --org --sprint --board --name --goal --start --end`, `sprint start --org --sprint --start --end`, `sprint complete --org --sprint --to`, `sprint archive --org --sprint`, `sprint unarchive --org --sprint`, `board backlog --org --board --sprint --rest`, `task plan --task --sprint --backlog --points`
+  - Command: `sprint list --org --board --state --archived`, `sprint show --org --sprint`, `sprint save --org --sprint --board --name --goal --start --end`, `sprint start --org --sprint --start --end`, `sprint complete --org --sprint --to`, `sprint archive|unarchive --org --sprint`, `board backlog --org --board --sprint --rest`, `task plan --task --sprint --backlog --points`
   - State: done
 - Action: task-rank
   - Screen: – (agent only until the board and backlog pages of work packages WM-20 and WM-21: a task moved before or after another one in the one order of its organization, one or several at once; the task list by rank; behind the feature `work_management`; ADR-906 §3)

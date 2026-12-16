@@ -31,7 +31,12 @@ def test_a_sprint_is_created_numbered_and_read(desk: Desk) -> None:
     board, _topic = scrum(desk)
     first = new_id()
     created = ok(put_sprint(desk, first, board_id=board))["sprint"]
-    assert (created["sprint_id"], created["board_id"], created["number"], created["state"]) == (first, board, 1, "planned")
+    assert (created["sprint_id"], created["board_id"], created["number"], created["state"]) == (
+        first,
+        board,
+        1,
+        "planned",
+    )
     assert (created["start_date"], created["end_date"], created["started_at"], created["archived_at"]) == (
         None,
         None,
@@ -119,7 +124,9 @@ def test_one_active_sprint_per_board(desk: Desk) -> None:
     )
     moved = ok(put_sprint(desk, first, start_date=START, end_date="2026-12-06"))["sprint"]
     assert moved["end_date"] == "2026-12-06"
-    assert [row[3] for row in audited(desk, "sprint.start")] == [{"board_id": board, "start_date": START, "end_date": END}]
+    assert [row[3] for row in audited(desk, "sprint.start")] == [
+        {"board_id": board, "start_date": START, "end_date": END}
+    ]
 
 
 def test_a_sprint_starts_empty_and_completes_into_a_closed_sprint(desk: Desk) -> None:

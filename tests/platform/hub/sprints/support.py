@@ -62,7 +62,9 @@ def scrum(desk: Desk, topic_id: str | None = None, unit: str = "tasks") -> tuple
     return board, topic_id
 
 
-def put_sprint(desk: Desk, sprint: str, actor: Actor | None = None, checked: bool = True, **body: Any) -> httpx.Response:
+def put_sprint(
+    desk: Desk, sprint: str, actor: Actor | None = None, checked: bool = True, **body: Any
+) -> httpx.Response:
     """`PUT /v1/orgs/{org}/sprints/{sprint}`; `checked` False: a body out of form, whose refusal is the hub's."""
     by = actor or desk.scene.writer
     return by.browser.put(f"/v1/orgs/{desk.org}/sprints/{sprint}", json=body, extensions={"contract": checked})
@@ -75,7 +77,9 @@ def sprint_of(desk: Desk, board: str, actor: Actor | None = None, **body: Any) -
     return sprint
 
 
-def act(desk: Desk, sprint: str, verb: str, actor: Actor | None = None, checked: bool = True, **body: Any) -> httpx.Response:
+def act(
+    desk: Desk, sprint: str, verb: str, actor: Actor | None = None, checked: bool = True, **body: Any
+) -> httpx.Response:
     """`POST /v1/orgs/{org}/sprints/{sprint}/<verb>`."""
     by = actor or desk.scene.writer
     path = f"/v1/orgs/{desk.org}/sprints/{sprint}/{verb}"

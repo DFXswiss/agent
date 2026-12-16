@@ -22,8 +22,8 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.workplan import store
 from agent_hub.tasks.fields import STATUSES
+from agent_hub.workplan import store
 
 Connection = psycopg.Connection[Any]
 

@@ -23,6 +23,7 @@ from tests.platform.hub.sprints.support import (
     second_wg,
     sprint_of,
     task_of,
+    topic,
 )
 from tests.platform.hub.tasks.support import Desk
 
@@ -79,8 +80,6 @@ def test_a_part_of_the_backlog_is_paged_by_rank(desk: Desk) -> None:
 
 
 def test_a_kanban_backlog_is_the_tasks_not_yet_begun(desk: Desk) -> None:
-    from tests.platform.hub.sprints.support import topic
-
     topic_id = topic(desk)
     tasks = in_topic(desk, topic_id, 3)
     assert fields(desk, tasks[1], {"status": "inProgress"}).status_code == 200
@@ -133,8 +132,6 @@ def test_the_board_of_a_scrum_board_shows_its_sprint(desk: Desk) -> None:
 
 
 def test_a_board_of_another_mode_takes_no_sprint(desk: Desk) -> None:
-    from tests.platform.hub.sprints.support import topic
-
     topic_id = topic(desk)
     kanban, _found = board_of(desk, topic_id)
     path = f"/v1/orgs/{desk.org}/boards/{kanban}/view"

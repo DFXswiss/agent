@@ -36,7 +36,7 @@ from urllib.parse import urlencode
 
 from agent_platform import boards, querydays, taskkeys, work
 from agent_platform.account import Account, unverified
-from agent_platform.commands import Context, Tree
+from agent_platform.commands import Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
 from agent_platform.hub import segment
@@ -150,7 +150,9 @@ def sprint_list(
     found: list[Any] = []
     total = None
     for _ in range(PAGES_MAX):
-        page = _call(account, "GET", _path(org, "boards", segment(uuid_argument(board)), "sprints") + "?" + urlencode(params))
+        page = _call(
+            account, "GET", _path(org, "boards", segment(uuid_argument(board)), "sprints") + "?" + urlencode(params)
+        )
         found += [_object(item) for item in page.get("sprints") or []]
         total = page.get("total")
         before = page.get("next_before")
@@ -320,7 +322,7 @@ def board_backlog(
 # --- planning a task ---
 
 
-def _points(text: str | None) -> int | None | str:
+def _points(text: str | None) -> int | str | None:
     """`--points`: a whole number from 0 to `POINTS_MAX`, `none` to clear; absent: not named."""
     if text is None:
         return "absent"
@@ -469,7 +471,9 @@ def register(tree: Tree) -> None:
         tree,
         board_group,
         "backlog",
-        lambda account, args, _context: board_backlog(account, args.org, args.board, sprint=args.sprint, rest=args.rest),
+        lambda account, args, _context: board_backlog(
+            account, args.org, args.board, sprint=args.sprint, rest=args.rest
+        ),
         "the backlog of a board: its open sprints with their first tasks, then the tasks in no sprint",
         example="agent-platform board backlog --org <org_id> --board <board_id>",
         words="board backlog planung sprints planning",

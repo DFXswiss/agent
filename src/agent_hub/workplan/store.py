@@ -15,11 +15,12 @@ archived, a closed sprint stays.
 - **One active sprint per board** (`409 conflict`, `sprint_active`, for a second start; the unique index
   `sprint_active` guards it for every writer). A sprint is started with its days (also an empty one) and only once.
 - **Completing** an active sprint leaves no open unit in it (ADR-906 section 4, invariant 1's container rule). A unit
-  is a task with the sub-tasks it holds in the sprint; it is open while one of its tasks is open, and an open unit leaves
-  whole - a done parent with an open sub-task moves with it. The open units the acting person may write go where the
-  request says (`to_sprint_id`: a planned sprint of the same board, else the backlog), within that sprint's capacity
-  (`413 quota_exceeded`, scope `sprint`); the open units the person may not write go to the backlog. The answer counts
-  `moved` and `to_backlog` over the tasks the person reads, never one the person cannot read (invariant 2).
+  is a task with the sub-tasks it holds in the sprint; it is open while one of its tasks is open, and an open unit
+  leaves whole - a done parent with an open sub-task moves with it. The open units the acting person may write go
+  where the request says (`to_sprint_id`: a planned sprint of the same board, else the backlog), within that
+  sprint's capacity (`413 quota_exceeded`, scope `sprint`); the open units the person may not write go to the backlog.
+  The answer counts `moved` and `to_backlog` over the tasks the person reads, never one the person cannot read
+  (invariant 2).
 - **Archiving** a planned sprint moves every task in it to the backlog (the container rule); an active or closed sprint
   is not archived (`409 conflict`, `state`). Restoring it needs the live board of mode `scrum` and room among the
   board's live sprints. The answer of an archive counts `to_backlog` over the tasks the person reads.
@@ -62,8 +63,8 @@ from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
-from agent_hub.workplan.locks import lock_sprints
 from agent_hub.tasks import days
+from agent_hub.workplan.locks import lock_sprints
 
 Connection = psycopg.Connection[Any]
 POINTS_MAX = 999
@@ -295,9 +296,7 @@ def list_sprints(
     if not archived:
         clauses.append("archived_at IS NULL")
     where = " AND ".join(clauses)
-    total = cast(
-        tuple[int], connection.execute(f"SELECT count(*) FROM hub.sprint WHERE {where}", params).fetchone()
-    )[0]
+    total = cast(tuple[int], connection.execute(f"SELECT count(*) FROM hub.sprint WHERE {where}", params).fetchone())[0]
     page = "" if before is None else " AND number < %s"
     found = connection.execute(
         f"SELECT {_SPRINT} FROM hub.sprint WHERE {where}{page} ORDER BY number DESC LIMIT %s",
@@ -419,8 +418,8 @@ def start_sprint(
     now: datetime,
     effects: Effects,
 ) -> dict[str, Any]:
-    """`POST /v1/orgs/{org}/sprints/{sprint}/start` `{start_date, end_date}` (module docstring): a planned sprint becomes
-    the board's active one with its days. Starting the active sprint again with its days changes nothing."""
+    """`POST /v1/orgs/{org}/sprints/{sprint}/start` `{start_date, end_date}` (module docstring): a planned sprint
+    becomes the board's active one with its days. Starting the active sprint again with its days changes nothing."""
     _member(connection, user, org)
     check_days(start, end, required=True)
     lock_sprints(connection, org)

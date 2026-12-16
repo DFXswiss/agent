@@ -2485,7 +2485,8 @@ transaction for is `409 conflict` (`hierarchy`), never a failure.
   - Body / response: → `{sprint}`: `sprint {sprint_id, board_id, number, state, start_date, end_date, started_at, started_by, completed_at, completed_by, created_at, created_by, archived_at, archived_by}`; days are UTC days `YYYY-MM-DD`
 - Endpoint: `PUT /v1/orgs/{org}/sprints/{sprint}`
   - Right: org:member (write)
-  - Body / response: `{board_id?, start_date?, end_date?}` → `{sprint}`: a new planned sprint under a client-chosen UUIDv7 (`board_id` a stored, live board of mode `scrum` of the organization: `400` at `/board_id` for none, `409 conflict` `board_not_scrum` or `archived`), numbered after the board's highest number; or the days of a stored planned or active sprint (an active one keeps both: `400`; a closed one `409 conflict` `closed`, an archived one `archived`; another `board_id` `400` at `/board_id`).
+  - Body / response: `{board_id?, start_date?, end_date?}` → `{sprint}`: a new planned sprint under a client-chosen UUIDv7, numbered after the board's highest number; `board_id` names a stored, live board of mode `scrum` of the organization (`400` at `/board_id` for none, `409 conflict` `board_not_scrum` or `archived`).
+    Or the days of a stored planned or active sprint: an active one keeps both (`400`), a closed one is `409 conflict` `closed`, an archived one `archived`, and another `board_id` is `400` at `/board_id`.
     Days: both or neither, the end not before the start, at most 366 days in all, the years 1900 to 2999 (`400` at `/start_date` or `/end_date`).
     At most 20 planned and active and 2000 sprints per board (`413 quota_exceeded`, scope `board`).
     The same body again changes nothing
@@ -2505,14 +2506,20 @@ transaction for is `409 conflict` (`hierarchy`), never a failure.
     A restore needs the live Scrum board and room among its planned and active sprints and holds no task; a repetition changes nothing
 - Endpoint: `GET /v1/orgs/{org}/sprints/{sprint}/health`
   - Right: org:member
-  - Body / response: `?tz=` → `{health}`: `sprint_health {sprint_id, state, unit, estimate:{total, todo, inProgress, completed}, tasks:{total, todo, inProgress, completed}, days:{total, elapsed, remaining}|null}` over the current tasks of the sprint the caller reads, in the board's unit; `days` counts the sprint's first and last day, `elapsed` those begun on the reader's day in `tz` (UTC without it, ADR-906 §12 invariant 15)
+  - Body / response: `?tz=` → `{health}`: `sprint_health {sprint_id, state, unit, estimate:{total, todo, inProgress, completed}, tasks:{total, todo, inProgress, completed}, days:{total, elapsed, remaining}|null}`.
+    The figures count the current tasks of the sprint the caller reads, the estimate in the board's unit.
+    `days` counts the sprint's first and last day, `elapsed` those begun on the reader's day in `tz` (UTC without it, ADR-906 §12 invariant 15)
 - Endpoint: `GET /v1/orgs/{org}/boards/{board}/backlog`
   - Right: org:member
-  - Body / response: `?query=&tz=` → `{board, sprints:[{sprint, count, estimate, tasks}], backlog:{count, estimate, tasks}, sprints_planned, readers}`: over the tasks of the board's topic the caller reads - for a stored Scrum board the sprints that take tasks (the active one first, then the planned ones by number), each with its count, its estimate in the board's unit and its first five tasks by rank, then the backlog proper: the open tasks in no sprint (no epic) with the first ten by rank; for another board (and the computed default board) no sprint, and the backlog is the tasks not yet begun (category `todo`).
+  - Body / response: `?query=&tz=` → `{board, sprints:[{sprint, count, estimate, tasks}], backlog:{count, estimate, tasks}, sprints_planned, readers}`, over the tasks of the board's topic the caller reads.
+    For a stored Scrum board: the sprints that take tasks (the active one first, then the planned ones by number), each with its count, its estimate in the board's unit and its first five tasks by rank, then the backlog proper - the open tasks in no sprint (no epic) with the first ten by rank.
+    For another board (and the computed default board) there is no sprint, and the backlog is the tasks not yet begun (category `todo`).
     `query` and `tz` are the hub part of a query as the task list takes it, without an order (`400` at `/query/order`); `sprints_planned` the number of the board's planned sprints; `readers` the per-reader parts of every task of the answer
 - Endpoint: `GET /v1/orgs/{org}/boards/{board}/backlog/tasks`
   - Right: org:member
-  - Body / response: `?sprint=&query=&tz=&cursor=&limit=` → `{tasks, readers, next_cursor, total, estimate}`: one part of the backlog by rank - `sprint` one sprint of the board (`400` at `/sprint` for any other text), else the backlog proper -, a page after the task the cursor names (the cursor names a task, never a rank; `400` at `/cursor` otherwise), `limit` 1 to 200 (default 50); `total` and `estimate` the part's count and estimate under the same filters
+  - Body / response: `?sprint=&query=&tz=&cursor=&limit=` → `{tasks, readers, next_cursor, total, estimate}`: one part of the backlog by rank - `sprint` one sprint of the board (`400` at `/sprint` for any other text), else the backlog proper.
+    A page starts after the task the cursor names (the cursor names a task, never a rank; `400` at `/cursor` otherwise), `limit` 1 to 200 (default 50).
+    `total` and `estimate` are the part's count and estimate under the same filters
 
 The board routes of §4.6.12 take `?sprint=`: a stored board of mode `scrum` shows the tasks of one sprint - the one
 `sprint` names, else its active sprint, else none and no card -, its WIP counts are over the tasks of that sprint, and

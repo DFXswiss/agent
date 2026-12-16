@@ -8,6 +8,8 @@ from __future__ import annotations
 import pytest
 
 from agent_hub.workplan import store
+from tests.platform.hub.boards.support import column
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.sprints.support import (
     act,
     active,
@@ -25,8 +27,6 @@ from tests.platform.hub.sprints.support import (
     sprints,
     state,
 )
-from tests.platform.hub.boards.support import column
-from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 
 

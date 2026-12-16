@@ -683,7 +683,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Plan the task into another sprint, or take tasks out with `agent-platform task plan --task <task_id> "
         "--backlog`."
     ),
-    ("invalid_argument", "day_invalid"): ("A day is written `YYYY-MM-DD`, in the years 1900 to 2999; nothing was changed."),
+    ("invalid_argument", "day_invalid"): (
+        "A day is written `YYYY-MM-DD`, in the years 1900 to 2999; nothing was changed."
+    ),
     ("invalid_argument", "sprint_needs_board_and_name"): (
         "A new sprint needs `--board` (a Scrum board) and `--name`; to change one, name it with `--sprint`."
     ),

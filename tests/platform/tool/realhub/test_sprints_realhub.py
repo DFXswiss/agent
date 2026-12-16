@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from agent_hub import features
-from agent_platform import sprints
 from agent_hub.workplan import store
+from agent_platform import sprints
 from tests.platform import feature_switches
 from tests.platform.hub.conftest import HubDatabase
 
@@ -46,8 +46,21 @@ def test_sprints_and_the_backlog_through_the_tool(real: RealHub) -> None:
     assert run_ok(tool, "topic", "key", "--org", org, "--topic", topic, "--set", "SEC")["key"] == "SEC"
     columns = '[{"name":"To do","statuses":"todo,inProgress"},{"name":"Done","statuses":"completed"}]'
     board = run_ok(
-        tool, "board", "save", "--org", org, "--topic", topic, "--name", "Team", "--columns", columns, "--mode",
-        "scrum", "--unit", "points",
+        tool,
+        "board",
+        "save",
+        "--org",
+        org,
+        "--topic",
+        topic,
+        "--name",
+        "Team",
+        "--columns",
+        columns,
+        "--mode",
+        "scrum",
+        "--unit",
+        "points",
     )["board"]
     assert (board["mode"], board["estimate_unit"]) == ("scrum", "points")
     board_id = board["board_id"]
@@ -67,7 +80,16 @@ def test_sprints_and_the_backlog_through_the_tool(real: RealHub) -> None:
     part = run_ok(tool, "board", "backlog", "--org", org, "--board", board_id, "--sprint", sprint["sprint_id"])
     assert ([card["key"] for card in part["tasks"]], part["total"], part["estimate"]) == (["SEC-1", "SEC-2"], 2, 8)
     started = run_ok(
-        tool, "sprint", "start", "--org", org, "--sprint", sprint["sprint_id"], "--start", "2026-11-16", "--end",
+        tool,
+        "sprint",
+        "start",
+        "--org",
+        org,
+        "--sprint",
+        sprint["sprint_id"],
+        "--start",
+        "2026-11-16",
+        "--end",
         "2026-11-29",
     )
     assert started["sprint"]["state"] == "active"
@@ -80,7 +102,9 @@ def test_sprints_and_the_backlog_through_the_tool(real: RealHub) -> None:
         "sprint", "start", "--org", org, "--sprint", second["sprint_id"], "--start", "2026-11-16", "--end", "2026-11-29"
     )
     assert (code != 0, refused["error"], refused.get("reason")) == (True, "hub_refused", "sprint_active")
-    done = run_ok(tool, "sprint", "complete", "--org", org, "--sprint", sprint["sprint_id"], "--to", second["sprint_id"])
+    done = run_ok(
+        tool, "sprint", "complete", "--org", org, "--sprint", sprint["sprint_id"], "--to", second["sprint_id"]
+    )
     assert (done["sprint"]["state"], done["moved"], done["to_backlog"]) == ("closed", 2, 0)
     listed = run_ok(tool, "sprint", "list", "--org", org, "--board", board_id)
     assert [item["name"] for item in listed["sprints"]] == ["Sprint 2", "Sprint 1"]
@@ -101,8 +125,15 @@ def test_the_tool_refuses_its_arguments(real: RealHub) -> None:
         (("task", "plan", "--task", "0193a000-0000-7000-8000-000000000001", "--points", "1000"), "points_out_of_range"),
         (("task", "plan", "--task", "0193a000-0000-7000-8000-000000000001"), "plan_nothing"),
         (
-            ("task", "plan", "--task", "0193a000-0000-7000-8000-000000000001", "--sprint",
-             "0193a000-0000-7000-8000-000000000002", "--backlog"),
+            (
+                "task",
+                "plan",
+                "--task",
+                "0193a000-0000-7000-8000-000000000001",
+                "--sprint",
+                "0193a000-0000-7000-8000-000000000002",
+                "--backlog",
+            ),
             "plan_sprint_or_backlog",
         ),
         (("sprint", "save", "--org", "0193a000-0000-7000-8000-000000000001"), "sprint_needs_board_and_name"),
@@ -115,6 +146,11 @@ def test_switched_off_the_commands_end_with_one_refusal(real_off: RealHub) -> No
     ada = person(real_off, "Ada")
     pair(real_off, ada)
     code, refused = ada.tool.run(
-        "sprint", "list", "--org", "0193a000-0000-7000-8000-000000000001", "--board", "0193a000-0000-7000-8000-000000000002"
+        "sprint",
+        "list",
+        "--org",
+        "0193a000-0000-7000-8000-000000000001",
+        "--board",
+        "0193a000-0000-7000-8000-000000000002",
     )
     assert (code != 0, refused["error"], refused.get("reason")) == (True, "hub_refused", "work_management_off")

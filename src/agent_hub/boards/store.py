@@ -69,8 +69,8 @@ from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
-from agent_hub.workplan.locks import lock_sprints
 from agent_hub.tasks.fields import STATUSES, topic_known
+from agent_hub.workplan.locks import lock_sprints
 
 Connection = psycopg.Connection[Any]
 MODES = ("scrum", "kanban")
@@ -236,9 +236,9 @@ def _mapped(connection: Connection, board: UUID) -> dict[UUID, list[str]]:
 
 
 def _head_json(row: Sequence[Any]) -> dict[str, Any]:
-    board, _org, topic, mode, swimlane, position, version, created_by, created_at, updated_by, updated_at, archived = row[
-        :12
-    ]
+    board, _org, topic, mode, swimlane, position, version, created_by, created_at, updated_by, updated_at, archived = (
+        row[:12]
+    )
     return {
         "board_id": str(board),
         "topic_id": str(topic),

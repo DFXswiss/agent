@@ -44,10 +44,10 @@ from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
-from agent_hub.workplan import store
 from agent_hub.tasks.fields import Connection, TaskField, optional_id
 from agent_hub.workitems import store as types
 from agent_hub.workitems.codes import CUSTOM, DEFAULT, EPIC, SUBTASK
+from agent_hub.workplan import store
 
 SPRINT, POINTS, PARENT, TOPIC = "sprint_id", "points", "parent_id", "topic_id"
 PARENT_SPRINT = "parent_sprint"

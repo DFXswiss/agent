@@ -74,7 +74,7 @@ def test_points_required_is_a_condition_of_the_catalog(desk: Desk) -> None:
     flow = Flow(desk)
     flow.transitions = [move(new_id(), None, flow.done, "points_required"), move(new_id(), None, flow.todo)]
     flow.saved()
-    board, topic_id = scrum(desk)
+    _board, topic_id = scrum(desk)
     assert assign(desk, topic_id, flow.id).status_code == 200
     (task,) = in_topic(desk, topic_id, 1)
     blocked = fields(desk, task, {"status": "completed"})

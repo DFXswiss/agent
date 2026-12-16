@@ -426,8 +426,8 @@ def task_rank(account: Account, tasks: Sequence[str], *, before: str | None, aft
         answer = _call(account, "POST", "/v1/tasks/rank", {"task_ids": moved, **place})
         rows = [_object(row) for row in answer.get("tasks") or []]
     # the hub answers every moved task (one at least, `contracts/api/tasks-rank.response.json`)
-    cards = cards(keys, str(rows[0].get("org_id")), rows)
-    return {"place": "before" if before is not None else "after", "anchor": anchor, "tasks": cards}
+    found = cards(keys, str(rows[0].get("org_id")), rows)
+    return {"place": "before" if before is not None else "after", "anchor": anchor, "tasks": found}
 
 
 # --- the commands ---
