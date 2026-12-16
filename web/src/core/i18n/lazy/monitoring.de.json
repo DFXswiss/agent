@@ -114,8 +114,6 @@
   "hours.kind.session": "Claude-Sessions",
   "hours.kind.workvm": "Ubuntu-VMs",
   "hours.kind.ci": "CI",
-  "hours.unit": "Achse in Kernstunden pro Stunde: 1 ist ein CPU-Kern, der die ganze Stunde voll genutzt ist.",
-  "hours.axis": "{value} Kern-h",
   "hours.rest": "{count} weitere Personen",
   "hours.total": "Gesamt",
   "hours.failed": "Die genutzte Gerätekapazität pro Stunde konnte nicht gelesen werden: {reason}",

@@ -1013,14 +1013,15 @@ The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_u
 It recomputes every hour a received sample or a newly recorded CI VM touches (`TOUCHED_HOURS`) and back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`hours_before`).
 The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, in `numeric`.
 The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).
-A runner with slot accounts cannot read the host process of a work VM or CI VM (`agent_runner.metrics.workvm`), so such samples carry only the guest's busy share; without this rule every work VM and CI VM of such a device counted 0 and the chart by kind showed only sessions.
+A runner with slot accounts cannot read the host process of a work VM or CI VM (`agent_runner.metrics.workvm`), so such samples carry only the guest's busy share.
 The 5-minute rollup keeps these cores as `cpu_ratio_avg` and `cpu_ratio_max`, so the runner usage per person (§6.3), these hours and a task's measured CPU count a work VM as they count a session; a sample with neither value has none, never 0.
-Each chart names its unit on every label of the value axis (core hours in the hour) and in one sentence under its title: 1 is one CPU core fully used for the whole hour.
+Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`), below the intro that says what a core hour is.
 A key an hour no longer holds keeps its row with 0, in the pass and in the back-fill alike; no row is deleted (E-66), and nothing is counted twice.
 An hour before the back-fill's bound has no figures (null, never 0), nor has an hour the hub clock has not reached (the window of `30d` and `90d` ends with a step of 2 or 6 hours that holds the clock); the hour holding the clock counts what the pass has written of it, up to one pass (5 minutes) behind.
 
 **The kind CI.**
-A CI VM is a work VM of the scope `ci` (16-ci-runners.md §17): the runner samples it as a work VM (entity `workvm`, with the session that created the pull request), so its CPU is measured like a work VM's (its cores as **Measurement** says), but would count as a work VM.
+A CI VM is a work VM of the scope `ci` (16-ci-runners.md §17): the runner samples it as a work VM (entity `workvm`, with the session that created the pull request), so its CPU was measured all along, but counted as a work VM.
+Its cores are those of a work VM, by the rule of **Measurement** above.
 What names it a CI VM are its `runtime` items (`vm_kind` `ci`, every 5 s of the meter), which the hub counts in `reservation_counter` (ADR-477 §7).
 Each rollup pass takes the CI VMs of that counter it does not know yet into `hub.ci_vm`, with the session that bore them and the time of the pass (`agent_hub.monitoring.rollup.CI_VMS_FILL`, by the partial index `reservation_counter_ci`), and counts a work VM `hub.ci_vm` names as `ci`; the handler of the `runtime` item is unchanged.
 The items and the samples drain through separate queues of the runner, so the first item may arrive after the samples, by any delay: the pass that takes the VM in recomputes every hour of its rollups, which moves its core-seconds to CI.

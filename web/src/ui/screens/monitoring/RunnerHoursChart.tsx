@@ -71,9 +71,6 @@ function HoursBars({
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid={`monitoring.hours.${split}`}>
       <h3 className="text-base font-semibold">{title}</h3>
-      <p className="text-sm text-gray-700" data-testid={`monitoring.hours.${split}.unit`}>
-        {t('monitoring.hours.unit')}
-      </p>
       <Chart
         id={`monitoring-hours-${split}`}
         title={title}
@@ -87,8 +84,8 @@ function HoursBars({
         )}
         totals={{ label: t('monitoring.hours.total'), values: totals }}
         format={coreHours}
-        // every label of the value axis names its unit (core hours in the hour), so the axis reads without the table
-        formatAxis={(value) => t('monitoring.hours.axis', { value: formatCompact(value / HOUR, locale) })}
+        // every label of the value axis names its unit (core hours, as the intro says), so it reads without the table
+        formatAxis={(value) => t('monitoring.runners.core-hours', { value: formatCompact(value / HOUR, locale) })}
         // the time of an hour's start without seconds, the date in front when it is not today (ADR-796)
         formatTime={(seconds) => logTime(seconds * 1000, { locale, timeZone: localTimeZone(), now: Date.now() })}
         formatTick={units.tick}

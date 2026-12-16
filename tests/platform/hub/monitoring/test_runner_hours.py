@@ -26,6 +26,7 @@ from tests.platform.hub.monitoring.test_runner_usage import (
     RANGES,
     back_fill_coarse,
     back_fill_usage,
+    folded,
     raw,
     rolled_to,
     scene,
@@ -273,6 +274,39 @@ def test_an_hour_with_a_session_a_work_vm_and_a_ci_run_has_three_kinds(watch: Wa
     for kind in body["kinds"]:
         assert any(value is not None and value > 0 for value in kind["core_seconds"]), kind["kind"]
     assert_adds_up(body)
+
+
+def test_a_rollup_stored_before_the_rule_keeps_its_value(watch: Watch) -> None:
+    """A new formula, old data: a 5-minute rollup of a work VM written before the cores of the guest counted (no
+    `cpu_ratio_avg`, only `cpu_busy_ratio_avg`) is not recomputed by a pass or the back-fill of the hours - its raw
+    samples are gone and it holds no vCPUs - so its hour keeps no core-seconds of it, never an estimate."""
+    (session,) = sessions(watch, watch.mine.default_wg, watch.admin.id, [(5, None)])
+    at = bucket_start(watch.now()) - timedelta(hours=3)
+    watch.desk.execute(
+        "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg, cpu_ratio_max,"
+        " cpu_busy_ratio_avg, reachable, state) VALUES ('workvm', 'wvm-2a2a2a2a', %s, %s, 20, NULL, NULL, 0.5, true,"
+        " 'running')",
+        at,
+        watch.own.id,
+    )
+    folded(watch, "wvm-2a2a2a2a", session)
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())  # the first pass: the back-fills start
+    everything(watch)
+    raw(watch, "session", session, 1, 1.0)
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+    assert watch.desk.rows(
+        "SELECT cpu_ratio_avg, cpu_ratio_max, cpu_busy_ratio_avg FROM hub.metric_rollup"
+        " WHERE entity_id = 'wvm-2a2a2a2a'"
+    ) == [(None, None, 0.5)]
+    assert watch.desk.rows("SELECT count(*) FROM hub.runner_usage_hour WHERE kind <> 'session'") == [(0,)]
+    body = answer(watch, watch.admin, "5h")
+    assert {kind["kind"]: kind["total"] for kind in body["kinds"]} == {
+        "session": pytest.approx(15.0),
+        "workvm": 0.0,
+        "ci": 0.0,
+    }
 
 
 def hour_rows(watch: Watch, wg: str, user: str, at: Any, core: float, *, kind: str = "session") -> None:

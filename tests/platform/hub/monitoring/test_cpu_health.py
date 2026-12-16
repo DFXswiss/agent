@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.monitoring import read
+from agent_hub.monitoring import read, stream
 from agent_hub.monitoring.rollup import roll_up
 from tests.platform.hub.monitoring.support import Watch
 
@@ -176,6 +176,21 @@ def test_the_cores_of_a_work_vm_without_a_host_value(watch: Watch) -> None:
             " FROM hub.metric_rollup WHERE entity_kind = 'workvm' GROUP BY entity_id ORDER BY entity_id"
         ).fetchall()
     assert rows == [("wvm-0f1f1f1e", None, None), ("wvm-0f1f1f1f", pytest.approx((1.0 + 3.0 + 1.5) / 3), 3.0)]
+
+
+def test_the_overview_and_the_live_frames_show_the_cores_of_the_charts(watch: Watch) -> None:
+    """The row of a work VM without a host value shows the cores of the charts (`read.latest_select`), in the overview
+    and in the live frames alike, so the row and its chart never disagree; a host value stays as it came."""
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("workvm", "wvm-3a3a3a3a", watch.own, session=session, **{**CPU, "cpu_ratio": None, "cpus": 4})
+    watch.sample("workvm", "wvm-3b3b3b3b", watch.own, session=session, **{**CPU, "cpu_ratio": 0.75, "cpus": 4})
+    expected = {"wvm-3a3a3a3a": pytest.approx(0.4), "wvm-3b3b3b3b": 0.75}
+    found = {item["workvm_id"]: item["latest"]["cpu_ratio"] for item in overview(watch)["workvms"]}
+    assert found == expected
+    with watch.hub.pool.connection() as connection:
+        frames = stream.fresh_samples(connection, watch.now())
+    live = {entity: item["sample"]["cpu_ratio"] for kind, entity, item in frames if kind == "workvm"}
+    assert live == expected
 
 
 def test_a_rollup_over_subnormal_values(watch: Watch) -> None:

@@ -24,9 +24,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
+- Measured per request: 22 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 10 that held in every measured cell.
 - Partly measured: 5 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 371 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -129,6 +129,15 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
 
+### V12
+
+- Call: `GET /v1/monitoring/runner-usage` (`range=5h`) while the rollup pass has never run, so the whole window is read from the raw samples.
+- Cells over 100 ms: that state, warm, 20 requests: median 211.6 ms, slowest 248.0 ms, 20 of 20 with #1415; median 164.9 ms, slowest 188.9 ms, 20 of 20 before it (#1415 counts the work VMs that counted 0 before).
+- With the rollups and back-fills done and the pass 10 minutes back, as production runs, it holds: `1h` median 25.4 ms, slowest 29.0 ms; `5h` median 34.3 ms, slowest 44.8 ms; `24h` median 27.0 ms, slowest 29.9 ms (before #1415: slowest 19.9, 30.0 and 22.9 ms).
+- Volume: 150 sessions and 150 work VMs of one organization, each sampled every 15 s for 7 hours (504,000 raw samples).
+- Measured: 2026-12-16 by #1415, through the hub's application in a test process on a work VM with 4 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
+- Repair: none yet.
+
 ## Held in every measured cell
 
 ### M1
@@ -168,6 +177,21 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
 - Measured by #1300 (merged 2026-12-15).
+
+### M8
+
+- Call: `GET /v1/monitoring/series` of a work VM's `cpu_ratio` over 6 hours, step 60 s, from the raw samples: 20 warm requests, median 9.3 ms, slowest 13.1 ms (before #1415: median 9.3 ms, slowest 11.2 ms).
+- Volume and source: as V12, measured by #1415.
+
+### M9
+
+- Call: `GET /v1/monitoring/overview`: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run.
+- Volume and source: as V12, measured by #1415.
+
+### M10
+
+- Call: `GET /v1/monitoring/runner-hours` (`range=24h`): 20 warm requests, median 7.5 ms, slowest 10.1 ms (before #1415: median 7.6 ms, slowest 9.5 ms).
+- Volume and source: as V12, measured by #1415; the worst case of the route is in [08-monitoring.md section 6.3a](spec/08-monitoring.md#63a-used-device-capacity-per-hour-feature-start_device_capacity-adr-1291).
 
 ## Partly measured
 
@@ -576,10 +600,10 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/modes` | browser | plain | not measured |
 | GET | `/v1/monitoring/capacity` | browser | plain | not measured |
 | GET | `/v1/monitoring/job` | browser | plain | not measured |
-| GET | `/v1/monitoring/overview` | browser | plain | not measured |
-| GET | `/v1/monitoring/runner-hours` | browser | plain | not measured |
-| GET | `/v1/monitoring/runner-usage` | browser | plain | not measured |
-| GET | `/v1/monitoring/series` | browser | plain | not measured |
+| GET | `/v1/monitoring/overview` | browser | plain | holds [M9](#m9) |
+| GET | `/v1/monitoring/runner-hours` | browser | plain | holds [M10](#m10) |
+| GET | `/v1/monitoring/runner-usage` | browser | plain | violation [V12](#v12) |
+| GET | `/v1/monitoring/series` | browser | plain | holds [M8](#m8) |
 | GET | `/v1/monitors` | browser | plain | not measured |
 | GET | `/v1/notifications` | browser | plain | not measured |
 | POST | `/v1/notifications/read` | browser | plain | not measured |

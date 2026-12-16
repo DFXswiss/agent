@@ -156,6 +156,12 @@ answer has none)."""
 LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
 """What a stored sample returns: `cpus` (a VM's or work VM's configured vCPUs) only when set, the memory columns only
 with `mem_state`."""
+
+
+def latest_select(sample: str) -> str:
+    """The `LATEST_COLUMNS` of the raw sample `sample` (an alias) in their order, `cpu_ratio` as the cores the rollup
+    takes for it (`rollup.cores`), so the overview and the live frames show the figure of the charts."""
+    return ", ".join(cores(sample) if name == "cpu_ratio" else f"{sample}.{name}" for name in LATEST_COLUMNS)
 RAW_ONLY = ("state", "cpu_probe")
 """Sample columns that are no series: states."""
 MEMORY_SERIES = (*MEMORY_GAUGES, "oom_kills")
@@ -301,7 +307,7 @@ def latest_samples(connection: Connection, kind: str, ids: Iterable[str]) -> dic
         return {}
     width = len(LATEST_COLUMNS)
     rows = connection.execute(
-        f"SELECT e.id, s.ts, {', '.join(f's.{name}' for name in LATEST_COLUMNS)}, prev.ts, prev.net_rx_bytes,"
+        f"SELECT e.id, s.ts, {latest_select('s')}, prev.ts, prev.net_rx_bytes,"
         " prev.net_tx_bytes FROM unnest(%s::text[]) AS e(id) CROSS JOIN LATERAL (SELECT * FROM hub.metric_sample m"
         " WHERE m.entity_kind = %s AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) s"
         + PREVIOUS.format(kind="s.entity_kind", id="s.entity_id", ts="s.ts"),

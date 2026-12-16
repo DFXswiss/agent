@@ -301,6 +301,30 @@ def test_the_back_fill_is_bounded_restartable_and_read_per_session_until_it_reac
 
 
 @pytest.mark.parametrize("rolled", [None, "inside"])
+def test_the_raw_part_counts_a_work_vm_by_the_cores_of_its_guest(watch: Watch, rolled: str | None) -> None:
+    """The raw part of both reads (`_RAW_CORE`, `_RAW_SECONDS`): a work VM without a host value counts the guest's busy
+    share times its vCPUs (`rollup.cores`), a host value wins over the guest's, and a sample with neither adds no
+    core-seconds and no seconds - per session and per person alike, also through the hub."""
+    (session,) = sessions(watch, watch.mine.default_wg, watch.admin.id, [(3, None)])
+    guest = {"session_id": session, "cpus": 4, "cpu_probe": "ok"}
+    for minute in range(0, 50, 5):
+        raw(watch, "session", session, minute + 1, 1.0)
+        raw(watch, "workvm", "wvm-1a1a1a1a", minute + 1, None, cpu_busy_ratio=0.5, **guest)
+        raw(watch, "workvm", "wvm-1b1b1b1b", minute + 1, 3.0, cpu_busy_ratio=0.5, **guest)
+        raw(watch, "workvm", "wvm-1c1c1c1c", minute + 1, None, cpu_busy_ratio=None, **guest)
+    rolled_to(watch, NEVER if rolled is None else watch.now() - timedelta(hours=2))
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET usage_before = %s, coarse_before = %s", NEVER, NEVER)
+    old, new = both(watch, watch.admin.id, "1h")
+    assert new == old
+    (person,) = old["people"]
+    # 10 samples of 15 s each: the session at 1 core, the work VMs at 2 (guest) and 3 (host) cores
+    assert person["session_core_seconds"] == pytest.approx(10 * 15 * 1.0)
+    assert person["workvm_core_seconds"] == pytest.approx(10 * 15 * (2.0 + 3.0))
+    assert person["measured_seconds"] == 3 * 10 * 15
+    assert answer(watch, watch.admin, "1h")["people"] == old["people"]
+
+
+@pytest.mark.parametrize("rolled", [None, "inside"])
 def test_a_window_without_a_rolled_up_part_reads_the_raw_samples(watch: Watch, rolled: str | None) -> None:
     """The rollup pass before the window (or never run): the whole window from the raw samples, the counts too."""
     (session,) = sessions(watch, watch.mine.default_wg, watch.admin.id, [(3, None)])
