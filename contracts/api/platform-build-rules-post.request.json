@@ -17,6 +17,9 @@
     "rule": {
       "type": "object",
       "properties": {
+        "task": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
         "repo": {
           "type": "string",
           "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
@@ -58,6 +61,7 @@
         }
       },
       "required": [
+        "task",
         "repo",
         "branch",
         "app",

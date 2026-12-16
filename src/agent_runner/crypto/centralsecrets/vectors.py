@@ -71,6 +71,7 @@ def build() -> dict[str, Any]:
 
 
 RULE = {
+    "task": "01a27e33-0000-7000-8000-0000000000e1",
     "repo": "example-org/example-api",
     "branch": "develop",
     "app": "agent-ci",

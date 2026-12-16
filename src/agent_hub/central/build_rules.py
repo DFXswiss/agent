@@ -9,7 +9,8 @@ platform root signs every version, so the hub cannot name what is built or where
   again changes nothing (`kept`); another item for a stored version is `conflict`. A rule the content check refuses
   (`buildrule.rule_refusal`) or that conflicts with another rule in force (`buildrule.conflict`, one image and tag
   once, one image from one repository only, one branch of a repository once), or a label another rule in force
-  holds (`label_taken`), is `refused` with its `reason`. Rows are appended and never changed or deleted (E-66); the
+  holds (`label_taken`), or whose fixed task the hub does not know (`task_unknown`), is `refused` with its
+  `reason`. Rows are appended and never changed or deleted (E-66); the
   newest version of a rule counts, and a version with `rule` null removes it. One store at a time takes the hub's lock
   of the build rules (`LOCK`), so two operators' writes cannot both pass the check across the rules.
 - **Listing** (`listing`, `GET /v1/platform/build-rules`, root): the newest version of every rule, removed ones
@@ -36,7 +37,9 @@ from agent_hub.errors import HubError
 
 Connection = psycopg.Connection[Any]
 STORED, KEPT, STALE, CONFLICT, REFUSED = "stored", "kept", "stale", "conflict", "refused"
-LABEL_TAKEN = "label_taken"
+LABEL_TAKEN, TASK_UNKNOWN = "label_taken", "task_unknown"
+TASK = "SELECT 1 FROM hub.task WHERE id = %s"
+"""The rule's fixed task exists (`TASK_UNKNOWN` otherwise)."""
 LOCK = 538_0004
 """The transaction lock of the build rules (`store`)."""
 
@@ -75,7 +78,7 @@ def _audit(connection: Connection, now: datetime, result: str, version: int) -> 
     append_audit(connection, row)
 
 
-def _refusal(checked: Mapping[str, Any], newest: list[dict[str, Any]]) -> str | None:
+def _refusal(connection: Connection, checked: Mapping[str, Any], newest: list[dict[str, Any]]) -> str | None:
     """Why a rule in force cannot be stored (module docstring), None when it may."""
     rule = checked["rule"]
     if rule is None:
@@ -84,6 +87,8 @@ def _refusal(checked: Mapping[str, Any], newest: list[dict[str, Any]]) -> str | 
     others = [item for item in newest if item["id"] != checked["id"] and item["rule"] is not None]
     if reason is None and any(item["label"] == checked["label"] for item in others):
         reason = LABEL_TAKEN
+    if reason is None and connection.execute(TASK, (rule["task"],)).fetchone() is None:
+        reason = TASK_UNKNOWN
     return reason or buildrule.conflict(rule, [item["rule"] for item in others])
 
 
@@ -103,7 +108,7 @@ def store(connection: Connection, root_key: bytes, item: Mapping[str, Any], now:
         answer["result"] = KEPT if same else CONFLICT
     elif current is not None and checked["version"] < current["version"]:
         answer["result"] = STALE
-    elif (reason := _refusal(checked, newest)) is not None:
+    elif (reason := _refusal(connection, checked, newest)) is not None:
         answer.update({"result": REFUSED, "reason": reason})
     else:
         created = datetime.fromisoformat(checked["created_at"].replace("Z", "+00:00"))

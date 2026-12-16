@@ -7,8 +7,8 @@ Builds on step P3 (the central secrets, `contracts/changes/ADR-538-P3-relay.md`)
 ## Operator -> hub
 
 - `POST /v1/platform/central-secrets` and `GET /v1/platform/central-secrets`, `GET /v1/device/central-secrets`: the kinds `registry_token` (named by the registry host) and `github_app` (named by the App's slug) join `platform_model_key`, `platform_management_key` and `operator_subscription` (04-crypto.md section 4.15e).
-- `POST /v1/platform/build-rules` (`api/platform-build-rules-post.{request,response}.json`): `{item: {id, version, label, rule, created_at, sig}}`, one version of a build rule signed by the platform root (04-crypto.md section 4.15i), `rule` null for its removal.
-  It answers `{id, version, result, reason?}`: `stored`, `kept`, `stale`, `conflict`, or `refused` with `reason` (`build_rule_invalid`, `build_branch_production`, `build_tag_reserved`, `vm_size_invalid`, `build_rule_conflict`, `label_taken`).
+- `POST /v1/platform/build-rules` (`api/platform-build-rules-post.{request,response}.json`): `{item: {id, version, label, rule, created_at, sig}}`, one version of a build rule signed by the platform root (04-crypto.md section 4.15i), `rule` `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`, or null for its removal.
+  It answers `{id, version, result, reason?}`: `stored`, `kept`, `stale`, `conflict`, or `refused` with `reason` (`build_rule_invalid`, `build_branch_production`, `build_tag_reserved`, `vm_size_invalid`, `build_rule_conflict`, `label_taken`, `task_unknown`).
   An item the root did not sign is `400 params_invalid`.
 - `GET /v1/platform/build-rules` (`api/platform-build-rules-get.{request,response}.json`, read resource `platform.build_rules`): `{rules: [item]}`, the newest version of every rule, removed ones included.
 

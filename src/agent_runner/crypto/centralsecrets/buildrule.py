@@ -9,8 +9,9 @@ or where it is pushed. A **build rule item** is one version of one rule:
 
 - fields `{created_at, id, label, rule, version}`: `id` a UUIDv7 of the rule (the same for every version), `label` the
   operator's name of it (`LABEL_RE`, one rule per label), `version` from 1, `created_at` a time of 04-crypto.md
-  section 1, and `rule` either `{repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`
-  (`RULE_NAMES`) or null once the operator removed the rule;
+  section 1, and `rule` either `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`
+  (`RULE_NAMES`; `task` the repository's fixed task, a UUIDv7, which the build VM belongs to and is billed to) or null
+  once the operator removed the rule;
 - `sig` = Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`.
 
 `rule_refusal` is the one check of a rule's content: the operator CLI applies it before it signs, the hub before it
@@ -41,7 +42,9 @@ ITEM_NAMES = FIELD_NAMES | {"sig"}
 LABEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 MAX_VERSION = 2**31 - 1
-RULE_NAMES = frozenset({"repo", "branch", "app", "registry", "image", "tag", "cpus", "timeout_seconds", "max_bytes"})
+RULE_NAMES = frozenset(
+    {"task", "repo", "branch", "app", "registry", "image", "tag", "cpus", "timeout_seconds", "max_bytes"}
+)
 TIMEOUT_DEFAULT = 3600
 TIMEOUT_RANGE = (60, 21600)
 """The time limit of a build in seconds, within the bounds of a check's `timeout_seconds`."""
@@ -107,10 +110,13 @@ def _tag_refusal(tag: object) -> str | None:
 
 
 def _fields_fit(data: Mapping[str, Any]) -> bool:
-    """The repository, the image, the App's slug, the registry host and the bounds of a rule have their form."""
-    repo, image = data["repo"], data["image"]
+    """The task, the repository, the image, the App's slug, the registry host and the bounds of a rule have their
+    form."""
+    repo, image, task = data["repo"], data["image"], data["task"]
     return (
-        _matches(repo, REPO_RE)
+        isinstance(task, str)
+        and is_uuid7(task)
+        and _matches(repo, REPO_RE)
         and str(repo).split("/")[1] not in (".", "..")
         and _matches(image, IMAGE_RE)
         and len(str(image)) <= MAX_IMAGE

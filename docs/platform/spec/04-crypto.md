@@ -1454,7 +1454,7 @@ A build rule of the image builds of branch heads, signed by the platform root an
 
 - **Fields.**
   `{created_at, id, label, rule, version}`: `id` a UUIDv7 of the rule, the same for its versions; `label` the operator's name of it, `[A-Za-z0-9._-]{1,64}`, held by one rule in force at a time; `version` from 1; `created_at` a time of §1.
-  `rule` is `{repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`, or null for a removed rule; `app` names the `github_app` and `registry` the `registry_token` central secret (§4.15e).
+  `rule` is `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`, or null for a removed rule; `task` (a UUIDv7) names the repository's fixed task, which the build VM belongs to and is billed to; `app` names the `github_app` and `registry` the `registry_token` central secret (§4.15e).
   Anything else is `header_invalid`.
 - **Signature.**
   Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`, beside the fields as `sig`.
@@ -1466,7 +1466,7 @@ A build rule of the image builds of branch heads, signed by the platform root an
   - cores that are no size of the package catalogue (`vm_size_invalid`);
   - any other field out of form, a `timeout_seconds` outside 60 to 21600 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
 - **Across the rules.**
-  The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`); the hub also refuses a label another rule in force holds (`label_taken`).
+  The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`); the hub also refuses a label another rule in force holds (`label_taken`) and a fixed task it does not know (`task_unknown`).
 - **Defaults.**
   The operator CLI writes `timeout_seconds` 3600 and `max_bytes` 8 GiB when the operator names none.
 - **Vectors.**

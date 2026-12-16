@@ -28,8 +28,10 @@ from .test_central import root_public
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
 RULE_ID = "01a27e33-0000-7000-8000-0000000000d1"
 OTHER_ID = "01a27e33-0000-7000-8000-0000000000d2"
+TASK_ID = "01a27e33-0000-7000-8000-0000000000e1"
 SIZES = vm_size.ALL_SIZES
 RULE = {
+    "task": TASK_ID,
     "repo": "example-org/example-api",
     "branch": "develop",
     "app": "agent-ci",
@@ -98,6 +100,8 @@ def signed(rule: dict[str, Any] | None = RULE, **over: Any) -> dict[str, Any]:
         ({"cpus": 3}, buildrule.SIZE_INVALID),
         ({"cpus": True}, buildrule.SIZE_INVALID),
         ({"cpus": "4"}, buildrule.SIZE_INVALID),
+        ({"task": "not-a-task"}, buildrule.RULE_INVALID),
+        ({"task": None}, buildrule.RULE_INVALID),
     ],
 )
 def test_a_rule_is_checked_by_one_rule_on_both_sides(change: dict[str, Any], code: str | None) -> None:
@@ -155,7 +159,18 @@ def test_the_signature_and_the_form_of_an_item() -> None:
 # -- the hub ---------------------------------------------------------------------------------------------------------
 
 
+def _task(desk: Desk) -> None:
+    """The repository's fixed task the rules name (`TASK_ID`)."""
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+            (TASK_ID, OTHER_ID, OTHER_ID, OTHER_ID, NOW, NOW, NOW),
+        )
+
+
 def _store(desk: Desk, item: dict[str, Any]) -> dict[str, Any]:
+    _task(desk)
     with desk.hub.pool.connection() as connection, connection.transaction():
         return build_rules.store(connection, root_public(), item, NOW)
 
@@ -174,6 +189,7 @@ def test_the_hub_stores_rules_and_refuses_what_does_not_fit(desk: Desk) -> None:
         ({**other, "branch": "main"}, "api-stg", buildrule.BRANCH_PRODUCTION),
         ({**other, "tag": "latest"}, "api-stg", buildrule.TAG_RESERVED),
         ({**other, "cpus": 3}, "api-stg", buildrule.SIZE_INVALID),
+        ({**other, "task": OTHER_ID}, "api-stg", build_rules.TASK_UNKNOWN),  # a task the hub does not know
     ):
         answer = _store(desk, signed(rule, id=OTHER_ID, label=label))
         assert (answer["result"], answer.get("reason")) == ("refused", reason)
@@ -205,9 +221,12 @@ def test_the_hub_stores_rules_and_refuses_what_does_not_fit(desk: Desk) -> None:
 def test_a_version_below_the_newest_is_stale(desk: Desk) -> None:
     assert _store(desk, signed(version=2))["result"] == "stored"
     assert _store(desk, signed(version=1))["result"] == "stale"
+    # the same fields signed again: a new version, so the hub judges the current head again (ADR-538 section 4c)
+    assert _store(desk, signed(version=3, created_at="2026-12-16T11:00:00.000Z"))["result"] == "stored"
 
 
 def test_the_routes_of_the_operator(desk: Desk) -> None:
+    _task(desk)
     answer = desk.hub.root.post("/v1/platform/build-rules", json={"item": signed()})
     assert answer.status_code == 200, answer.text
     assert answer.json() == {"id": RULE_ID, "version": 1, "result": "stored"}

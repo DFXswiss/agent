@@ -273,7 +273,7 @@ Paste the key in PEM form, then Ctrl-D, or name the downloaded file with `--file
 **3. A build rule.**
 
 ```sh
-agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <label> \
+agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <label> --task <fixed task id> \
   --repo <owner>/<name> --branch <branch> --app <app slug> --registry registry-1.docker.io \
   --image <namespace>/<image> --tag <channel tag> --cpus <cores> [--timeout-seconds <s>] [--max-bytes <bytes>]
 ```
@@ -284,7 +284,8 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
   - `vm_size_invalid`: `--cpus` is no size of `contracts/vm/packages.json`;
   - `build_rule_invalid`: a field out of form;
   - `build_rule_conflict`: another rule in force names the image and tag, the image from another repository, or the same branch of the same repository;
-  - `label_taken` (the hub only): another rule in force holds the label.
+  - `label_taken` (the hub only): another rule in force holds the label;
+  - `task_unknown` (the hub only): the hub knows no task `--task`, the repository's fixed task the build VM belongs to and is billed to.
 - Defaults: `--timeout-seconds` 3600, `--max-bytes` 8 GiB.
 - Check: the command prints `build-rule <label> version <n>: stored`; a refusal prints `refused (<code>)` and ends with exit status 1.
 - Way back: the same command with `--label <label> --remove` and no other option (a new version with `rule` null).

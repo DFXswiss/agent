@@ -31,7 +31,8 @@
         "build_tag_reserved",
         "vm_size_invalid",
         "build_rule_conflict",
-        "label_taken"
+        "label_taken",
+        "task_unknown"
       ]
     }
   },

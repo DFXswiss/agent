@@ -583,6 +583,7 @@ SECRET_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
 )
 """The arguments of those options (`register`)."""
 RULE_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
+    ("--task", str, "the repository's fixed task (a UUIDv7) the build VM belongs to and is billed to"),
     ("--repo", str, "the repository <owner>/<name>"),
     ("--branch", str, "the branch whose heads are built"),
     ("--app", str, "the slug of the github-app record the tarball is read with"),

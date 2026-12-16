@@ -232,6 +232,7 @@ async def get_secrets(context: Context) -> dict[str, Any]:
 
 
 class BuildRuleBody(Closed):
+    task: StrictStr
     repo: StrictStr
     branch: StrictStr
     app: StrictStr
