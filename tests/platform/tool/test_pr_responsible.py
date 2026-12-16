@@ -73,6 +73,33 @@ def test_the_creating_task_and_who_opened_it_lead_and_the_others_follow(
     )
 
 
+def test_each_read_goes_to_the_hub_once(tool: Tool, hub: HubFake, account: User, github: GitHub) -> None:
+    """The command sends no request twice (owner order of 2026-12-16, E-87): the organization's profile events, which
+    the involved tasks' persons and the responsible person both need, are read once (`involvement.read` fills the
+    command's one cache of names); the rest are the reads it uses - the user's organizations, the logs, the wraps and
+    the one read of the pull request."""
+    _org, wg, _device = assign_device(tool, hub, account)
+    made(tool, hub, account, wg)
+    before = len(hub.requests)
+    code, found = tool.run("pr", "responsible", REF)
+    assert code == 0, found
+    assert found["person"] is not None
+    assert found["others"][0]["person"] is not None
+    asked = [
+        (
+            request.method,
+            request.path,
+            tuple(sorted(request.query.items())),
+            tuple(sorted((key, tuple(values)) for key, values in request.lists.items())),
+        )
+        for request in hub.requests[before:]
+    ]
+    doubled = sorted({item for item in asked if asked.count(item) > 1})
+    assert doubled == [], asked
+    profiles = [item for item in asked if item[1].endswith("/events") and "member.profile" in str(item[2:])]
+    assert len(profiles) == 1, asked
+
+
 def test_the_assignee_wins_and_an_agent_assignee_names_its_person(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path, github: GitHub
 ) -> None:
