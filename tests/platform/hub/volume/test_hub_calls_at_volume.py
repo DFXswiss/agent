@@ -160,8 +160,12 @@ CALLS = (
 KNOWN_OVER: dict[str, str] = {
     "GET /v1/device/state": (
         "V1: the device state of a large batch (30 tasks, 420 main sessions) with every task's routing start; measured"
-        " here on 2026-12-16: 1 of 20 warm requests over 100 ms (105.3 ms), none on fresh connections, no statement"
-        " over; its 106 statements take up to 75.5 ms, no one of them more than 8.8 ms"
+        " here on 2026-12-16 in two runs: 1 of 20 warm requests over 100 ms (105.3 and 121.1 ms), 0 and 1 of 5 on"
+        " fresh connections (111.6 ms), no statement over; its 106 statements take up to 90.5 ms, none above 9.3 ms"
+    ),
+    "POST /v1/tasks": (
+        "V7: a new task; measured here on 2026-12-16 at this volume: 1 of 20 warm requests over 100 ms (102.0 ms) in"
+        " one of four runs (52.4 to 81.3 ms in the others), no statement over, as #1341 found 1 of 50 warm"
     ),
 }
 """The calls of `CALLS` that break the bound in this scene, each with its inventory entry (module docstring)."""
