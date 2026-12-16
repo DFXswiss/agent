@@ -14,6 +14,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.pq import TransactionStatus
 
 from agent_hub.audit import chain
 from agent_hub.audit.actions import AUDIT_ACTIONS
@@ -344,6 +345,30 @@ def test_append_refuses_a_snapshot_isolation(writer: psycopg.Connection[Any]) ->
     with pytest.raises(AuditIsolationError):
         append_in_repeatable_read()
     assert writer.execute("SELECT count(*) FROM hub.audit").fetchone() == (0,)
+
+
+def test_an_append_inside_a_transaction_joins_it_without_a_savepoint(
+    writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inside the caller's transaction the rows join it as they are - no savepoint around them, and they are rolled
+    back with it; outside one they are appended and committed in a transaction of their own."""
+    sent: list[str] = []
+    original = writer._exec_command
+
+    def recorded(command: Any, *args: Any, **kwargs: Any) -> Any:
+        sent.append(repr(command).upper())
+        return original(command, *args, **kwargs)
+
+    monkeypatch.setattr(writer, "_exec_command", recorded)
+    with writer.transaction(force_rollback=True):
+        append_audit(writer, ROW_1)
+        assert writer.execute("SELECT count(*) FROM hub.audit").fetchone() == (1,)
+    assert sent
+    assert not [command for command in sent if "SAVEPOINT" in command]
+    assert writer.execute("SELECT count(*) FROM hub.audit").fetchone() == (0,)
+    append_audit(writer, ROW_1)
+    assert writer.info.transaction_status == TransactionStatus.IDLE
+    assert writer.execute("SELECT count(*) FROM hub.audit").fetchone() == (1,)
 
 
 def test_rows_that_cannot_be_hashed_are_reported_not_raised(writer: psycopg.Connection[Any]) -> None:
