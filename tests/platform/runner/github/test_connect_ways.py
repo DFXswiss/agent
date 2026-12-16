@@ -43,6 +43,7 @@ ANNOUNCED = (
     "terminal.files",
     "task.model",
     "telegram",
+    "code.runner_outdated",  # the hub's compatibility window (agent_hub.compat)
     "model.access_order",
     "orchestrator.lookups",
     "model.relay",

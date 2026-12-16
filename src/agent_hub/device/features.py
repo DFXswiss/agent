@@ -223,16 +223,16 @@ takes an instruction that names the first child (`sessions[].retry_of`). The hub
 whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
 the parser of an older runner refuses unknown fields of the device state."""
 MAX_FEATURES = 48
-"""Room for every token a runner announces (at most 42 since `subagent.retry`, the owner's order of 2026-12-15,
-`review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
-`profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and
-P3: the 31 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, `orchestrator.lookups`, ADR-912,
-`profile.tools`, `mac.booking`, `vm.cpus`, `capacity.move`, `review.once` and `subagent.retry`, the three GitHub ways
-and `ci.checks` after a CI area, ADR-631, the two `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the
-relay's settings, the two `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the two
-runtime features of an attested golden and `login.program` of a device that runs the second program's login) and
-some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the
-runner's full announcement whole."""
+"""Room for every token a runner announces (at most 43 since `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`),
+`subagent.retry`, the owner's order of 2026-12-15, `review.once`, ADR-1145, `capacity.move`, ADR-1284,
+`login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106, `profile.tools`, ADR-1012, `agent.codex-app-server` and
+`agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and P3: the 32 of `agent_runner.sync.ws.FEATURES` with
+`telegram`, ADR-706, `code.runner_outdated`, `orchestrator.lookups`, ADR-912, `profile.tools`, `mac.booking`,
+`vm.cpus`, `capacity.move`, `review.once` and `subagent.retry`, the three GitHub ways and `ci.checks` after a CI area,
+ADR-631, the two `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings, the two
+`agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the two runtime features of an
+attested golden and `login.program` of a device that runs the second program's login) and some more; a token cut off
+here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
@@ -265,3 +265,11 @@ def announced(connection: Connection, device_id: object, feature: str) -> bool:
     """The device announced `feature` on its last connection."""
     row = connection.execute("SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (feature, device_id)).fetchone()
     return row is not None and bool(row[0])
+
+
+def features_of(connection: Connection, device_id: object) -> frozenset[str]:
+    """Every feature the device announced on its last connection, in one statement (a probe of the primary key): a
+    route that needs several flags of the same device reads them here once instead of one `announced` per flag
+    (ADR-1191)."""
+    row = connection.execute("SELECT features FROM hub.device WHERE id = %s", (device_id,)).fetchone()
+    return frozenset() if row is None or row[0] is None else frozenset(str(token) for token in row[0])

@@ -9,7 +9,8 @@ with no other identity.
 
 **Order** (`order_of`): the item's `auto_merge` as the contract gives it - `identity_id`, `protected_paths`,
 `release_bases`, `checks` and `attempt` (null or `{id, head_key, facts_key, merge_method}`; an attempt without a
-method of `ORDERED_METHODS` is out of form), and the flags `by_class` and `finished` (true or absent). An order that
+method of `ORDERED_METHODS` is out of form), and the flags `by_class`, `finished` and `read_errors` (true or absent;
+with `read_errors` a report without facts carries why the read failed, `read_error_of`, ADR-1316 P5). An order that
 misses a field or holds one out of form is no order: its facts are reported null (ADR-820 section 4,
 `decision_missing`), never filled with a default of the device's own, and its attempt is not carried out. An
 `identity_id` null, which the hub sends only for a link whose attempt's outcome it has not taken while the workgroup
@@ -232,6 +233,7 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.pr_guard_config import load_pr_guard_config
 from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
+from agent_runner.crypto.encoding import format_time
 from agent_runner.github import (
     app,
     approval_gate,
@@ -244,6 +246,7 @@ from agent_runner.github import (
     ops,
     pull_text,
     pull_update,
+    quota,
     ready_rule,
     review_rule,
 )
@@ -365,6 +368,8 @@ class Order:
     """Neither the setting nor the mode wants the link: its head's class is reported (module docstring, "Classes")."""
     finished: bool = False
     """The hub decides the owner's rule of 2026-12-14: the facts of it are reported (module docstring, "Finished")."""
+    read_errors: bool = False
+    """The hub takes why the read of the facts failed (`read_error`, `read_error_of`; ADR-1316 P5)."""
 
 
 @dataclass(frozen=True)
@@ -447,8 +452,9 @@ def order_of(value: object) -> Order | None:
     checks = _names(value.get("checks"), 0, 20)
     if identity is not None and (not isinstance(identity, str) or not UUID_RE.fullmatch(identity)):
         return None
-    # the contract knows only `by_class: true` and `finished: true` (absent otherwise)
-    flags_out_of_form = any(name in value and value[name] is not True for name in ("by_class", "finished"))
+    # the contract knows only `by_class: true`, `finished: true` and `read_errors: true` (absent otherwise)
+    flags = ("by_class", "finished", "read_errors")
+    flags_out_of_form = any(name in value and value[name] is not True for name in flags)
     if attempt is ... or paths is None or bases is None or checks is None or flags_out_of_form:
         return None
     ordered = attempt_of(attempt)
@@ -459,7 +465,8 @@ def order_of(value: object) -> Order | None:
         pending = pending_of(value["pending_attempt"])
         if pending is None or ordered is not None:
             return None
-    return Order(identity, paths, frozenset(bases), checks, ordered, pending, "by_class" in value, "finished" in value)
+    by_class, finished, read_errors = (name in value for name in flags)
+    return Order(identity, paths, frozenset(bases), checks, ordered, pending, by_class, finished, read_errors)
 
 
 # -- the facts -------------------------------------------------------------------------------------------------------
@@ -1702,13 +1709,41 @@ async def merger_client(
             yield client, settings
 
 
-async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None:
-    """The facts of the link's head (`read_facts`) with the merge account, None when there are none (any failure: fail
-    closed)."""
+def read_error_of(error: BaseException, client: GitHubClient | None) -> dict[str, Any]:
+    """Why the read of the facts failed, as this device saw it (`auto_merge_read_error`, ADR-1316 P5): its GitHub
+    client's kind of the error as `code` (`not_connected` without the merge account's token, `other` for any other
+    failure), the HTTP status, and from the budget of the client's rate gate the points remaining and the time GitHub
+    resets them (`x-ratelimit-remaining`, `x-ratelimit-reset` of its last answer). The device reports its own state;
+    the hub names the reason."""
+    if isinstance(error, GitHubError):
+        code, status = error.kind, error.status
+    else:
+        code, status = ("not_connected" if isinstance(error, ops.NotConnected) else "other"), None
+    found: dict[str, Any] = {"code": code}
+    if status is not None and 100 <= status <= 599:
+        found["status"] = status
+    if client is None:
+        return found
+    now = client.wall()
+    # the resource whose rate gate is closed now (the one GitHub held), else `core`
+    held = next((name for name in quota.RESOURCES if client.gate.budget(name).blocked_until > now), "core")
+    budget = client.gate.budget(held)
+    if budget.remaining is not None and budget.remaining >= 0:
+        found["remaining"] = int(budget.remaining)
+    if budget.reset is not None and budget.reset > 0:
+        found["reset_at"] = format_time(datetime.fromtimestamp(budget.reset, UTC))
+    return found
+
+
+async def facts_read(env: SessionEnv, target: Target, order: Order) -> tuple[Read | None, dict[str, Any] | None]:
+    """The facts of the link's head (`read_facts`) with the merge account, or None and why the read failed
+    (`read_error_of`; any failure: fail closed)."""
+    opened: list[GitHubClient] = []
     try:
         gate = merge.gate_of(env.context, target.repo)
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
-            return await read_facts(
+            opened.append(client)
+            found = await read_facts(
                 client,
                 pool=env.context.pool,
                 settings=settings,
@@ -1717,9 +1752,15 @@ async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None
                 gate=gate,
                 names=merge_release.release_names(env.desired),
             )
-    except Exception as exc:  # no facts: the hub's reason is `unread`, nothing merges
+            return found, None
+    except Exception as exc:  # no facts: the hub names why from `read_error`, nothing merges
         env.log(f"runner.github auto_merge unread session_id={target.session_id} error={type(exc).__name__}")
-        return None
+        return None, read_error_of(exc, opened[0] if opened else None)
+
+
+async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None:
+    """The facts of the link's head (`facts_read`), None when there are none."""
+    return (await facts_read(env, target, order))[0]
 
 
 async def merge_call(
@@ -1958,6 +1999,7 @@ async def item(
     hub's `tell` means and the source of a red guard)."""
     order = order_of(raw)
     found = None
+    failed = None
     unsettled = None
     if order is not None:
         if order.pending is not None:
@@ -1965,12 +2007,15 @@ async def item(
         elif order.attempt is not None and await carry_out(env, target, order, order.attempt) == UNSETTLED:
             unsettled = order.attempt.id  # settled on a later round only (`outcome_of`)
         if order.pending is None and order.identity_id is not None:
-            found = await facts_of(env, target, order)
+            found, failed = await facts_read(env, target, order)
     if found is not None and heads is not None:
         source = found.facts.get("guard_source")
         heads[target.key] = (str(found.facts["head_key"]), found.head_sha, None if source is None else str(source))
     attempt = await outcome_of(env, target, order, unsettled=unsettled)
-    return {"facts": None if found is None else found.facts, "attempt": attempt}
+    reported: dict[str, Any] = {"facts": None if found is None else found.facts, "attempt": attempt}
+    if failed is not None and order is not None and order.read_errors:
+        reported["read_error"] = failed  # only to a hub that takes it (`Order.read_errors`, ADR-1316 P5)
+    return reported
 
 
 # -- the orders of the answer: the light checks and the notice to the task ---------------------------------------------

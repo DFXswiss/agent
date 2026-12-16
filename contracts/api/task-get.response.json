@@ -74,6 +74,17 @@
         }
       ]
     },
+    "urgency_hold": {
+      "description": "the open hold of the task's main session by its urgency (ADR-1148 section 7, contracts/changes/URGENCY-HOLD.md), null without one; absent while the hub's feature urgency_quota_pause is off and from an older hub",
+      "anyOf": [
+        {
+          "$ref": "objects.json#/$defs/urgency_hold"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "usage": {
       "$ref": "objects.json#/$defs/task_usage"
     },

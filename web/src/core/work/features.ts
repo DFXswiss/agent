@@ -129,6 +129,14 @@ export const AUTO_FIX_CONFLICTS = 'auto_fix_conflicts';
 /** Whether this hub has the automatic resolution of merge conflicts switched on. */
 export const autoFixOn = (state: StoreState): boolean => featureOn(state.config.config, AUTO_FIX_CONFLICTS);
 
+/** The pause of tasks by their urgency while the free subscription quota is low (ADR-1148 section 9): on, the task page
+ *  shows the hold the hub names (`UrgencyHoldLine`) and "My subscriptions" how many tasks it holds (`UrgencyHoldsLine`);
+ *  off, the hub names neither and the client shows nothing of it. */
+export const URGENCY_QUOTA_PAUSE = 'urgency_quota_pause';
+
+/** Whether this hub has the pause by urgency switched on. */
+export const urgencyQuotaPauseOn = (state: StoreState): boolean => featureOn(state.config.config, URGENCY_QUOTA_PAUSE);
+
 /** The start page of net free (06-web.md section 4.0, ADR-1189): on, the start page `/o/:org` shows the figure "Net
  *  free (DFX Workspace)" and its course over time from the components of "My subscriptions", the chart in its compact
  *  form, and the overview of the tasks as the hub's numbers per situation without a single task

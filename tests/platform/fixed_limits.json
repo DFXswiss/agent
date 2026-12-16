@@ -2812,6 +2812,8 @@
    "/$defs/auto_merge_conditions/properties/quiet_minutes/maximum": "setting",
    "/$defs/auto_merge_facts/properties/approvals/maximum": "external",
    "/$defs/auto_merge_facts/properties/merge_methods/maxItems": "external",
+   "/$defs/auto_merge_read_detail/properties/status/maximum": "external",
+   "/$defs/auto_merge_read_error/properties/status/maximum": "external",
    "/$defs/board/properties/columns/maxItems": "answer",
    "/$defs/board/properties/position/maximum": "integer",
    "/$defs/board/properties/unmapped/maxItems": "answer",
@@ -2908,6 +2910,7 @@
    "/$defs/topic_types/properties/hidden/maximum": "open",
    "/$defs/topic_types/properties/offered/maximum": "open",
    "/$defs/topic_types/properties/types/maxItems": "open",
+   "/$defs/urgency_percent/maximum": "integer",
    "/$defs/vault_policy/properties/tasks/anyOf/0/maxItems": "answer",
    "/$defs/vault_policy/properties/tools/anyOf/0/maxItems": "answer",
    "/$defs/vault_policy/properties/wgs/maxItems": "answer",
@@ -3336,6 +3339,9 @@
   },
   "contracts/audit/session.pr_resealed.json": {
    "/properties/epoch/maximum": "integer"
+  },
+  "contracts/audit/session.urgency_held.json": {
+   "/properties/threshold/maximum": "integer"
   },
   "contracts/common.json": {
    "/$defs/agent_gen/maximum": "integer",
@@ -4095,7 +4101,8 @@
    "/properties/conditions/properties/github_approvals/maximum": "setting"
   },
   "contracts/audit/pr.auto_merge.json": {
-   "/properties/approvals/maximum": "external"
+   "/properties/approvals/maximum": "external",
+   "/properties/read_status/maximum": "external"
   },
   "contracts/audit/pr.auto_merge_setting.json": {
    "/properties/quiet_minutes/maximum": "setting",
