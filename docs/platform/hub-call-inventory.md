@@ -24,9 +24,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
+- Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
 - Partly measured: 5 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 374 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -52,6 +52,11 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Volume: as V1; the `move_after_turn` cell at 4,010,980 audit rows and 7,824 sessions in 902 tasks.
 - Measured: 2026-12-16 by #1341 (head 517dbfd); the `move_after_turn` cell 2026-12-15 by #1190 (head 422a84d, merged 2026-12-15); KONZEPT part D, same row as V1.
 - Repair: none yet.
+- #1403 measured a `quota` item with `family` (the second agent program's own login) warm at the volume named in [V11](#v11), the slowest of 20 single requests per run, three runs per source, work VM with 4 cores and 8 GiB on an Apple silicon host.
+- On the base of #1403 (f0949e4): with windows 82.3, 61.0 and 64.7 ms, with `unavailable` 46.4, 45.0 and 37.9 ms.
+- With #1403 (3668aa3, which also keeps a sample of the reading): with windows 107.9, 93.3 and 70.1 ms, with `unavailable` 47.9, 34.8 and 47.9 ms; at ab94353 one push with `unavailable` took 124.9 ms.
+- A breakdown of 60 pushes per form on each source: with windows 1 of 60 over 100 ms on the base (105.3 ms) and 2 of 60 with #1403 (151.0 and 100.2 ms), medians 63.0 and 67.5 ms; with `unavailable` none of 60 on either side, medians 36.2 and 41.3 ms.
+- In the slowest pushes the decision after the reading (`agent_hub.models.outbox._read`) took 31 to 39 ms and the election of the polling device (`polls_for`) 14 to 29 ms on both sources; the sample of #1403 (`history.record_family_reading`) took 1.7 to 4.5 ms; the rest of a slow push lies outside these parts and is not examined.
 
 ### V3
 
@@ -128,6 +133,22 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - With 50,000 more heap objects: 0.46 to 0.53 s after (0.78 to 1.03 s before); with 200,000 more: 0.49 to 0.52 s after (0.70 to 1.06 s before).
 - Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
+- #1403 measured the route end to end for a caller with two own subscriptions at the volume of `tests/platform/hub/models/test_subscription_summary_program_timing.py`, the slowest of 20 single requests per run, work VM with 4 cores and 8 GiB.
+- That volume: 300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations, 100,000 records of other owners with their readings, 2.88 million samples of 1,000 of them, the caller's records with 90 days of samples.
+- On the base of #1403 (f0949e4, three runs): 51.3, 22.8 and 23.3 ms without a course, 46.0, 33.8 and 36.0 ms with the page's course of 24 hours; its read of the caller's samples (`history.own_rows`, 24 hours) 4.0, 3.2 and 2.8 ms.
+- With #1403 (3668aa3, which adds the row of the second agent program with its verdict and its samples, three runs): 33.5, 47.9 and 26.3 ms, 47.7, 61.1 and 100.5 ms, and `history.own_rows` 4.1, 2.9 and 3.3 ms (with the families' logins 3.2, 3.0 and 7.0 ms).
+- The samples before the span come through the partial indexes `credential_owner_subscription` and `credential_owner_primary`, never a read of the whole hub.credential (the plan check of that test); at ab94353 a filter `kind = ANY(...)` fitted neither index and `history.own_rows` took 13.2 to 22.6 ms.
+- The one request of 100.5 ms with the course came in the third run of 3668aa3; 60 further requests with the course gave a median of 29.8 ms and a slowest of 63.3 ms (the base 26.5 and 53.4 ms), none over 100 ms: the read in the transaction took 14 to 25 ms of the slowest of them and the computation 3 to 4 ms; the cause of the one request is not examined further.
+- These figures do not touch the case of 200 subscriptions over 90 days above.
+
+### V12
+
+- Call: `GET /v1/me/attention/summary` at the volume of `tests/platform/hub/models/test_subscription_summary_program_timing.py` named in [V11](#v11).
+- Cells over 100 ms: warm, the slowest of 20 single requests: 127.3 ms on develop 1ae552d, in the one run #1403 made there.
+- Measured: 2026-12-16 by #1403, through the hub's application in a test process on a work VM with 4 cores.
+- On the base of #1403 (f0949e4, three runs): 33.7, 65.8 and 22.7 ms; with #1403 (ab94353, three runs): 36.2, 28.5 and 32.6 ms.
+- The cause of the request over 100 ms is not examined; #1403 changes nothing that would repair it, and the later runs without one are no proof that the call holds.
+- Repair: none yet.
 
 ## Held in every measured cell
 
@@ -536,7 +557,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/me/approval-passkeys/register/begin` | browser | plain | not measured |
 | POST | `/v1/me/approval-passkeys/register/finish` | browser | plain | not measured |
 | DELETE | `/v1/me/approval-passkeys/{credential_id}` | browser | plain | not measured |
-| GET | `/v1/me/attention/summary` | browser | plain | not measured |
+| GET | `/v1/me/attention/summary` | browser | plain | violation [V12](#v12) |
 | GET | `/v1/me/audit` | browser | plain | not measured |
 | GET | `/v1/me/bundles/recovery` | browser | plain | not measured |
 | PUT | `/v1/me/bundles/{slot}` | browser | plain | not measured |

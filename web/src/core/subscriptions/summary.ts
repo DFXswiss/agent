@@ -35,9 +35,13 @@ import type { RequestsContext } from '../requests/client';
 import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
 import {
   byName,
+  need,
+  type Need,
   operatorOrgs,
   FULLEST,
   operatorRow,
+  type ProgramLogin,
+  programRow,
   type QuotaWindow,
   type SubscriptionRow,
   unloaded,
@@ -124,8 +128,10 @@ export type Verdict = 'verified' | 'unverifiable';
 export interface Account {
   /** The record ID, or `operator:<label>` for a token file. */
   readonly key: string;
-  /** `shared`: a subscription of another owner the user's sessions may use (ADR-703), by its record ID. */
-  readonly source: 'record' | 'operator' | 'shared';
+  /** `shared`: a subscription of another owner the user's sessions may use (ADR-703), by its record ID; `program`:
+   *  the user's own subscription login of the second agent program, by its record ID (only while the hub has
+   *  `multi_agent` on), with `program`. */
+  readonly source: 'record' | 'operator' | 'shared' | 'program';
   readonly category: Category;
   readonly provider: string;
   readonly verdict: Verdict;
@@ -141,6 +147,9 @@ export interface Account {
   readonly uncounted: readonly QuotaWindow[];
   /** A token file's entry of `GET /v1/orgs/{org}/quotas`, null for a record. */
   readonly entry: OperatorSubscription | null;
+  /** The second agent program's own login (source `program`) as the page shows it (`programRow`), null for every
+   *  other subscription. */
+  readonly program: ProgramLogin | null;
   /** Measured by a token file: a token file itself, or a record named like one without a reading of its own – its
    *  figure is the file's one fullest window, also when the file names none (the hub's `by_file`). */
   readonly byFile: boolean;
@@ -385,9 +394,18 @@ function figure(value: unknown): Figure | null | undefined {
 const VERDICTS: readonly string[] = ['verified', 'unverifiable'];
 const STATES: readonly (string | null)[] = ['usable', 'exhausted', 'other', null];
 
-const SOURCES: readonly Account['source'][] = ['record', 'operator', 'shared'];
+const SOURCES: readonly Account['source'][] = ['record', 'operator', 'shared', 'program'];
 
-/** One subscription, null when it is malformed (a token file needs its entry, a record has none). */
+/** The `program` of the second agent program's own login: its need (null: nothing), undefined when it is
+ *  malformed (no object, or a need that is neither null nor one the hub names). */
+function programNeed(value: unknown): Need | null | undefined {
+  if (!isRecord(value) || !('need' in value)) return undefined;
+  if (value.need === null) return null;
+  return need(value.need) ?? undefined;
+}
+
+/** One subscription, null when it is malformed (a token file needs its entry, the second program's login its
+ *  `program`, a record has neither). */
 export function parseAccount(value: unknown): Account | null {
   if (!isRecord(value) || typeof value.key !== 'string' || value.key === '') return null;
   const { source, category, provider, verdict } = value;
@@ -403,6 +421,19 @@ export function parseAccount(value: unknown): Account | null {
   const entry = source === 'operator' ? operatorSubscription(value.entry) : null;
   if (source === 'operator' ? entry === null || value.key !== `operator:${entry.label}` : value.entry !== undefined)
     return null;
+  const wanted = source === 'program' ? programNeed(value.program) : null;
+  if (wanted === undefined || (source !== 'program' && value.program !== undefined)) return null;
+  const program =
+    source === 'program'
+      ? {
+          key: value.key,
+          provider,
+          measuredAt,
+          unreadable: value.unreadable,
+          need: wanted,
+          verified: verdict === 'verified',
+        }
+      : null;
   return {
     key: value.key,
     source: source as Account['source'],
@@ -417,6 +448,7 @@ export function parseAccount(value: unknown): Account | null {
     factors: orderedWindows(each(value.factors, factor)),
     uncounted: orderedWindows(each(value.uncounted, quotaWindow)),
     entry,
+    program,
     byFile: value.by_file,
   };
 }
@@ -599,25 +631,33 @@ export interface Entry {
   readonly account: Account;
 }
 
+/** The row the summary itself names of `account`: a token file's from its entry (`operatorRow`), the second agent
+ *  program's own login from its `program` (`programRow`); null for a record, whose row is the browser's. */
+const summaryRow = (account: Account): SubscriptionRow | null =>
+  account.entry !== null ? operatorRow(account.entry) : account.program !== null ? programRow(account.program) : null;
+
 /** The subscriptions of `variant` joined with the rows of the page by key, in the hub's order: a token file is shown
- *  from its entry (`operatorRow`); a record the browser has not listed (yet) is left out until the next read. */
+ *  from its entry and the second agent program's own login from its `program` (`summaryRow`); a record the browser
+ *  has not listed (yet) is left out until the next read. */
 export function entries(rows: readonly SubscriptionRow[], variant: Variant): Map<string, Entry> {
   const byKey = new Map(rows.map((row) => [row.key, row]));
   return new Map(
     variant.accounts.flatMap((account): [string, Entry][] => {
-      const row = account.entry !== null ? operatorRow(account.entry) : byKey.get(account.key);
+      const row = summaryRow(account) ?? byKey.get(account.key);
       return row === undefined ? [] : [[account.key, { row, account }]];
     }),
   );
 }
 
-/** The own records and the token files of the summary (`operatorRow`, with the switch "Fable" off: the entries are
- *  the same in both variants): every subscription that may need its owner ("Needs your decision" of the home page). */
+/** The own records, the second agent program's own login and the token files of the summary (`summaryRow`, with the
+ *  switch "Fable" off: the entries are the same in both variants): every subscription that may need its owner ("Needs
+ *  your decision" of the home page). */
 export function withFiles(rows: readonly SubscriptionRow[], summary: Summary | null): SubscriptionRow[] {
-  const files = (summary?.general?.accounts ?? []).flatMap((account) =>
-    account.entry === null ? [] : [operatorRow(account.entry)],
-  );
-  return [...rows, ...files];
+  const named = (summary?.general?.accounts ?? []).flatMap((account) => {
+    const row = summaryRow(account);
+    return row === null ? [] : [row];
+  });
+  return [...rows, ...named];
 }
 
 /** The choice of the orders of "Sort by" on `/subscriptions/all` with the hub's orders of its variant. */

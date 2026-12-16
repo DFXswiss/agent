@@ -6,6 +6,7 @@ import {
   ageParts,
   emailUnknown,
   FULLEST,
+  providerName,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
@@ -64,12 +65,17 @@ export function useTexts() {
     const owner = owners.get(row.key);
     return owner === undefined ? t('subscriptions.shared.name') : t('subusage.foreign', { name: owner });
   };
+  // the second agent program's own login is sealed under the owner's `CK` like the first program's and managed on
+  // "Model access": this page opens nothing of it and names it by its provider ("Your ChatGPT subscription"); one the
+  // hub does not verify is "not verifiable" like every such record
   const rowName = (row: SubscriptionRow): string =>
     unverifiable(row)
       ? t('subscriptions.unverifiable.name')
       : row.source === 'shared'
         ? `${sharedText(row)} (${t('names.id.value', { id: row.key })})`
-        : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
+        : row.source === 'program'
+          ? t('subscriptions.program.name', { program: providerName(row.provider) })
+          : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
   /** The name of a row as a page shows it (ADR-796, C9: no ID in the visible text): `rowName`, a row of another
    *  owner's subscription by its sentence alone – its ID is handed out by the copy control beside it (`NameWithId`).
    *  `rowName` stays the accessible name of its bars, which tells several shared ones apart for a screen reader. */
@@ -87,6 +93,13 @@ export function useTexts() {
     const email = emailText(row);
     return email === null || email === name ? name : t('subscriptions.name.email', { name, email });
   };
+  /** The status of a row in a word, with the code of a record that does not verify here ("not verifiable
+   *  (header_invalid)"); one without a code - the hub's verdict alone, the second agent program's own login - without
+   *  the bracket ("not verifiable"). */
+  const statusText = (row: SubscriptionRow): string =>
+    row.status === 'unverifiable' && row.code === null
+      ? t('subscriptions.row.unverifiable')
+      : t(`subscriptions.status.${row.status}`, { code: row.code ?? '' });
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */
@@ -111,6 +124,7 @@ export function useTexts() {
     fullName,
     sharedName,
     sharedText,
+    statusText,
     freeText,
     netText,
     since,

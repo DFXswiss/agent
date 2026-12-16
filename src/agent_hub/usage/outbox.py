@@ -39,12 +39,13 @@ With `family` (the owner's own subscription login of the second agent program, o
 from a runner told `subscriptions.api >= 8`) the reading belongs to that record of the owner: it is kept in
 `hub.subscription_quota` with the record (`agent_hub.subscriptions.store.store_family_reading`; the newer fetch wins,
 an owner without such a record drops it silently) - windows, or `unreadable` for `unavailable: true` - and touches
-neither the first program's windows, its limit nor the samples of "My subscriptions". The hub decides from it under
-the family's own key (`agent_hub.models.outbox.quota_read`, `agent_hub.models.access.program_step`). The reading
+neither the first program's windows, its limit nor its samples. It keeps its own sample for the course of "My
+subscriptions", under that record (`agent_hub.subscriptions.history.record_family_reading`). The hub decides from it
+under the family's own key (`agent_hub.models.outbox.quota_read`, `agent_hub.models.access.program_step`). The reading
 belongs to the feature `multi_agent` (condition 3 of the owner decision of 2026-12-14, as the second program's kinds in
 `agent_hub.credentials.routes`): while it is off in the hub's bound switches (`agent_hub.usage.binding.family_ignored`,
 the one predicate this handler and `quota_read` share) such an item is dropped silently - acknowledged like an item
-the hub ignores, from any device, nothing stored, no limit ended and no decision left.
+the hub ignores, from any device, nothing stored, no sample written, no limit ended and no decision left.
 
 Either form then keeps the sample of the measured subscription - the further one, or the owner's primary record - for
 the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-091 section 3c).
@@ -201,6 +202,8 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
             fetched_at=fetched,
             device=item.device,
         )
+        # its sample for the course of "My subscriptions", under the family's own record (`record_family_reading`)
+        history.record_family_reading(item.connection, UUID(body.owner_id), body.family)
         return
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
     if body.account_ref is not None:
