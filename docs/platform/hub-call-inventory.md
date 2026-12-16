@@ -24,9 +24,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
+- Measured per request: 20 rows - 13 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
 - Partly measured: 5 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 373 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -43,6 +43,8 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Volume: 4,072,203 audit rows, 2,060,960 transitions, 1,007,500 prompt events, 8,680 sessions in 620 tasks.
 - Measured: 2026-12-16, by #1341 at its final code (head 517dbfd); KONZEPT part D, row "Die Routen des Routings der Prompts nach Pull Request #1190".
 - Repair: none yet; #1341 (merged 2026-12-16) repaired the warm cell (296 ms before).
+- Warm at the volume of `tests/platform/hub/monitorops/test_notices_timing.py` (200,000 ended main sessions, 100 monitor tasks), 100 requests on a shared 4-core work VM, slowest, p99 and median: base 5f61542 180.5, 136.9 and 97.0 ms.
+- The same with #1417 (head 30c5a39): 188.7, 137.2 and 107.1 ms, no measurable change by #1417; measured 2026-12-16 by its Review 1.
 
 ### V2
 
@@ -128,6 +130,17 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - With 50,000 more heap objects: 0.46 to 0.53 s after (0.78 to 1.03 s before); with 200,000 more: 0.49 to 0.52 s after (0.70 to 1.06 s before).
 - Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
+
+### V12
+
+- Call: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices: the monitor's one prompt and 99 jobs of the coordinator (ADR-1417).
+- Volume: 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.
+- Cells over 100 ms: warm, one request of one run each, as slowest, p99 and median: the coordinator's GET 185.4, 32.2 and 16.2 ms; its delivered 103.5, 103.0 and 16.9 ms (126.7 ms slowest in another run); its repeated delivered 112.5, 69.5 and 13.4 ms; the monitor's repeated delivered 126.7, 92.4 and 15.5 ms.
+- Other runs hold: the coordinator's GET 57.1, 42.4 and 17.5 ms; three runs of the reviewers with the slowest request over all four coordinator routes at 60.2, 19.0 and 71.0 ms.
+- Measured: 2026-12-16 by #1417 at heads 9174a30 and 645a30d and by its reviewers, 100 requests per route and run, with `tests/platform/hub/monitorops/test_notices_timing.py` and `tests/platform/hub/coordinator/test_coordinator_timing.py` on shared 4-core work VMs.
+- Classified: the slow requests hit read-only calls and calls that write nothing, of both kinds and the unchanged monitor routes included, in some runs only, so #1417 takes them for the contention of the shared work VM.
+- The cause is not examined, and by this file's definition they are a violation until a run on a dedicated machine shows otherwise.
+- Repair: none yet.
 
 ## Held in every measured cell
 
@@ -455,8 +468,8 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/device/minted-handovers/confirm` | device | plain | not measured |
 | GET | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
 | PUT | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
-| GET | `/v1/device/notices` | device | plain | not measured |
-| POST | `/v1/device/notices/{id}` | device | plain | not measured |
+| GET | `/v1/device/notices` | device | plain | violation [V12](#v12) |
+| POST | `/v1/device/notices/{id}` | device | plain | violation [V12](#v12) |
 | POST | `/v1/device/operations` | device | plain | not measured |
 | POST | `/v1/device/orchestrator-pairings` | device | plain | not measured |
 | POST | `/v1/device/outbox` | device | plain | open, section 5; violation [V2](#v2) |
