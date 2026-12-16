@@ -4,6 +4,7 @@ and the feature, the GitHub reads with the narrowed installation token, the regi
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -14,12 +15,18 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner import config
 from agent_runner.central import buildrun, builds, buildseams, role
 from agent_runner.credentials import cache
+from agent_runner.crypto.centralsecrets import buildrule
+from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
 from agent_runner.reconcile.engine import Run
+from agent_runner.relay import secrets, tasks
 from agent_runner.sync import ws
 from agent_runner.sync.http import HubTransportError
 
@@ -37,14 +44,80 @@ def _key() -> bytes:
 KEY = _key()
 
 
-def test_the_seams_give_nothing_before_the_other_pull_requests() -> None:
-    with pytest.raises(buildseams.Missing):
-        buildseams.verify({})
-    with pytest.raises(buildseams.Missing):
-        buildseams.record(None, "github_app", "example-builds")
+ROOT = Ed25519PrivateKey.generate()
+FULL_RULE = {
+    "task": "01a27e33-0000-7000-8000-0000000000e1",
+    "repo": REPO,
+    "branch": "release/1",
+    "app": "example-builds",
+    "registry": "registry-1.docker.io",
+    "image": "example-org/api",
+    "tag": "beta",
+    "cpus": 4,
+    "timeout_seconds": 3600,
+    "max_bytes": 8 * 1024**3,
+}
+FIELDS = {
+    "created_at": "2026-12-16T10:00:00.000Z",
+    "id": "01a27e33-0000-7000-8000-0000000000d1",
+    "label": "api-beta",
+    "removed": False,
+    "rule": FULL_RULE,
+    "version": 1,
+}
+
+
+def _root_context(root: Ed25519PrivateKey = ROOT) -> Any:
+    public = root.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return SimpleNamespace(config=SimpleNamespace(platform_root_key=b64u_encode(public)))
+
+
+def test_a_rule_is_carried_out_only_when_the_root_signed_it() -> None:
+    item = buildrule.sign(ROOT, FIELDS)
+    assert buildseams.verify(_root_context(), item) == item
+    with pytest.raises(CryptoError):
+        buildseams.verify(_root_context(Ed25519PrivateKey.generate()), item)  # another root
+    with pytest.raises(CryptoError):
+        buildseams.verify(_root_context(), {**item, "version": 2})  # changed after the signature
+    rules = builds.Rules(functools.partial(buildseams.verify, _root_context()), refusal=buildseams.refusal)
+    assert rules.check(item)["rule"] == FULL_RULE
+    with pytest.raises(builds.Refused, match=builds.RULE_INVALID):
+        rules.check({**item, "sig": buildrule.sign(Ed25519PrivateKey.generate(), FIELDS)["sig"]})
+
+
+def test_the_content_check_and_the_conflict_are_the_formats() -> None:
+    assert buildseams.refusal(FULL_RULE) is None
+    assert buildseams.refusal({**FULL_RULE, "branch": "main"}) == buildrule.BRANCH_PRODUCTION
+    assert buildseams.refusal({**FULL_RULE, "cpus": 3}) == buildrule.SIZE_INVALID
+    assert buildseams.refusal(RULE) == buildrule.RULE_INVALID
+    assert buildseams.conflict(FULL_RULE, [FULL_RULE]) == buildrule.CONFLICT
+    assert buildseams.conflict(FULL_RULE, [{**FULL_RULE, "branch": "staging", "tag": "stg"}]) is None
+
+
+def test_the_records_come_from_the_executors_central_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    held = secrets.CentralSecrets(root_public=b"r" * 32, device="d", kem=X25519PrivateKey.generate())
+    registry = secrets.Opened("i1", secrets.REGISTRY, "registry-1.docker.io", 1, "t", username="u", token_host="a.io")
+    app = secrets.Opened("i2", secrets.APP, "example-builds", 2, "pem", app_id=12345)
+    gone = secrets.Opened("i3", secrets.APP, "removed-app", 3, None)
+    for opened in (registry, app, gone):
+        held.held[(opened.kind, opened.name)] = opened
+    monkeypatch.setattr(tasks, "central_secrets", lambda context: held)
+    assert buildseams.record(None, secrets.REGISTRY, "registry-1.docker.io") == {
+        "secret": "t",
+        "username": "u",
+        "token_host": "a.io",
+    }
+    assert buildseams.record(None, secrets.APP, "example-builds") == {"secret": "pem", "app_id": 12345}
+    for kind, name in ((secrets.APP, "removed-app"), (secrets.APP, "other"), (secrets.REGISTRY, "other.io")):
+        with pytest.raises(builds.Refused, match=buildseams.RECORD_MISSING):
+            buildseams.record(None, kind, name)
+    monkeypatch.setattr(tasks, "central_secrets", lambda context: None)  # no central secrets on this installation
+    with pytest.raises(builds.Refused, match=buildseams.RECORD_MISSING):
+        buildseams.record(None, secrets.APP, "example-builds")
+
+
+def test_the_archive_channel_is_not_built() -> None:
     assert buildseams.channel_ready(None) is False
-    assert buildseams.refusal(RULE) is None
-    assert buildseams.conflict(RULE, [RULE]) is None
 
 
 def test_the_setting() -> None:

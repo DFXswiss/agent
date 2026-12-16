@@ -3,7 +3,7 @@
 call inventory, so the change must not make it slower: the same estate is measured on this branch and, with
 `E87_BASE=1`, on a hub from before it (develop at the branch's base; the parts the change adds are left out there).
 
-The estate: `AUDIT_ROWS` audit rows; on this branch also `RULES` build rules (through the seam of #1397) with `BUILDS`
+The estate: `AUDIT_ROWS` audit rows; on this branch also `RULES` build rules (through the seams) with `BUILDS`
 builds of `ROWS` rows each, a build of each rule running at the executor and placed on the runner device, so both
 lists are long. Measured, each single request at the hub as ADR-1191 section 2 says (`HubTime`), `RUNS` warm requests
 each: the state of a central executor that announced `central.builds`, of a runner device that announced
@@ -63,6 +63,22 @@ FROM generate_series(1, %(rules)s) r CROSS JOIN generate_series(1, %(builds)s) b
   CROSS JOIN generate_series(1, %(rows)s) s
 """
 RULE_IDS = "SELECT DISTINCT rule_id FROM hub.central_build WHERE label LIKE 'seeded-%%'"
+STORED = os.environ.get("E87_SEAMS") == "stored"
+VERSIONS = 10
+CHANNELS = 1000
+SEED_RULES = """
+INSERT INTO hub.build_rule (id, version, label, removed, rule, created_at, sig, stored_at)
+SELECT DISTINCT ON (b.rule_id, v) b.rule_id, v, b.label, false,
+  jsonb_build_object('task', '01a27e33-0000-7000-8000-0000000000e2', 'repo', 'example-org/api', 'branch', 'develop',
+    'app', 'example-builds', 'registry', 'registry-1.docker.io', 'image', 'example-org/api', 'tag', 'beta', 'cpus', 4,
+    'timeout_seconds', 3600, 'max_bytes', 8589934592),
+  now(), decode(repeat('ab', 64), 'hex'), now()
+FROM hub.central_build b CROSS JOIN generate_series(1, %(versions)s) v WHERE b.label LIKE 'seeded-%%'
+"""
+SEED_CHANNELS = """
+INSERT INTO hub.central_channel (executor_id, url, reported_at)
+SELECT %(executor)s, 'https://executor.test:' || (8000 + i), now() FROM generate_series(1, %(count)s) i
+"""
 
 
 class HubTime:
@@ -97,7 +113,9 @@ def _audit(desk: Desk) -> None:
 
 
 def _builds(desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The rules and builds of this branch (module docstring); not on a hub from before it."""
+    """The rules and builds of this branch (module docstring); not on a hub from before it. With `E87_SEAMS=stored`
+    the rules are rows of `hub.build_rule` (`VERSIONS` versions each) and the executor's channel `CHANNELS` reported
+    addresses, read through the seams as the hub reads them; otherwise the seams are replaced by the same items."""
     from agent_hub.centralbuilds import seams  # noqa: PLC0415 - absent on a hub from before the change
 
     with desk.hub.pool.connection() as connection:
@@ -106,6 +124,13 @@ def _builds(desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.Monk
         connection.execute(SEED_BUILDS, values)
         connection.execute("ANALYZE hub.central_build")
         ids = [str(row[0]) for row in connection.execute(RULE_IDS).fetchall()]
+        if STORED:
+            connection.execute(SEED_RULES, {"versions": VERSIONS})
+            connection.execute(SEED_CHANNELS, {"executor": executor.id, "count": CHANNELS})
+            connection.execute("ANALYZE hub.build_rule")
+            connection.execute("ANALYZE hub.central_channel")
+    if STORED:
+        return
     rule = {
         "task": "01a27e33-0000-7000-8000-0000000000e2",
         "repo": "example-org/api",
@@ -138,7 +163,8 @@ def _figures(name: str, seconds: list[float]) -> None:
     ordered = sorted(seconds)
     p99 = ordered[max(0, round(0.99 * len(ordered)) - 1)] * 1000
     print(
-        f"GET {PATH} {name} base={BASE}: rules={0 if BASE else RULES} rows={0 if BASE else RULES * BUILDS * ROWS}"
+        f"GET {PATH} {name} base={BASE} stored={STORED}: rules={0 if BASE else RULES}"
+        f" rows={0 if BASE else RULES * BUILDS * ROWS}"
         f" audit={AUDIT_ROWS} runs={len(ordered)} p50_ms={statistics.median(ordered) * 1000:.2f} p99_ms={p99:.2f}"
         f" max_ms={ordered[-1] * 1000:.2f}"
     )

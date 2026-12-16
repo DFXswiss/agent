@@ -2,9 +2,10 @@
 `agent_runner.central.builds`).
 
 - **The setting** `CENTRAL_BUILDS` (`RunnerConfig.central_builds`) and the archive channel (`seams.channel_ready`,
-  ADR-538 section 4b point 3, #1384): the executor announces `central.builds` only while both are there (`configured`,
-  `agent_runner.sync.ws.features`), so the hub orders no step of an executor that cannot carry it out. Way back: the
-  setting removed; the executor stops announcing it and the hub orders nothing any more.
+  ADR-538 section 4b point 3): the executor announces `central.builds` only while both are there (`configured`,
+  `agent_runner.sync.ws.features`), so the hub orders no step of an executor that cannot carry it out. The channel's
+  transport is not built, so no executor announces it yet. Way back: the setting removed; the executor stops
+  announcing it and the hub orders nothing any more.
 - **The pass** (`builds_step`, reconcile step 74): while this installation acts as a central executor
   (`agent_runner.central.role.acting`), every order of `central.builds` that names a step is carried out once per
   attempt the hub names (`attempt`) and reported to `POST /v1/device/central-builds/steps`; a step whose image archive
@@ -15,13 +16,14 @@
   one step only; the branch's head, GitHub's comparison and the head's tarball.
 - **The registry** (`registry_of`): `agent_runner.ci.publish.Publisher` with the rule's `registry_token` record.
 
-The records and the verification of a rule come from #1397 through `seams`; until a later pull request wires them
-nothing is configured.
+The verification of a rule against the platform root, its content check and the `registry_token` and `github_app`
+records come through `seams` (`agent_runner.central.buildseams`).
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import time
 from collections.abc import Mapping
@@ -151,7 +153,7 @@ def state_of(context: Any) -> State:
         home = Path(context.config.home)
         home.mkdir(parents=True, exist_ok=True)
         rules = builds.Rules(
-            buildseams.verify,
+            functools.partial(buildseams.verify, context),
             path=home / RULES,
             refusal=buildseams.refusal,
             conflict=buildseams.conflict,

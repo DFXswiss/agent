@@ -1,42 +1,53 @@
-"""The two inputs of the build loop that other pull requests build (ADR-538 section 4c points 1 and 9).
+"""The inputs of the build loop from the records of other features (ADR-538 section 4c points 1 and 9).
 
-Each is read here and nowhere else, so the loop is complete and tested while they are missing, and wiring one is a
-change of this module only:
+Each is read here and nowhere else:
 
 - `rules` - the newest version of every build rule as the root signed it (removed ones included: a running build of a
-  removed rule ends as it runs), the items of `GET /v1/platform/build-rules` (`agent_hub.central.build_rules.listing`,
-  pull request #1397). Until a later pull request wires this module to that listing there is no rule, so the hub reads
-  no head and orders nothing.
-- `item` - one version of a rule, for a build that runs on a version the rule replaced since (#1397 as well).
-- `channel` - the address of a central executor's archive channel as the executor reported it (outbox item
-  `central_channel`, ADR-538 section 4b point 3, pull request #1384); None while it reported none. The hub orders no
-  build step and places no build without it (section 4c point 9): until #1384 is merged every executor answers None.
+  removed rule ends as it runs), the items of `GET /v1/platform/build-rules` (`agent_hub.central.build_rules`). The hub
+  stored only versions whose root signature verified, so the loop reads heads and orders builds only for rules the root
+  signed; without a rule it reads no head and orders nothing.
+- `items` - stored versions of rules (`hub.build_rule`), for builds that run on a version their rule replaced since,
+  all of a device's state in one read; a version the hub does not hold is left out.
+- `channel` - the address of a central executor's archive channel as the executor reported it last (outbox item
+  `central_channel`, ADR-538 section 4b point 3, `agent_hub.central.channel`); None while it reported none. The hub
+  orders no build step and places no build without it (section 4c point 9).
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
+from agent_hub.central import build_rules
+from agent_hub.central import channel as channels
+
 Connection = psycopg.Connection[Any]
+VERSIONS = (
+    "SELECT b.id, b.version, b.label, b.removed, b.rule, b.created_at, b.sig FROM hub.build_rule b"
+    " JOIN unnest(%s::uuid[], %s::int[]) AS w(id, version) ON b.id = w.id AND b.version = w.version"
+)
+"""The stored versions named by `(id, version)`, each a probe of the primary key of `hub.build_rule`."""
 
 
 def rules(connection: Connection) -> list[dict[str, Any]]:
-    """The newest version of every build rule (module docstring); none until the wiring pull request."""
-    del connection
-    return []
+    """The newest version of every build rule as its signed item (module docstring), by label."""
+    listed: list[dict[str, Any]] = build_rules.listing(connection)["rules"]
+    return listed
 
 
-def item(connection: Connection, rule_id: str, version: int) -> dict[str, Any] | None:
-    """The signed item of one version of a rule (`hub.build_rule`, #1397), for a build that runs on a version the rule
-    replaced since; None until the wiring pull request."""
-    del connection, rule_id, version
-    return None
+def items(connection: Connection, wanted: Iterable[tuple[str, int]]) -> dict[tuple[str, int], dict[str, Any]]:
+    """The signed items of the stored versions `(rule_id, version)` (module docstring), in one read; a
+    version the hub does not hold is left out."""
+    pairs = sorted(set(wanted))
+    if not pairs:
+        return {}
+    rows = connection.execute(VERSIONS, ([pair[0] for pair in pairs], [pair[1] for pair in pairs])).fetchall()
+    return {(str(row[0]), int(row[1])): build_rules.signed_item(row) for row in rows}
 
 
 def channel(connection: Connection, executor: UUID) -> str | None:
-    """The archive channel the executor reported (module docstring); None before #1384."""
-    del connection, executor
-    return None
+    """The archive channel the executor reported last (module docstring); None while it reported none."""
+    return channels.newest(connection, executor)

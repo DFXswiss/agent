@@ -455,11 +455,25 @@ def _advance(
 # -- the orders ------------------------------------------------------------------------------------------------------
 
 
-def _item_of(connection: Connection, rule: RuleView | None, build: loop.Build) -> Mapping[str, Any] | None:
-    """The rule's signed item of the build's version: the newest one when it is that version, else `seams.item`."""
-    if rule is not None and rule.version == build.version:
-        return rule.item
-    return seams.item(connection, build.rule_id, build.version)
+def _items_of(
+    connection: Connection, rules: Mapping[str, RuleView], builds: list[loop.Build]
+) -> dict[str, Mapping[str, Any]]:
+    """The rule's signed item of each build's version, by build: the newest one when it is that version, else the
+    stored version (`seams.items`, one read for every build of a version the rule replaced since); a build whose
+    version the hub does not hold is left out."""
+    found: dict[str, Mapping[str, Any]] = {}
+    older = []
+    for build in builds:
+        rule = rules.get(build.rule_id)
+        if rule is not None and rule.version == build.version:
+            found[build.id] = rule.item
+        else:
+            older.append(build)
+    stored = seams.items(connection, [(build.rule_id, build.version) for build in older])
+    for build in older:
+        if (item := stored.get((build.rule_id, build.version))) is not None:
+            found[build.id] = item
+    return found
 
 
 def executor_section(connection: Connection, executor: UUID) -> dict[str, list[dict[str, Any]]]:
@@ -477,10 +491,15 @@ def executor_orders(
 ) -> list[dict[str, Any]]:
     """`central.builds` of the executor's desired state (module docstring)."""
     rules = views(connection) if rules is None else rules
+    mine = [
+        build
+        for _rule_id, build in sorted(newest(connection, rules).items())
+        if build.running and build.executor == str(executor)
+    ]
+    items = _items_of(connection, rules, mine)
     out = []
-    for rule_id, build in sorted(newest(connection, rules).items()):
-        item = _item_of(connection, rules.get(rule_id), build)
-        if not build.running or build.executor != str(executor) or item is None:
+    for build in mine:
+        if (item := items.get(build.id)) is None:
             continue
         out.append(
             {
@@ -502,17 +521,26 @@ def executor_orders(
 def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
     """`central_builds` of the device's desired state (module docstring)."""
     rules = views(connection)
+    placed = [
+        build
+        for _rule_id, build in sorted(newest(connection, rules).items())
+        if build.state in loop.ON_DEVICE and build.device == str(device) and build.executor is not None
+    ]
+    items = _items_of(connection, rules, placed)
+    channels: dict[str, str | None] = {}
     out = []
-    for rule_id, build in sorted(newest(connection, rules).items()):
-        item = _item_of(connection, rules.get(rule_id), build)
-        if build.state not in loop.ON_DEVICE or build.device != str(device) or item is None or build.executor is None:
+    for build in placed:
+        if (item := items.get(build.id)) is None:
             continue
+        executor = str(build.executor)
+        if executor not in channels:  # one read per executor, however many builds it serves
+            channels[executor] = seams.channel(connection, UUID(executor))
         rule = cast(Mapping[str, Any], item["rule"])
         out.append(
             {
                 "build_id": build.id,
-                "executor": build.executor,
-                "channel": seams.channel(connection, UUID(build.executor)),
+                "executor": executor,
+                "channel": channels[executor],
                 "task_id": str(rule["task"]),
                 "cpus": int(rule["cpus"]),
                 "timeout_seconds": int(rule["timeout_seconds"]),
