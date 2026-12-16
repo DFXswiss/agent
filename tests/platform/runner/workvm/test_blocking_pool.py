@@ -8,6 +8,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import dataclasses
+import re
 import threading
 import types
 from collections.abc import Awaitable, Callable
@@ -172,6 +173,20 @@ CALL_SITES = (
     "vm/lifecycle.py",
 )
 """The modules that call `limactl` from the daemon's event loop."""
+DISK_WALK = re.compile(r"to_thread\(\s*(?:[A-Za-z_][\w.]*\.)?allocated_gib\s*,")
+"""The one call that names a Lima instance on `asyncio.to_thread` on purpose: `allocated_gib(home, lima_name)` walks
+one instance directory, which #1306 keeps out of the pool of `limactl` calls (a clone there may hold it for minutes,
+and the disk room is read under the slot lock)."""
+
+
+def hands_limactl_to_thread(line: str) -> bool:
+    """Whether a line hands something of Lima to `asyncio.to_thread`: every line with `to_thread(` that names `lima` -
+    a method of a `Lima` however it is reached (`lima.get`, `self.deps.lima_for(slot).delete`) or wrapped
+    (`locked(env.lima.clone)`) -, except a line whose one `to_thread` call is the disk walk (`DISK_WALK`). The check
+    stays as broad as before #1306 and exempts only that call, so a new form of a `limactl` call is never missed."""
+    if "to_thread(" not in line or "lima" not in line:
+        return False
+    return not (line.count("to_thread(") == 1 and DISK_WALK.search(line))
 
 
 def test_no_limactl_call_goes_to_the_default_pool() -> None:
@@ -182,9 +197,37 @@ def test_no_limactl_call_goes_to_the_default_pool() -> None:
         f"{name}:{number}"
         for name in CALL_SITES
         for number, line in enumerate((root / name).read_text(encoding="utf-8").splitlines(), 1)
-        if "to_thread(" in line and "lima" in line
+        if hands_limactl_to_thread(line)
     ]
     assert found == []
+
+
+@pytest.mark.parametrize(
+    ("line", "limactl"),
+    [
+        ("await asyncio.to_thread(lima.get, name)", True),
+        ("await asyncio.to_thread(self.lima.start, row.lima_name)", True),
+        ("found = await asyncio.to_thread(env.lima.stop, row.lima_name)", True),
+        ("await asyncio.to_thread( self.env.lima.delete, name)", True),
+        # a Lima reached through a call, or a method of it in a wrapper (`workvm/manager.py`, `metrics/workvm.py`,
+        # `vm/pool.py` reach Lima this way through `blocking`)
+        ("await asyncio.to_thread(self.deps.lima_for(slot).delete, n)", True),
+        ("found = await asyncio.to_thread(workvms.deps.lima_for(slot).list)", True),
+        ("await asyncio.to_thread(locked(env.lima.clone), golden, name)", True),
+        # the disk walk beside a `limactl` call on the same line is no exemption
+        ("a, b = await asyncio.to_thread(allocated_gib, h, n), await asyncio.to_thread(lima.get, n)", True),
+        ("return await asyncio.to_thread(allocated_gib, home(), lima_name)", False),
+        ("return await asyncio.to_thread(self.env.allocated_gib, lima_name)", False),
+        ("found = await asyncio.to_thread(env.allocated_gib, row.lima_name)", False),
+        ("await blocking(lima.get, name)", False),
+        ("await env.blocking(locked(env.lima.clone), golden, name)", False),
+    ],
+)
+def test_the_check_names_every_limactl_call_and_only_those(line: str, limactl: bool) -> None:
+    """The check of `test_no_limactl_call_goes_to_the_default_pool` finds every line that hands something of Lima to
+    `to_thread` - a method of a `Lima` however reached or wrapped - and exempts only the disk walk of an instance
+    (#1306 measured the disk of a stopped VM that way, by design out of the pool of `limactl` calls)."""
+    assert hands_limactl_to_thread(line) is limactl
 
 
 def test_drain_also_waits_for_a_call_submitted_one_step_later() -> None:

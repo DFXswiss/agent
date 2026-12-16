@@ -21,6 +21,7 @@ from typing import Any, cast
 import psycopg
 
 from agent_core.signing import HubSigner, b64url_decode
+from agent_hub.audit.anchor import AuditAnchor, removed_by
 from agent_hub.audit.chain import to_millis
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.errors import CryptoError
@@ -113,7 +114,15 @@ def write_checkpoint(connection: psycopg.Connection[Any], signer: HubSigner, now
         return checkpoint if inserted.rowcount == 1 else None
 
 
-def checkpoint_valid(connection: psycopg.Connection[Any], checkpoint: AuditCheckpoint, public_key: bytes) -> bool:
-    """The checkpoint's signature verifies and its hash equals the stored audit hash at its `seq`."""
+def checkpoint_valid(
+    connection: psycopg.Connection[Any],
+    checkpoint: AuditCheckpoint,
+    public_key: bytes,
+    anchor: AuditAnchor | None = None,
+) -> bool:
+    """The checkpoint's signature verifies and its hash equals the stored audit hash at its `seq` - or, for a row the
+    anchor's removal took (`removed_by`), the signature alone: that head is provable only up to the anchor."""
     record = connection.execute("SELECT hash FROM hub.audit WHERE seq = %s", (checkpoint.seq,)).fetchone()
-    return record is not None and record[0] == checkpoint.hash and checkpoint_signature_valid(public_key, checkpoint)
+    if record is None:
+        return removed_by(anchor, checkpoint.seq) and checkpoint_signature_valid(public_key, checkpoint)
+    return record[0] == checkpoint.hash and checkpoint_signature_valid(public_key, checkpoint)

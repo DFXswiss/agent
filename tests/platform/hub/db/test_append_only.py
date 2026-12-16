@@ -17,7 +17,7 @@ from psycopg import sql
 
 from agent_hub.storage.history import ARCHIVED, HISTORY
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.test_schema import APPEND_ONLY, KEEP_TABLES
+from tests.platform.hub.test_schema import APPEND_ONLY, KEEP_TABLES, OWNER_WRITTEN
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 HASH = "a" * 64
@@ -120,6 +120,21 @@ def _row(table: str) -> dict[str, Any]:
             "hub_key_id": "hub-test",
             "seq": 1,
             "hash": HASH,
+            "published_at": NOW,
+            "signature": bytes(64),
+        },
+        # the signed anchor of the audit (ADR-063 addendum of 2026-12-15)
+        "audit_anchor": {
+            "seq": 3,
+            "hash": HASH,
+            "kept": 2,
+            "kept_digest": HASH,
+            "removed": 1,
+            "removed_first": 1,
+            "removed_last": 1,
+            "session_reads_before": NOW,
+            "device_reads_before": NOW,
+            "hub_key_id": "hub-test",
             "published_at": NOW,
             "signature": bytes(64),
         },
@@ -374,6 +389,12 @@ def _changes(table: str) -> list[sql.Composed]:
     ]
 
 
+ROW_GUARDS = {"audit": "refuse_audit_change"}
+"""The append-only tables whose row trigger runs a guard of their own instead of `hub.refuse_change()`: `hub.audit`
+(migration 20261215135608_audit_anchor, ADR-063 section 6). Every other append-only table, and every TRUNCATE trigger,
+keeps `hub.refuse_change()`."""
+
+
 def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg.Connection[Any]) -> None:
     rows = owner.execute(
         "SELECT c.relname, t.tgname, t.tgenabled, t.tgtype, p.proname FROM pg_trigger t"
@@ -383,7 +404,7 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected = []
     for table in sorted(APPEND_ONLY):
         # tgtype bits: 1 row, 2 before, 8 delete, 16 update, 32 truncate.
-        expected.append((table, f"{table}_no_change", "A", 1 | 2 | 8 | 16, "refuse_change"))
+        expected.append((table, f"{table}_no_change", "A", 1 | 2 | 8 | 16, ROW_GUARDS.get(table, "refuse_change")))
         expected.append((table, f"{table}_no_truncate", "A", 2 | 32, "refuse_change"))
     # the other triggers: the guard of the kept presence rows before every update and delete, also against the
     # previous hub code (migration 0095_device_presence_kept);
@@ -467,8 +488,16 @@ def test_owner_cannot_change_append_only_rows(owner: psycopg.Connection[Any], ta
 
 
 @pytest.mark.parametrize("table", APPEND_ONLY)
-def test_writer_inserts_but_cannot_change_append_only_rows(writer: psycopg.Connection[Any], table: str) -> None:
-    _insert(writer, table)
+def test_writer_inserts_but_cannot_change_append_only_rows(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], table: str
+) -> None:
+    if table in OWNER_WRITTEN:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            _insert(writer, table)
+        writer.rollback()
+        _insert(owner, table)
+    else:
+        _insert(writer, table)
     for statement in _changes(table):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             writer.execute(statement)

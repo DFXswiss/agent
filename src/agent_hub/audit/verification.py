@@ -41,9 +41,18 @@ does not verify and the checkpoint holds (or none exists yet). `state` is the hu
 (`verdict`), which a client shows as it comes: `broken_row` when a row was found that does not verify (`broken_seq`),
 `broken` when the checkpoint does not hold, `pending` while rows of the head are not verified yet (`unverified` above
 0), `intact` otherwise.
+With a signed anchor (`hub.audit_anchor`, ADR-063 section 6, `agent_hub.audit.anchor`) the answer also reads the anchor
+by its key in the same snapshot: `proof` is `from_anchor` (else `full`) and `anchor` the anchor (else null); `ok` also
+needs the anchor's signature under the hub key, an anchor that does not verify makes `state` `broken`, and a newest
+checkpoint whose row the anchor's removal took holds by its signature alone (`checkpoint_valid` with the anchor).
 
-**Where the cursors start** (`chain_start`): at the row before `seq` 1 (`seq` 0, no hash). It is the one place that
-names where the tail and every sweep start.
+**Where the cursors start** (`chain_start`): at the row before `seq` 1 (`seq` 0, no hash), or at the signed anchor's
+`seq` and hash when the audit has one, so that neither cursor reaches the rows the anchor documents as removed; the rows
+up to the anchor stay proven by the full check. It is the one place that names where the tail and every sweep start.
+A cursor that stood before the anchor when the removal committed starts again at the anchor in the job's next step
+(`from_anchor`): the tail with its `broken_seq` cleared, a started sweep with a finding at or before the anchor cleared
+(a finding after it stays). The removal (`agent_hub.audit.prune.apply`) holds `VERIFY_LOCK` for its whole transaction,
+so no step runs while rows go, and the next step sees the removal and the anchor together.
 """
 
 from __future__ import annotations
@@ -57,6 +66,7 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.audit.anchor import AuditAnchor, anchor_json, anchor_valid, read_anchor
 from agent_hub.audit.chain import ChainCheck, read_audit, verify_rows
 from agent_hub.audit.checkpoint import checkpoint_valid, newest_checkpoint
 from agent_hub.audit.query import EMPTY_HASH, checkpoint_json
@@ -149,10 +159,26 @@ def _store(connection: Connection, state: Verification) -> None:
     )
 
 
-def chain_start(_connection: Connection) -> tuple[int, str | None]:
+def chain_start(connection: Connection) -> tuple[int, str | None]:
     """Where both cursors start: the `seq` and hash of the verified row before the first row they check (module
-    docstring)."""
-    return 0, None
+    docstring) - the signed anchor when the audit has one, else the row before `seq` 1."""
+    anchor = read_anchor(connection)
+    return (0, None) if anchor is None else (anchor.seq, anchor.hash)
+
+
+def from_anchor(state: Verification, anchor: AuditAnchor | None) -> Verification:
+    """`state` with every cursor that stands before the anchor moved to it (module docstring): the tail, and a sweep
+    that has started, go on from the anchor's `seq` and hash; a finding at or before the anchor's `seq` is cleared, a
+    finding after it stays."""
+    if anchor is None:
+        return state
+    if 0 < state.seq < anchor.seq:
+        state = replace(state, seq=anchor.seq, hash=anchor.hash, broken_seq=None)
+    if state.sweep_started_at is not None and state.sweep_seq < anchor.seq:
+        found = state.sweep_broken_seq
+        later = found if found is not None and found > anchor.seq else None
+        state = replace(state, sweep_seq=anchor.seq, sweep_hash=anchor.hash, sweep_broken_seq=later)
+    return state
 
 
 def _head(connection: Connection) -> tuple[int, str] | None:
@@ -221,7 +247,7 @@ def verify_step(connection: Connection, now: datetime) -> bool:
         head = _head(connection)
         if head is None:
             return False
-        state = replace(read_verification(connection), checked_at=now)
+        state = from_anchor(replace(read_verification(connection), checked_at=now), read_anchor(connection))
         moved = False
         if state.seq < head[0]:
             state, moved = _tail(connection, state, head[0])
@@ -257,12 +283,13 @@ def run_verify(context: Any) -> int:
     return verify_pass(context.pool.connection, context.clock)
 
 
-def verdict(*, broken: bool, checkpoint_ok: bool, unverified: int) -> str:
+def verdict(*, broken: bool, checkpoint_ok: bool, unverified: int, anchor_ok: bool = True) -> str:
     """The `state` of the answer (module docstring): `broken_row` when a row was found that does not verify, `broken`
-    when the checkpoint does not hold, `pending` while rows of the head are not verified yet, else `intact`."""
+    when the checkpoint or the anchor does not hold, `pending` while rows of the head are not verified yet, else
+    `intact`."""
     if broken:
         return "broken_row"
-    if not checkpoint_ok:
+    if not checkpoint_ok or not anchor_ok:
         return "broken"
     if unverified > 0:
         return "pending"
@@ -276,8 +303,10 @@ def stored_verification(connection: Connection, hub_key_id: str, hub_public_key:
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         head = _head(connection)
         state = read_verification(connection)
+        anchor = read_anchor(connection)
         checkpoint = newest_checkpoint(connection, hub_key_id)
-        checkpoint_ok = checkpoint is None or checkpoint_valid(connection, checkpoint, hub_public_key)
+        checkpoint_ok = checkpoint is None or checkpoint_valid(connection, checkpoint, hub_public_key, anchor)
+    anchor_ok = anchor is None or anchor_valid(anchor, hub_key_id, hub_public_key)
     head_seq, head_hash = (0, EMPTY_HASH) if head is None else head
     broken = [seq for seq in (state.broken_seq, state.sweep_broken_seq) if seq is not None]
     swept = None
@@ -285,8 +314,8 @@ def stored_verification(connection: Connection, hub_key_id: str, hub_public_key:
         swept = {"started_at": format_time(state.swept_started_at), "seq": state.swept_seq}
     unverified = max(head_seq - state.seq, 0)
     return {
-        "ok": not broken and checkpoint_ok,
-        "state": verdict(broken=bool(broken), checkpoint_ok=checkpoint_ok, unverified=unverified),
+        "ok": not broken and checkpoint_ok and anchor_ok,
+        "state": verdict(broken=bool(broken), checkpoint_ok=checkpoint_ok, unverified=unverified, anchor_ok=anchor_ok),
         "head": {"seq": head_seq, "hash": head_hash},
         "checkpoint": None if checkpoint is None else checkpoint_json(checkpoint),
         "verified": {
@@ -297,4 +326,6 @@ def stored_verification(connection: Connection, hub_key_id: str, hub_public_key:
         "unverified": unverified,
         "broken_seq": min(broken) if broken else None,
         "swept": swept,
+        "proof": "full" if anchor is None else "from_anchor",
+        "anchor": None if anchor is None else anchor_json(anchor),
     }
