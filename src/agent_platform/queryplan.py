@@ -627,6 +627,11 @@ optional duration and the reader's zone. Every such function has its own row - n
 name -, a test keeps the rows equal to the functions of the table, and a function without a row is a `KeyError`: the
 package that adds a function of a time to `FUNCTIONS` adds its row here."""
 
+ENDS = frozenset({"endOfDay", "endOfWeek"})
+"""The functions of `MOMENTS` whose time is the end of a day or week, the first instant after it (exclusive): a day
+of the calendar takes the last day of that day or week (`_day_of`), as the hub does (`QueryFunction.ends` of
+`agent_hub.tasks.query`); a test keeps both equal."""
+
 
 def _moment_of(value: Any, reader: Reader) -> datetime:
     if isinstance(value, str):
@@ -827,8 +832,14 @@ def _set_matches(held: Sequence[Any], op: str, wanted: Sequence[Any]) -> bool:
 
 
 def _day_of(value: Any, reader: Reader) -> str:
-    """The calendar day a resolved date value names for the reader."""
-    return value if _is_day(value) else _instant(value, reader).astimezone(reader.zone).date().isoformat()
+    """The calendar day a resolved date value names for the reader; an end (`ENDS`) the last day before its instant,
+    the last day of the day or week it ends."""
+    if _is_day(value):
+        return str(value)
+    found = _instant(value, reader)
+    if isinstance(value, Mapping) and value.get("fn") in ENDS:
+        found -= timedelta(milliseconds=1)
+    return found.astimezone(reader.zone).date().isoformat()
 
 
 def _kind(written: Any) -> str:

@@ -2489,7 +2489,9 @@ The tables are 02-data-model.md §2.4.10, the contracts `contracts/changes/WM-09
   applied; the field `due_date` of the same request satisfies it.
 - **The query** (ADR-906 §6, WM-10): the hub fields `start` (alias `startdate`) and `due` (alias `duedate`), of the kind
   `day` - a calendar day without a time zone; a value is a day, now moved by a duration or a function of the reader's
-  day, each of the latter two naming the day of its instant in the request's time zone, never an instant.
+  day, each of the latter two naming the day of its instant in the request's time zone, never an instant; an end
+  (`endOfDay`, `endOfWeek`), the first instant after its day or week, names the last day of that day or week, so
+  `due <= endOfWeek()` is due by Sunday and `due < endOfDay()` is due before today.
   Both are empty without a date, the list is ordered by them, and the rows carry both.
 - **`GET /v1/orgs/{org}/topics/{topic}/timeline`** (`org:member`, read action `read.org.topic.timeline`):
   `?from=&to=&parent=&tz=&cursor=&limit=` → `{rows: [{task, span}], readers, links, summary {epics_open,

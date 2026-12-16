@@ -697,7 +697,8 @@ agent-platform task dates --task <task_id> --start 2026-12-01 --due 2026-12-24  
 # --tz (default this machine's zone); the hub refuses a start after the due date (dates_order)
 agent-platform timeline show --org <org_id> --topic <topic_id> [--epic <task_id>]   # the epics, or one epic's children
 # each row: its dates, its span (its own dates, else its children's), the progress of its children and whether it is
-# overdue; the late blocks links between the rows; the summary; --from/--to (a window of at most 731 days), --tz,
+# overdue; the blocks links between two rows of the same page and whether each is late (a link between rows of two
+# pages is in neither page, also with --all); the summary; --from/--to (a window of at most 731 days), --tz,
 # --limit, --cursor <next_cursor>, --all (every page)
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
 ```

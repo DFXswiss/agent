@@ -7289,6 +7289,130 @@
       ]
     },
     {
+      "text": "due = endOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "=",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "due = endOfDay()",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": "due",
+        "op": "=",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due < endOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "<",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "due <= endOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "<=",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "due > endOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": ">",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due = endOfWeek()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "=",
+        "value": {
+          "fn": "endOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due >= endOfWeek()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": ">=",
+        "value": {
+          "fn": "endOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
       "text": "start > 2026-11-01",
       "tz": "UTC",
       "where": {

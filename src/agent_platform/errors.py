@@ -701,7 +701,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--from` and `--to` go together: give both days of the window (at most 731 days), or neither for the 91 days "
         "from today."
     ),
-    ("invalid_argument", "limit_invalid"): ("`--limit` takes 1 to 200 rows of a page."),
+    ("invalid_argument", "limit_invalid"): ("`--limit` takes 1 to 100 rows of a page."),
     ("invalid_argument", "from_invalid"): (
         "`--from` is no day the hub takes: give a calendar day `YYYY-MM-DD` of the years 1900 to 2999."
     ),

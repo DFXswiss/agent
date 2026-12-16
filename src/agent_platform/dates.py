@@ -10,9 +10,10 @@ feature.
   it). The hub refuses a start after the due date (`dates_order`).
 - `timeline show` (`GET /v1/orgs/{org}/topics/{topic}/timeline`): the epics of a topic by rank, or with `--epic` the
   children of one, each with its span, the progress of its children and whether it is overdue; the `blocks` links
-  between the rows and whether each is late; the three figures of the summary; page by page (`--cursor` with the
-  `next_cursor` of the page before, `--limit`), or every page with `--all`. `--from` and `--to` name the window, at
-  most `WINDOW_MAX` days.
+  between two rows of the same page and whether each is late (the hub answers a link only with the page that holds
+  both its ends, so a link between rows of two pages is in neither, also with `--all`, which joins the links of each
+  page); the three figures of the summary; page by page (`--cursor` with the `next_cursor` of the page before,
+  `--limit`), or every page with `--all`. `--from` and `--to` name the window, at most `WINDOW_MAX` days.
 
 **The reader's day.** Whether a task is overdue is a state of the hub for the reader's day (ADR-906 section 12,
 invariant 15): both commands name a time zone - `--tz`, else this machine's (`agent_platform.querydays.machine_zone`) -
@@ -243,7 +244,7 @@ def register(tree: Tree) -> None:
         group,
         "show",
         work.command(_timeline_command),
-        "the epics of a topic (or the children of one) with spans, late links and the summary",
+        "the epics of a topic (or the children of one) with spans, the late links within a page and the summary",
         example="agent-platform timeline show --org <org_id> --topic <topic_id> [--epic <task_id>]",
         words="zeitleiste roadmap zeitplan gantt epics abhängigkeiten timeline roadmap schedule dependencies late",
         then="agent-platform task dates --task <task_id> --due <YYYY-MM-DD>",
@@ -256,4 +257,8 @@ def register(tree: Tree) -> None:
     sub.add_argument("--tz", help="the time zone of the reader's day (default: this machine's)")
     sub.add_argument("--cursor", help="the next_cursor of the page before")
     sub.add_argument("--limit", type=int, help="rows of the page (1 to 100, default 50)")
-    sub.add_argument("--all", action="store_true", help="read every page (at most 50 pages)")
+    sub.add_argument(
+        "--all",
+        action="store_true",
+        help="read every page (at most 50 pages); the links are those within each page, none between two pages",
+    )

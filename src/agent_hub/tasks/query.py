@@ -21,7 +21,9 @@ or `{"number": n}`, the number of the handle `#n` in the organization of the row
 closed list (`code`), an integer (`number`), for a time (`time`) a calendar day `YYYY-MM-DD`, an instant in the
 API's time form, `{"duration": "-7d"}` (now moved by the duration) or a function of the reader's day, and for a day
 (`day`, a calendar day the task holds without a time zone) the same values but an instant: a calendar day is compared
-as it is, now moved by a duration and a function of the reader's day by their day in the request's time zone. A
+as it is, now moved by a duration and a function of the reader's day by their day in the request's time zone - an end
+(`endOfDay`, `endOfWeek`, `QueryFunction.ends`), the first instant after its day or week, by the last day of that day
+or week, so `due <= endOfWeek()` is "due by Sunday". A
 function is
 `{"fn": <name>, "args": [...]}` and answers one value; a list function answers a list and stands only after `in` and
 `not_in` (`QueryFunction`).
@@ -197,6 +199,9 @@ class QueryFunction:
     """It resolves against the reader (the current user, the reader's day): no rule may use it (ADR-906 section 8)."""
     value: Callable[[Reader, tuple[Any, ...]], Any] | None = None
     """A function of one value: the value for the reader and the parsed arguments."""
+    ends: bool = False
+    """Its time is the end of a day or week, the first instant after it (exclusive): a field of days takes the last
+    day of that day or week (`day_of`)."""
     members: Callable[[Reader, tuple[Any, ...]], tuple[str, list[Any]]] | None = None
     """A list function: a sub-select (with its parameters) of the values of its list, one column. It must not refer
     to the task `t` of the row: a sub-select that does is run again for every task, one that does not is run once
@@ -675,10 +680,14 @@ def _time_sql(column: str, op: str, operand: Any, reader: Reader) -> tuple[str, 
 
 def day_of(operand: Any, reader: Reader) -> date:
     """The calendar day an operand of a day field names for the reader: a day as it is, now moved by a duration and a
-    function of the reader's day by the day of their instant in the request's time zone."""
+    function of the reader's day by the day of their instant in the request's time zone; an end
+    (`QueryFunction.ends`) by the last day before its instant, the last day of the day or week it ends."""
     if isinstance(operand, Day):
         return operand.day
-    return _instant(operand, reader).astimezone(reader.zone).date()
+    found = _instant(operand, reader)
+    if isinstance(operand, Call) and operand.function.ends:
+        found -= MILLISECOND
+    return found.astimezone(reader.zone).date()
 
 
 _SIGNS = {EQ: "=", NE: "<>", LT: "<", LE: "<=", GT: ">", GE: ">="}
