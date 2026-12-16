@@ -30,6 +30,9 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
 - **Update the hub before the runners.**
   A release may relax a limit the runners rely on; the hub of a release
   admits the runners of the release before it, not always the other way round.
+  A new hub check that needs a newer runner is gated on the feature that runner announces (the compatibility window, [platform-release.md §0.2](platform-release.md#02-release-order-and-the-compatibility-window)).
+  A refusal of an outdated runner names `runner_outdated`, and an older device keeps reading its former code for it.
+  Check H3b admits the review comments of older runners (gated on `review.once`); the checks H3a and H3c refuse every registration without their field, also from an older runner.
   Example (ADR-048): runners that push
   every 100 ms meet `429` at a hub that still admits one push per 250 ms. Roll out the hub first, then the runners.
   Exception: since the hub answers an org invitation lookup only with the proof of the code (`lookup_sig`, 03-api.md

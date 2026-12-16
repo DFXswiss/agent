@@ -107,6 +107,7 @@ SPEC_OPERATION_ERRORS = (
     " review_duplicate"  # ADR-1145 (contracts/changes/ADR-1145.md)
     " vm_size_invalid"  # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md)
     " merge_release_base"  # ADR-695 addendum of 2026-12-14 (contracts/changes/MERGE-RELEASE-BASE.md)
+    " runner_outdated"  # the hub's compatibility window (contracts/changes/RUNNER-OUTDATED.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"

@@ -147,6 +147,7 @@ OPERATION_ERROR_CODES = (
     "review_duplicate",
     "vm_size_invalid",
     "merge_release_base",
+    "runner_outdated",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -236,6 +237,7 @@ OperationErrorCode = Literal[
     "review_duplicate",
     "vm_size_invalid",
     "merge_release_base",
+    "runner_outdated",
 ]
 
 
