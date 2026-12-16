@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import tarfile
+import tracemalloc
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from agent_guest.state import Session
 from agent_runner.central import handover as runner
 from agent_runner.crypto import aead, hpke, keys
 from agent_runner.crypto.encoding import body_json
+from agent_runner.crypto.encoding import parse_json as runner_parse
 from agent_runner.crypto.errors import CryptoError
 
 from .conftest import ControlClient
@@ -153,6 +155,41 @@ def test_the_parser_allows_the_depth_of_the_runner_and_the_web() -> None:
         assert error.value.pointer == "/p"
     assert handover.within_depth([[]])
     assert not handover.within_depth(json.loads(nested(65)))
+
+
+@pytest.mark.parametrize("leaf", ["1", "[]", "{}", '{"a":1}'])
+@pytest.mark.parametrize("depth", [0, 1, 63, 64, 65, 66, 5000])
+def test_the_parser_counts_the_depth_of_every_leaf_like_the_runner(depth: int, leaf: str) -> None:
+    """The verdicts of the runner's ``parse_json``: ``depth`` arrays around ``leaf`` are taken exactly when the deepest
+    value lies at most ``MAX_DEPTH`` below the root."""
+    deepest = depth + (1 if leaf == '{"a":1}' else 0)
+    raw_json = b"[" * depth + leaf.encode() + b"]" * depth
+    taken = deepest <= handover.MAX_DEPTH
+    if taken:
+        assert handover.parse(raw_json, "/p") == runner_parse(raw_json)
+    else:
+        with pytest.raises(handover.Invalid):
+            handover.parse(raw_json, "/p")
+        with pytest.raises(CryptoError, match=r"^header_invalid$"):
+            runner_parse(raw_json)
+    value: object = json.loads(leaf)
+    for _ in range(depth):
+        value = [value]
+    assert handover.within_depth(value) is taken
+
+
+def test_the_depth_walk_keeps_no_state_per_child() -> None:
+    """#1367 Review 2: the walk holds one iterator per open container, never the children of a wide result."""
+    wide_list = [[1, 2]] * 200_000
+    wide_dict = {str(index): [index] for index in range(20_000)}
+    for value in (wide_list, wide_dict, [wide_list]):
+        tracemalloc.start()
+        try:
+            assert handover.within_depth(value)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert peak < 16 * 1024, peak
 
 
 def test_an_item_is_sealed_only_with_a_body_the_executor_parses() -> None:

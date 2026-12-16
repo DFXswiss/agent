@@ -5,8 +5,10 @@ U-HUB-crypto: errors, encodings, UUIDv7, HKDF labels, AES-GCM, HPKE and raw key 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
+import tracemalloc
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -205,6 +207,39 @@ def test_parse_json_allows_the_depth_of_the_typescript_twin() -> None:
     ):
         with refused("header_invalid"):
             encoding.parse_json(raw)
+
+
+@pytest.mark.parametrize("leaf", ["1", "[]", "{}", '{"a":1}'])
+@pytest.mark.parametrize("depth", [0, 1, 63, 64, 65, 66, 5000])
+def test_parse_json_counts_the_depth_of_every_leaf_like_the_twin(depth: int, leaf: str) -> None:
+    """`depth` arrays around `leaf`: taken exactly when its deepest value lies at most `MAX_DEPTH` below the root (an
+    empty container holds none deeper, `{"a":1}` holds one)."""
+    deepest = depth + (1 if leaf == '{"a":1}' else 0)
+    raw = b"[" * depth + leaf.encode() + b"]" * depth
+    if deepest <= encoding.MAX_DEPTH:
+        assert encoding.parse_json(raw) is not None
+    else:
+        with refused("header_invalid"):
+            encoding.parse_json(raw)
+    # the walk itself, also where the decoder of Python 3.13 and earlier stops first
+    value: object = json.loads(leaf)
+    for _ in range(depth):
+        value = [value]
+    assert encoding._within_depth(value) is (deepest <= encoding.MAX_DEPTH)
+
+
+def test_the_depth_walk_keeps_no_state_per_child() -> None:
+    """#1367 Review 2: the walk holds one iterator per open container, never the children of a wide container."""
+    wide_list = [[1, 2]] * 200_000
+    wide_dict = {str(index): [index] for index in range(20_000)}
+    for value in (wide_list, wide_dict, [wide_list]):
+        tracemalloc.start()
+        try:
+            assert encoding._within_depth(value)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert peak < 16 * 1024, peak
 
 
 def test_times() -> None:

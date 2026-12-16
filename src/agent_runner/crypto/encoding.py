@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
 from agent_runner.crypto.errors import fail
@@ -129,18 +130,29 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+_END = object()
+
+
 def _within_depth(value: object) -> bool:
-    """True when no value of `value` lies deeper than `MAX_DEPTH` (the root is depth 0); without recursion."""
-    pending: list[tuple[object, int]] = [(value, 0)]
-    while pending:
-        item, depth = pending.pop()
-        if depth > MAX_DEPTH:
-            return False
-        if isinstance(item, dict):
-            pending.extend((child, depth + 1) for child in item.values())
-        elif isinstance(item, list):
-            pending.extend((child, depth + 1) for child in item)
-    return True
+    """True when no value of `value` lies deeper than `MAX_DEPTH` (the root is depth 0).
+
+    Without recursion and without a copy of any child: one iterator per open container (at most `MAX_DEPTH`), so a
+    wide container costs no memory per child. A non-empty container at depth `MAX_DEPTH` holds a value one deeper.
+    """
+    open_: list[Iterator[object]] = []
+    item = value
+    while True:
+        if isinstance(item, dict | list) and item:
+            if len(open_) >= MAX_DEPTH:
+                return False
+            open_.append(iter(item.values()) if isinstance(item, dict) else iter(item))
+        while open_:
+            item = next(open_[-1], _END)
+            if item is not _END:
+                break
+            open_.pop()
+        else:
+            return True
 
 
 def parse_json(raw: bytes) -> object:

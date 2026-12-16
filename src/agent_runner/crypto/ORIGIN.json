@@ -112,7 +112,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/encoding.py",
-      "sha256": "37d94c47757d1be08926c690d3f6226f4b06374415a044aaafea309d82f7cc14",
+      "sha256": "7c9e9b5e6d17262eba4012098603320d185aeb8ef0675ee65d4c978503dd583f",
       "source": "src/agent_hub/crypto/encoding.py"
     },
     {
@@ -493,8 +493,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/test_primitives.py",
-      "copy_sha256": "7cd0a9ec9dc95514472c1a5ecbfc764f674b7bcf87e3374215b2726bc4492a8e",
-      "sha256": "9a979ca94073b143277b9b134eb730ee33fb1507a360f189fa002e1ecda22380",
+      "copy_sha256": "aeb6c9220cc97a30417a40262e33f0408d7c0c4bacd8ccec95b416d8fe4325f7",
+      "sha256": "8e7c355459f5e676041d54dc0fb4ed2833d0159d748fc45ad562a15f26b69be1",
       "source": "tests/platform/hub/crypto/test_primitives.py"
     },
     {
