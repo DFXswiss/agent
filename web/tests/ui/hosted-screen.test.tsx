@@ -111,7 +111,10 @@ function holds(held: HostedStatus, resumed = false) {
 }
 
 /** The page, opened. */
-async function show(locale: 'de' | 'en' = 'de', entry = '/orchestrator') {
+async function show(
+  locale: 'de' | 'en' = 'de',
+  entry: string | { pathname: string; search?: string; state?: unknown } = '/orchestrator',
+) {
   const t = await taskWorld();
   const app = {
     store: t.store,
@@ -229,6 +232,22 @@ describe('OrchestratorScreen', () => {
     // a link to another task keeps its address (an explicit click into that task's org)
     fireEvent.click(screen.getByTestId('link.other'));
     await waitFor(() => expect(router.state.location.pathname).toBe('/o/x/t/y'));
+  });
+
+  it("takes the shell's showing over from its first render after the redirect of an old link", async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    mocks.startHosted.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const { view } = await show('en', { pathname: '/orchestrator', search: '?tab=chat', state: { shown: ORG } });
+    // while it still starts, the org the shell showed keeps its channel: no stream of the selected org in between
+    await waitFor(() => expect(mocks.show).toHaveBeenCalledWith(ORG));
+    expect(screen.getByTestId('hosted.progress')).toBeVisible();
+    // the running orchestrator of the same org: the showing goes on as it is
+    await act(async () => finish({ orgId: ORG, taskId: TASK, sessionId: 's' }));
+    await waitFor(() => expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-task', TASK));
+    expect(mocks.show).toHaveBeenCalledTimes(1);
+    expect(mocks.ended).not.toHaveBeenCalled();
+    view.unmount();
+    expect(mocks.ended).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the tab an address names (an old link to the task) when its orchestrator runs', async () => {

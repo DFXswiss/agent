@@ -7337,7 +7337,8 @@
       "hub": true,
       "client": true,
       "matches": [
-        0
+        0,
+        1
       ]
     },
     {
@@ -7402,6 +7403,41 @@
         "op": ">=",
         "value": {
           "fn": "endOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "due < endOfWeek()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "<",
+        "value": {
+          "fn": "endOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due >= endOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": ">=",
+        "value": {
+          "fn": "endOfDay",
           "args": []
         }
       },

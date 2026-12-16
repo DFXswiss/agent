@@ -347,6 +347,7 @@ def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_1
     first = each_time(lambda: post(next(fresh)), BATCHES)
     assert max(first) <= BOUND_MS, f"a first report took {max(first):.1f} ms (every report: {first})"
     repeated = each_time(lambda: post(pages[-1]), AGAIN)
+    print(f"reports with review facts, ms: first {first}, repeated {repeated}")  # the figures of a pull request's text
     assert max(repeated) <= BOUND_MS, f"a repeated report took {max(repeated):.1f} ms (every report: {repeated})"
 
 

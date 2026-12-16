@@ -649,6 +649,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     every row of this list also carries `obligation` (ADR-1153; optional in `pr_link_row`) `{state, opened_at, fix}` or null: what the merge of the link left open, `state` `review`, `fix` or `met`, `fix` the link `{epoch, tag}` or the core pull request `{number}` that fixed it;
     a task's list (`?task=`) also holds the links of closed tasks that the task is the watching task of (ADR-608, adopted links), each with `watching_task_id` = that task; optional: the `link` of the `POST` answer below has none of them; the `link` of `pr-involvement` carries all three); nothing about a pull request is in clear (ADR-084 §1);
     `outcome` (`merged`, `closed`) and `outcome_at` (GitHub's time) are what the device that registered the link reported (`POST /v1/device/pr-outcomes`), both null while it is open or nothing was reported and for a person's link: a client shows such a link as it is and asks no device for its state (contracts/changes/PR-LINKS.md, [KONZEPT E-58](../KONZEPT.md#e-58));
+    a link the hub booked from the conflict watch before its device reported it (ADR-608, HOT-53) carries the hub's time of the watch's read as `outcome_at` until the device's report brings GitHub's time;
     every other form of a link (one tag, the device's read, `POST`, the `link` of `pr-involvement`) carries the same two fields;
     no link row carries anything of auto-fix (ADR-1088 §13): a client reads it by the repository and number of the link's opened body (`GET /v1/orgs/{org}/pulls/auto-fix` below);
     every row of this list also carries `assignee_id` (the responsible person a member set for the link by hand, or null: the responsible person of its task) and `stale`;
@@ -2485,14 +2486,17 @@ The tables are 02-data-model.md §2.4.10, the contracts `contracts/changes/WM-09
   `tz` is a parameter of the reader mechanism (`agent_hub.tasks.reader`), not of single routes: every route that
   answers `reader` or `readers` takes it - `GET /v1/tasks/{task}`, `GET /v1/workgroups/{wg}/tasks`, the board view and
   its column pages and the timeline -, the routes of a later package through the same mechanism.
-  No count, order or filter depends on it.
+  The zone moves the reader's day: of `overdue`, of a query's functions of the day (so a query with one may select
+  other rows in another zone) and of the timeline's default window (so its `window` and `summary.due_in_window`);
+  without such a function in its query a route answers the same rows in the same order in every zone.
 - **The condition** `due_date_required` of a workflow transition (§4.6.7): the task has a due date once the move is
   applied; the field `due_date` of the same request satisfies it.
 - **The query** (ADR-906 §6, WM-10): the hub fields `start` (alias `startdate`) and `due` (alias `duedate`), of the kind
   `day` - a calendar day without a time zone; a value is a day, now moved by a duration or a function of the reader's
   day, each of the latter two naming the day of its instant in the request's time zone, never an instant; an end
-  (`endOfDay`, `endOfWeek`), the first instant after its day or week, names the last day of that day or week, so
-  `due <= endOfWeek()` is due by Sunday and `due < endOfDay()` is due before today.
+  (`endOfDay`, `endOfWeek`), the first instant after its day or week, names the last day of that day or week, and
+  `<` and `>=` compare with the first instant after it as for a time: `due <= endOfWeek()` and `due < endOfWeek()` are
+  due by Sunday, `due < endOfDay()` is due today or before, `due >= endOfDay()` is due after today.
   Both are empty without a date, the list is ordered by them, and the rows carry both.
 - **`GET /v1/orgs/{org}/topics/{topic}/timeline`** (`org:member`, read action `read.org.topic.timeline`):
   `?from=&to=&parent=&tz=&cursor=&limit=` → `{rows: [{task, span}], readers, links, summary {epics_open,
@@ -4442,7 +4446,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Outcomes the watch settles (ADR-608, amendment of 2026-12-12, point 6): no device reports here the link a device made from its session's `github.merge_base` row (`POST /v1/device/pr-involvement`, role `resolved_conflicts`, while the session neither created nor adopted the pull request);
     the hub's job `contexts.pr_watch_outcomes` (every 60 s) books its outcome from the conflict watch's kept state instead - `merged` or `closed` at the hub's time of the read that saw it, `open` again for a later `clean` or `conflict` read of a link it booked `closed` - audited `pr.outcome {epoch, outcome}` with the hub as actor, followed by the same completion of the task;
     an outcome recorded at or after the watch's read wins over that read.
-    The same job books the watch's `merged` or `closed` of every other link of a session while its device has not reported it yet (HOT-53, 2026-12-16); a merged link of that kind keeps its task open with `waiting` `reviews` until its device reported the review facts at the merged head.
+    The same job books the watch's `merged` (never its `closed`) of every other link of a session while its device has not reported it yet (HOT-53, 2026-12-16); a merged link of that kind keeps its task open with `waiting` `reviews` until its device reported the review facts at the merged head, and fixes no obligation before.
     Reconciliation: the hub's job `contexts.pulls_done` (every 60 s) applies the completion again to every open task whose pull requests all ended, on which no session runs or starts, whose attention record is `done` or `blocked`, which nobody reopened since its last outcome and that has no open obligation, so a task closes also when no report arrives after its agent went idle.
     [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-62](../KONZEPT.md#e-62), step P1, built; §4.16a): a device named in a valid central certificate may also report for sessions that ran on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (checked as for its own sessions), since the outcome reads move to the central executor with P4
 - Endpoint: `POST /v1/device/relay-grants` **(ADR-538)**

@@ -805,7 +805,7 @@ def _held_matches(entry: Field, held: Any, leaf: Mapping[str, Any], row: Mapping
         return _time_matches(cast(datetime, _row_time(held)), op, wanted[0], reader)
     if entry.kind == DAY:
         # two days of the calendar in the one form YYYY-MM-DD compare as their texts
-        return bool(_COMPARE[op](held, _day_of(wanted[0], reader)))
+        return bool(_COMPARE[_day_op(op, wanted[0])](held, _day_of(wanted[0], reader)))
     if entry.kind == TASK:
         named = any(row.get("number") == ref["number"] if isinstance(ref, dict) else held == ref for ref in wanted)
         return named == (op in (EQ, IN))
@@ -840,6 +840,15 @@ def _day_of(value: Any, reader: Reader) -> str:
     if isinstance(value, Mapping) and value.get("fn") in ENDS:
         found -= timedelta(milliseconds=1)
     return found.astimezone(reader.zone).date().isoformat()
+
+
+def _day_op(op: str, value: Any) -> str:
+    """The operator a day is compared by with the day `_day_of` names for `value`: an end (`ENDS`) is the first instant
+    after that day, so the days before it are those up to it (`<` is `<=`) and the days from it those after it (`>=`
+    is `>`), as for a time and as the hub compares (`agent_hub.tasks.query._day_sql`)."""
+    if op in (LT, GE) and isinstance(value, Mapping) and value.get("fn") in ENDS:
+        return LE if op == LT else GT
+    return op
 
 
 def _kind(written: Any) -> str:
@@ -911,6 +920,7 @@ def _sealed_matches(kind: str, held: Any, leaf: Mapping[str, Any], reader: Reade
     if kind == TEXT:
         return _text_matches(held if isinstance(held, list) else [held], op, wanted)
     if kind == "date":
+        op = _day_op(op, wanted[0]) if op in ORDERED else op
         wanted = [_day_of(value, reader) for value in wanted]
     if op in (IN, NOT_IN):
         return (held in wanted) == (op == IN)

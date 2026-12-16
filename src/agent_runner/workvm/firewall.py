@@ -10,8 +10,13 @@ anchor `com.cloudflare.warp_svc` into the running main ruleset at runtime, so `p
 Our rules live in a child of Apple's anchor: the main ruleset of macOS evaluates `anchor "com.apple/*"`, which takes
 every child of `com.apple` - loaded with `pfctl -a com.apple/000.agent.workvm -f FILE` without touching anything else -
 before the client's anchor (the client appends its line after Apple's). `/etc/pf.conf` stays untouched; the
-LaunchDaemon of the watcher loads the anchor at boot. Every rule of the anchor names a slot account (`user U`); the
-rest of the device is not filtered by it.
+LaunchDaemon of the watcher loads the anchor at boot. Every rule of the anchor names a slot account (`user U`), except
+the unattributed guard at its end (spec 13 section 6.6), the same on every device: pf resolves `user` by a socket
+lookup per packet, and a packet whose lookup fails has the user `unknown` and matches no slot rule. The guard drops
+every such packet that would open a new connection to the table's ranges, or anywhere off the tunnel interface; it is
+not tied to an account, so it also catches a slot's packets pf did not attribute. Every rendering holds it, so `check`
+of an anchor loaded by an older installation (without the guard) is `anchor_mismatch` until `workvm install` loads
+the new one: fail-closed.
 
 `render` builds the anchor text (the persistent table `<workvm_blocked>` plus the rules of section 6.2 per slot
 account) for a given egress interface or for none (fail-closed: no pass rule to the internet). `render_up_template`
@@ -52,14 +57,19 @@ root and changes the machine; `images/workvm/host-rehearsal.sh` checks every ass
 
 Normalisation of `check`: comment, blank and continuation lines of the rendered text are joined; every `pass` /
 `block` rule is expanded per protocol of a `proto { ... }` list and reduced to the signature (action, `return`,
-`on` interface, protocol, port, user, table). The live rules of `pfctl -a agent.workvm -sr` are reduced the same way;
-both signature lists must be equal in order and count. State options, flags, the address family and the
-source/destination addresses other than the table are not compared, because pfctl prints them in its own canonical
-form.
+`on` interface with a negation `!`, protocol, port, user, table, direction, `quick`, and for block rules their
+`flags`, i.e. the guard's SYN match). The live rules of `pfctl -a agent.workvm -sr` are reduced the same way; every
+live signature must be rendered, each as often as rendered, and a rendered one may be missing only when pfctl's
+ruleset optimizer may leave it out: a block rule that a later block rule of the same run of block rules covers
+(`_redundant`; seen with `pfctl -nv` on the devices for the fail-closed anchor: every slot's lo0, table and port 25
+blocks and the guard's two table blocks). State options, flags of pass rules (pfctl adds `flags S/SA` to stateful TCP
+rules), the address family and the source/destination addresses other than the table are not compared, because
+pfctl prints them in its own canonical form.
 """
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import fcntl
 import ipaddress
@@ -273,14 +283,37 @@ def _validate_retired(slots: Sequence[Slot], retired: Sequence[int]) -> None:
             raise _invalid("retired")
 
 
+UNATTRIBUTED_USER = "unknown"
+"""pf's name of the user of a packet whose socket lookup found no socket (`user unknown`, the UID pf keeps then)."""
+
+
+def _unattributed_rules(egress: str | None) -> list[str]:
+    """The rules of the unattributed guard (spec 13 section 6.6): a packet pf cannot attribute to the account of a
+    socket opens no new connection - TCP with SYN and without ACK, every UDP datagram - to the table's ranges (the
+    host's loopback, the LAN, every special range) on any interface, nor on any interface but the tunnel `egress`
+    (every interface without one: fail-closed). `block drop`, not `return`: the sender of a device process whose
+    lookup failed once sends again, and its next packet is looked up again; a slot's next packet is attributed and its
+    own rules decide. Packets of an existing state and non-SYN TCP (replies, RSTs of the kernel) are not affected."""
+    where = f"on ! {egress} " if egress else ""
+    user = UNATTRIBUTED_USER
+    return [
+        "# unattributed guard (spec 13 section 6.6), the same on every device",
+        "# packets pf attributes to no account: none to the host, the LAN or a special range, none off the tunnel",
+        f"block drop out quick proto tcp from any to <{TABLE}> flags S/SA user {user}",
+        f"block drop out quick proto udp from any to <{TABLE}> user {user}",
+        f"block drop out quick {where}proto tcp from any to any flags S/SA user {user}",
+        f"block drop out quick {where}proto udp from any to any user {user}",
+    ]
+
+
 def _render(slots: Sequence[Slot], egress: str | None, bandwidth_mbit: int, retired: Sequence[int] = ()) -> str:
     _validate_slots(slots)
     _validate_retired(slots, retired)
     _bandwidth(bandwidth_mbit)
     state = f"internet only on {egress}" if egress else "fail-closed, no internet"
     lines = [
-        f"# pf anchor {ANCHOR}, generated by agent-runner workvm install (spec 13 sections 6.2 and 6.3).",
-        f"# Egress: {state}. Every rule names a slot account; the rest of the device is not filtered here.",
+        f"# pf anchor {ANCHOR}, generated by agent-runner workvm install (spec 13 sections 6.2, 6.3 and 6.6).",
+        f"# Egress: {state}. Every rule names a slot account except the unattributed guard at the end.",
         f"# Bandwidth per slot and direction: {bandwidth_mbit} Mbit/s (not enforced yet, decisions KOR-29 #20).",
         f"table <{TABLE}> persist {{ \\",
         *(f"  {entry} \\" for entry in (*BLOCKED_V4, *BLOCKED_V6)),
@@ -307,6 +340,7 @@ def _render(slots: Sequence[Slot], egress: str | None, bandwidth_mbit: int, reti
     for uid in sorted(retired):
         # HOT-57: an account an earlier, larger installation made a slot; no VM of it may reach anything
         lines += [RETIRED_COMMENT, f"block return out quick user {uid}"]
+    lines += _unattributed_rules(egress)
     return "\n".join(lines) + "\n"
 
 
@@ -314,7 +348,8 @@ def render(
     slots: Sequence[Slot], egress_interface: str | None, bandwidth_mbit: int, retired: Sequence[int] = ()
 ) -> str:
     """The anchor text of `agent.workvm` (deterministic for equal input); `None` = fail-closed, no internet.
-    `retired`: the UIDs of slot accounts that are no longer slots (HOT-57); each gets one rule that blocks all."""
+    `retired`: the UIDs of slot accounts that are no longer slots (HOT-57); each gets one rule that blocks all.
+    The unattributed guard (`_unattributed_rules`) ends every rendering, also one without slots."""
     if egress_interface is not None and not _EGRESS_RE.fullmatch(egress_interface):
         raise _invalid("egress_interface")
     return _render(slots, egress_interface, bandwidth_mbit, retired)
@@ -336,7 +371,8 @@ def retired_uids(anchor_text: str) -> frozenset[int]:
 
 
 def render_up_template(slots: Sequence[Slot], bandwidth_mbit: int, retired: Sequence[int] = ()) -> str:
-    """The anchor text with the placeholder `@EGRESS@` the watcher replaces by the tunnel interface."""
+    """The anchor text with the placeholder `@EGRESS@` the watcher replaces by the tunnel interface (also in the
+    guard's `on ! @EGRESS@`)."""
     return _render(slots, EGRESS_TOKEN, bandwidth_mbit, retired)
 
 
@@ -469,6 +505,15 @@ def _after(tokens: list[str], key: str) -> str:
     return rest[0] if rest else ""
 
 
+def _interface(tokens: list[str]) -> str:
+    """The interface of `on IF`, or `!IF` for `on ! IF` (pfctl prints a negation with a space, as it is rendered)."""
+    value = _after(tokens, "on")
+    if value != "!":
+        return value
+    rest = tokens[tokens.index("on") + 2 :]
+    return "!" + rest[0] if rest else "!"
+
+
 Signature = tuple[str, ...]
 
 
@@ -491,12 +536,18 @@ def _signatures(line: str) -> list[Signature]:
     base = (
         tokens[0],
         "return" if "return" in tokens else "",
-        _after(tokens, "on"),
+        _interface(tokens),
         port,
         _after(tokens, "user"),
         table.group(1) if table else "",
     )
-    return [(*base[:3], proto, *base[3:]) for proto in protos]
+    head = tokens[1:4]
+    direction = next((word for word in head if word in ("in", "out")), "")
+    # pfctl adds `flags S/SA` to a stateful TCP pass rule by itself and prints it; a block rule carries flags only
+    # where they are written (the guard's SYN match), so only block rules compare them
+    flags = _after(tokens, "flags") if tokens[0] == "block" else ""
+    tail = (direction, "quick" if "quick" in head else "", flags)
+    return [(*base[:3], proto, *base[3:], *tail) for proto in protos]
 
 
 def _rule_signatures(text: str) -> list[Signature]:
@@ -505,6 +556,48 @@ def _rule_signatures(text: str) -> list[Signature]:
         if line.split()[0] in ("pass", "block"):
             result += _signatures(line)
     return result
+
+
+_SAME = (0, 1, 5, 7, 8)
+"""The fields a covering block rule shares with the rule it covers: action, `return`, user, direction, `quick`."""
+_WIDER = (2, 3, 4, 6, 9)
+"""The fields where a covering block rule is the same or empty (any): interface, protocol, port, table, flags."""
+
+
+def _covers(later: Signature, earlier: Signature) -> bool:
+    """Whether the block rule `later` matches every packet `earlier` matches, with the same action. Sound for the
+    rendered anchor only, whose block rules name no address but `any` or the table (a signature keeps no address)."""
+    if later[0] != "block" or any(later[i] != earlier[i] for i in _SAME):
+        return False
+    return all(later[i] in ("", earlier[i]) for i in _WIDER)
+
+
+def _redundant(rendered: Sequence[Signature]) -> collections.Counter[Signature]:
+    """The rendered block rules pfctl's ruleset optimizer may leave out: a block rule that a later block rule of the
+    same run of consecutive block rules covers (`_covers`). Leaving it out changes no decision: its packets go on
+    through blocks only and reach the covering rule. A `pass` between them ends the run, so a block before the tunnel's
+    pass rule always stays. On the fail-closed anchor that is every slot's lo0, table and port 25 block (covered by the
+    slot's final block) and the guard's two table rules (covered by its rules for every interface)."""
+    found: collections.Counter[Signature] = collections.Counter()
+    for index, signature in enumerate(rendered):
+        if signature[0] != "block":
+            continue
+        for later in rendered[index + 1 :]:
+            if later[0] != "block":
+                break
+            if _covers(later, signature):
+                found[signature] += 1
+                break
+    return found
+
+
+def _equivalent(live: Sequence[Signature], rendered: Sequence[Signature]) -> bool:
+    """The live rules are the rendered ones, each exactly as often, except rendered rules the optimizer may leave out
+    (`_redundant`); a live rule that is not rendered, or a missing rule that decides something, fails."""
+    have, want = collections.Counter(live), collections.Counter(rendered)
+    if have - want:
+        return False
+    return not (want - have) - _redundant(rendered)
 
 
 def egress_of(live_rules: str) -> str | None:
@@ -601,7 +694,8 @@ def _without_retired(live: list[Signature], slots: Sequence[Slot]) -> list[Signa
 def check(run: Run, slots: Sequence[Slot], bandwidth_mbit: int, retired: Sequence[int] | None = None) -> Status:
     """The live filter against the rendered anchor for the live egress interface (or none), fail-closed. Without
     `retired` the block-all rules of other accounts are left out of the comparison (`_without_retired`); with it (the
-    install's own check, `verify`) they must be exactly the rendered ones."""
+    install's own check, `verify`) they must be exactly the rendered ones. The unattributed guard is part of every
+    rendering: an anchor without it (loaded by an older installation) is `anchor_mismatch`."""
     info = run(READ_COMMANDS[0], PFCTL_TIMEOUT)
     if info.returncode != 0:
         return Status(("pfctl_failed",), None)
@@ -616,9 +710,10 @@ def check(run: Run, slots: Sequence[Slot], bandwidth_mbit: int, retired: Sequenc
     expected_rules = _rule_signatures(rendered)
     if anchor.returncode != 0 or (expected_rules and not live):
         problems.append("anchor_missing")
-    elif sorted(live) != sorted(expected_rules):
-        # pfctl's ruleset optimizer regroups the rules of a slot (by protocol) without changing what they decide, so
-        # the live rules are compared as a set of signatures, each signature exactly as often as rendered
+    elif not _equivalent(live, expected_rules):
+        # pfctl's ruleset optimizer regroups the rules of a slot (by protocol) and leaves out block rules a later block
+        # covers, without changing what they decide: the live rules are compared as signatures, each exactly as often
+        # as rendered, less only what the optimizer may leave out (`_equivalent`)
         problems.append("anchor_mismatch")
     main = run(READ_COMMANDS[2], PFCTL_TIMEOUT)
     if main.returncode != 0 or not hooked(main.stdout):
@@ -664,13 +759,18 @@ def install_plan(
     """The installation steps; each check runs before the step that would make a broken file live. Only the anchor
     `com.apple/000.agent.workvm` is loaded (fail-closed first); the main ruleset and `/etc/pf.conf` are not touched.
     The last step reloads the watcher and waits until it runs (`reload_watcher`, HOT-57); `verify` then waits for its
-    `ok` and the matching anchor. `retired`: UIDs of former slot accounts, blocked entirely (`render`)."""
+    `ok` and the matching anchor. `retired`: UIDs of former slot accounts, blocked entirely (`render`). Every anchor
+    file carries the unattributed guard; pfctl's syntax check (`-n`) of the fail-closed file and of the sample with a
+    tunnel refuses a guard rule the device's pfctl does not take before anything loads."""
+    fail_closed = render(slots, None, bandwidth_mbit, retired)
+    sample = render(slots, SAMPLE_INTERFACE, bandwidth_mbit, retired)
+    up = render_up_template(slots, bandwidth_mbit, retired)
     return [
-        InstallStep("write", ANCHOR_PATH, render(slots, None, bandwidth_mbit, retired)),
+        InstallStep("write", ANCHOR_PATH, fail_closed),
         InstallStep("run", argv=(PFCTL, "-a", ANCHOR, "-n", "-f", ANCHOR_PATH)),
-        InstallStep("write", ANCHOR_SAMPLE_PATH, render(slots, SAMPLE_INTERFACE, bandwidth_mbit, retired)),
+        InstallStep("write", ANCHOR_SAMPLE_PATH, sample),
         InstallStep("run", argv=(PFCTL, "-a", ANCHOR, "-n", "-f", ANCHOR_SAMPLE_PATH)),
-        InstallStep("write", ANCHOR_UP_PATH, render_up_template(slots, bandwidth_mbit, retired)),
+        InstallStep("write", ANCHOR_UP_PATH, up),
         InstallStep("write", WATCH_PATH, watch_script(slots, warp_cli), mode=0o755),
         InstallStep("write", DAEMON_PATH, daemon_plist()),
         InstallStep("run", argv=(PFCTL, "-a", ANCHOR, "-f", ANCHOR_PATH)),
@@ -774,10 +874,10 @@ def verify(
     *,
     retired: Sequence[int] = (),
 ) -> Status:
-    """Wait until the new watcher reports `ok` and the live filter matches the rendered anchor with the block rules
-    of the `retired` accounts (`check`); raises `workvm_firewall_install` with the remaining problem (`watcher_down`,
-    `anchor_mismatch`, ...) otherwise. The egress the watcher reports is not compared with the anchor's: the anchor
-    it loaded is the one `check` reads."""
+    """Wait until the new watcher reports `ok` and the live filter matches the rendered anchor - the unattributed guard
+    and the block rules of the `retired` accounts included (`check`); raises `workvm_firewall_install` with the
+    remaining problem (`watcher_down`, `anchor_mismatch`, ...) otherwise. The egress the watcher reports is not
+    compared with the anchor's: the anchor it loaded is the one `check` reads."""
     problems: tuple[str, ...] = ()
     status = Status((), None)
 

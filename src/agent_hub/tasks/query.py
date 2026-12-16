@@ -23,8 +23,8 @@ API's time form, `{"duration": "-7d"}` (now moved by the duration) or a function
 (`day`, a calendar day the task holds without a time zone) the same values but an instant: a calendar day is compared
 as it is, now moved by a duration and a function of the reader's day by their day in the request's time zone - an end
 (`endOfDay`, `endOfWeek`, `QueryFunction.ends`), the first instant after its day or week, by the last day of that day
-or week, so `due <= endOfWeek()` is "due by Sunday". A
-function is
+or week, and as the first instant after it for `<` and `>=` (`_day_sql`), so `due <= endOfWeek()` and
+`due < endOfWeek()` are "due by Sunday" and `due >= endOfDay()` "due after today", as for a time. A function is
 `{"fn": <name>, "args": [...]}` and answers one value; a list function answers a list and stands only after `in` and
 `not_in` (`QueryFunction`).
 
@@ -694,7 +694,11 @@ _SIGNS = {EQ: "=", NE: "<>", LT: "<", LE: "<=", GT: ">", GE: ">="}
 
 
 def _day_sql(column: str, op: str, operand: Any, reader: Reader) -> tuple[str, list[Any]]:
-    """A day the task holds against the day an operand names (`day_of`): a plain comparison of two days."""
+    """A day the task holds against the day an operand names (`day_of`): a plain comparison of two days. An end
+    (`QueryFunction.ends`) is the first instant after its last day, so the days before it are those up to the last
+    day (`<` is `<=`) and the days from it those after the last day (`>=` is `>`), as for a time."""
+    if op in (LT, GE) and isinstance(operand, Call) and operand.function.ends:
+        op = LE if op == LT else GT
     return f"{column} {_SIGNS[op]} %s", [day_of(operand, reader)]
 
 

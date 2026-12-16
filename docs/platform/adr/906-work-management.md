@@ -949,7 +949,7 @@ What it settled beyond the decision above:
   whatever unreadable tasks exist (invariant 2).
   The summary counts over the epics of the topic the caller reads and their children.
   The window is at most 731 days, the 91 days from the reader's day without one; rows are not filtered by it.
-  Pages of at most 200 rows with an opaque cursor that names the last row, never its rank.
+  Pages of at most 100 rows (default 50) with an opaque cursor that names the last row, never its rank.
 - **The query** has a sixth kind of value, `day`, for the fields `start` and `due`: a day is compared as it is, a
   duration or a function of the reader's day by the day of its instant in the request's zone; an instant is refused, as
   for the client's custom field of type date.

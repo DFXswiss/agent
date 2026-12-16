@@ -4971,7 +4971,7 @@
       "pattern": "^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$"
     },
     "pr_link_row": {
-      "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear; contracts/changes/PR-LINKS.md: a device's link carries the outcome its device reported (merged or closed, with GitHub's time), both null while the pull request is open or nothing was reported; a person's link has none",
+      "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear; contracts/changes/PR-LINKS.md: a device's link carries the outcome its device reported (merged or closed, with GitHub's time) or a merge the hub booked from the conflict watch before (with the hub's time of the read until the device reports), both null while the pull request is open or nothing was reported; a person's link has none",
       "oneOf": [
         {
           "type": "object",
@@ -5098,7 +5098,7 @@
             },
             "outcome_at": {
               "$ref": "../common.json#/$defs/time",
-              "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+              "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome, or the hub's time of the conflict watch's read for a merge the hub booked before the device reported it"
             },
             "watch": {
               "$ref": "#/$defs/pr_watch"
@@ -8283,7 +8283,7 @@
                 },
                 "outcome_at": {
                   "$ref": "../common.json#/$defs/time",
-                  "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+                  "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome, or the hub's time of the conflict watch's read for a merge the hub booked before the device reported it"
                 },
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
