@@ -232,3 +232,30 @@ Plan a second executor before the first one is the only way.
 - A client may still address a login or a check to a runner device it names itself; the hub only prefers the central
   executor.
   The old path ends with the strip.
+
+## 10. Image builds: the loop at the hub (P4, Q3, part B)
+
+The hub runs the loop of the build rules ([ADR-538 section 4c](../adr/538-a-runner-is-only-hardware.md) points 2 and 3, job `centralbuilds.loop`, `agent_hub.centralbuilds`).
+It reads the head of each rule's branch with its read-only App, keeps every state of a build in `hub.central_build` and orders the central executor's steps and the runner device's build.
+Release order: the hub first, then the runner devices, then the central executor.
+
+Built: the hub's loop, its states, the placement, the desired-state fields and the reports; the executor's steps (`agent_runner.central.builds`) with its setting `CENTRAL_BUILDS=on`; the device's build job (`agent_runner.ci.central_build`) with its `ci.job` rows; the archive channel kinds `ci_head` and `ci_image` of the chunked form.
+Not built yet, it needs pull request #1384: the archive channel's transport and the report `central_channel`, the CI area's build without a repository, and the verification and records of pull request #1397 (`agent_runner.central.buildseams`).
+Until both are merged the executor announces no `central.builds`, the devices announce no `ci.central_build`, and the hub orders no build, whatever the rules say.
+
+The executor's setting (after #1384 and #1397, on the central executor only): `CENTRAL_BUILDS=on` in its runner configuration, then a restart of the runner.
+Check: the executor's announced features name `central.builds` (`SELECT features FROM hub.device WHERE id = '<executor id>'`).
+Way back: the setting removed and the runner restarted; the executor stops announcing `central.builds` and the hub orders no step and places no build any more.
+
+Checks after the hub release, each read-only:
+
+1. The job runs: the hub's log shows no error of `centralbuilds.loop`, and while no rule is in force it reads nothing.
+2. A rule's branch is read: the hub's log shows `centralbuilds.read label=<label> head=<sha> failure=None ...` once per change of the read, and the audit row `central_build.read` carries the label and the head.
+   A failed read shows `head=None`, GitHub's code (`failure=`), HTTP status (`status=`), the App account's quota (`remaining=`, `limit=`, `reset=` in UTC) and GitHub's message (`message=`) in the log line, once until it changes.
+   The audit row `central_build.read` carries the same without the message, and `hub.central_build_read` keeps all of it.
+   The codes: `not_configured` without the hub's read App, `not_found` for a branch the App cannot see or that does not exist, `rate_limited` or `throttled` while the account's quota is spent until `reset`.
+3. A build's states: the audit rows `central_build.state` with the build's ID, the rule's label, the state and its reason, one per state, and the log line `centralbuilds.loop rows=<n>` of every pass that wrote some.
+4. A build that waits names why by its newest row: `waiting` (no executor that announced `central.builds`, reported its channel and holds the rule's `registry_token` and `github_app` records), `placing` (no runner device of the platform with `ci.central_build` and room for the rule's cores), `error` with `unreachable`, `lost` or `executor_lost`.
+
+Way back of the hub part: a hub release without it; the tables stay and nothing reads them, and the hub orders no build any more.
+No device changes by it, and the channel tags stay on the last image pushed.

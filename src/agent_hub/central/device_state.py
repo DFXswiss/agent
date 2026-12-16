@@ -36,7 +36,13 @@ sent to every active device (`api` 2 since step P2: the function `measurement` a
   decertified or whose signature fails, instead of refusing it (the sender may be certified again, ADR-471); it
   refuses only at this head (`agent_runner.central.renewals.behind`);
 - `relay` - for a central executor that announced `central.relay`: the sessions whose grants it issues and serves
-  (`agent_hub.central.relay.listed`, ADR-538 section 3a); absent for every other device.
+  (`agent_hub.central.relay.listed`, ADR-538 section 3a); absent for every other device;
+- `builds` - for a central executor that announced `central.builds`: its running image builds with the step each
+  orders (`agent_hub.centralbuilds.store.executor_orders`, ADR-538 section 4c point 2); absent for every other device.
+
+The field `central_builds` (ADR-538 section 4c point 3): for a platform device that announced `ci.central_build`, the
+builds placed on it that it builds or uploads (`agent_hub.centralbuilds.store.device_orders`); absent for every other
+device. The device's kind and features come from one read (`DEVICE`).
 """
 
 from __future__ import annotations
@@ -46,8 +52,9 @@ from datetime import timedelta
 from typing import Any
 
 from agent_hub.central import minted, relay, renewals, store
+from agent_hub.centralbuilds import store as builds
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.state import Section, StateRequest
+from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.platform import log as platform_log
 
 API = 2
@@ -108,10 +115,17 @@ def _routed(request: StateRequest) -> list[dict[str, Any]]:
     ]
 
 
+DEVICE = "SELECT kind, features FROM hub.device WHERE id = %s"
+"""The device's kind and announced features in one read: the platform check and the features of the image builds
+(`central.builds`, `ci.central_build`) take no read of their own (ADR-1191: the device state is violation V1)."""
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
-    """The field `central` for the device of `request` (module docstring)."""
+    """The fields `central` and `central_builds` for the device of `request` (module docstring)."""
     root = request.config.platform_root_key
-    platform = store.is_platform_device(request.connection, request.device_id)
+    row = request.connection.execute(DEVICE, (request.device_id,)).fetchone()
+    platform = row is not None and row[0] == "platform"
+    features = frozenset(row[1] or ()) if row is not None else frozenset()
     executor = platform and store.is_executor(request.connection, request.device_id, root)
     head = platform_log.stored_head(request.connection) if executor else None
     window = request.config.device_online_seconds
@@ -131,7 +145,13 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
     if executor and relay.serves(request.connection, request.device_id, root, online):
         section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root, online)}
-    return {"central": section}
+    if executor and builds.FEATURE in features:
+        section.update(builds.executor_section(request.connection, request.device_id))
+    placed = platform and builds.DEVICE_FEATURE in features
+    return {
+        "central": section,
+        "central_builds": builds.device_orders(request.connection, request.device_id) if placed else OMIT,
+    }
 
 
-SECTION = Section(fields=("central",), provide=provide)
+SECTION = Section(fields=("central", "central_builds"), provide=provide)

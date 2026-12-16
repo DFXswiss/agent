@@ -5693,6 +5693,40 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/central-builds/steps",
+      "name": "device-central-builds-steps-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-builds-steps-post.request.json",
+      "response": "api/device-central-builds-steps-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-builds/reports",
+      "name": "device-central-builds-reports-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-builds-reports-post.request.json",
+      "response": "api/device-central-builds-reports-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
       "path": "/v1/device/renewal-handovers",
       "name": "device-renewal-handovers-post",
       "section": "4.16a",

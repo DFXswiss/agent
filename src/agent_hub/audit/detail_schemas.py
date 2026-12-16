@@ -3168,6 +3168,51 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
+    "central_build.read": {
+        "properties": {
+            "label": [{"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}],
+            "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}],
+            "failure": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "status": [{"type": "integer", "minimum": 100, "maximum": 599}, {"type": "null"}],
+            "remaining": [{"type": "integer", "minimum": 0}, {"type": "null"}],
+            "limit": [{"type": "integer", "minimum": 0}, {"type": "null"}],
+            "reset": [
+                {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["label", "head", "failure", "status", "remaining", "limit", "reset"],
+    },
+    "central_build.state": {
+        "properties": {
+            "build_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "label": [{"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}],
+            "state": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "waiting",
+                        "judge",
+                        "fetch",
+                        "placing",
+                        "building",
+                        "upload",
+                        "publish",
+                        "superseded",
+                        "published",
+                        "retagged",
+                        "unchanged",
+                        "failed",
+                        "error",
+                    ],
+                }
+            ],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+        },
+        "required": ["build_id", "label", "state", "reason"],
+    },
     "relay_grant.put": {
         "properties": {
             "stored": [{"type": "integer", "minimum": 0, "maximum": 500}],
