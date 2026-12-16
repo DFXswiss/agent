@@ -661,6 +661,46 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "That work log was voided or corrected already; nothing was changed. List the live logs with "
         "`agent-platform task worklogs --task <task_id>` and name one of them."
     ),
+    ("hub_refused", "sprint_active"): (
+        "The board has an active sprint: a board has one, and it is neither archived nor changed to Kanban while it "
+        "has one. Complete it first with `agent-platform sprint complete --org <org_id> --sprint <sprint_id>`."
+    ),
+    ("hub_refused", "board_not_scrum"): (
+        "Only a live board of mode Scrum has sprints; nothing was changed. Change the board's mode with "
+        "`agent-platform board save --org <org_id> --board <board_id> --mode scrum` (admins)."
+    ),
+    ("hub_refused", "sprint_state"): (
+        "The sprint is in another state than this takes: a planned sprint is started or archived, the active one "
+        "completed. See its state with `agent-platform sprint show --org <org_id> --sprint <sprint_id>`."
+    ),
+    ("hub_refused", "sprint_closed"): ("A closed sprint is not changed any more; nothing was changed."),
+    ("hub_refused", "sprint_archived"): (
+        "The sprint or its board is archived; nothing was changed. Restore the sprint with "
+        "`agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>`."
+    ),
+    ("hub_refused", "sprint_full"): (
+        "The sprint holds as many tasks as the platform allows (1000, every sub-task counted); nothing was changed. "
+        "Plan the task into another sprint, or take tasks out with `agent-platform task plan --task <task_id> "
+        "--backlog`."
+    ),
+    ("invalid_argument", "day_invalid"): ("A day is written `YYYY-MM-DD`, in the years 1900 to 2999; nothing was changed."),
+    ("invalid_argument", "sprint_needs_board_and_name"): (
+        "A new sprint needs `--board` (a Scrum board) and `--name`; to change one, name it with `--sprint`."
+    ),
+    ("invalid_argument", "sprint_name_required"): (
+        "The sprint has no name this tool can open: give `--name` with `--goal`; nothing was changed."
+    ),
+    ("invalid_argument", "sprint_name"): ("A sprint's name has 1 to 60 characters on one line; nothing was changed."),
+    ("invalid_argument", "sprint_goal"): ("A sprint's goal has 1 to 1000 characters; nothing was changed."),
+    ("invalid_argument", "points_out_of_range"): (
+        "Story points are a whole number from 0 to 999, or `none` to clear them; nothing was changed."
+    ),
+    ("invalid_argument", "plan_sprint_or_backlog"): (
+        "`task plan` takes `--sprint` or `--backlog`, not both; nothing was changed."
+    ),
+    ("invalid_argument", "plan_nothing"): (
+        "`task plan` needs `--sprint`, `--backlog` or `--points`; nothing was changed."
+    ),
     ("hub_refused", "worklog_not_yours"): (
         "You may log, correct and void only your own work on a task you may write; another person's work needs an "
         "admin of the organization. Nothing was changed."

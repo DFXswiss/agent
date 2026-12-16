@@ -876,6 +876,43 @@ The history triggers `board_history`, `board_column_history`,
 the column, so the migration writes no history row) keep every overwritten value (§2.10); no route answers a row of
 `row_history`, so the kept ranks stay the hub's as well.
 
+#### 2.4.10 Sprints and story points (WM-07, ADR-906 §4)
+
+Migration `20261216091619_sprints` (`-- requires: 20261214072649_boards`, `20261214072516_work_logs`).
+IDs, codes, numbers, UTC days and times only; the name and the goal of a sprint are the sealed event `sprint.profile`
+of the organization.
+An organization or user ID has no foreign key (as in §2.4.6).
+Nothing is deleted: the writer role has `SELECT`, `INSERT`, `UPDATE` on `sprint`, and every overwritten value is kept
+(§2.10).
+
+- Table: `sprint`
+  - Columns: `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `board_id` uuid NOT NULL FK `board`, `number` integer NOT NULL CHECK `sprint_number_range` 1 to 2000, `state` text NOT NULL DEFAULT `planned` CHECK `sprint_state_code` in (`planned`,`active`,`closed`), `start_date` date NULL, `end_date` date NULL,
+    `started_at` timestamptz NULL, `started_by` uuid NULL, `completed_at` timestamptz NULL, `completed_by` uuid NULL, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `archived_at` timestamptz NULL, `archived_by` uuid NULL;
+    CHECK `sprint_days` (both days or neither, the end not before the start, at most 366 days, the years 1900 to 2999), CHECK `sprint_state_times` (the start and the completion are set exactly in the states that have them, an active or closed sprint has its days), CHECK `sprint_archived` (only a planned sprint is archived, `archived_at` and `archived_by` together);
+    unique index `sprint_number` (`board_id`, `number`), unique index `sprint_active` (`board_id`) WHERE `state` = `active`
+  - Notes: a sprint of a stored board of mode `scrum`; `board_id` and `number` never change; at most 20 planned and active (not archived) and 2000 sprints in all per board; a closed sprint stays for the reports
+
+`task` gains `sprint_id` uuid NULL FK `sprint` (the sprint the task is in, NULL: the backlog) and `points` integer
+NULL with CHECK `task_points` 0 to 999 (the story points), and the indexes `task_sprint` (`sprint_id`, `rank`) WHERE
+`sprint_id` IS NOT NULL - the tasks of a sprint by rank and the capacity's count - and `task_backlog` (`topic_id`,
+`rank`) WHERE `sprint_id` IS NULL AND `status` <> `completed` - the backlog proper of a topic by rank.
+`board` gains `estimate_unit` text NOT NULL DEFAULT `tasks` with CHECK `board_estimate_unit` in (`points`, `time`,
+`tasks`), the unit every figure of the board, its backlog and its sprints counts in.
+All three are added without a rewrite of the rows: NULL or a constant default.
+
+The trigger `task_tree_sprint` (BEFORE UPDATE OF `sprint_id`, `parent_id`, `issue_type`, `type_id`, `topic_id`; ENABLE
+ALWAYS; after `task_tree` by the order of the names) keeps a task's sprint valid for every writer and whatever the
+feature switch says: an epic is in no sprint; a sub-task is in the sprint its parent is in while that is planned or
+active and not archived, else in none, except that a completed sub-task keeps the closed sprint it stands in; a task
+whose topic is not the topic of its sprint's board leaves the sprint; and no task enters a closed or archived sprint
+(check violation `task_sprint_closed`, answered `409 conflict` `state`).
+The capacity of a sprint (1000 tasks) is the routes' check under the organization's lock of its sprints, not the
+trigger's, so a write of the previous hub code is never refused (ADR-906 §12 invariant 6).
+The history triggers `sprint_history` and `task_history_sprint` (watching `sprint_id` and `points` of `task`) keep every
+overwritten value (§2.10).
+The backup exports `board`, its columns and `sprint` before `task` (a task's sprint refers to a sprint, a sprint to its
+board).
+
 ### 2.5 Operations
 
 - Table: `operation`

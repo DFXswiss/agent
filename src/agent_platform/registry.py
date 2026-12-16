@@ -56,6 +56,7 @@ from agent_platform import (
     rules,
     security,
     sessions,
+    sprints,
     starts,
     subhistory,
     subhours,
@@ -155,4 +156,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     repos.register,
     watchers.register,
     worklogs.register,
+    sprints.register,
 )

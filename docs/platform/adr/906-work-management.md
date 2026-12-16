@@ -886,6 +886,91 @@ pages, with sprint health on the board, by WM-21; the page where the unit is edi
 fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and their
 routes, commands and options, tests.
 
+**Built by WM-07** (amendment of this section and of section 9's kind of a sprint's start and end; the contract is
+03-api.md §4.6.13, the tables 02-data-model.md §2.4.10, the contract changes `contracts/changes/WM-07.md`).
+
+- **Sprints** (`hub.sprint`, `agent_hub.sprints.store`).
+  A sprint belongs to a stored, live board of mode `scrum`, has the board's next number (1 to 2000) and is `planned`,
+  `active` or `closed`; only a planned sprint is archived (`archived_at`, `archived_by`), and a closed one stays.
+  Routes: `GET …/boards/{board}/sprints`, `GET …/sprints/{sprint}`, `PUT …/sprints/{sprint}` (create, or the days),
+  `POST …/start`, `…/complete`, `…/archive`, `…/unarchive`, `GET …/health`; reading is a member's, planning a member's
+  with write access (D-906-2's recommendation: planning stays with everyone who may write the tasks).
+  A board has at most one active sprint (`409 conflict`, `sprint_active`; the unique index `sprint_active`).
+  Days are UTC days, both or neither, at most 366 days, required for an active or closed sprint; a sprint is started
+  with its days, also an empty one.
+  Bounds: 20 planned and active and 2000 sprints per board (`413`, scope `board`), 1000 tasks per sprint (scope
+  `sprint`).
+- **Only a board of mode Scrum has sprints**: a `PUT` that changes a board to `kanban` and an archive of a board are
+  refused while it has an active sprint (`409 conflict`, `sprint_active`) and archive its planned sprints, their tasks
+  going to the backlog (`sprint.archive` with `cause` `board_kanban` or `board_archived`); a restored board restores
+  none of them.
+  A board of another mode and the computed default board take no sprint (`409 conflict`, `board_not_scrum`).
+- **A task's sprint and points** are `task.sprint_id` and `task.points` (a whole number from 0 to 999: the query
+  language compares whole numbers), written by the fields route.
+  An epic is in no sprint; a sub-task follows its parent - its sprint is the parent's while that takes tasks, else
+  none, and a completed sub-task keeps the closed sprint it stands in -, and a task whose sprint changes takes its
+  sub-tasks with it; a move to another topic leaves a sprint of the old topic's board.
+  The trigger `task_tree_sprint` holds these rules for every writer, the previous hub code included (invariant 6), and
+  refuses only a task entering a closed or archived sprint (`task_sprint_closed`), which no writer of this release or
+  of the previous one sends; the capacity is the routes' check, never the trigger's.
+- **Completing** leaves no open unit in the sprint: a task with its sub-tasks in the sprint is open while one of them
+  is, and moves whole (a done parent with an open sub-task moves with it).
+  The units the person may write go to the planned sprint the request names, within its capacity, else to the backlog;
+  every other open unit goes to the backlog (invariant 1's container rule); each moved task gets an audit row
+  `task.fields {sprint_id, cause: sprint_complete}` under the acting person and its frame.
+  The answer counts `moved` and `to_backlog` over the tasks the person reads (invariant 2); the audit row
+  `sprint.complete` names the target and no number.
+- **The backlog** (`GET …/boards/{board}/backlog`, `…/backlog/tasks`, `agent_hub.sprints.view`): for a Scrum board the
+  sprints that take tasks (the active one first, then the planned ones by number), each with its count, estimate and
+  first five tasks by rank, then the open tasks of the topic in no sprint (no epic) with the first ten; each part page
+  by page with a cursor that names a task, never a rank; `sprints_planned` the number of planned sprints.
+  A board of mode Kanban has no sprints, and its backlog is the tasks of the topic not yet begun (category `todo`); a
+  split of that backlog off the Kanban board's columns is no setting of this package.
+  Every figure is over the tasks the reader reads, under the hub part of a query.
+- **The unit a board counts in** is `board.estimate_unit` - `points`, `time` (the remaining estimate of WM-16b, else
+  the original one, in seconds) or `tasks` (the default, also of every board stored before) -, written with the board's
+  `PUT`; every figure of the board view, the backlog and sprint health is the hub's in that unit.
+- **The board of a Scrum board** shows one sprint: the one the request names (`?sprint=`), else the active one, else
+  none and no card; its WIP counts are over that sprint's tasks (the exception of a bound, as before).
+  The view answers the sprint, an `estimate` per column and in the summary, and `summary.sprint`, the sprint's health.
+- **Sprint health** (`agent_hub.sprints.health`): over the current tasks of the sprint the reader reads - not over all
+  tasks of the sprint, since invariant 2 names no exception for it -, the estimate and the number of tasks per category
+  and the sprint's days, `elapsed` on the reader's day of `tz` (invariant 15).
+  Its one place is the board (`summary.sprint`); `GET …/sprints/{sprint}/health` answers it alone for the agent tool
+  and a gadget.
+- **Per-reader object**: `points_children` and `points_total`, as WM-16b's time sums.
+- **Query** (section 6): the fields `sprint` (counted per value) and `points` (the list ordered by it) and the list
+  functions `openSprints()`, `futureSprints()`, `closedSprints()`; the condition `points_required` joins the catalog of
+  section 1.
+- **The notification `sprint.state`** (section 9, WM-16a's mechanism): the start and the completion of a sprint tell
+  each assignee of its tasks once, about the first of that person's tasks in the sprint that the person reads; the
+  acting person is told nothing; preference key `sprint`.
+- **Sealed:** `sprint.profile` `{name, goal?}` (org scope, written by members), entered at every place of the base that
+  lists event kinds and at the switch gate.
+- **Concurrency.**
+  The organization's advisory lock of its sprints (`SPRINT_LOCK`, `agent_hub.sprints.locks`) is place 2c of
+  `agent_hub.workitems.store.LOCK_ORDER`: every act on a sprint takes it before the sprint's row and the rows of the
+  tasks it moves (in the order of their IDs, parents before their sub-tasks); the fields route takes it before the
+  task's row for a request that names `sprint_id` or `parent_id`; a board write that settles its sprints takes it after
+  the configuration lock and before the board's row.
+  A write of any other field takes it not, so status, points, person and estimate writes wait for no planning.
+  So one sprint per board is active, the capacity is counted as the last planning act left it, and no task enters a
+  sprint that a concurrent act completes (`tests/platform/hub/sprints/test_concurrency.py`).
+- **Audit:** `sprint.put`, `sprint.start`, `sprint.complete`, `sprint.archive` and `sprint.unarchive` of the
+  organization; `task.fields` names `sprint_id` and `points` with the causes `sprint_complete`, `sprint_archived`,
+  `board_archived`, `board_kanban` and `parent_sprint`; `board.put` names `estimate_unit`.
+  An exception recorded here (invariant 2): an act under the container rule writes one audit row per task it moves,
+  also of the tasks the acting person cannot read, because invariant 5 asks for the row on the task it changes.
+  The audit chain numbers every row of the hub (`seq`), so the distance of two rows a reader sees within such an act
+  can tell how many rows of unreadable tasks it wrote - a number, never an ID or a content, as the base's numbering of
+  rows a reader does not see; no list answers a row of a task the reader cannot read.
+- **Commands of the agent tool:** `sprint list|show|save|start|complete|archive|unarchive`, `board backlog`, `task plan`
+  (`agent_platform.sprints`); `board save --unit`, `board view --sprint`.
+- **Not built here, with the package that owns it:** the backlog and sprint pages, the sprint choice and health on the
+  board and the sentence of `sprint.state` (WM-21), the page where the unit is edited (WM-19), the reports over sprints
+  (WM-12), the table columns of the two fields (WM-25), a name of a sprint in a query (the clients resolve sealed names,
+  WM-11).
+
 ### 5. Start date, due date and the timeline
 
 **Decision.**
