@@ -38,21 +38,25 @@ _TOKENS = re.compile(
             r"\bxox[abposr]-[A-Za-z0-9-]{10,}",
             r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
             r"\b(?:sk|rk)-[A-Za-z0-9_-]{20,}",
-            r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+            # one start per run of the class (not after every `-` in it), so a run without a dot costs linear time
+            r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
         )
     )
 )
-"""A token is masked to its last character, however long (each form is one character class after a fixed prefix)."""
+"""A token is masked to its last character, however long: each form is one character class after a fixed prefix, which
+matches once it started, except the JSON Web Token, which may start only once in a run of its class."""
 _URL_PASSWORD = re.compile(r"(://[^/\s:@]{1,256}:)[^@\s/]+(@)")
 _AUTHORIZATION = re.compile(r"(?i)(\b(?:bearer|basic|token)\s{1,8})[A-Za-z0-9._~+/=-]{8,}")
+_WORD = r"(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential)"
 _ASSIGNMENT = re.compile(
-    r"(?i)(\b[A-Za-z0-9_.-]{0,64}(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential)"
-    r"[A-Za-z0-9_-]{0,64}[\"']?\s{0,8}(?:=|:(?![:\d]))\s{0,8})"
-    r"(\"[^\"\n]*\"?|'[^'\n]*'?|[^\s\"',;]+)"
+    rf"(?i)((?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{{0,64}}{_WORD}[A-Za-z0-9_.-]{{0,64}}[\"']?\s{{0,8}}=\s{{0,8}}"
+    rf"|(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{{0,64}}{_WORD}[A-Za-z0-9_-]{{0,64}}[\"']?\s{{0,8}}:(?!:)\s{{0,8}})"
+    r"(\"[^\"\n]*\"?|'[^'\n]*'?|[^\s\"',;}\]]+)"
 )
 """The value of an assignment whose name holds a secret's word, to its closing quote or the end of its token or line,
-however long. The name may hold dots before the word (`db.password`) but none after it, and a colon followed by a colon
-or a digit is no assignment, so a file name with such a word (`tests/test_token.py::test_refresh`,
+however long. The name starts where a run of name characters starts (one try per run, so a long run costs linear
+time). With `=` the name may hold dots anywhere (`jwt.secret.key=`); with `:` only before the word (`db.password:`),
+and `::` is no assignment, so a file name with such a word (`tests/test_token.py::test_refresh`,
 `src/credential.ts:12:5`) keeps its test name and line."""
 
 

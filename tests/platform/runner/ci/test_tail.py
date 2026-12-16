@@ -44,6 +44,16 @@ SLACK = "xo" + "xb-" + "1234567890-abc"
         ),
         ("src/credential.ts:12:5 - error TS2322", "src/credential.ts:12:5 - error TS2322"),
         ("tests/test_password_reset::test_x", "tests/test_password_reset::test_x"),
+        # ... while every assignment form stays masked (Review 2 of #1420, pass 3)
+        ("jwt.secret.key=abc123", "jwt.secret.key=[masked]"),
+        ("app.token.value= hunter2", "app.token.value= [masked]"),
+        ("client-secret.v2=qq", "client-secret.v2=[masked]"),
+        ("password:12345678", "password:[masked]"),
+        ("PGPASSWORD:5ecret", "PGPASSWORD:[masked]"),
+        ("API_KEY:4f3e9a0b1c2d3e4f", "API_KEY:[masked]"),
+        ("token:9abcdef0123", "token:[masked]"),
+        ("x=eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl", "x=[masked]"),
+        ('{"api_key":12345}', '{"api_key":[masked]}'),
     ],
 )
 def test_masked_replaces_every_known_secret_form(text: str, kept: str) -> None:
@@ -107,4 +117,7 @@ def test_untrusted_output_does_not_slow_the_masking() -> None:
     hostile = "a" * 32768 + "password" * 4096 + "=" + BEGIN * 3000 + 'token: "' + "x" * 32768 + "ghp_" * 8000
     started = time.monotonic()
     masked(hostile)
+    # a run of the JSON Web Token's class without a dot, ten times what the area reads (quadratic before, Review 1)
+    masked("eyJ-" * 80000)
+    masked("x" * 320000 + "password")  # one long run of name characters: one try of the assignment's name
     assert time.monotonic() - started < 2.0
