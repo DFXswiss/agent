@@ -424,6 +424,56 @@ def test_an_item_names_an_upward_transfer_of_its_kind_only() -> None:
         handover.open_item(executor.kem, no_dict, **named)
 
 
+# -- a kind or direction that is no text -----------------------------------------------------------------------------
+
+NOT_TEXT: list[Any] = [["checkout"], {"kind": "checkout"}, 1, None]
+"""Kinds and directions of another JSON type: each is refused with `header_invalid`, never a `TypeError`."""
+
+
+def test_a_kind_or_direction_that_is_no_text_is_refused_everywhere() -> None:
+    executor = identity()
+    public = executor.kem_public()
+    named: Json = {"operation_id": OPERATION, "session_id": SESSION, "executor": EXECUTOR, "seq": 7}
+    ids: Json = {"operation_id": OPERATION, "session_id": SESSION}
+    params = handover.item_fields(kind="params", operation_id=OPERATION, session_id=SESSION)
+    sealed: Json = handover.seal_item(public, params, {"params": {}}, executor=EXECUTOR, seq=7, key=bytes(32))
+    found = header(b"some bytes", kind="commit_snapshot", direction="up")
+    wrapped = handover.envelope(found, handover.seal_key(public, found, EXECUTOR, handover.new_key()))
+    device = X25519PrivateKey.generate()
+    answer_fields = handover.answer_fields(**IDS)
+    answer = handover.seal_answer(
+        device.public_key().public_bytes_raw(), "check", answer_fields, {"data": 1, "outcome": 2}
+    )
+    aad = P + b"central-item\x00" + canonical(params)
+    for wrong in NOT_TEXT:
+        # the fields of an item in clear
+        with refused("header_invalid"):
+            handover.open_item(executor.kem, {**sealed, "fields": {**params, "kind": wrong}}, **named)
+        with refused("header_invalid"):
+            handover.item_fields(kind=wrong, operation_id=OPERATION, session_id=SESSION)
+        # the kind of a transfer inside a sealed item body
+        body = body_json({"params": {}, "transfer": {**wrapped, "kind": wrong}})
+        inside = {**sealed, "content": b64u_encode(aead.seal_blob(bytes(32), body, aad))}
+        with refused("header_invalid"):
+            handover.open_item(executor.kem, inside, **named)
+        with refused("header_invalid"):
+            handover.open_envelope(executor.kem, {**wrapped, "kind": wrong}, executor=EXECUTOR, **ids)
+        for key in ("kind", "direction"):
+            with refused("header_invalid"):
+                handover.check_header({**found, key: wrong})
+        with refused("header_invalid"):
+            handover.transfer_header(
+                direction=wrong, kind="checkout", size=1, parts=1, sha256=handover.digest(b"x"), **ids
+            )
+        with refused("header_invalid"):
+            handover.open_answer(device, wrong, answer_fields, answer)
+        with refused("header_invalid"):
+            handover.sign_answer(executor.sig, kind=wrong, sealed=b"x", **IDS)
+        with refused("header_invalid"):
+            handover.sign_part(executor.sig, kind=wrong, index=0, part=b"x", **IDS)
+    assert handover.one_of("up", ("down", "up")) == "up"
+
+
 # -- the item sealed to the central executor -------------------------------------------------------------------------
 
 

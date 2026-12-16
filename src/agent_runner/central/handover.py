@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import cast
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -138,6 +138,14 @@ def digest(raw: bytes) -> str:
     return b64u_encode(hashlib.sha256(raw).digest())
 
 
+def one_of(value: object, names: Collection[str]) -> str:
+    """`value` when it is a text among `names`, else `header_invalid`: a kind or a direction of any other type (a list,
+    a dict, a number) is refused before it is looked up."""
+    if not isinstance(value, str) or value not in names:
+        fail("header_invalid")
+    return value
+
+
 def new_key() -> bytes:
     """A data key `K` of 32 random bytes, drawn for one transfer or one item and never used for another."""
     return secrets.token_bytes(DATA_KEY_BYTES)
@@ -226,9 +234,7 @@ def answer_fields(*, executor: str, operation_id: str, session_id: str) -> dict[
 
 
 def _answer_info(kind: str, answer_fields_: dict[str, object]) -> bytes:
-    if kind not in ANSWER_LABELS:
-        fail("header_invalid")
-    return P + ANSWER_LABELS[kind] + canonical(answer_fields_)
+    return P + ANSWER_LABELS[one_of(kind, ANSWER_LABELS)] + canonical(answer_fields_)
 
 
 def seal_answer(
@@ -266,11 +272,9 @@ def open_answer(
 
 
 def _answer_text(executor: str, kind: str, operation_id: str, session_id: str, sealed: bytes) -> bytes:
-    if kind not in SIGNED_KINDS:
-        fail("header_invalid")
     body = {
         "executor": fields.uuid(executor),
-        "kind": kind,
+        "kind": one_of(kind, SIGNED_KINDS),
         "operation_id": fields.uuid(operation_id),
         "session_id": fields.uuid(session_id),
         "sha256": digest(sealed),
@@ -295,11 +299,9 @@ def verify_answer(
 
 
 def _part_text(*, executor: str, kind: str, operation_id: str, session_id: str, index: int, part: bytes) -> bytes:
-    if kind not in DOWN_KINDS | UP_KINDS:
-        fail("header_invalid")
     body = {
         "executor": fields.uuid(executor),
-        "kind": kind,
+        "kind": one_of(kind, DOWN_KINDS | UP_KINDS),
         "operation_id": fields.uuid(operation_id),
         "part": require_int(index, 0, ARCHIVE_BYTES),
         "session_id": fields.uuid(session_id),
@@ -348,13 +350,13 @@ def verify_part(
 
 
 def transfer_header(
-    *, direction: str, kind: str, operation_id: str, session_id: str, size: int, parts: int, sha256: str
+    *, direction: object, kind: object, operation_id: str, session_id: str, size: int, parts: int, sha256: str
 ) -> dict[str, object]:
     """The checked header of one transfer (`header_invalid`): `direction` `down` or `up` with a kind of it, at least
     one byte, as many parts as 1 MiB each needs at least and at most one per byte, a result or git metadata at most 64
     MiB, an archive at most 512 MiB."""
-    if direction not in ("down", "up") or kind not in (DOWN_KINDS if direction == "down" else UP_KINDS):
-        fail("header_invalid")
+    direction = one_of(direction, ("down", "up"))
+    kind = one_of(kind, DOWN_KINDS if direction == "down" else UP_KINDS)
     ceiling = RESULT_BYTES if kind in ("result", "gitstate") else ARCHIVE_BYTES
     found = descriptor({"bytes": size, "parts": parts, "sha256": sha256}, ceiling)
     return {
@@ -372,8 +374,8 @@ def check_header(value: object) -> dict[str, object]:
     found = require_keys(value, HEADER_KEYS)
     fields.literal(found["v"], VERSION)
     return transfer_header(
-        direction=cast(str, found["direction"]),
-        kind=cast(str, found["kind"]),
+        direction=found["direction"],
+        kind=found["kind"],
         operation_id=cast(str, found["operation_id"]),
         session_id=cast(str, found["session_id"]),
         size=cast(int, found["bytes"]),
@@ -406,7 +408,9 @@ def open_key(recipient_key: X25519PrivateKey, header: dict[str, object], recipie
     return require_bytes(hpke.open_(recipient_key, _key_info(header, recipient), sealed), DATA_KEY_BYTES)
 
 
-def header_of(value: object, *, direction: str, kind: str, operation_id: str, session_id: str) -> dict[str, object]:
+def header_of(
+    value: object, *, direction: object, kind: object, operation_id: str, session_id: str
+) -> dict[str, object]:
     """The header of a transfer from the descriptor `{"bytes", "parts", "sha256"}` a seal names it with
     (`header_invalid` for another form): the header never travels in clear."""
     found = require_keys(value, DESCRIPTOR_KEYS)
@@ -460,8 +464,7 @@ def check_envelope(value: object, *, operation_id: str, session_id: str) -> dict
     found = require_keys(value, ENVELOPE_KEYS)
     b64u_decode(found["key"])
     named = {name: found[name] for name in DESCRIPTOR_KEYS}
-    kind = cast(str, found["kind"])
-    return header_of(named, direction="up", kind=kind, operation_id=operation_id, session_id=session_id)
+    return header_of(named, direction="up", kind=found["kind"], operation_id=operation_id, session_id=session_id)
 
 
 def open_envelope(
@@ -524,11 +527,10 @@ def open_parts(key: bytes, header: dict[str, object], parts: Sequence[bytes]) ->
 # -- an item sealed to the central executor (04-crypto.md section 4.15g) --------------------------------------------
 
 
-def item_fields(*, kind: str, operation_id: str, session_id: str) -> dict[str, object]:
+def item_fields(*, kind: object, operation_id: str, session_id: str) -> dict[str, object]:
     """`{"kind", "operation_id", "sender", "session_id", "v": 1}`: `params` from the guest, `gitstate` from the
     runner (`header_invalid` for another kind)."""
-    if kind not in ITEM_KINDS:
-        fail("header_invalid")
+    kind = one_of(kind, ITEM_KINDS)
     return {
         "kind": kind,
         "operation_id": fields.uuid(operation_id),
@@ -542,7 +544,7 @@ def check_item_fields(value: object) -> dict[str, object]:
     found = require_keys(value, ITEM_FIELD_KEYS)
     fields.literal(found["v"], VERSION)
     checked = item_fields(
-        kind=cast(str, found["kind"]),
+        kind=found["kind"],
         operation_id=cast(str, found["operation_id"]),
         session_id=cast(str, found["session_id"]),
     )
@@ -554,7 +556,7 @@ def _item_body(item_fields_: dict[str, object], body: object) -> dict[str, objec
     """The body of an item of its kind (`header_invalid` otherwise): `params` `{"params"}`, with `transfer` the envelope
     of its archive (`commit_snapshot`, `workspace_listing`, `keeper_export`); `gitstate` the four values, or only
     `transfer`, the envelope of a git metadata item above the relay's bound."""
-    kind = cast(str, item_fields_["kind"])
+    kind = one_of(item_fields_["kind"], ITEM_KINDS)
     if not isinstance(body, dict) or frozenset(body) not in ITEM_BODY_FORMS[kind]:
         fail("header_invalid")
     if "transfer" in body:
@@ -563,8 +565,7 @@ def _item_body(item_fields_: dict[str, object], body: object) -> dict[str, objec
             operation_id=cast(str, item_fields_["operation_id"]),
             session_id=cast(str, item_fields_["session_id"]),
         )
-        if header["kind"] not in ITEM_TRANSFER_KINDS[kind]:
-            fail("header_invalid")
+        one_of(header["kind"], ITEM_TRANSFER_KINDS[kind])
     return body
 
 
@@ -628,4 +629,4 @@ def open_item(
     if len(content) > RELAY_BYTES:
         fail("size_exceeded")
     body = aead.open_blob(require_bytes(data_key, DATA_KEY_BYTES), content, P + LABEL_ITEM + canonical(checked))
-    return cast(str, checked["kind"]), _item_body(checked, parse_json(body))
+    return one_of(checked["kind"], ITEM_KINDS), _item_body(checked, parse_json(body))
