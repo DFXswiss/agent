@@ -238,10 +238,13 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
 ### 5. Approval passkeys
 - A section "Deploy approval keys" in the person's settings registers a dedicated credential with one WebAuthn `create` ceremony: `pubKeyCredParams` only ES256 (`-7`), `userVerification: "required"`, `residentKey: "required"` and **no extensions**.
-  Each credential gets a user handle of its own (not the account's) and a `user.name`/`displayName` that names the purpose ("agent.dfx.swiss deploy approval – <person> – <name the person gave>").
+  Each credential gets a user handle of its own (not the account's); the hub's `user.name`/`displayName` names the purpose ("agent.dfx.swiss deploy approval"), and the browser may add the person's name and a name of the person's choice before it calls the authenticator.
+  Before the ceremony opens, the person gives a fresh assertion of a sign-in passkey, as for a further sign-in passkey (04-crypto.md section 5.6), so a stolen session alone adds no approval passkey.
 - The hub verifies the attestation as for sign-in passkeys and refuses another algorithm (`credential_invalid`), a missing user-verification flag (`user_verification_missing`) and any extension output (`credential_invalid`).
-  It stores the credential with the purpose `approval`: the sign-in refuses it (`credential_invalid`), and only the approval page offers it.
-- **A person may register several approval passkeys** (Q6), for example one synced passkey and one hardware key; each has a name of the person's choice, and the section lists them with their names.
+  It stores the credential as an approval passkey in a table of its own (below; the audit detail names the purpose `approval`): the sign-in refuses it (`credential_invalid`), and only the approval page offers it.
+- **A person may register several approval passkeys** (Q6), for example one synced passkey and one hardware key, at most 20 active ones.
+  The hub stores no name for a key (it knows no names); the authenticator keeps the name the browser gave it, and the section lists the keys by fingerprint and date.
+- The hub keeps them in a table of their own, `approval_passkey`, never among the sign-in passkeys, so the sign-in and a fresh proof never know them (03-api.md section 4.1b).
 - For each approval passkey the section shows the **allowed-signers line** `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>`, the principal left for the operators to fill, and its **SHA-256 fingerprint**; the operators install a line by hand after comparing the fingerprint with the person outside the platform.
   **The platform never writes an allowed-signers list.**
 - Retiring an approval passkey is possible at any time; the hub keeps it marked retired and never offers it again (E-66), and the section says that its line must also be removed from every device, because the platform cannot do it.
@@ -294,7 +297,7 @@ Each step is one pull request, small enough for one worker, with its tests:
    Tests build a software-key assertion, wrap it, verify it with `ssh-keygen -Y verify` and count keys as `deploy_gate.py` does, and show that two keys of one person count two, the same key twice one.
    Both implementations build the recorded assertion `contracts/vectors/deploy/passkey.json` byte for byte.
    The section `deploy-mailbox` is registered and its generated vectors file written with step 5, which builds the device API on it.
-3. **Approval passkeys** (section 5).
+3. **Approval passkeys** (section 5), in two pull requests: 3a the hub (table, ceremony, the routes of 03-api.md section 4.1b, contracts and tests), 3b the settings section of the web client with each key's allowed-signers line and fingerprint.
 4. **Deploy targets** (section 4).
 5. **Mailbox and device API** (section 3) with its hub migration, and the section `deploy-mailbox` with its generated vectors file `contracts/vectors/deploy-mailbox.json`.
 6. **Approval page** (section 7), with an end-to-end test using the Chromium virtual authenticator, a phone-sized viewport included.
