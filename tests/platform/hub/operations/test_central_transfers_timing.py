@@ -1,8 +1,10 @@
 """E-87 / ADR-1191 for the six routes of the operation protocol (ADR-538 section 4b; `agent_hub.central.transfers`):
 every single request holds the bound of 100 ms at a volume like production's.
 
-The tables the routes read are seeded first: `hub.operation` with `OPERATIONS` ended operations routed to the
-executor (default one million), each with one row in `hub.central_route` and `TRANSFERS_PER_OPERATION` rows in
+The scene is the real one of `test_central_transfers.Scene`: certified platform devices, a root-signed central
+certificate and a live executor, so the route and the registration run `store.candidates` and `store.route_operation`
+themselves. The tables the routes read are seeded first: `hub.operation` with `OPERATIONS` ended operations routed to
+the executor (default one million), each with one row in `hub.central_route` and `TRANSFERS_PER_OPERATION` rows in
 `hub.central_transfer` (a pre-check request, its answer, a result and its take), so a statement that read more than
 the record of its own operation would show. Then every route runs `RUNS` times on new operations of the scene, each
 measured as ADR-1191 section 2 says, at the hub: from the request handed to the application (the outermost ASGI
@@ -94,8 +96,9 @@ def seed(ops: Ops, scene: Scene, session: str) -> None:
     )
     ops.desk.execute(
         "INSERT INTO hub.central_route (operation_id, session_id, device_id, type, executor_id, executor_seq,"
-        " routed_at) SELECT id, session_id, device_id, type, executor_id, 7, created_at FROM hub.operation"
+        " routed_at) SELECT id, session_id, device_id, type, executor_id, %s, created_at FROM hub.operation"
         " WHERE session_id = %s AND executor_id IS NOT NULL",
+        scene.seq(scene.executor),
         session,
     )
     ops.desk.execute(
@@ -129,14 +132,8 @@ def plan(ops: Ops, query: str, *params: object) -> str:
 
 @pytest.mark.timing
 def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    scene = Scene(ops, monkeypatch)
-    executor = UUID(scene.executor.id)
-
-    def route(_connection: Any, **options: Any) -> UUID | None:
-        return executor if store.needs_credential(options["operation_type"]) else None
-
-    monkeypatch.setattr(store, "route_operation", route)
-    _task, session = ops.session()
+    scene = Scene(ops)  # real platform devices, a real central certificate: nothing of the routing is replaced
+    session = scene.session()
     seed(ops, scene, session)
     assert ops.desk.rows("SELECT count(*) FROM hub.central_transfer") == [(OPERATIONS * TRANSFERS_PER_OPERATION,)]
     some = ops.desk.rows("SELECT operation_id FROM hub.central_route LIMIT 1")[0][0]
@@ -145,10 +142,13 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
         plan(ops, transfers.RECORD, some),
     ):
         assert "Seq Scan" not in text, text
+    # the statement of `store.candidates`, which lost its `LIMIT 1`: it returns at most the present executors
+    plan(ops, store.candidates_sql(), UUID(ops.scene.wg), [scene.executor.id])
 
     hub_time = HubTime(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", hub_time)
     for _ in range(RUNS):
+        scene.heartbeat(scene.executor)  # a live executor's heartbeat, as its connection sends one
         operation = new_id()
         scene.route(operation, session)  # a new route
         scene.route(operation, session)  # the same again
@@ -158,12 +158,11 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
         assert scene.answer(operation, "check", **scene.sealed()).status_code == 200
         scene.peek(scene.device, operation, "check")
         scene.take(scene.device, operation, "check")
-        body = ops.request(session, "github.commit", operation=operation, dedupe=f"timed-{operation}")
-        assert ops.register(body).json()["executor_id"] == scene.executor.id
+        assert scene.register(session, operation)["executor_id"] == scene.executor.id
         assert scene.answer(operation, "result", **scene.sealed()).status_code == 200
         scene.peek(scene.device, operation, "result")
         scene.take(scene.device, operation, "result")
-        ops.step(operation, "expired", error_code="timeout")
+        scene.expire(operation)
         assert scene.redeliver(scene.device, operation).status_code == 200
         assert scene.peek(scene.device, operation, "result") == {"pending": True}
     found = {path: figures(path, seconds) for path, seconds in sorted(hub_time.seconds.items())}

@@ -344,7 +344,14 @@ def candidates(
     present = online(connection, serving_now, now=now, online_seconds=online_seconds)
     if not present:
         return []
-    rows = connection.execute(
+    rows = connection.execute(candidates_sql(), (wg_id, [str(found) for found in present])).fetchall()
+    return [cast(UUID, row[0]) for row in rows]
+
+
+def candidates_sql() -> str:
+    """The statement of `candidates`: the executors among the present ones that serve the workgroup (by ID), with the
+    minimum runner version of now (`runner_version.meets_sql`)."""
+    return (
         "SELECT d.id FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -353,7 +360,5 @@ def candidates(
         f" AND {runner_version.meets_sql('d')}"
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
         f" AND {self_joined('w.org_id', 'd.id')})"
-        " ORDER BY d.id",
-        (wg_id, [str(found) for found in present]),
-    ).fetchall()
-    return [cast(UUID, row[0]) for row in rows]
+        " ORDER BY d.id"
+    )

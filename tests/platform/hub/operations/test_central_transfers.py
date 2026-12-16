@@ -2,15 +2,18 @@
 pre-check, the pre-check request, the transfer relay between the session's device and the central executor (answer,
 peek, take) and the request for re-delivery (03-api.md section 4.16a; `agent_hub.central.transfers`).
 
-The scene's org devices stand in for a platform device of the session (`ops.device`) and a central executor
-(`ops.scene.other_device`): the platform check, the executor's certification and its presence are set per test, and
-the candidates the routing rule names are the executor (the rule itself is tested in `tests/platform/hub/central`).
+The scene is real, as `tests/platform/hub/central/test_central.py` builds it: the session runs on a certified platform
+device that joined the scene's organization and workgroup through the membership log and announced `central.handover`;
+the central executor is another such device with a root-signed central certificate, the feature `central.operations`
+and a live connection. Nothing of the routing is replaced: an executor is lost by going offline or by its
+decertification, and the registration routes through `agent_hub.central.store.route_operation` itself.
 """
 
 from __future__ import annotations
 
 import secrets
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -20,15 +23,17 @@ import pytest
 from agent_hub import signals
 from agent_hub.central import store, transfers
 from agent_hub.central.transfer import KEEP, RELAY, Relay
+from agent_hub.crypto import central as crypto
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.device.features import record_features
 from agent_hub.errors import HubError
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import root_private_key
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.outbox.support import item as outbox_item
 
 Json = dict[str, Any]
-SEQ = 7
 ROUTE = "/v1/device/central-checks/route"
 CHECKS = "/v1/device/central-checks"
 ANSWER = "/v1/device/central-transfers/answer"
@@ -49,20 +54,77 @@ def empty_relay() -> Iterator[None]:
 
 
 class Scene:
-    """The session's device, the executor and what the hub reads of them."""
+    """The session's platform device and a central executor (module docstring)."""
 
-    def __init__(self, ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self, ops: Ops) -> None:
         self.ops = ops
-        self.device: Actor = ops.device
-        self.executor: Actor = ops.scene.other_device
-        self.candidates: list[UUID] = [UUID(self.executor.id)]
-        self.present = True
-        monkeypatch.setattr(store, "is_platform_device", lambda _connection, _device: True)
-        monkeypatch.setattr(store, "candidates", lambda _connection, **_options: list(self.candidates))
-        monkeypatch.setattr(transfers, "certified_seq", lambda _connection, _device, _root: SEQ)
-        monkeypatch.setattr(store, "is_executor", lambda _connection, _device, _root: self.present)
-        monkeypatch.setattr(store, "online", lambda _connection, devices, **_options: list(devices))
+        self.device = self.platform()
         self.announce(self.device, store.HANDOVER)
+        self.executor = self.central()
+
+    def platform(self) -> Actor:
+        """A certified platform device that joined the scene's organization and workgroup (membership log)."""
+        device, _seq = self.ops.fleet.platform_device()
+        self.ops.scene.world.join(self.ops.scene.draft, device, wgs={self.ops.scene.wg: "device"})
+        return device
+
+    def central(self) -> Actor:
+        """A platform device of the workgroup named in a valid central certificate that takes operations, online."""
+        device = self.platform()
+        self.certificate(device)
+        self.announce(device, "central.operations")
+        self.heartbeat(device)
+        return device
+
+    def certificate(self, device: Actor) -> None:
+        """A root-signed central certificate at the head of the platform log (`POST /v1/platform/central`)."""
+        head = len(self.ops.fleet.platform.entries) - 1
+        body = crypto.make_certificate(root_private_key(), device=device.id, seq=head)
+        response = self.ops.hub.root.post("/v1/platform/central", json={"certificate": body})
+        assert response.json() == {"stored": True}, response.text
+
+    def seq(self, device: Actor) -> int:
+        """The device's certification in the hub's projection of the platform log."""
+        return int(self.ops.desk.rows("SELECT certified_seq FROM hub.device WHERE id = %s", device.id)[0][0])
+
+    def heartbeat(self, device: Actor, *, ago: float = 0) -> None:
+        """The device's live connection, its last heartbeat `ago` seconds before the hub's time."""
+        seen = self.ops.hub.clock() - timedelta(seconds=ago)
+        self.ops.desk.execute(
+            "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+            " VALUES (%s, 'test', %s, %s) ON CONFLICT (device_id) DO UPDATE SET last_heartbeat_at = %s",
+            device.id,
+            seen,
+            seen,
+            seen,
+        )
+
+    def offline(self, device: Actor) -> None:
+        self.heartbeat(device, ago=3600)
+
+    def decertify(self, device: Actor) -> None:
+        self.ops.fleet.platform.post({"type": "device_decertify", "device": device.id})
+
+    def session(self) -> str:
+        return self.ops.session(self.device)[1]
+
+    def expire(self, operation: str) -> None:
+        """The session's device gives the routed operation up (outbox `operation_transition` `expired`)."""
+        seq = self.ops.outbox.position(self.device) + 1
+        body = {
+            "operation_id": operation,
+            "state": "expired",
+            "error_code": "timeout",
+            "at": self.ops.outbox.now(-0.01),
+        }
+        statuses = self.ops.outbox.statuses(outbox_item(seq, "operation_transition", body), device=self.device)
+        assert [status for _seq, status, _error in statuses] == ["ok"], statuses
+
+    def register(self, session: str, operation: str, op_type: str = "github.commit") -> Json:
+        body = self.ops.request(session, op_type, operation=operation, dedupe=f"handed-{operation}", device=self.device)
+        response = self.ops.register(body, self.device)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
 
     def announce(self, device: Actor, *features: str) -> None:
         with self.ops.hub.pool.connection() as connection, connection.transaction():
@@ -93,7 +155,7 @@ class Scene:
         found: Json = {
             "fields": {**fields, **change.pop("fields", {})},
             "content": b64u(96),
-            "keys": [{"device": self.executor.id, "seq": SEQ, "sealed": b64u(80)}],
+            "keys": [{"device": self.executor.id, "seq": self.seq(self.executor), "sealed": b64u(80)}],
         }
         found.update(change)
         return found
@@ -125,12 +187,12 @@ class Scene:
         ]
 
     def handed(self, op_type: str = "github.commit") -> tuple[str, str]:
-        """A routed operation of a new session with a route of this protocol; its ID and session."""
-        _task, session = self.ops.session()
+        """An operation of a new session with a route of this protocol, which its registration routed to the
+        executor (`store.route_operation`); its ID and session."""
+        session = self.session()
         operation = new_id()
         self.route(operation, session, op_type)
-        body = self.ops.request(session, op_type, operation=operation, dedupe=f"handed-{operation}")
-        assert self.ops.register(body).json()["executor_id"] == self.executor.id
+        assert self.register(session, operation, op_type)["executor_id"] == self.executor.id
         return operation, session
 
     def redeliver(self, device: Actor, operation: str) -> httpx.Response:
@@ -138,50 +200,68 @@ class Scene:
 
 
 @pytest.fixture
-def scene(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> Scene:
-    found = Scene(ops, monkeypatch)
-
-    def route(_connection: Any, **options: Any) -> UUID | None:
-        return UUID(found.executor.id) if store.needs_credential(options["operation_type"]) else None
-
-    monkeypatch.setattr(store, "route_operation", route)
-    return found
+def scene(ops: Ops) -> Scene:
+    return Scene(ops)
 
 
 # -- the route ------------------------------------------------------------------------------------------------------
 
 
+def routes(ops: Ops, operation: str) -> list[tuple[Any, ...]]:
+    return [
+        tuple(row)
+        for row in ops.desk.rows(
+            "SELECT session_id::text, device_id::text, type, executor_id::text, executor_seq FROM hub.central_route"
+            " WHERE operation_id = %s ORDER BY id",
+            operation,
+        )
+    ]
+
+
 def test_the_hub_names_the_executor_of_a_pre_check(scene: Scene, ops: Ops) -> None:
-    _task, session = ops.session()
+    session = scene.session()
     operation = new_id()
-    assert scene.route(operation, session) == {"executor_id": scene.executor.id, "seq": SEQ, "channel": None}
-    rows = ops.desk.rows(
-        "SELECT session_id::text, device_id::text, type, executor_id::text, executor_seq FROM hub.central_route"
-        " WHERE operation_id = %s",
-        operation,
-    )
-    assert rows == [(session, scene.device.id, "github.commit", scene.executor.id, SEQ)]
+    seq = scene.seq(scene.executor)
+    assert scene.route(operation, session) == {"executor_id": scene.executor.id, "seq": seq, "channel": None}
+    assert routes(ops, operation) == [(session, scene.device.id, "github.commit", scene.executor.id, seq)]
     # the same request again answers the same executor and writes nothing
     assert scene.route(operation, session)["executor_id"] == scene.executor.id
-    assert len(ops.desk.rows("SELECT id FROM hub.central_route WHERE operation_id = %s", operation)) == 1
-    # an executor that no longer serves the session: a new route to the next one
-    other = UUID(new_id())
-    scene.candidates = [other]
-    assert scene.route(operation, session)["executor_id"] == str(other)
-    assert len(ops.desk.rows("SELECT id FROM hub.central_route WHERE operation_id = %s", operation)) == 2
-    # nobody serves the session now: the device registers without hand-over
-    scene.candidates = []
+    assert len(routes(ops, operation)) == 1
+    # the executor goes offline and another one serves the workgroup: a new route to it
+    other = scene.central()
+    scene.offline(scene.executor)
+    assert scene.route(operation, session) == {"executor_id": other.id, "seq": scene.seq(other), "channel": None}
+    assert len(routes(ops, operation)) == 2
+    # nobody serves the session now (the other one lost its certification): no hand-over
+    scene.decertify(other)
     assert scene.route(new_id(), session) == {"executor_id": None, "seq": None, "channel": None}
     # a type without a credential is never handed over
-    scene.candidates = [UUID(scene.executor.id)]
+    scene.heartbeat(scene.executor)
     assert scene.route(new_id(), session, "task.set_title") == {"executor_id": None, "seq": None, "channel": None}
     # the same operation ID for another type is a conflict
     response = scene.post(scene.device, ROUTE, {"operation_id": operation, "session_id": session, "type": "mail.find"})
     assert (response.status_code, response.json()["error"]) == (409, "id_conflict")
 
 
+def test_a_route_follows_a_new_certification_of_its_executor(scene: Scene, ops: Ops) -> None:
+    """An executor certified again under the same device ID seals with the keys of its new certification: the route
+    of an operation names that `seq` in a new row, never the stored one."""
+    session = scene.session()
+    operation = new_id()
+    first = scene.seq(scene.executor)
+    assert scene.route(operation, session)["seq"] == first
+    scene.decertify(scene.executor)
+    again = ops.fleet.certify(scene.executor, ops.fleet.platform_invite())
+    scene.certificate(scene.executor)  # a recertified device needs a new central certificate
+    assert scene.seq(scene.executor) == again != first
+    assert scene.route(operation, session) == {"executor_id": scene.executor.id, "seq": again, "channel": None}
+    assert [row[4] for row in routes(ops, operation)] == [first, again]
+    # the items now name the new certification
+    assert scene.request(operation, session).status_code == 200
+
+
 def test_only_the_session_device_that_hands_over_asks_for_a_route(scene: Scene, ops: Ops) -> None:
-    _task, session = ops.session()
+    session = scene.session()
     body = {"operation_id": new_id(), "session_id": session, "type": "github.commit"}
     assert scene.post(scene.executor, ROUTE, body).status_code == 403  # not the session's device
     unknown = scene.post(scene.device, ROUTE, {**body, "session_id": new_id()})
@@ -190,18 +270,19 @@ def test_only_the_session_device_that_hands_over_asks_for_a_route(scene: Scene, 
     assert scene.post(scene.device, ROUTE, body).status_code == 403
 
 
-def test_a_device_of_an_organization_asks_for_no_route(scene: Scene, ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(store, "is_platform_device", lambda _connection, _device: False)
-    _task, session = ops.session()
+def test_a_device_of_an_organization_asks_for_no_route(scene: Scene, ops: Ops) -> None:
+    """The scene's org device announces `central.handover` and still gets no route (D-538-1)."""
+    scene.announce(ops.device, store.HANDOVER)
+    session = scene.session()
     body = {"operation_id": new_id(), "session_id": session, "type": "github.commit"}
-    assert scene.post(scene.device, ROUTE, body).status_code == 403
+    assert scene.post(ops.device, ROUTE, body).status_code == 403
 
 
 # -- the pre-check --------------------------------------------------------------------------------------------------
 
 
 def test_the_pre_check_request_reaches_the_executor(scene: Scene, ops: Ops, published: MemoryPublisher) -> None:
-    _task, session = ops.session()
+    session = scene.session()
     operation = new_id()
     scene.route(operation, session)
     published.clear()
@@ -222,7 +303,7 @@ def test_the_pre_check_request_reaches_the_executor(scene: Scene, ops: Ops, publ
 
 
 def test_the_executor_waits_for_the_items_it_was_named_for(scene: Scene, ops: Ops) -> None:
-    _task, session = ops.session()
+    session = scene.session()
     operation = new_id()
     scene.route(operation, session)
     assert scene.peek(scene.executor, operation, "params") == {"pending": True}
@@ -232,15 +313,21 @@ def test_the_executor_waits_for_the_items_it_was_named_for(scene: Scene, ops: Op
 
 
 def test_a_pre_check_request_must_fit_its_route(scene: Scene, ops: Ops) -> None:
-    _task, session = ops.session()
+    session = scene.session()
     operation = new_id()
     # no route: nothing to send
     assert scene.request(operation, session).status_code == 404
     scene.route(operation, session)
-    wrong_key = {"device": new_id(), "seq": SEQ, "sealed": b64u(80)}
+    wrong_key = {"device": new_id(), "seq": scene.seq(scene.executor), "sealed": b64u(80)}
     refused = [
         [scene.item(operation, session, keys=[wrong_key])],
-        [scene.item(operation, session, keys=[{**wrong_key, "device": scene.executor.id, "seq": SEQ + 1}])],
+        [
+            scene.item(
+                operation,
+                session,
+                keys=[{**wrong_key, "device": scene.executor.id, "seq": scene.seq(scene.executor) + 1}],
+            )
+        ],
         [scene.item(operation, session, fields={"operation_id": new_id()})],
         [scene.item(operation, session, fields={"session_id": new_id()})],
         [scene.item(operation, session, fields={"sender": "runner"})],
@@ -255,7 +342,9 @@ def test_a_pre_check_request_must_fit_its_route(scene: Scene, ops: Ops) -> None:
     params = scene.item(operation, session)
     params.pop("content")
     assert scene.raw(scene.device, CHECKS, {"operation_id": operation, "items": [params]}).status_code == 400
-    bad_key = scene.item(operation, session, keys=[{"device": scene.executor.id, "seq": SEQ, "sealed": "B" * 43}])
+    bad_key = scene.item(
+        operation, session, keys=[{"device": scene.executor.id, "seq": scene.seq(scene.executor), "sealed": "B" * 43}]
+    )
     response = scene.raw(scene.device, CHECKS, {"operation_id": operation, "items": [bad_key]})
     assert response.json()["error"] == "params_invalid"
     assert scene.record(operation) == []
@@ -268,7 +357,7 @@ def test_a_pre_check_request_must_fit_its_route(scene: Scene, ops: Ops) -> None:
 def test_the_bound_of_a_value_is_its_encoded_text(scene: Scene, ops: Ops) -> None:
     """A value of exactly the bound as it travels passes, also with 192 KiB of plaintext; one character more is
     refused with the reason that names the chunked form."""
-    _task, session = ops.session()
+    session = scene.session()
     operation = new_id()
     scene.route(operation, session)
     at_bound = b64u_encode(secrets.token_bytes(transfers.VALUE_CHARS * 3 // 4))
@@ -298,7 +387,7 @@ def test_the_bound_of_a_value_is_its_encoded_text(scene: Scene, ops: Ops) -> Non
 
 
 def test_the_pre_check_answer_reaches_the_session_device(scene: Scene, ops: Ops, published: MemoryPublisher) -> None:
-    _task, session = ops.session()
+    session = scene.session()
     operation = new_id()
     scene.route(operation, session)
     scene.request(operation, session)
@@ -325,16 +414,16 @@ def test_the_pre_check_answer_reaches_the_session_device(scene: Scene, ops: Ops,
 
 
 def test_a_lost_executor_loses_the_pre_check(scene: Scene, ops: Ops) -> None:
-    _task, session = ops.session()
+    session = scene.session()
     operation = new_id()
     scene.route(operation, session)
     scene.request(operation, session)
-    scene.present = False  # offline, or its certificate is gone, before it answered
+    scene.offline(scene.executor)  # offline before it answered
     assert scene.peek(scene.device, operation, "check") == {"lost": "check_lost"}
 
 
 def test_a_restart_of_the_hub_loses_what_the_relay_held(scene: Scene, ops: Ops) -> None:
-    _task, session = ops.session()
+    session = scene.session()
     operation = new_id()
     scene.route(operation, session)
     scene.request(operation, session)
@@ -404,18 +493,17 @@ def test_the_result_and_its_git_metadata_reach_the_session_device(scene: Scene, 
 def test_the_end_of_an_operation_drops_its_pre_check_but_keeps_its_result(scene: Scene, ops: Ops) -> None:
     """When the operation reaches a final state (the signal `operation.finished`), the relay drops its pre-check items
     and answer; the result and the git metadata answer stay for their delivery and re-delivery."""
-    _task, session = ops.session()
+    session = scene.session()
     operation = new_id()
     scene.route(operation, session)
     scene.request(operation, session)
     scene.answer(operation, "check", **scene.sealed())
-    body = ops.request(session, "github.commit", operation=operation, dedupe=f"ended-{operation}")
-    assert ops.register(body).json()["executor_id"] == scene.executor.id
+    assert scene.register(session, operation)["executor_id"] == scene.executor.id
     result, gitstate = scene.sealed(), scene.sealed()
     scene.answer(operation, "gitstate", **gitstate)
     scene.answer(operation, "result", **result)
     assert RELAY.held() == 4
-    ops.step(operation, "expired", error_code="timeout")
+    scene.expire(operation)
     assert RELAY.held() == 2
     assert scene.peek(scene.executor, operation, "params") == {"lost": "params_lost"}
     assert scene.peek(scene.device, operation, "check") == {"lost": "check_lost"}
@@ -441,14 +529,15 @@ def test_no_git_metadata_for_an_operation_without_git_state(scene: Scene) -> Non
 
 def test_a_lost_executor_loses_an_open_result(scene: Scene) -> None:
     operation, _session = scene.handed()
-    scene.present = False
+    scene.decertify(scene.executor)  # its certificate is gone before it answered
     assert scene.peek(scene.device, operation, "result") == {"lost": "result_lost"}
 
 
 def test_an_operation_that_was_not_handed_over_has_no_transfers(scene: Scene, ops: Ops) -> None:
-    _task, session = ops.session()
-    body = ops.request(session, "github.commit", dedupe="not-handed")  # routed, but no route of the protocol
-    ops.register(body)
+    session = scene.session()
+    # routed at its registration (`store.route_operation`), but without a route of the protocol
+    body = ops.request(session, "github.commit", dedupe="not-handed", device=scene.device)
+    assert ops.register(body, scene.device).json()["executor_id"] == scene.executor.id
     operation = body["operation_id"]
     assert scene.answer(operation, "result", **scene.sealed()).status_code == 404
     assert scene.post(scene.device, PEEK, {"operation_id": operation, "kind": "result"}).status_code == 404
@@ -465,7 +554,7 @@ def test_a_lost_result_is_delivered_again(scene: Scene, ops: Ops, published: Mem
     scene.answer(operation, "result", **scene.sealed())
     # only an operation that ended is delivered again
     assert scene.redeliver(scene.device, operation).status_code == 404
-    ops.step(operation, "expired", error_code="timeout")
+    scene.expire(operation)
     RELAY.clear()  # a restart of the hub
     assert scene.peek(scene.device, operation, "result") == {"lost": "result_lost"}
     published.clear()
@@ -491,7 +580,7 @@ def test_a_lost_result_is_delivered_again(scene: Scene, ops: Ops, published: Mem
 
 def test_a_redelivery_the_executor_cannot_serve_is_gone(scene: Scene, ops: Ops) -> None:
     operation, _session = scene.handed()
-    ops.step(operation, "expired", error_code="timeout")
+    scene.expire(operation)
     scene.redeliver(scene.device, operation)
     scene.answer(operation, "result_gone")
     assert scene.peek(scene.device, operation, "result") == {"gone": True}
@@ -500,7 +589,7 @@ def test_a_redelivery_the_executor_cannot_serve_is_gone(scene: Scene, ops: Ops) 
 
 def test_a_redelivery_nobody_answers_is_gone_after_30_minutes(scene: Scene, ops: Ops) -> None:
     operation, _session = scene.handed()
-    ops.step(operation, "expired", error_code="timeout")
+    scene.expire(operation)
     scene.redeliver(scene.device, operation)
     ops.hub.clock.advance(transfers.GONE_AFTER.total_seconds() - 1)
     assert scene.peek(scene.device, operation, "result") == {"pending": True}
@@ -511,8 +600,8 @@ def test_a_redelivery_nobody_answers_is_gone_after_30_minutes(scene: Scene, ops:
 def test_a_moved_session_takes_its_result_on_the_new_device(scene: Scene, ops: Ops) -> None:
     operation, session = scene.handed()
     scene.answer(operation, "result", **scene.sealed())
-    ops.step(operation, "expired", error_code="timeout")
-    newer, _ = ops.fleet.platform_device()
+    scene.expire(operation)
+    newer = scene.platform()
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", newer.id, session)
     # the device the session left asks no more; the new one asks and becomes the receiver
     assert scene.redeliver(scene.device, operation).status_code == 404
@@ -530,7 +619,7 @@ def test_a_moved_session_takes_its_result_on_the_new_device(scene: Scene, ops: O
 
 def test_a_redelivery_names_a_key_and_a_signature(scene: Scene, ops: Ops) -> None:
     operation, _session = scene.handed()
-    ops.step(operation, "expired", error_code="timeout")
+    scene.expire(operation)
     for key, sig in (("B" * 43, b64u(64)),):  # a key that is not canonical base64url
         body = {"operation_id": operation, "boot_key": key, "boot_sig": sig}
         response = scene.raw(scene.device, REDELIVER, body)

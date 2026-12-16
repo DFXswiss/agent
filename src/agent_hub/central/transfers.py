@@ -11,7 +11,8 @@ so a receiver tells "not there yet" from "lost" by the hub's answer and applies 
   channel}`. For a type that needs a credential the hub names the online valid central executor that serves the
   session's workgroup by the rule of the routing (`agent_hub.central.store.candidates`, 03-api.md section 8.3) and
   records it with the operation's ID and the executor's certification `seq`; the same request again answers the same
-  executor while it still serves the session, else a new one (a new row). `executor_id` null: none serves the session
+  executor while it still serves the session under the same certification, else a new route (a new row, also for the
+  same executor certified again, whose new `seq` the guest seals to). `executor_id` null: none serves the session
   now (or the type needs no credential), and the device registers the operation as before. `channel`, the executor's
   archive channel, is null until an executor reports one (outbox item `central_channel`, not built yet). An operation
   ID already routed for another session or type is `409 id_conflict`.
@@ -71,6 +72,7 @@ from agent_hub.central.transfer import RELAY
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
+from agent_hub.operations.steps import FINISHED_STATES
 from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
@@ -88,7 +90,6 @@ own copy at least 30 minutes after the operation ended."""
 GITSTATE_TYPES = frozenset({"github.checkout", "github.merge_base", "github.commit"})
 """The operations that change a session's git state: only they get a git metadata answer (ADR-538 section 4b
 point 4)."""
-ENDED = ("succeeded", "failed", "expired")
 LOST = {PARAMS: "params_lost", CHECK: "check_lost", GITSTATE: "gitstate_lost", RESULT: "result_lost"}
 SENDERS = {PARAMS: "guest", GITSTATE: "runner"}
 """The sender each item kind names in its fields (04-crypto.md section 4.15g)."""
@@ -242,12 +243,17 @@ def route(
         now=presence.now,
         online_seconds=presence.online_seconds,
     )
-    if newest is not None and newest.executor_id in found:
+    if (
+        newest is not None
+        and newest.executor_id in found
+        and newest.executor_seq == certified_seq(connection, newest.executor_id, presence.root_key)
+    ):
         return {"executor_id": str(newest.executor_id), "seq": newest.executor_seq, "channel": None}
     if not found:
         return none
+    # the first candidate, also the executor of the newest route when it was certified again: a new route names its
+    # current certification, which the guest seals to (`candidates` names only executors with a valid certification)
     executor = found[0]
-    # `candidates` names only executors with a valid certification
     seq = cast(int, certified_seq(connection, executor, presence.root_key))
     connection.execute(
         "INSERT INTO hub.central_route (operation_id, session_id, device_id, type, executor_id, executor_seq,"
@@ -449,7 +455,7 @@ def redeliver(
 ) -> UUID:
     """`POST /v1/device/central-transfers/redeliver` (module docstring): the executor to tell."""
     routed = _routed(connection, operation)
-    if routed is None or routed.state not in ENDED:
+    if routed is None or routed.state not in FINISHED_STATES:
         raise HubError("not_found")
     current = connection.execute("SELECT device_id FROM hub.session WHERE id = %s", (routed.session_id,)).fetchone()
     if current is None or current[0] != device:

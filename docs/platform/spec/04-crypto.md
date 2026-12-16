@@ -1357,7 +1357,8 @@ The same section defines the pre-check answer and the git metadata answer for th
   They are never part of the stored form of the result event, so no marker line, which is a file line, reaches an event or a hub table (E-67).
   The executor posts this answer before it reports the result event, keeps it with its own copy of the result for the same time, and seals it anew to the device `kem` of the requesting device with every re-delivery, signed as below.
   It posts one only for `github.checkout`, `github.merge_base` and `github.commit`, the operations that change a session's git state, and none for any other operation.
-  An answer above 256 KiB (`merge_prep.changed` has no bound) takes the chunked form below with `kind` `gitstate` and `direction` `down`, its key sealed to the runner's device `kem`; the relay then holds only that key item.
+  An answer above 256 KiB (`merge_prep.changed` has no bound) takes the chunked form below with `kind` `gitstate` and `direction` `down`, its key sealed to the runner's device `kem`.
+  The relay then holds the answer sealed to that `kem` with the body `{"large": {"bytes", "parts", "sha256"}}` and the key item next to it, both ciphertext, as the result does for the boot key.
 - **The executor's signature.**
   Every value the executor gives the session's device - the sealed result, each key item of a data key, the pre-check answer, the git metadata answer - carries `sig = Ed25519_executor(P‖"central-answer-sig\0"‖canonical({"executor", "kind", "operation_id", "session_id", "sha256", "v": 1}))`, `sha256` the b64u SHA-256 of the sealed bytes and `kind` the relay's kind or `key`.
   The answer `result_gone` carries no signature: it has no sealed bytes, and the hub decides `gone` itself (03-api.md §4.16a), so a forged one gains nothing beyond what the hub can do anyway (an `answer_lost`).
@@ -1396,7 +1397,8 @@ The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`,
   `fields = {"kind", "operation_id", "sender", "session_id", "v": 1}`: `kind` `params` (the whole parameters, `sender` `guest`) or `gitstate` (the session's git metadata of ADR-538 §4b point 4, `sender` `runner`).
 - **Body.**
   Body JSON: `params` `{"params"}`; `gitstate` `{"base_sha", "merge_prep", "modes_kept", "workspace_digest"}`, each null when the runner holds none.
-  A `gitstate` item above 256 KiB (`merge_prep.changed` has no bound) goes up in the chunked form of §4.15f (kind `gitstate`, `direction` `up`, its key sealed to the named executor) over the archive channel; the request then carries only its key item.
+  A `gitstate` item above 256 KiB (`merge_prep.changed` has no bound) goes up in the chunked form of §4.15f (kind `gitstate`, `direction` `up`, its key sealed to the named executor) over the archive channel; the request then carries a `gitstate` item whose body is only `{"transfer"}`, the envelope below.
+  The descriptor of an upward transfer travels inside the item, never in clear: a `params` item whose operation sends a `commit_snapshot`, `workspace_listing` or `keeper_export`, and a large `gitstate` item, carry `transfer = {"bytes", "key", "kind", "parts", "sha256"}`, the transfer's descriptor with its kind next to `key`, the key item of its `K` sealed to the named executor (§4.15f).
 - **Sealing: the content once, the key to the recipient.**
   The sender draws a data key `K` of 32 random bytes for one item and never uses it for another.
   `content = nonce(12) ‖ AES-256-GCM(K, nonce, body, AAD = P‖"central-item\0"‖canonical(fields))`, at most 256 KiB.
