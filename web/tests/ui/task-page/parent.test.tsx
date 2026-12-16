@@ -143,14 +143,85 @@ describe('the parent picker', () => {
     await waitFor(() =>
       expect(screen.getByTestId('task.parent.status')).toHaveTextContent('No task one level above matches.'),
     );
-    // a failed read of a number: no candidate
+    // a failed read of a number: the failure in words with "Search again", never "no task matches"
+    const answer = t.client.routes.get(`GET /v1/workgroups/${t.wg}/tasks`)!;
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (body, target) => {
+      if (fail) throw new HubError('unavailable', 503);
+      return answer(body, target);
+    });
+    fireEvent.change(search(), { target: { value: '21' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.status')).toHaveTextContent('The tasks could not be read'),
+    );
+    expect(screen.getByTestId('task.parent.status')).not.toHaveTextContent('No task one level above matches.');
+    expect(candidates()).toHaveLength(0);
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.parent.number.retry'));
+    expect(screen.getByTestId('task.parent.status')).toHaveTextContent('Searching …');
+    await waitFor(() => expect(candidates().map((item) => item.textContent)).toEqual(['SEC-21 Payments']));
+    expect(screen.queryByTestId('task.parent.number.retry')).toBeNull();
+  });
+
+  it('says a failed read of the pages as a failure, not as "no task matches"', async () => {
+    const { t, row } = await world();
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
       throw new HubError('unavailable', 503);
     });
-    fireEvent.change(search(), { target: { value: '6' } });
-    await waitFor(() =>
-      expect(screen.getByTestId('task.parent.status')).toHaveTextContent('No task one level above matches.'),
+    mountWork(t, <ParentField row={row} writer />);
+    fireEvent.click(change());
+    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('could not be read'));
+    expect(screen.getByTestId('task.parent.status')).toHaveTextContent(/^$/);
+    expect(screen.getByTestId('task.parent.further')).toBeInTheDocument();
+  });
+
+  it('reads the pages of a query of its own when the query changes, never with the cursor of the earlier one', async () => {
+    const { t, row, epic1 } = await world({ issue_type: 'custom', type_id: 'own-sub' });
+    // the own types arrive while the first page of the query without them is read
+    const types = held<unknown>();
+    t.client.on(`GET /v1/orgs/${t.org}/issue-types`, () => types.promise);
+    const first = held<unknown>();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      const asked = new URL(target, 'https://x').searchParams;
+      if (!asked.get('query')!.includes('own_type')) return first.promise;
+      return { tasks: [{ ...epic1, task_id: 'own-std-task', issue_type: 'story' }], next_before: null };
+    });
+    mountWork(t, <ParentField row={row} writer />);
+    fireEvent.click(change());
+    // the query without the own types answers first, with a cursor of its own
+    await act(async () => first.resolve({ tasks: [{ ...epic1, task_id: 'stale' }], next_before: 'stale-cursor' }));
+    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('1 tasks one level above'));
+    await act(async () =>
+      types.resolve({
+        types: [
+          { type_id: 'own-sub', level: 'subtask', icon: 'chore', color: null, archived_at: null },
+          { type_id: 'own-std', level: 'standard', icon: 'spike', color: null, archived_at: null },
+        ],
+      }),
     );
+    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(2));
+    // the new query starts at its first page: one task read, all of it, nothing of the earlier query's page
+    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('Every task one level above'));
+    expect(candidates().map((item) => item.getAttribute('data-task'))).toEqual(['own-std-task']);
+    for (const call of t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)) {
+      expect(new URL(call.target, 'https://x').searchParams.get('before')).toBeNull();
+    }
+  });
+
+  it('says a parent whose read failed, with a retry', async () => {
+    const { t, row } = await world();
+    const unknown = '0190f000-0000-7000-8000-00000000e0e9';
+    let fail = true;
+    t.client.on(`GET /v1/tasks/${unknown}`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { task: taskRow(t, { task_id: unknown }), sessions: [] };
+    });
+    mountWork(t, <ParentField row={{ ...row, parent_id: unknown }} writer={false} />);
+    expect(await screen.findByTestId('task.parent.failed')).toHaveTextContent('The parent could not be read');
+    expect(screen.queryByTestId('task.parent.unread')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.parent.retry'));
+    expect(await screen.findByTestId('task.parent.link')).toBeInTheDocument();
   });
 
   it('finds the parent by its key through the hub, and says a key of no task, of another level or a former one', async () => {
@@ -214,6 +285,15 @@ describe('the parent picker', () => {
     fireEvent.change(search(), { target: { value: 'SEC-022' } });
     await waitFor(() =>
       expect(screen.getByTestId('task.parent.status')).toHaveTextContent('SEC-22 names no task you can read.'),
+    );
+    // a key whose task's read failed (not a 404): said as a failure, never as "no task"
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/23`, () => ({ task_id: E2, current: true }));
+    t.client.on(`GET /v1/tasks/${E2}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.change(search(), { target: { value: 'SEC-23' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.status')).toHaveTextContent('SEC-23 could not be opened. Try again.'),
     );
   });
 

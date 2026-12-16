@@ -215,6 +215,20 @@ describe('a move of a child by anchor', () => {
     expect(arrow).toHaveFocus();
   });
 
+  it('says a failed move as a failure with its reason, not as the hub refusing the place', async () => {
+    const { t, row } = await world(2);
+    t.client.on('POST /v1/tasks/rank', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mountWork(t, <TaskChildren row={row} writer directory={EMPTY_DIRECTORY} />);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    fireEvent.click(screen.getAllByTestId('task.children.down')[0]!);
+    const note = await screen.findByTestId('task.children.refused');
+    expect(note).toHaveTextContent('SEC-100 Child 1 could not be moved:');
+    expect(note).not.toHaveTextContent('was not moved. Look at the children again');
+    expect(note).toHaveAttribute('data-reason', 'unavailable');
+  });
+
   it('gives the focus to the first child on dismissal when the moved child is no longer listed', async () => {
     const { t, row, rows } = await world(2);
     t.client.on('POST /v1/tasks/rank', () => {

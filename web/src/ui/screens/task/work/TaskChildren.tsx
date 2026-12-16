@@ -139,7 +139,7 @@ export function TaskChildren({
   const [read, setRead] = useState<Read>({ status: 'loading' });
   const [round, setRound] = useState(0);
   const [moving, setMoving] = useState<string | null>(null);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ readonly text: string; readonly reason: string } | null>(null);
   const [said, say] = useSaid();
   const list = useRef<HTMLOListElement>(null);
   const wanted = useRef<{ readonly task: string; readonly step: Step } | null>(null);
@@ -196,9 +196,14 @@ export function TaskChildren({
     try {
       await rankTask(app.tasks, child.task_id, anchor);
       say(t('work.page.children.moved', { task: words }));
-    } catch {
-      const text = t('work.page.children.refused', { task: words });
-      setRefused(text);
+    } catch (failure) {
+      // the hub's refusal of the place (`409`) in its words; any other failure said as one, with its reason
+      const code = sendErrorCode(failure);
+      const text =
+        code === 'conflict'
+          ? t('work.page.children.refused', { task: words })
+          : t('work.page.children.unmoved', { task: words, reason: error(code).title });
+      setRefused({ text, reason: code === 'conflict' ? 'rank' : code });
       say(text);
     } finally {
       setMoving(null);
@@ -269,8 +274,8 @@ export function TaskChildren({
       )}
       {refused !== null && (
         <RefusedNote
-          text={refused}
-          reason="rank"
+          text={refused.text}
+          reason={refused.reason}
           onDismiss={() => {
             setRefused(null);
             // back to the arrow the refused move came from, where its child stands now; the child's link when the

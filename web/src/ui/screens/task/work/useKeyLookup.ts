@@ -10,6 +10,7 @@
 // an earlier text.
 import { useEffect, useState } from 'react';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
+import { HubError } from '../../../../core/net/signedFetch';
 import { loadTask } from '../../../../core/tasks/send';
 import { type KeyMiss, resolveKey } from '../../../../core/work/keys';
 import { typedKey } from '../../../../core/work/parents';
@@ -45,11 +46,17 @@ export function useKeyLookup(org: string, text: string): KeyLookup {
       // a prefix of no topic the reader opened resolves through no topic: the words of an unknown key, no request
       void resolveKey(app.tasks, org, names, prefix, Number(digits)).then(async (resolved) => {
         if (resolved.status === 'missed') return done({ status: 'missed', key, reason: resolved.reason });
-        const row = await loadTask(app.tasks, resolved.task).catch(() => null);
+        // the hub's `404` (no task, or one the reader cannot read) is the words of an unknown key; any other failure
+        // is said as one ("could not be opened"), never as an answer about the task - as `resolveKey` does
+        const read = await loadTask(app.tasks, resolved.task).then(
+          (row): TaskRow | KeyMiss => row,
+          (failure: unknown): KeyMiss =>
+            failure instanceof HubError && failure.code === 'not_found' ? 'not_found' : 'unavailable',
+        );
         done(
-          row === null
-            ? { status: 'missed', key, reason: 'not_found' }
-            : { status: 'found', key, row, former: resolved.former === true },
+          typeof read === 'string'
+            ? { status: 'missed', key, reason: read }
+            : { status: 'found', key, row: read, former: resolved.former === true },
         );
       });
     }, KEY_REST_MS);

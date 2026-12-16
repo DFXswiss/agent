@@ -15,7 +15,7 @@ import { formatNumber } from '../../../../core/i18n';
 import type { OrgTypes } from '../../../../core/store/slices/work';
 import type { StoreState } from '../../../../core/store/store';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
-import { sendErrorCode } from '../../../../core/tasks/send';
+import { loadTask, sendErrorCode } from '../../../../core/tasks/send';
 import { queryPage, selectRowsOf } from '../../../../core/work/children';
 import { taskWords } from '../../../../core/work/label';
 import type { Level } from '../../../../core/work/codes';
@@ -29,7 +29,6 @@ import {
   parentQuery,
   typedNumber,
 } from '../../../../core/work/parents';
-import { pullTaskRows } from '../../../../core/work/rows';
 import { loadTypes } from '../../../../core/work/types';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -44,6 +43,7 @@ import { useKeyLookup } from './useKeyLookup';
 import '../../../../core/i18n/lazy/work';
 
 const NO_TYPES: OrgTypes = { status: 'loading', types: {} };
+const NO_IDS: readonly string[] = [];
 
 /** The parent as a link: its key before its title. */
 function ParentLink({ parent }: { readonly parent: TaskRow }) {
@@ -65,21 +65,21 @@ function ParentLink({ parent }: { readonly parent: TaskRow }) {
   );
 }
 
-type Page =
-  | {
-      readonly status: 'loading';
-      readonly ids: readonly string[];
-      readonly next: string | null;
-      readonly pages: number;
-    }
-  | {
-      readonly status: 'error';
-      readonly code: string;
-      readonly ids: readonly string[];
-      readonly next: string | null;
-      readonly pages: number;
-    }
-  | { readonly status: 'ready'; readonly ids: readonly string[]; readonly next: string | null; readonly pages: number };
+/** The pages read of one query (`query`, the hub part it was read with): a changed query starts at its own first page
+ *  and never continues another query's cursor. */
+type Page = {
+  readonly query: string;
+  readonly ids: readonly string[];
+  readonly next: string | null;
+  readonly pages: number;
+} & (
+  { readonly status: 'loading' } | { readonly status: 'error'; readonly code: string } | { readonly status: 'ready' }
+);
+
+/** A number's own read: the tasks one level above with that number, or the failure of the read. */
+type Numbered = { readonly number: number } & (
+  { readonly status: 'ready'; readonly ids: readonly string[] } | { readonly status: 'error'; readonly code: string }
+);
 
 /** The picker of a new parent (module comment). */
 function Picker({
@@ -105,57 +105,72 @@ function Picker({
   const [text, setText] = useState('');
   const number = typedNumber(text);
   const lookup = useKeyLookup(row.org_id, text);
-  // the pages of the tasks one level above, and a number's own read
-  const [page, setPage] = useState<Page>({ status: 'loading', ids: [], next: null, pages: 0 });
-  const [numbered, setNumbered] = useState<{ number: number; ids: readonly string[] } | null>(null);
-  const [round, setRound] = useState(0);
-  // the cursor of the next page: a further page is read on request (`round`), never because the cursor changed
-  const cursor = useRef<string | null>(null);
-  useEffect(() => input.current?.focus(), []);
   const query = useMemo(() => parentQuery(row.task_id, level, types), [row.task_id, level, types]);
+  // the pages of the tasks one level above, and a number's own read
+  const [read, setPage] = useState<Page>({ status: 'loading', query, ids: [], next: null, pages: 0 });
+  const [numbered, setNumbered] = useState<Numbered | null>(null);
+  const [round, setRound] = useState(0);
+  const [numberRound, setNumberRound] = useState(0);
+  // the cursor of the next page and the query it belongs to: a further page of the same query is read on request
+  // (`round`), never because the cursor changed; a changed query (the organization's own types arrived) starts anew
+  const cursor = useRef<{ readonly query: string; readonly next: string | null } | null>(null);
+  useEffect(() => input.current?.focus(), []);
   useEffect(() => {
     let live = true;
-    queryPage(app.tasks, row.wg_id, { query, before: cursor.current, limit: PARENT_PAGE }).then(
+    const own = cursor.current !== null && cursor.current.query === query;
+    queryPage(app.tasks, row.wg_id, { query, before: own ? cursor.current!.next : null, limit: PARENT_PAGE }).then(
       (found) => {
         if (!live) return;
-        cursor.current = found.next;
-        setPage((was) => ({
-          status: 'ready',
-          ids: [...was.ids, ...found.ids],
-          next: found.next,
-          pages: was.pages + 1,
-        }));
+        cursor.current = { query, next: found.next };
+        setPage((was) => {
+          const kept = own && was.query === query ? was : { ids: [], pages: 0 };
+          return { status: 'ready', query, ids: [...kept.ids, ...found.ids], next: found.next, pages: kept.pages + 1 };
+        });
       },
-      (failure: unknown) => live && setPage((was) => ({ ...was, status: 'error', code: sendErrorCode(failure) })),
+      (failure: unknown) =>
+        live &&
+        setPage((was) => ({
+          ...(was.query === query ? was : { ids: [], next: null, pages: 0 }),
+          query,
+          status: 'error',
+          code: sendErrorCode(failure),
+        })),
     );
     return () => {
       live = false;
     };
   }, [app, row.wg_id, query, round]);
+  // the pages shown are those of the current query only (an earlier query's answer shows nothing of it)
+  const page: Page = read.query === query ? read : { status: 'loading', query, ids: [], next: null, pages: 0 };
   useEffect(() => {
     if (number === null) return;
     let live = true;
     const timer = setTimeout(() => {
-      queryPage(app.tasks, row.wg_id, { query: parentQuery(row.task_id, level, types, number), before: null, limit: 1 })
-        .then((found) => live && setNumbered({ number, ids: found.ids }))
-        .catch(() => live && setNumbered({ number, ids: [] }));
+      queryPage(app.tasks, row.wg_id, {
+        query: parentQuery(row.task_id, level, types, number),
+        before: null,
+        limit: 1,
+      }).then(
+        (found) => live && setNumbered({ number, status: 'ready', ids: found.ids }),
+        // a failed read is said as a failure with a retry, never as "no task matches"
+        (failure: unknown) => live && setNumbered({ number, status: 'error', code: sendErrorCode(failure) }),
+      );
     }, 250);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [app, row.wg_id, row.task_id, level, types, number]);
+  }, [app, row.wg_id, row.task_id, level, types, number, numberRound]);
   const pageRows = useStore(
     useMemo(() => selectRowsOf(page.ids), [page.ids]),
     app.store,
   );
   useTitles(pageRows);
   const info = useRowInfo(pageRows);
+  const mine = numbered !== null && numbered.number === number ? numbered : null;
+  const numberFailed = mine?.status === 'error' ? mine.code : null;
   const numberRows = useStore(
-    useMemo(
-      () => selectRowsOf(numbered !== null && numbered.number === number ? numbered.ids : []),
-      [numbered, number],
-    ),
+    useMemo(() => selectRowsOf(mine?.status === 'ready' ? mine.ids : NO_IDS), [mine]),
     app.store,
   );
   useTitles(numberRows);
@@ -176,8 +191,7 @@ function Picker({
               })
               .slice(0, 8);
   const notAbove = lookup.status === 'found' && candidates.length === 0;
-  const searching =
-    lookup.status === 'resolving' || (number !== null && (numbered === null || numbered.number !== number));
+  const searching = lookup.status === 'resolving' || (number !== null && mine === null);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
@@ -223,12 +237,29 @@ function Picker({
             ? t('work.page.parent.not-above', { key: lookup.key })
             : lookup.status === 'found' && lookup.former
               ? t('work.page.parent.former', { key: lookup.key })
-              : searching || (candidates.length === 0 && page.status === 'loading')
-                ? t('work.page.parent.searching')
-                : candidates.length === 0
-                  ? t('work.page.parent.no-match')
-                  : ''}
+              : numberFailed !== null
+                ? t('work.page.parent.failed', { reason: error(numberFailed).title })
+                : searching || (candidates.length === 0 && page.status === 'loading')
+                  ? t('work.page.parent.searching')
+                  : candidates.length === 0 && number === null && page.status === 'error'
+                    ? ''
+                    : candidates.length === 0
+                      ? t('work.page.parent.no-match')
+                      : ''}
       </p>
+      {numberFailed !== null && (
+        <button
+          type="button"
+          className="min-h-11 self-start rounded border border-theme-border px-3 text-sm text-theme-text"
+          onClick={() => {
+            setNumbered(null);
+            setNumberRound((value) => value + 1);
+          }}
+          data-testid="task.parent.number.retry"
+        >
+          {t('work.page.parent.retry')}
+        </button>
+      )}
       {lookup.status === 'none' && number === null && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-theme-text-muted" data-testid="task.parent.scan">
           {page.status === 'error' ? (
@@ -303,7 +334,7 @@ const noRow = (): null => null;
 /** The parent of `row` with its picker for a writer (module comment). */
 export function ParentField({ row, writer }: { readonly row: WorkRow; readonly writer: boolean }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const own = useOwnType(row.org_id, ownTypeId(row));
   const level = levelOf(row, own);
   const above = PARENT_LEVEL[level];
@@ -312,10 +343,23 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
     parentId === null ? noRow : (state: StoreState) => state.tasks.tasks[parentId] ?? null,
     app.store,
   );
-  // a parent the store does not hold is read once per sign-in (a tree lives in one workgroup: its reader reads it)
+  // a parent the store does not hold is read (a tree lives in one workgroup: its reader reads it); a failed read is
+  // said with "Try again", never left as "loading"
+  const [unread, setUnread] = useState<{ readonly parent: string; readonly code: string } | null>(null);
+  const [parentRound, setParentRound] = useState(0);
+  const missing = parentId !== null && parent === null;
   useEffect(() => {
-    if (parentId !== null && parent === null) pullTaskRows(app.tasks, [parentId]);
-  }, [app, parentId, parent]);
+    if (!missing) return;
+    let live = true;
+    loadTask(app.tasks, parentId!).then(
+      () => undefined,
+      (failure: unknown) => live && setUnread({ parent: parentId, code: sendErrorCode(failure) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, parentId, missing, parentRound]);
+  const parentFailed = unread !== null && unread.parent === parentId && parent === null ? unread.code : null;
   const types = useStore(
     writer ? (state: StoreState) => state.work.types[row.org_id] ?? NO_TYPES : () => NO_TYPES,
     app.store,
@@ -362,8 +406,25 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
         <span className="text-theme-text-muted" data-testid="task.parent.none">
           {t('work.page.parent.none')}
         </span>
+      ) : parentFailed !== null ? (
+        <span className="flex flex-wrap items-center gap-2 text-theme-danger-text" data-code={parentFailed}>
+          <span data-testid="task.parent.failed">
+            {t('work.page.parent.unread', { reason: error(parentFailed).title })}
+          </span>
+          <button
+            type="button"
+            className="min-h-11 rounded border border-theme-border px-3 text-sm text-theme-text"
+            onClick={() => {
+              setUnread(null);
+              setParentRound((value) => value + 1);
+            }}
+            data-testid="task.parent.retry"
+          >
+            {t('work.page.parent.read-again')}
+          </button>
+        </span>
       ) : parent === null ? (
-        // the parent's row is read (`pullTaskRows`): a tree lives in one workgroup, so its reader reads it
+        // the parent's row is being read
         <span className="text-theme-text-muted" data-testid="task.parent.unread">
           {t('tasks.title.loading')}
         </span>
