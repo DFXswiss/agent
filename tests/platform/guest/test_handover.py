@@ -444,6 +444,64 @@ def test_the_workspace_listing_names_paths_blobs_and_modes(
     assert listing == b"".join(f"{path}\x00{sha}\x00100644\n".encode() for path, sha in lines)
 
 
+FORGED_MODE = "100644\n.git/hooks/x\x00" + "0" * 40 + "\x00100755"
+"""A mode that would inject a forged line if the listing took a session's file as its manifest."""
+
+
+@pytest.mark.parametrize(
+    "own",
+    [b"not json {", json.dumps({"files": [{"path": ".git/config", "mode": FORGED_MODE}]}).encode()],
+)
+def test_a_sessions_own_manifest_file_is_listed_as_a_file(
+    ws: Session, control_client: ControlClient, own: bytes
+) -> None:
+    # only the first member is the export's manifest; a file of the same name is a file like any other
+    identity = executor_identity()
+    put_executor(control_client, identity, "github.merge_base")
+    root = Path(ws.workspace) / "r"
+    root.mkdir()
+    (root / files.MANIFEST).write_bytes(own)
+    (root / "a").write_bytes(b"alpha\n")
+    (root / "run.sh").write_bytes(b"#!/bin/sh\n")
+    (root / "run.sh").chmod(0o700)
+    request = {"kind": "workspace_listing", "dir": "r", "object_format": "sha1"}
+    reply = control_client.request("POST", BASE + "/export", request)
+    assert reply.status == 200
+    item = control_client.request("POST", BASE + "/params", {"params": {"repo": "o/r"}}).json()["item"]
+    _, body = runner.open_item(identity.kem, item, seq=7, operation_id=OP, session_id=SID, executor=EXECUTOR)
+    header, key = runner.open_envelope(
+        identity.kem, body["transfer"], operation_id=OP, session_id=SID, executor=EXECUTOR
+    )
+    listing = runner.open_parts(key, header, frames_of(reply.body))
+
+    def blob(data: bytes) -> str:
+        return hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
+
+    lines = [
+        (files.MANIFEST, blob(own), "100644"),
+        ("a", blob(b"alpha\n"), "100644"),
+        ("run.sh", blob(b"#!/bin/sh\n"), "100755"),
+    ]
+    assert listing == b"".join(f"{path}\x00{sha}\x00{mode}\n".encode() for path, sha, mode in lines)
+
+
+def test_a_listing_names_only_git_modes() -> None:
+    # a mode outside 100644/100755, or a member the manifest does not name, is never written as a line
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tar:
+        for name, data in ((files.MANIFEST, b"{}"), ("f", b"x")):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    for manifest in ({"files": [{"path": "f", "mode": "100644\nevil"}]}, {"files": []}):
+        archive.seek(0)
+        with pytest.raises(handover.Invalid):
+            routes.listing(archive, "sha1", manifest)
+    archive.seek(0)
+    good = routes.listing(archive, "sha1", {"files": [{"path": "f", "mode": "100755"}]})
+    assert good.endswith(b"\x00100755\n") and good.startswith(b"f\x00")
+
+
 def test_a_workspace_listing_of_no_file_is_refused_at_dir(
     ws: Session, context: ControlContext, control_client: ControlClient
 ) -> None:

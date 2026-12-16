@@ -1,5 +1,5 @@
 {
-  "description": "Guest control protocol (03-api.md section 7.1): HTTP/1.1 over the forwarded unix socket, bearer control token. request_kind: body (JSON), query (text parameters), query+tar (query parameters, application/x-tar body); response_kind: json, tar (the response schema describes the manifest member). Errors: guest/error.response.json.",
+  "description": "Guest control protocol (03-api.md section 7.1): HTTP/1.1 over the forwarded unix socket, bearer control token. request_kind: body (JSON), query (text parameters), query+tar (query parameters, application/x-tar body), query+parts (query parameters with an application/octet-stream body of framed sealed parts); response_kind: json, tar (the response schema describes the manifest member), parts (an answer of framed sealed parts, application/octet-stream, whose response schema describes the headers). Errors: guest/error.response.json.",
   "error_response": "guest/error.response.json",
   "reserved_headers": [
     "authorization",

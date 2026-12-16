@@ -238,24 +238,34 @@ def _import(context: ControlContext, request: Request, session: Session, found: 
 # -- the export ----------------------------------------------------------------------------------------------------
 
 
-def listing(archive: Any, object_format: str) -> bytes:
-    """The workspace listing of an export archive (the manifest member first): ``path NUL blob NUL mode LF`` per file,
-    sorted by path, with the git blob SHA of ``object_format`` (``sha1`` or ``sha256``)."""
+GIT_MODES = frozenset({files.MODE_FILE, files.MODE_EXEC})
+"""The only modes a line of the listing names (HOT-62)."""
+
+
+def listing(archive: Any, object_format: str, manifest: dict[str, Any]) -> bytes:
+    """The workspace listing of an export archive: ``path NUL blob NUL mode LF`` per file, sorted by path, with the git
+    blob SHA of ``object_format`` (``sha1`` or ``sha256``) and the mode of ``manifest``, the one ``files.export_tar``
+    built and holds. The first member is the manifest and is skipped by its place, as the runner's ``read_export``
+    does; every later member is a file whatever its name - a session's own ``.agent-export-manifest.json`` included -
+    and a mode outside ``GIT_MODES`` (or a member the manifest does not name) is ``Invalid``, never a line."""
+    modes = {str(entry["path"]): entry["mode"] for entry in manifest["files"]}
     lines: list[bytes] = []
     with tarfile.open(fileobj=archive, mode="r|") as tar:
-        modes: dict[str, str] = {}
+        first = True
         for member in tar:
+            if first:  # the export's own manifest, which `manifest` already is
+                first = False
+                continue
             reader = tar.extractfile(member)
             assert reader is not None  # the export writes regular members only
-            if member.name == files.MANIFEST:
-                manifest = handover.parse(reader.read(), "/export")
-                modes = {entry["path"]: entry["mode"] for entry in manifest["files"]}
-                continue
+            mode = modes.get(member.name)
+            if mode not in GIT_MODES:
+                raise handover.Invalid("/export")
             blob = hashlib.sha256() if object_format == "sha256" else hashlib.sha1(usedforsecurity=False)
             blob.update(f"blob {member.size}\0".encode("ascii"))
             while chunk := reader.read(files.CHUNK):
                 blob.update(chunk)
-            lines.append(f"{member.name}\0{blob.hexdigest()}\0{modes[member.name]}\n".encode())
+            lines.append(f"{member.name}\0{blob.hexdigest()}\0{mode}\n".encode())
     return b"".join(sorted(lines))
 
 
@@ -306,7 +316,7 @@ def export(context: ControlContext, request: Request) -> Response:
                     for chunk in exported.stream:
                         archive.write(chunk)
                     archive.seek(0)
-                    out.write(listing(archive, str(data["object_format"])))
+                    out.write(listing(archive, str(data["object_format"]), exported.manifest))
             out.seek(0)
             while chunk := out.read(files.CHUNK):
                 whole.update(chunk)
