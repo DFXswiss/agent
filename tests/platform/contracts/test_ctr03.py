@@ -25,7 +25,6 @@ SPEC_HINTS = (
     " ping decertified"
     " browser"  # 13-work-vm.md section 13.6 (KOR-44)
     " github_events"  # ADR-798 addendum 1: GitHub's webhooks delivered something new (platform devices)
-    " repo_overview"  # ADR-1035: the watched list of the repository overview changed (its reader)
     " fix_order_now"  # ADR-1088 section 6: read the hub's orders to fix a conflict now
 )
 # 03-api.md section 5 (frames of GET /v1/stream).

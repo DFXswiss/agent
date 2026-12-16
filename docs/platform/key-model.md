@@ -413,7 +413,8 @@ For keys it means: the
 hub stores public keys, the two logs, wraps and signatures, the sealed bundle slots and the agent's sealed handover;
 it never holds or derives a scope key, a private key, a PRF output, a code or a credential value (enforced by the
 zero-knowledge canary scan, KM-36); its own operator settings aside, the credentials it holds are its read login
-at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)) and the private key of its read-only GitHub App ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](KONZEPT.md#e-83)), and for a
+at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)), the private key of its read-only GitHub App ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](KONZEPT.md#e-83)),
+the private key of its GitHub App that writes for coordination ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), decision D-1 of 2026-12-15, rule [E-88](KONZEPT.md#e-88)), and for a
 `loki.query` it sees the query text and relays the result in memory only.
 It sees the metadata of rights and key distribution (who is entitled to which
 epoch, who wrapped for whom, when a rotation happened) and the counters of [A4](KONZEPT.md#a-4).
@@ -647,7 +648,7 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-36
   - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials, ADR-775 its read login at the log store and ADR-1137 the private key of its read-only GitHub App); a full flow leaves no canary in its database or logs.
     The exception of [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (rule [E-83](KONZEPT.md#e-83)): the App's key lies in the hub's service environment, its installation tokens in the hub's memory only.
-    A GitHub write credential the hub would need to carry out coordination itself (rule [E-88](KONZEPT.md#e-88), [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)) is not an exception until the owner decides D-1 of ADR-1316.
+    The exception of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88), decision D-1 of 2026-12-15): beside the reader App of ADR-1137 the hub holds a second GitHub App, only the hub, with exactly the write permissions coordination needs; its key lies in the hub's service environment, its installation tokens in the hub's memory only, as for the reader.
   - Enforced by: hub
   - Evidence: test:`e2e/platform/specs/e2e-09-zero-knowledge.spec.ts::the hub sees no confidential content over the full flows`; test:`tests/platform/hub/requests/test_devices_and_zero_knowledge.py::test_canaries_never_reach_hub_storage`
 - Rule: KM-37
@@ -1354,7 +1355,13 @@ bearing on keys).
   - Section: –
 - Concept: [E-88](KONZEPT.md#e-88)
   - Bearing on the key model: Hub work runs only on the hub; runner devices run CI jobs, sessions and VMs ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
-    The rule moves coordination off the devices and adds no key by itself; a GitHub write credential on the hub, which would be a further exception of KM-36, is the owner's open decision D-1 of ADR-1316.
+    The rule moves coordination off the devices; decision D-1 of 2026-12-15 adds a second GitHub App that only the hub holds, with exactly the write permissions coordination needs, as a further exception of KM-36.
+    One new key, the private key of that write App, in the hub's service environment; its installation tokens stay in the hub's memory only, and the hub already holds the reader App of E-83, so there is no new key holder.
+  - Status: carried
+  - Section: KM-36
+- Concept: [E-89](KONZEPT.md#e-89)
+  - Bearing on the key model: A device whose runner is below the minimum runner version gets no work from the hub ([ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): the runner version is an unsigned header of the device's live channel, stored in clear as device metadata, and a device that lies about it only harms itself.
+    A successor on another device restores the same sealed checkpoint as after a device failure; no key moves with it.
     No new key, no new key holder.
   - Status: none
   - Section: –

@@ -153,11 +153,10 @@ def test_an_unknown_owner_acts_with_no_identity_whoever_instructs(store_dsn: str
 
 
 def test_only_a_persons_own_read_is_refused_without_the_alarm() -> None:
-    """A read a person makes for themselves (`stand_in.Reader`) raises no alarm; the stand-ins of the branch keeper and
-    of the outcome reads act for a task and are counted like every step."""
+    """A read a person makes for themselves (an operation with `own_read`) raises no alarm; the stand-ins of the branch
+    keeper and of the outcome reads act for a task and are counted like every step."""
     context = SimpleNamespace()
-    own_read = stand_in.Reader(BOB)
-    assert (own_read.owner_id, own_read.own_read) == (BOB, True)
+    own_read = SimpleNamespace(type="github.get_pull_request", id=stand_in.NIL, owner_id=BOB, own_read=True)
     refused = identity.foreign(context, own_read, "task")
     assert (refused.code, refused.message) == ("identity_forbidden", identity.FORBIDDEN)
     assert identity.foreign_total(context, 0) == 0

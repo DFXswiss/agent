@@ -99,6 +99,9 @@ class Relayed:
         self.raw: list[list[tuple[str, str]]] = []
         """Every header line of each request, also a name sent twice."""
         self.answer = b'data: {"type":"response.completed"}\n\n'
+        self.broken: bytes | None = None
+        """Set: the double reads the request, writes these bytes (none, or no HTTP status line) and closes the
+        connection without an HTTP answer - the connect succeeded, the request breaks after it."""
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -106,6 +109,10 @@ class Relayed:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 owner.seen.append((self.path, {name.lower(): value for name, value in self.headers.items()}, body))
                 owner.raw.append([(name.lower(), value) for name, value in self.headers.items()])
+                if owner.broken is not None:
+                    self.wfile.write(owner.broken)
+                    self.close_connection = True
+                    return
                 answer = owner.answer
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -743,6 +750,51 @@ def test_the_direct_form_journals_an_unreachable_provider_as_its_own_answer(
     assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 502, True)
     assert usage["response_bytes"] == len(raw)
     assert found.slots.free == 4  # the slot came back
+
+
+def opened_connections(monkeypatch: pytest.MonkeyPatch) -> list[http.client.HTTPConnection]:
+    """The real connections the gateway opens (``relay_gateway._connect`` unchanged), kept to see that each one was
+    closed (``sock`` is None after ``close()``)."""
+    opened: list[http.client.HTTPConnection] = []
+    connect = relay_gateway._connect
+
+    def spy(credential: Credential) -> http.client.HTTPConnection:
+        connection = connect(credential)
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(relay_gateway, "_connect", spy)
+    return opened
+
+
+@pytest.mark.parametrize("form", ["direct", "relay"])
+@pytest.mark.parametrize("reply", [b"", b"garbled\r\n\r\n"], ids=["hang-up", "no-status-line"])
+def test_an_upstream_that_breaks_after_the_connect_is_unavailable_and_its_connection_closed(
+    *, api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch, form: str, reply: bytes
+) -> None:
+    """The upstream accepts the connection and drops it without an HTTP answer, so the connect succeeds and the request
+    breaks after it (``getresponse``), unlike an unreachable upstream whose connect fails. The gateway closes its
+    connection - ``http.client`` closes it itself only on a connection error, not on a line that is no HTTP status
+    line - and answers ``502 unavailable``: the direct form journals one ``usage`` record as its own answer and gives
+    its model-request slot back, the relay form journals nothing."""
+    relayed.broken = reply
+    opened = opened_connections(monkeypatch)
+    credential = direct(relayed.port, "api_key") if form == "direct" else provisioning(relayed.port, "openai-responses")
+    found = gateway(monkeypatch, credential)
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, error(raw)["code"]) == (502, "unavailable")
+    assert len(relayed.seen) == 1  # the request reached the upstream: the connect itself succeeded
+    assert [connection.sock for connection in opened] == [None]  # closed
+    if form == "relay":
+        assert error(raw)["message"] == "The central model relay could not be reached."
+        assert found.journaled == []
+        assert found.slots.taken == 0
+        return
+    assert error(raw)["message"] == "The model provider could not be reached."
+    [(kind, usage, sid)] = found.journaled
+    assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 502, True)
+    assert usage["response_bytes"] == len(raw)
+    assert (found.slots.taken, found.slots.given, found.slots.free) == (1, 1, 4)  # the slot came back
 
 
 @pytest.mark.parametrize(

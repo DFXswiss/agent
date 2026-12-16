@@ -37,6 +37,8 @@ through a signed HTTP fetch by the hint handlers.
   device's own `device_assign_org` and the joins of `platform_join` in the device state; the optional Codex token is
   derived from the exact current ready golden's builder receipt alone). A
   header, not a query parameter: an older hub refuses unknown query parameters but ignores unknown headers.
+- The same request names the runner version of this release in the header `Agent-Runner-Version` (`RUNNER_VERSION`,
+  KONZEPT E-89): the hub gives no work to a device whose runner is below the version it expects.
 - The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
   which an admin's client writes once while the device has none and the web shows while no label is known.
@@ -70,6 +72,12 @@ from agent_runner.vm import golden, records
 WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
+VERSION_HEADER = "Agent-Runner-Version"
+RUNNER_VERSION = 1
+"""The runner version of this release (KONZEPT E-89, ADR-1299), named in `VERSION_HEADER` on every connection: a
+release raises it when its hub needs the runner of that release. The hub gives a device whose running runner is below
+the version it expects (`agent_hub.device.runner_version.MINIMUM`, kept equal to this by a test) no work. A fact of
+the release that the runner only reports; it decides nothing with it (rule E-76)."""
 FEATURES = (
     "log.admit",
     "log.org_assign",
@@ -96,11 +104,12 @@ FEATURES = (
     "model.access_order",
     "orchestrator.lookups",
     "model.relay",
-    "central.repo_overview",
     "profile.tools",
     "mac.booking",
     "vm.cpus",
     "capacity.move",
+    "review.once",
+    "subagent.retry",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -137,8 +146,6 @@ the hosted orchestrator by the profile name the hub sends and maps the browser t
 `browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device; `model.relay`
 - it reports the guests' boot keys (`relay_key`) and provisions a session on a guest with a boot key with the sealed
 grant the hub lists (`sessions[].relay`, ADR-538 section 3a), so the hub lists such sessions to the central executor;
-`central.repo_overview` - it reads the watched repositories the hub assigns (`github.overview`, ADR-1035): the hub
-assigns them only to a valid central executor (rule E-62), so on every other device the task reads nothing;
 `profile.tools` - it reads `withheld_tools`, `brief` and `children_at_hub` of a profile (rule E-76, ADR-1012 section
 2), so the hub adds them to the profiles of the device state and of `child_profile` only for such a device;
 `mac.booking` - it carries out the hub's booking order of a dedicated Mac (`mac_booking` of the registration answer of
@@ -149,7 +156,12 @@ hub answers the field only to such a device; `capacity.move` - it takes part in 
 takes `child_elsewhere` in the registration answer of `subagent.request` (a remote child, `agent_runner.subagents
 .remote`), answers the release requests of `capacity_move` and claims a start outside the permitted access while the
 hub sends `outside_claims` (ADR-775 section 3), so the hub places a child elsewhere, moves a task and sends those two
-fields only for such a device (protocol compatibility, no switch)."""
+fields only for such a device (protocol compatibility, no switch); `review.once` - it names `review_once` in the
+registration of every type that can write a review comment (ADR-1145), so the hub refuses such a registration without
+the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15);
+`subagent.retry` - it follows the hub's next attempt of a subagent a device refused for lack of capacity
+(`subagents.retries`, the owner's order of 2026-12-15), so the hub retries such a child, places the attempt here and
+lists `retry_of` only for such a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -613,7 +625,12 @@ class WsClient:
             signed = self.signer.sign("GET", WS_TARGET, b"")
             try:
                 self.announced = await self.announcement()
-                headers = {**signed.headers, FEATURES_HEADER: ",".join(self.announced), **named}
+                headers = {
+                    **signed.headers,
+                    FEATURES_HEADER: ",".join(self.announced),
+                    VERSION_HEADER: str(RUNNER_VERSION),
+                    **named,
+                }
                 async with self.connect(self.url, headers) as socket:
                     started = self.clock()
                     self.connects += 1

@@ -1,0 +1,15 @@
+{
+  "about": "One approval passkey assertion of ADR-849 section 1, recorded once with WebCrypto (ECDSA there is random): the inputs of the wrapping and the armored SSHSIG of type webauthn-sk-ecdsa-sha2-nistp256@openssh.com that agent_hub.deploy.sshsig and web/src/core/deploy/sshsig.ts must build byte for byte.",
+  "application": "agent.dfx.swiss",
+  "armored": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAIoAAAAic2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQ\nAAAAhuaXN0cDI1NgAAAEEEbFSHdjifqotJ1bn1g+UHYE1t68VY4m5BKBb4jtwjauDK78jS\nwAschENq+vSBgoEjNOLj4tSyVM+g89vhmc3p4AAAAA9hZ2VudC5kZnguc3dpc3MAAAAOZG\nZ4LWRlcGxveS1wcmQAAAAAAAAABnNoYTUxMgAAAY4AAAArd2ViYXV0aG4tc2stZWNkc2Et\nc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEgAAAAgVaJjXQNXRVQOodBmV9/oj+XIUU\nGIRrKKE3pFuYhnzsMAAAAgPziK5nyxQ29OGwIkJ6nQJkMkTWaR+XWbQDThm49esS4FAAAA\nBwAAABdodHRwczovL2FnZW50LmRmeC5zd2lzcwAAAOt7InR5cGUiOiJ3ZWJhdXRobi5nZX\nQiLCJjaGFsbGVuZ2UiOiJVMU5JVTBsSEFBQUFEbVJtZUMxa1pYQnNiM2t0Y0hKa0FBQUFB\nQUFBQUFaemFHRTFNVElBQUFCQTBKSkxmZUdtdFZQTUxGMDVKSDktOTdNMl9DcHUtZ2NMbm\ntYaHBocUtGampFdVBCZDJDUDVJT1BDUmFCMDNGcnJKa0puU0dkMzV6dXVucWd3Z3RkSnZB\nIiwib3JpZ2luIjoiaHR0cHM6Ly9hZ2VudC5kZnguc3dpc3MiLCJjcm9zc09yaWdpbiI6Zm\nFsc2V9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+  "authenticator_data": "GPoZlfPBlpTedON3yWeOs0Az9IlwuZWtf_J2YqXJmKoFAAAABw",
+  "client_data_json": "{\"type\":\"webauthn.get\",\"challenge\":\"U1NIU0lHAAAADmRmeC1kZXBsb3ktcHJkAAAAAAAAAAZzaGE1MTIAAABA0JJLfeGmtVPMLF05JH9-97M2_Cpu-gcLnkXhphqKFjjEuPBd2CP5IOPCRaB03FrrJkJnSGd35zuunqgwgtdJvA\",\"origin\":\"https://agent.dfx.swiss\",\"crossOrigin\":false}",
+  "der_signature": "MEQCIFWiY10DV0VUDqHQZlff6I_lyFFBiEayihN6RbmIZ87DAiA_OIrmfLFDb04bAiQnqdAmQyRNZpH5dZtANOGbj16xLg",
+  "fingerprint": "SHA256:Z758QWGgFkVJWc30kiWHGmsbb0CDZuOTRhYxklOykn8",
+  "key_line": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBGxUh3Y4n6qLSdW59YPlB2BNbevFWOJuQSgW+I7cI2rgyu/I0sALHIRDavr0gYKBIzTi4+LUslTPoPPb4ZnN6eAAAAAPYWdlbnQuZGZ4LnN3aXNz",
+  "message": "dfx-deploy-approval-v1\nrepository DFXswiss/backend\nenvironment prd\nbranch main\ntarget prd-host/api/dfx-api\ncommit 0123456789abcdef0123456789abcdef01234567\nbase fedcba9876543210fedcba9876543210fedcba98\nrollback no\nartifact source\nissued 2026-12-15T09:00:00Z\nnot-after 2026-12-16T09:00:00Z\nnonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f\n",
+  "namespace": "dfx-deploy-prd",
+  "origin": "https://agent.dfx.swiss",
+  "point": "BGxUh3Y4n6qLSdW59YPlB2BNbevFWOJuQSgW-I7cI2rgyu_I0sALHIRDavr0gYKBIzTi4-LUslTPoPPb4ZnN6eA",
+  "signed_data": "U1NIU0lHAAAADmRmeC1kZXBsb3ktcHJkAAAAAAAAAAZzaGE1MTIAAABA0JJLfeGmtVPMLF05JH9-97M2_Cpu-gcLnkXhphqKFjjEuPBd2CP5IOPCRaB03FrrJkJnSGd35zuunqgwgtdJvA"
+}

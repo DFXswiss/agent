@@ -143,7 +143,7 @@ PULLS = {**META, "pull_requests": "read"}
 ISSUES = {**META, "issues": "read"}
 CHECKS = {**META, "checks": "read", "statuses": "read"}
 READ: Mapping[str, str] = {**CONTENTS, "pull_requests": "read"}
-"""Contents and pull requests read: the base of the repository overview (`ops.READ_OVERVIEW`)."""
+"""Contents and pull requests read: the base of the approval gate's permissions (`github.approval_gate`)."""
 BRANCH = {**META, "contents": "write"}
 ON_BRANCH: Mapping[str, str] = {**BRANCH, "pull_requests": "read"}
 """A write of a pull request's branch that reads the pull request first (`GET /pulls/{n}`): GitHub refuses that read to
@@ -206,9 +206,6 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.read_pulls": PULLS,  # the background readers (`ops.READ_*`)
     "github.read_contents": {**CONTENTS, "pull_requests": "read"},  # `GET /pulls/{n}` and a git ref of the watches
     "github.read_refs": CONTENTS,  # a git ref alone: an upstream's tip
-    # the repository overview (ADR-1035): the open pull requests with their labels and the CI rollup of their heads,
-    # the count of open issues and the branches' heads with their rollup, in GraphQL
-    "github.read_overview": {**READ, "issues": "read", "checks": "read", "statuses": "read"},
     # the approval gate (ADR-871): the pull request, its files, comments, commits and review threads, the trusted
     # `pr-guard.json` and override, the head's checks and status; its own check run and the approval of held runs
     "github.approval_gate": {

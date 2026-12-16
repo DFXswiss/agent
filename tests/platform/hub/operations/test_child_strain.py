@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -18,9 +19,11 @@ from tests.platform.hub.scheduler.test_strain import MINI, NOW, STUDIO, ULTRA, d
 @pytest.fixture
 def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     """`placement.device_for` over the given candidates (no database): room is the capacity warning off; `older` names
-    the devices whose runner has not announced `capacity.move` (ADR-1284 decision 6)."""
+    the devices whose runner has not announced `capacity.move` (ADR-1284 decision 6), `below` those whose runner is
+    below the minimum runner version (KONZEPT E-89)."""
     found: list[Candidate] = []
     older: set[str] = set()
+    old: set[str] = set()
 
     def inputs(*_args: Any, **_kwargs: Any) -> load.Inputs:
         return load.Inputs(list(found))
@@ -37,14 +40,19 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(placement, "outdated_devices", outdated)
     monkeypatch.setattr(placement, "outdated_parent", lambda *_args: False)
     monkeypatch.setattr(placement, "_bound", lambda *_args: False)
+    monkeypatch.setattr(placement, "below_minimum", lambda _connection, device: str(device) in old)
     monkeypatch.setattr(load, "inputs", inputs)
     monkeypatch.setattr(load, "task_model", lambda *_args: False)
     monkeypatch.setattr(placement, "room", lambda _connection, item, _now: not item.capacity.low)
 
-    def run(parent: str, *candidates: Candidate, outdated: tuple[str, ...] = ()) -> UUID | None:
+    def run(
+        parent: str, *candidates: Candidate, outdated: tuple[str, ...] = (), below: tuple[str, ...] = ()
+    ) -> UUID | None:
         found[:] = candidates
         older.clear()
         older.update(outdated)
+        old.clear()
+        old.update(below)
         task: Any = type("Task", (), {"wg_id": "wg", "owner_id": "owner", "id": "task"})()
         return placement.device_for(None, task, UUID(parent), NOW, 30)  # type: ignore[arg-type]
 
@@ -85,6 +93,18 @@ def test_a_parent_on_an_older_runner_keeps_its_child(placed: Any) -> None:
     candidates = (device(MINI, m6_mini(), 5, vm=True), device(ULTRA, m5_ultra(), 60))
     assert placed(MINI, *candidates, outdated=(MINI,)) == UUID(MINI)
     assert placed(MINI, *candidates) == UUID(ULTRA)
+
+
+def test_a_parent_below_the_minimum_runner_version_never_keeps_its_child(placed: Any) -> None:
+    """KONZEPT E-89: a parent device below the minimum runner version (no candidate, point 1a of the scheduler) keeps no
+    child - with `capacity.move` the child goes to another device with room, else, and without one, the answer is None
+    (the registration denies the request), never the parent's device."""
+    old = replace(device(MINI, m6_mini(), 70), below_minimum=True)
+    candidates = (old, device(ULTRA, m5_ultra(), 60))
+    assert placed(MINI, *candidates, below=(MINI,)) == UUID(ULTRA)
+    assert placed(MINI, *candidates, below=(MINI,), outdated=(MINI,)) is None
+    assert placed(MINI, *candidates, below=(MINI,), outdated=(ULTRA,)) is None
+    assert placed(MINI, old, device(ULTRA, m6_mini(), 60, vm=True), below=(MINI,)) is None
 
 
 def test_a_child_goes_only_to_a_device_that_takes_a_remote_child(placed: Any) -> None:

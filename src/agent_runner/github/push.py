@@ -37,7 +37,7 @@ from urllib.parse import quote
 
 from agent_runner.contexts import gittree
 from agent_runner.github import access, app, fork, merge_prep, ops
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.db import session as store_session
@@ -166,7 +166,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
             body = {"sha": sha, "force": False}
             await github.request("PATCH", f"/repos/{repo}/git/refs/heads/{_ref(branch)}", body=body)
     except GitHubError as error:
-        if error.kind not in ("unprocessable", "conflict"):
+        if refused_here(error) or error.kind not in ("unprocessable", "conflict"):
             raise
         await _settled(github, repo, branch, sha)
     async with store_session(ctx.context.pool) as conn:

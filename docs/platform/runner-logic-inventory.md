@@ -1049,7 +1049,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, measure-decide, fallback, local-state
   - Where: `src/agent_runner/admission.py` `host_cpu_sample` (124-148), `Admission.cpu_numbers` / `cpu_ok` (470-495), `cpu_load_max` (571)
-  - Decides: how many idle cores a start needs, how long a booting VM counts (1 core for 30 s), the reserve work VMs leave for sessions, and which CPU source is used (`top`, else cores less the 1-minute load).
+  - Decides: how many idle cores a start needs, how long a booting VM counts (1 core for 30 s, and on a measured host its whole memory beside the `vm_stat` reading for the same 30 s, `Admission.settling_mib`, ADR-364 addendum of 2026-12-15), the reserve work VMs leave for sessions, and which CPU source is used (`top`, else cores less the 1-minute load).
   - Package: WP-LOAD
 - ID: SE-08
   - Risk: high
@@ -5252,10 +5252,12 @@ covers that.
   - Items: none - hashing and parsing
 - Module: `src/agent_runner/github/gitwire.py`
   - Items: none - wire parsing only
+- Module: `src/agent_runner/github/graphql_fields.py`
+  - Items: none - lexes and parses a GraphQL document for the top-level fields of its mutations (format, ADR-1298); the allowlist they are judged against is the client's backstop in `ready_shapes`
 - Module: `src/agent_runner/github/heavy.py`
   - Items: none - docstring only, removed
 - Module: `src/agent_runner/github/hints.py`
-  - Items: none - routes the content-free hints `github_events` and `repo_overview` to their tasks
+  - Items: none - routes the content-free hints `github_events` and `fix_order_now` to their tasks
 - Module: `src/agent_runner/github/identity.py`
   - Items: GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
 - Module: `src/agent_runner/github/issues.py`
@@ -5296,8 +5298,6 @@ covers that.
   - Items: GB-12
 - Module: `src/agent_runner/github/ops.py`
   - Items: GB-13, GB-14, GB-15, GB-16
-- Module: `src/agent_runner/github/overview.py`
-  - Items: none - reads the entries the hub assigns at the timing the hub sends and applies the hub's class rule of ADR-1035 section 6; which of the hub's two intervals applies follows the webhook liveness of DW-02
 - Module: `src/agent_runner/github/pages.py`
   - Items: GB-17
 - Module: `src/agent_runner/github/people.py`
@@ -5322,6 +5322,10 @@ covers that.
   - Items: DW-02, GB-28, GB-29, GB-30
 - Module: `src/agent_runner/github/reach.py`
   - Items: GB-31
+- Module: `src/agent_runner/github/ready_rule.py`
+  - Items: none - reads the A38 review facts of one head with the merge's review rule and the trusted `.github/pr-guard.json` (measurements, ADR-1298); its refusal is the own check of `github.update_pull_request`, like `review_rule` of `github.merge`, and decides no work
+- Module: `src/agent_runner/github/ready_shapes.py`
+  - Items: none - recognises the request shapes that take a pull request out of draft and the permit of the Ready rule (format, ADR-1298); the client's refusal is the backstop of that operation's own check, like `vendor_names`
 - Module: `src/agent_runner/github/rebase.py`
   - Items: GB-32, GB-33
 - Module: `src/agent_runner/github/reconcile.py`
@@ -5343,7 +5347,7 @@ covers that.
 - Module: `src/agent_runner/github/snapshot.py`
   - Items: GB-37, GB-38, RV-06
 - Module: `src/agent_runner/github/stand_in.py`
-  - Items: none - the stand-in operation and session of a person's own read for the identity resolution; it decides nothing
+  - Items: none - the nil ID of the branch keeper's stand-in operation for the identity resolution; it decides nothing
 - Module: `src/agent_runner/github/tarsafe.py`
   - Items: GB-39
 - Module: `src/agent_runner/github/tasks.py`

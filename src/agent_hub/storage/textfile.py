@@ -30,6 +30,14 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_app_events_missing` | gauge | `app` (webhook events the App does not send, ADR-1051) |
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
 | `agent_hub_pulls_read_seconds` | histogram | `route` (a read of the core pull requests, ADR-1137 section 7) |
+| `agent_hub_request_duration_seconds` | histogram | `method`, `route` (template), `kind` (`agent_hub.http.timing`) |
+| `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over 100 ms) |
+| `agent_hub_request_duration_seconds_max` | gauge | `method`, `route`, `kind` (longest since the copy before) |
+| `agent_hub_statements_total`, `agent_hub_statement_seconds_total` | counter | `owner` (`Owner.name`), `statement` |
+| `agent_hub_statements_over_budget_total` | counter | `owner`, `statement` (statements over 100 ms) |
+| `agent_hub_statement_duration_seconds_max` | gauge | `owner`, `statement` (longest since the copy before) |
+| `agent_hub_statement_info` | gauge | `statement`, `sql` (the first 80 characters of the shape) |
+| `agent_hub_timing_failures_total` | counter | - (failures of the measurement; the work went on) |
 
 The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
 for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
@@ -74,6 +82,7 @@ import psycopg
 
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.github_budgets import view
+from agent_hub.http import timing
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.handoff import HANDLERS
 from agent_hub.scheduler import health
@@ -257,9 +266,11 @@ def render(
     apps: Sequence[tuple[str, list[str]]] = (),
     owners: Sequence[tuple[str, int, int]] = (),
     pulls_reads: Sequence[str] = (),
+    timings: timing.Snapshot | None = None,
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
-    failures per device and GitHub budgets at Unix time `wall`."""
+    failures per device, GitHub budgets, the reads of the core pull requests and the durations of requests and
+    statements at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -282,6 +293,7 @@ def render(
         *_budgets(budgets),
         *_webhook_alarms(apps, owners),
         *pulls_reads,
+        *(timing.prom_lines(timings) if timings is not None else []),
     ]
     return "\n".join(lines) + "\n"
 
@@ -306,9 +318,13 @@ def write_atomic(directory: Path, text: str) -> Path:
 
 
 def write(connection: psycopg.Connection[Any], directory: Path, wall: float, data_dir: Path | None = None) -> Path:
-    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`."""
+    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`. The longest
+    durations of requests and statements are those since the copy behind the file written before: the copy taken here
+    starts the next interval, which the next file shows once this one was written, and a failed write keeps them for
+    the next one (`agent_hub.http.timing.Timings.written`)."""
     now = datetime.fromtimestamp(wall, UTC)
-    return write_atomic(
+    taken = timing.TIMINGS.snapshot(interval=True)
+    target = write_atomic(
         directory,
         render(
             measure(connection),
@@ -321,5 +337,8 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
             pulls_reads=pull_metrics.READ_SECONDS.lines(),
+            timings=taken,
         ),
     )
+    timing.TIMINGS.written()
+    return target

@@ -27,7 +27,7 @@
 - `src/agent_runner/github/selection.py` | GB-35
 - `src/agent_runner/github/signing.py` | none - cryptography and formatting
 - `src/agent_runner/github/snapshot.py` | GB-37, GB-38, RV-06
-- `src/agent_runner/github/stand_in.py` | none - the stand-ins of a person's own read for the identity resolution
+- `src/agent_runner/github/stand_in.py` | none - the nil ID of the branch keeper's stand-in operation for the identity resolution
 - `src/agent_runner/github/tarsafe.py` | GB-39
 - `src/agent_runner/github/tasks.py` | GB-12, GB-40
 - `src/agent_runner/github/text_gate.py` | GB-41, GB-43
@@ -89,6 +89,7 @@
 - two devices differ: versions give different findings or a different number to take; sessions on two devices are told different numbers.
 - verdict: moves
 - why: one assessment per base by the central executor (it already takes the keeper's reads and the CI controller's GitHub calls), sent as result to view, keeper notice and status.
+  Amended 2026-12-15 by rule E-88: the keeper's reads (P9) run on the hub, not on the central executor, and `github.pull_status` is removed (ADR-1316 P2) ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md); ADR-538 §4b point 7).
 - adr538: P4
 - risk: high
 

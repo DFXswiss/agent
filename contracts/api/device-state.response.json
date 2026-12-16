@@ -347,6 +347,10 @@
                 "const": true,
                 "description": "ADR-631 section 7: this child's parent (parent_session_id) runs on another device and the hub placed the child here; the device starts it although it did not ask for it, takes its instructions as prompts routed by the hub and stops it when the hub lists it stopping. Absent: the parent runs on this device"
               },
+              "retry_of": {
+                "$ref": "../common.json#/$defs/uuid",
+                "description": "SUBAGENT-RETRY: this child placed here is the hub's next attempt of a subagent a device refused for lack of capacity; the first child of the chain, whose session ID the parent's subagent.instruct may name. Absent for every other session"
+              },
               "child_prompts": {
                 "type": "array",
                 "description": "ADR-631 section 7, only with parent_elsewhere: the instructions of this child that its device has neither accepted nor refused yet, while their operation is accepted or executing, oldest first (common.json#/$defs/child_prompt); the device hands them over one per turn and answers each with the outbox item child_prompt (step accepted). Absent: none",
@@ -999,7 +1003,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it; 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1574,11 +1578,44 @@
                   "reason"
                 ],
                 "additionalProperties": false
+              },
+              "retry_of": {
+                "$ref": "../common.json#/$defs/uuid",
+                "description": "SUBAGENT-RETRY: this child is the hub's next attempt of a subagent a device refused for lack of capacity; the first child of the chain, the session ID the parent holds. Listed only to a device that announced subagent.retry. Absent for every other child"
+              },
+              "operation_id": {
+                "$ref": "../common.json#/$defs/uuid",
+                "description": "SUBAGENT-RETRY: the subagent.request of the child, listed with retry_of"
+              },
+              "reason": {
+                "$ref": "../common.json#/$defs/error_code",
+                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted). Listed only to a device that announced subagent.retry"
               }
             },
             "required": [
               "session_id",
               "parent_session_id"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "refused_children": {
+          "type": "array",
+          "description": "SUBAGENT-RETRY: the children of this device's sessions that have not ended that a device refused with capacity_exhausted before they worked, listed as long as their parent has not ended, each with the hub's next attempt (attempt_id, also listed in remote_children with retry_of) or without one: then no attempt follows. Sent only to a device that announced subagent.retry. Absent: an older hub, or a device without the feature",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "attempt_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              }
+            },
+            "required": [
+              "session_id"
             ],
             "additionalProperties": false
           },
