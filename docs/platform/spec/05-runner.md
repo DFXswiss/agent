@@ -3610,7 +3610,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 
 ### 10.6b The central executor (ADR-538 §1, §2 and §6, step P2)
 
-A central executor is this program on a host of its own (`agent_runner.central`) while a valid central certificate
+A central executor is this program on the hub host, never on a runner device (D-538-2 as changed on 2026-12-16; `agent_runner.central`), while a valid central certificate
 names it (`central.role.acting`: the certificate of the desired state verifies under the root key, and the verified
 platform log certifies this device with its own keys at or before the certificate's `seq`); it is then no runner
 device.

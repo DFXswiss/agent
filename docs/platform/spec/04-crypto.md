@@ -2272,7 +2272,8 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 
 - Attacker: Passive hub operator / database theft
   - Protection: All content encrypted; codes, PRF, scope keys never reach the hub
-  - Residual risk: Metadata of §7; traffic analysis; from attestation and slot uploads a likely guess which users have no recovery code (ADR-055)
+  - Residual risk: Metadata of §7; traffic analysis; from attestation and slot uploads a likely guess which users have no recovery code (ADR-055).
+    This row holds for the hub application and its database; an operator who controls the hub host also reaches the central executor that runs there since 2026-12-16 (D-538-2 as changed, ADR-538 §8 "Compromised hub host").
 - Attacker: Active hub: inject member, swap keys, forge wraps, forge events
   - Protection: Clients verify log against founder key; `inv_sig` binds invitee keys to the code; wrap info binds recipient/epoch/scope; wraps and events signed; a platform device's own join (ADR-471) needs that device's certified key, and its device is excluded wherever the verifier's platform log gives the org no platform access
   - Residual risk: Withholding data; storing an honest platform device's join in an org without platform access (the device is excluded there, gets no key and is unassigned by the next admin batch with the rotation of R; it joins again only once the org has platform access); serving an old log (L9 detects rollback per client; cross-client fork detection via `lh`);
@@ -2328,7 +2329,8 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 - Attacker: Full root on the hub device: database **and** `AGENT_HUB_OPAQUE_SETUP` (ADR-563 §13)
   - Protection: one Argon2id run (64 MiB, 3 passes, 4 lanes) per guess and account; the strength minimum of ADR-563 §8; passkey (PRF) and access-key slots cannot be guessed
   - Residual risk: offline guessing of a weak password or passphrase is not prevented by any software-only scheme; strong ones hold.
-    The credential records of every user are readable by whoever controls a certified platform device (platform key, ADR-470): the named exception AUTH-X1 (ADR-563 §12)
+    The credential records of every user are readable by whoever controls a certified platform device (platform key, ADR-470): the named exception AUTH-X1 (ADR-563 §12).
+    Once the central executor runs on the hub host (D-538-2 as changed on 2026-12-16), full root on the hub device also reaches the central executor's keys and every credential and organization key they open (ADR-538 §8 "Compromised hub host").
 - Attacker: Email takeover, server-side reset, a method added by the hub (ADR-563)
   - Protection: a handle opens nothing and is no recovery path; no reset endpoint; every new method or slot needs `method_sig` of the identity (§4.18)
   - Residual risk: denial: a hub can delete records and slots, or withhold the verification mail
