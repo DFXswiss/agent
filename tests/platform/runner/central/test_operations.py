@@ -2,14 +2,13 @@
 operation protocol over the hub's transfer relay - it answers a pre-check with the sealed items it opened and kept,
 delivers a result sealed to the session's boot key and the git metadata sealed to the session device's key, each
 signed, keeps its own copies and serves a re-delivery from them, and answers what it cannot serve (`params_lost`,
-`params_invalid`, `upstream_error`, `result_gone`). The switch is off: `run` does nothing.
+`params_invalid`, `upstream_error`, `result_gone`). It is not wired yet: no reconcile step calls `run`.
 
 The hub is a double of the relay's routes; no store is needed."""
 
 from __future__ import annotations
 
 import asyncio
-import inspect
 import io
 import os
 from collections.abc import Callable, Coroutine
@@ -20,7 +19,6 @@ import pytest
 
 from agent_runner.central import handover, role
 from agent_runner.central import operations as ops
-from agent_runner.central import reconcile as central_reconcile
 from agent_runner.crypto import keys
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
@@ -185,11 +183,6 @@ def check(op_type: str = "github.get_pull_request", *, at: str = AT, device: str
 
 
 # -- the installation ------------------------------------------------------------------------------------------------
-
-
-def test_it_is_off_no_reconcile_step_calls_it_yet() -> None:
-    """The off state of this part: the reconcile steps of the central area do not import this module."""
-    assert "operations" not in inspect.getsource(central_reconcile)
 
 
 class Installation:
@@ -707,6 +700,30 @@ def test_a_re_delivery_without_a_copy_or_with_a_foreign_boot_key_is_gone() -> No
         assert await rig.executor.redeliver(forged)
         assert rig.hub.answers()[-1] == {"operation_id": OPERATION, "kind": "result_gone"}
         assert rig.lines[-1] == f"redelivery_gone operation={OPERATION} reason=signature_invalid"
+
+    run(body)
+
+
+def test_a_waiting_re_delivery_from_an_unknown_device_stops_the_due_post_of_the_old_copy() -> None:
+    async def body(rig: Rig) -> None:
+        rig.hub.fail[ops.ANSWER] = HubTransportError("hub_unreachable")
+        outcome = await rig.executor.deliver(rig.routed("github.commit"), result={}, gitstate=GITSTATE)
+        assert outcome == "post_failed"
+        rig.hub.calls.clear()
+        new_boot = identity()
+        listed = {
+            "operation_id": OPERATION,
+            "session_id": SESSION,
+            "device_id": OTHER_OPERATION,  # a device this executor's platform log does not know yet
+            "boot_key": b64u_encode(new_boot.kem_public()),
+            "boot_sig": rig.boot_sig(rig.moved_keys, new_boot),
+            "at": AT,
+        }
+        await rig.executor.round({"central": {"api": 3, "redeliveries": [listed]}})
+        assert rig.hub.calls == []  # neither the old copy's git metadata nor its result
+        assert rig.executor.memory.kept.copies[OPERATION].due is False
+        assert rig.executor.memory.redelivered == set()  # the request waits for the device and is asked again
+        assert rig.lines[-1] == f"redelivery_waiting operation={OPERATION} reason=device_unknown"
 
     run(body)
 

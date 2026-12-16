@@ -42,9 +42,9 @@ the next one, and the entry is tried again with the next round.
   lives; a restart loses them, and a re-delivery then answers `result_gone`, which the session's device reports
   `answer_lost` (it ran; its effect is checked before it is asked again). The persistent table that keeps them at least
   30 minutes follows with the execution part.
-- It is off: no reconcile step calls `run` (`central/reconcile.py` registers none). Registering the step is the switch,
-  and it needs the hand-over of a registration and the lists of `central.api` 3 at the hub (pull requests #1371 and
-  #1384), the execution above and the persistent table of the copies.
+- It is not wired yet: nothing calls `run`. A later part - the execution above, after the persistent table of the copies
+  and after the hand-over of a registration and the lists of `central.api` 3 at the hub (pull requests #1371 and
+  #1384) - adds its reconcile step.
 
 Nothing here decides: the hub names the executor and the operations, the root's certificate makes this installation an
 executor, and the keys of every other device come from its own verified platform log (rule E-76, ADR-820 section 3).
@@ -526,14 +526,15 @@ class Executor:
 
     async def redeliver(self, found: Redelivery) -> bool:
         """Answer one request for re-delivery; True when it is answered. It replaces a due post of the operation."""
+        copy = self.memory.kept.copies.get(found.operation)
+        if copy is not None and copy.session == found.session:
+            copy.due = False  # the request supersedes the due post at once, also while its device is unknown here
         device = self.devices(found.device)
         if device is None:
             self.log(f"redelivery_waiting operation={found.operation} reason=device_unknown")
             return False
-        copy = self.memory.kept.copies.get(found.operation)
         if copy is None or copy.session != found.session:
             return await self._gone(found.operation, "no_copy")
-        copy.due = False
         try:
             handover.verify_boot(
                 device.sig,
@@ -695,7 +696,7 @@ def executor_for(context: Any, desired: Mapping[str, Any] | None) -> Executor | 
 
 async def run(context: Any, desired: Mapping[str, Any] | None) -> None:
     """One round of the executor's part of the protocol while this installation acts as a central executor and the hub
-    lists the protocol (`takes`). No reconcile step calls it yet (module docstring): registering one is the switch."""
+    lists the protocol (`takes`). It is not wired yet (module docstring): the execution part adds its reconcile step."""
     if desired is None or not takes(desired):
         return
     found = executor_for(context, desired)
