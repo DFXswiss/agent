@@ -7,9 +7,18 @@ against the hub double, whose pull names the scope's present position (`World.he
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+from typing import Any, cast
 
+import pytest
+
+from agent_runner.inbox.pull import FetchFailed
 from agent_runner.operations import settings
+from agent_runner.prompts import deliver
+from agent_runner.prompts.deliver import Deliverer, Routing
 
 from ..reconcile.rig import Rig, pid, seal
 from .kit import run
@@ -63,3 +72,41 @@ def test_a_prompt_a_setting_and_a_withdrawal_made_around_the_join_reach_a_new_de
         assert await env.rows("SELECT event_id::text FROM runner.prompt_event WHERE task_id <> %s", TASK2) == []
 
     run(rig, body)
+
+
+def test_a_prompt_fetch_that_fails_refuses_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Deliverer._fetch` says a fetch that fails (`route_fetch_failed`) and `_unverified` then refuses nothing for it,
+    though the cursor passed its position; without a context there is no inbox to ask."""
+    lines: list[str] = []
+    refused: list[str] = []
+    routing = Routing(task_id=TASK2, session_id="s1", scope_id=WG2, scope_seq=7, event_id="e1")
+
+    class Down:
+        async def fetch(self, *_args: Any, **_kwargs: Any) -> int:
+            raise FetchFailed("unavailable")
+
+    @contextlib.asynccontextmanager
+    async def transaction() -> AsyncIterator[None]:
+        yield None
+
+    async def cursors(_conn: Any, scopes: list[str]) -> dict[str, int]:
+        return dict.fromkeys(scopes, 9)
+
+    async def reject(_conn: Any, _code: str, event_id: str, _session_id: str) -> None:
+        refused.append(event_id)
+
+    monkeypatch.setattr(deliver, "inbox_for", lambda _context: Down())
+    monkeypatch.setattr(deliver, "load_cursors", cursors)
+    fake = cast(Any, SimpleNamespace(env=SimpleNamespace(context=object(), transaction=transaction)))
+    fake.line, fake.reject = lines.append, reject
+
+    async def body() -> None:
+        failed = await Deliverer._fetch(fake, [routing])
+        assert failed == {"e1"}
+        assert lines == [f"route_fetch_failed session_id=s1 event_id=e1 scope={WG2} seq=7 error=unavailable"]
+        await Deliverer._unverified(fake, [routing], failed)
+        assert refused == []
+        fake.env.context = None
+        assert await Deliverer._fetch(fake, [routing]) == set()
+
+    asyncio.run(body())

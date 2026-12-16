@@ -8,7 +8,11 @@ from typing import Any
 
 import pytest
 
-from agent_runner.inbox.pull import BEGIN_KINDS, FetchFailed, Inbox
+from agent_runner.inbox import pull
+from agent_runner.inbox.pull import BEGIN_KINDS, FetchFailed, Inbox, parse_heads
+from agent_runner.operations import results
+from agent_runner.queries import refetch
+from agent_runner.reconcile import wire
 
 from ..reconcile.rig import Env, OrgSpec, Rig, World, pid, prompt, seal, standard_world
 from .test_pull import Recorder, cursors, ready, rejections
@@ -194,6 +198,156 @@ def test_a_hub_that_names_no_positions_fails_the_begin_visibly(rig: Rig) -> None
             assert await cursors(env) == {spec.org: 1}
             assert await start_rows(env) == {}
             assert f"runner.inbox begin_failed scope={spec.default_wg}" in env.log()
+
+    asyncio.run(body())
+
+
+def test_heads_without_the_scope_are_out_of_contract() -> None:
+    with pytest.raises(wire.ResponseInvalid):
+        parse_heads({"events": [], "more": False, "heads": {}}, pid("a/wg/one"))
+    with pytest.raises(wire.ResponseInvalid):
+        parse_heads({"events": [], "more": False}, pid("a/wg/one"))
+    assert parse_heads({"heads": {pid("a/wg/one"): 7}}, pid("a/wg/one")) == 7
+
+
+def stray_and_repeat(env: Env, scope_id: str) -> None:
+    """The hub double's pull answers carry an event of another scope and a repeat of the cursor's event first: both
+    are left out."""
+    original = env.hub.route
+
+    def route(method: str, target: str, body: Any) -> Any:
+        found: tuple[Any, ...] = tuple(original(method, target, body))
+        status, answer, rest = found[0], found[1], found[2:]
+        cursor = f"cursor={scope_id}:"
+        own = [e for e in answer.get("events", []) if e["scope_id"] == scope_id] if status == 200 else []
+        if target.startswith("/v1/device/pull") and cursor in target and own:
+            first = own[0]
+            added = [{**first, "scope_id": pid("a/wg/one")}]
+            position = int(target.split(cursor)[1].split("&", maxsplit=1)[0])
+            if position > 0:
+                added.append({**first, "scope_seq": position})
+            answer = {**answer, "events": [*added, *answer["events"]]}
+        return (status, answer, *rest)
+
+    env.hub.route = route  # type: ignore[method-assign]
+
+
+def test_a_begin_reads_the_state_kinds_page_by_page(rig: Rig) -> None:
+    """The begin follows `more` up to the position, one page after the other, and leaves out what was not asked."""
+
+    async def body() -> None:
+        world, spec, head = history(10)
+        world.pull_page = 1
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            stray_and_repeat(env, wg)
+            _inbox, recorder = await begun(env)
+            assert [(e.scope_seq, e.kind) for e in recorder.seen] == [
+                (1, "settings.workgroup"),
+                (2, "task.meta"),
+                (13, "settings.workgroup"),
+            ]
+            assert len([t for t in env.hub.targets("/v1/device/pull") if "heads=true" in t]) == 3
+            assert (await cursors(env))[wg] == head
+            assert await rejections(env) == []
+
+    asyncio.run(body())
+
+
+def test_a_begin_that_does_not_reach_the_position_moves_nothing(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pages beyond `MAX_ROUNDS`: the begin fails and sets no cursor over state events it did not take."""
+
+    async def body() -> None:
+        world, spec, _head = history(10)
+        world.pull_page = 1
+        async with rig.env(world) as env:
+            monkeypatch.setattr(pull, "MAX_ROUNDS", 1)
+            await begun(env)
+            assert await cursors(env) == {spec.org: 1}
+            assert await start_rows(env) == {}
+            assert f"runner.inbox begin_failed scope={spec.default_wg} error=BeginUnfinished" in env.log()
+
+    asyncio.run(body())
+
+
+def test_a_fetch_follows_its_pages_up_to_the_ceiling(rig: Rig) -> None:
+    """A fetch over several pages, with an answer that holds what was not asked and an event beyond the ceiling."""
+
+    async def body() -> None:
+        world, spec, _head = history(20)
+        world.pull_page = 2
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            inbox, recorder = await begun(env)
+            stray_and_repeat(env, wg)
+            assert await inbox.fetch(wg, ("prompt",), after=3, upto=8) == 5
+            assert [e.scope_seq for e in recorder.seen[3:]] == [4, 5, 6, 7, 8]
+            assert await rejections(env) == []
+
+    asyncio.run(body())
+
+
+def test_a_fetch_that_cannot_finish_or_find_its_scope_fails(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No runtime, a scope the book does not pull, a key that waits and pages beyond `MAX_ROUNDS` each raise
+    `FetchFailed`: never a part or nothing for the named events."""
+
+    async def body() -> None:
+        world, spec, _head = history(20)
+        wg = spec.default_wg
+        spec.log.add("rotate", "alice", scope="wg", scope_id=wg, epoch=2)
+        world.add_event(wg, 1000, prompt(spec, label="new epoch", epoch=2))  # the head: the begin stops before it
+        async with rig.env(world) as env:
+            inbox, _recorder = await begun(env)
+            world.add_event(wg, 1001, prompt(spec, label="after"))
+            with pytest.raises(FetchFailed, match="key_or_log_waiting"):
+                await inbox.fetch(wg, ("prompt",), after=999, upto=1000, limit=1)
+            async with env.pool.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.inbox_start (scope_id, start_seq) VALUES (%s, 9)", (pid("a/wg/one"),)
+                )
+            with pytest.raises(FetchFailed, match="scope_not_pulled"):
+                await inbox.fetch(pid("a/wg/one"), ("prompt",))
+            world.pull_page = 1
+            monkeypatch.setattr(pull, "MAX_ROUNDS", 1)
+            with pytest.raises(FetchFailed, match="unfinished rounds=1"):
+                await inbox.fetch(wg, ("prompt",), after=3, upto=8)
+            monkeypatch.setattr(pull, "runtime", lambda _context: None)
+            with pytest.raises(FetchFailed, match="no_runtime"):
+                await inbox.fetch(wg, ("prompt",), after=3, upto=8)
+
+    asyncio.run(body())
+
+
+def test_a_result_or_a_chat_below_the_position_is_asked_for_by_name(rig: Rig) -> None:
+    """`operations.results.fetch_named` says a result it cannot fetch and adds nothing (the readers fail closed);
+    `queries.refetch.marked` widens a read of a kind the begin did not load to the start of the begun scope."""
+
+    async def body() -> None:
+        world, spec, head = history(5)
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            await begun(env)
+            original = env.hub.route
+
+            def down(method: str, target: str, body: Any) -> Any:
+                if target.startswith("/v1/device/pull"):
+                    return 503, {"error": "unavailable"}
+                return original(method, target, body)
+
+            env.hub.route = down  # type: ignore[method-assign]
+            operation = pid("operation/o1")
+            await results.fetch_named(env.context, env.pool, wg, {operation: None})
+            assert f"runner.operations result_fetch_failed operation_id={operation} error=" in env.log()
+            task = pid("task/t1")
+            async with env.pool.connection() as conn:
+                assert await refetch.marked(conn, wg, task, ("prompt",)) == refetch.Mark(0, head)
+                assert await refetch.marked(conn, wg, task, ("task.meta",)) is None  # a begin kind: loaded
+                await conn.execute(
+                    "INSERT INTO runner.read_refetch (scope_id, task_tag, from_seq, upto_seq, title_seq)"
+                    " VALUES (%s, %s, 3, %s, 2)",
+                    (wg, refetch.tag(task), head + 5),
+                )
+                assert await refetch.marked(conn, wg, task, ("prompt",)) == refetch.Mark(0, head + 5, 2, None)
 
     asyncio.run(body())
 

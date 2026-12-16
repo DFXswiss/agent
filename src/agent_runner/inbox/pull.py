@@ -100,6 +100,11 @@ class FetchFailed(Exception):
     """Events named for a session start or a read could not be fetched or verified now (module docstring)."""
 
 
+class BeginUnfinished(Exception):
+    """The begin of a scope did not reach the position within `MAX_ROUNDS` pages: it moves nothing (module
+    docstring)."""
+
+
 @dataclass(frozen=True)
 class _Item:
     scope_id: str
@@ -334,6 +339,8 @@ class Inbox:
                 handled += await self._take(run, conn, item, org=org, scope=WG, refreshed=refreshed)
             if not more or not moved or position >= head:  # reached the position: nothing more to ask
                 break
+        else:
+            raise BeginUnfinished(f"rounds={MAX_ROUNDS}")  # never a cursor over state events it did not take
         assert head is not None
         async with conn.transaction():
             await save_cursor(conn, scope_id, head)
@@ -410,6 +417,10 @@ class Inbox:
                         handled += await self._take(run, conn, item, org=org, scope=scope, refreshed=refreshed)
                     if not more or not moved or position >= ceiling:  # reached the ceiling: nothing more to ask
                         break
+                else:
+                    raise FetchFailed(f"unfinished rounds={MAX_ROUNDS}")  # never a part for the whole
+            except FetchFailed:
+                raise
             except (_Held, _Stopped) as waits:
                 raise FetchFailed("key_or_log_waiting" if isinstance(waits, _Held) else "org_stopped") from None
             except Exception as failed:  # the hub, an answer out of contract, a consumer: the named read failed
