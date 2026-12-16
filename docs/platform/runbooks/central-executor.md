@@ -19,8 +19,16 @@ announced a central function.
 
 - **D-538-2, which host runs the central executor - decided 2026-12-12, changed by the owner on 2026-12-16:** the hub host, never a runner device.
   In the owner's words: "nein, zentrale stelle ist [the hub host], niemals ein runner" and "auf [the hub host] löuft der agent api, das ist der hub, das ist die zentrale".
-  The hub host must run the login VMs of the logins (hardware virtualization for Lima, the work image, room for parallel logins, ADR-100).
   Whoever controls the hub host reaches the central executor's keys and the credentials they open (ADR-538 §8, "Compromised hub host").
+- **The login sandbox on the hub host - decided by the owner on 2026-12-16** (ADR-538 §2), in the owner's words (quoted verbatim): "ich kann nicht glauben dass es für sowas eine eigene vm braucht, und wenn dnn kannst ja ne extra lim vm dafür daneben aufbauen".
+  Worked out by the orchestrator under the owner's delegation of that day: the logins of the central executor do not run in nested VMs inside the hub host's VM.
+  Each login runs in its own container on the hub host, which already runs Docker: one container per login, removed with the login, under its own unprivileged user.
+  The container mounts and reaches none of the central executor's keys, the operator's secrets or another login's directory, and has its own network boundary: only the provider's sign-in pages and the login's mailbox, as the outside boundary of the work VMs allows.
+  The token is still created by the login program in the central executor, never in the container.
+  Reason: ADR-100 §3 wants every login in its own browser sandbox, separated from the other logins and from the central executor's keys; a container with its own user and no key mounts gives that separation for the minutes of a login.
+  What it does not give compared to a VM is a kernel of its own: the container shares the hub host's kernel, so an escape through the kernel reaches the hub host; that is the remaining difference.
+  Only if that difference is judged not enough, the login VMs run in a separate Lima VM next to the hub host's VM on the Mac that runs it, reached over the existing internal path and never nested; that needs its own VM definition in the operator's infrastructure records.
+  This is a target: `LOGIN_SANDBOX` has `vm` and `process` today; a container mode is not built yet and is a later step of ADR-538 P4.
 - **D-538-4, still open:** whether Claude Code of the two login ways runs as a process of that host (as built today)
   or in a login VM, like the login's browser.
 - **D-538-1, still open - devices of an organization.**
@@ -40,8 +48,7 @@ announced a central function.
   This runbook does not state that the hub host meets them.
   The hub host is a Lima VM (`vmType: vz`, aarch64, a Linux guest from Lima's `docker-rootful` template with Docker rootful, 8 CPU, 16 GiB) on a Mac Studio M3 Ultra running macOS, with Lima 2.3.0 on the Mac that runs it (the operator's infrastructure records).
   The operator measures the exact releases with `cat /etc/os-release` inside the hub host and `sw_vers` on the Mac that runs it.
-  The login VMs (ADR-100) this runbook expects on the hub host need nested virtualization, because the hub host is itself a vz VM: Apple's Virtualization framework and Lima support it only on M3 or later with macOS 15 or later, with the hub host's VM started with `nestedVirtualization: true` and QEMU in the guest using `-cpu host`.
-  The operator checks whether that holds; otherwise the login VMs run on the Mac that runs the hub host.
+  The hub host is itself a vz VM, so login VMs inside it would need nested virtualization; the owner's decision of 2026-12-16 above rules that out: the logins run in containers on the hub host, or, only if that is judged not enough, in a separate Lima VM next to it on the Mac that runs it.
   The host is the hub host: whoever controls it reaches every credential of the platform and the hub as well (ADR-538 §8, "Compromised central executor" and "Compromised hub host").
   The central executor runs there as a process of its own under an account of its own, shares no key with the hub, and its keys never enter the hub's process (ADR-538 §1).
 - The platform root key is at hand for two steps: the certification and the central certificate
@@ -57,6 +64,7 @@ Keep
 process of the host that holds the keys (ADR-538 §2, ADR-100 §3).
 The login VMs are the host's work VMs of the scope
 `login`; they need no setting of their own.
+On the hub host the logins run in a container each instead (the owner's decision of 2026-12-16, above); that mode of `LOGIN_SANDBOX` is not built yet (a later step of ADR-538 P4), and no login runs in a nested VM there.
 
 Every runner of this release announces the central functions it can take (`central.requests`,
 `central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement

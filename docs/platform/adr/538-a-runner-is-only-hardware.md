@@ -139,7 +139,8 @@ sentence names devices of an organization itself, that sentence holds.
 - **Central executor.**
   A principal of the platform that runs on a host the platform operates – never on a runner
   device; its host must run the login VMs of section 2 (virtualization, the work image, room for parallel logins);
-  by decision D-538-2 of the owner, changed on 2026-12-16 (section 9), it runs on the hub host, never on a runner device, so the hub host must run these login VMs.
+  by decision D-538-2 of the owner, changed on 2026-12-16 (section 9), it runs on the hub host, never on a runner device.
+  There the logins run in a container each, not in nested VMs, by the owner's decision of 2026-12-16 (section 2, the row of the full login's browser).
   It is the only holder of the
   central platform key (section 5), the only holder of any platform key after the strip (P6), and runs every
   function of section 2.
@@ -235,6 +236,16 @@ sentence names devices of an organization itself, that sentence holds.
   - Central executor: The login VMs move with the login: the central executor keeps `LOGIN_SANDBOX=vm` and starts each login's VM on its own host - one VM per login, holding no key of the central executor, isolated from its home, store and keys as today from the runner's - so the browser a person drives through the screen of ADR-106 never runs as a process on the host that holds the keys;
     `vnc.open {kind: "login"}` is routed to the central executor, which serves the VM's `x11vnc` through the tunnel as the runner does today.
     The scope `login` of the work VMs is removed from runner devices with P6.
+    Amended 2026-12-16 by the owner's decision, in the owner's words (quoted verbatim): "ich kann nicht glauben dass es für sowas eine eigene vm braucht, und wenn dnn kannst ja ne extra lim vm dafür daneben aufbauen".
+    Worked out by the orchestrator under the owner's delegation of that day: on the hub host the logins of the central executor do not run in nested VMs inside the hub host's VM.
+    Target: each login runs in its own container on the hub host, which already runs Docker - one container per login, removed with the login, under its own unprivileged user.
+    The container mounts and reaches none of the central executor's keys, the operator's secrets or another login's directory, and has its own network boundary: only the provider's sign-in pages and the login's mailbox, as the outside boundary of the work VMs allows.
+    The token is still created by the login program in the central executor, never in the container.
+    Reason: ADR-100 §3 wants every login in its own browser sandbox, separated from the other logins and, by this section, from the central executor's keys; a container with its own user and no key mounts gives that separation for the minutes of a login.
+    What it does not give compared to a VM is a kernel of its own: the container shares the hub host's kernel, so an escape through the kernel reaches the hub host; that is the remaining difference.
+    Only if that difference is judged not enough, the login VMs run in a separate Lima VM next to the hub host's VM on the Mac that runs it, reached over the existing internal path and never nested.
+    That is the owner's second option in the words above and needs its own VM definition in the operator's infrastructure records.
+    This is a target: `LOGIN_SANDBOX` has `vm` and `process` today; a container mode is not built yet and is a later step of P4 (section 7).
 
 ### 3. Model access through the central model relay
 
@@ -1326,6 +1337,7 @@ path is removed only after every running session moved over by itself.
    By the orchestrator's decisions of 2026-12-15 under the owner's mandate of that day, reversible by the owner, P4 also contains: the GitHub reads with a credential of Q2 (section 2), the CI controller's loop with its GitHub and registry calls (Q3, an amendment of its own within P4), `rules.set` of the level `personal` (Q4) and the Telegram bridge with `telegram.link` (Q5, variant A).
    For Q5 there was no recommendation; the orchestrator chose variant A under the same mandate, as [KONZEPT part D](../KONZEPT.md#d-offen) records.
    Moving live credentials - the App key and registry token of the CI controller, the bot token of the Telegram bridge - is left out of P4.
+   By the owner's decision of 2026-12-16 and the orchestrator's working out under the owner's delegation of that day, P4 also contains the container mode of `LOGIN_SANDBOX` for the logins of the central executor on the hub host (section 2); it is not built yet.
    By rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)) the outcome reads, the branch keeper's reads and the moved-target check named above go to the hub instead (section 4b points 6 and 7), and so does every item of this list ADR-1316 places on the hub.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
@@ -1619,6 +1631,7 @@ path is removed only after every running session moved over by itself.
   isolated from its keys, and `vnc.open {kind: "login"}` is routed to the central executor (section 2).
 - [ADR-100](100-parallel-subscription-logins.md) §3: the login VMs run on the central executor's host, never on a
   runner device (section 2).
+  On the hub host, by the owner's decision of 2026-12-16, each login runs in a container of its own instead, never in a nested VM (target, section 2).
 - [ADR-387](387-tasks-the-system-books-as-completed.md): the central executor reads and reports the pull requests'
   outcome for sessions on platform devices (section 4).
 - [ADR-325](325-dedicated-mac.md) §6a: the operator's MDM connector runs in the central executor; the Mac controller
