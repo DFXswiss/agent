@@ -17,11 +17,10 @@ announced a central function.
 
 **Decisions of the owner** (ADR-538 §9):
 
-- **D-538-2, which host runs the central executor - decided 2026-12-12:** a host of its own, neither the hub host nor
-  any runner device, that runs the login VMs of the logins (hardware virtualization for Lima, the work image, room for
-  parallel logins, ADR-100).
-  Which machine that is has not been named yet: do not install a central executor in
-  production before the owner names it.
+- **D-538-2, which host runs the central executor - decided 2026-12-12, changed by the owner on 2026-12-16:** the hub host, never a runner device.
+  In the owner's words: "nein, zentrale stelle ist [the hub host], niemals ein runner" and "auf [the hub host] löuft der agent api, das ist der hub, das ist die zentrale".
+  The hub host must run the login VMs of the logins (hardware virtualization for Lima, the work image, room for parallel logins, ADR-100).
+  Whoever controls the hub host reaches the central executor's keys and the credentials they open (ADR-538 §8, "Compromised hub host").
 - **D-538-4, still open:** whether Claude Code of the two login ways runs as a process of that host (as built today)
   or in a login VM, like the login's browser.
 - **D-538-1, still open - devices of an organization.**
@@ -34,12 +33,12 @@ announced a central function.
   [platform-release.md](platform-release.md)).
   A runner device of an older release keeps a pending renewal it cannot
   write any more (§5 "A runner device of an older release").
-- The host of D-538-2 meets the prerequisites of a platform device
+- The host of D-538-2, the hub host, meets the prerequisites of a platform device
   ([runner-installation.md §1](runner-installation.md#1-prerequisites)): macOS, Lima, the work image for the login VMs,
   Claude Code at the golden's pin and the `login` extra with Chromium - on this host these are **not** a legacy path:
   the login programs belong to the central executor (ADR-538 §2).
-  The host is hardened as the operator hardens the hub
-  host: whoever controls it reaches every credential of the platform (ADR-538 §8, "Compromised central executor").
+  The host is the hub host: whoever controls it reaches every credential of the platform and the hub as well (ADR-538 §8, "Compromised central executor" and "Compromised hub host").
+  The central executor runs there as a process of its own under an account of its own, shares no key with the hub, and its keys never enter the hub's process (ADR-538 §1).
 - The platform root key is at hand for two steps: the certification and the central certificate
   ([platform-root-key.md](platform-root-key.md)).
 
