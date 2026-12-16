@@ -28,7 +28,7 @@ tasks on 2026-12-16):
   notification at all, so the copies have none either: production's notifications per user are unknown here, and no
   call's figure rests on a notification count.
 - Every task belongs to one owner, the writer, and one workgroup: production spreads tasks over many people and
-  workgroups, so the reads per user or workgroup (V12, M7) see all 1,625 tasks at once, and V7's scheduler reads every
+  workgroups, so the reads per user or workgroup (V12, V14) see all 1,625 tasks at once, and V7's scheduler reads every
   device of the one workgroup with all its sessions.
 - Tables the scene leaves empty: every call except V3 reads some, on no rows, where production has rows whose number
   is not known here (no production figures, `docs/platform/hub-call-inventory.md`). Found mechanically on 2026-12-16:
@@ -54,7 +54,7 @@ tasks on 2026-12-16):
   - V8 (1): a point lookup (`agent`).
   - V12 (8): per task of its 200 (`pr_link` three times, `task_key`, `task_mode`, `monitor`, `work_log`, the
     reader's `task_pin`), point lookups (`operation` by the task's request, `agent`).
-  - M7 (5): per task of its 50 and of their child tasks (`pr_link` three times, `task_key`, `task_mode`, `monitor`,
+  - V14 (5): per task of its 50 and of their child tasks (`pr_link` three times, `task_key`, `task_mode`, `monitor`,
     `work_log`).
   - M8 (2): per user (`host_bridge`, `host_release`).
   - V7 (20): per task (its new task's `pr_link`, `operation`, `task_key`, `task_mode`, `monitor`, `work_log`,
