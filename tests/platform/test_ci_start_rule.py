@@ -483,8 +483,9 @@ def light_group(data: dict[Any, Any]) -> str:
 
 def _light_trigger_breaches(name: str, on: dict[str, Any]) -> list[str]:
     """A light workflow has exactly the shared triggers: a dispatch with the inputs `pr` and `head` and a push to
-    exactly develop, staging and main. No `pull_request`: the release pull requests take the result of their head's
-    push run (ADR-957)."""
+    exactly develop, staging and main, and for a workflow of `QUEUE_FILES` also the merge queue of develop, exactly
+    `QUEUE_TRIGGER` (ADR-1458). No `pull_request`: the release pull requests take the result of their head's push run
+    (ADR-957)."""
     allowed = LIGHT_TRIGGERS | ({"merge_group"} if name in QUEUE_FILES else set())
     found = [f"{name}: trigger {event} not allowed in a light workflow" for event in sorted(set(on) - allowed)]
     if name in QUEUE_FILES and on.get("merge_group") != QUEUE_TRIGGER:
@@ -3259,7 +3260,8 @@ def test_the_docs_state_the_gate_s_long_lived_head_check(relative: str) -> None:
 CASE_RULE = (
     "GitHub compares expressions and concurrency group names without case. So the light jobs' first step runs for "
     "every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for "
-    "`develop`, `staging` or `main`, a dispatch only for the head the gate checked; no other event is a trigger (an "
+    "`develop`, `staging` or `main`, a dispatch only for the head the gate checked, a `merge_group` run only for a "
+    "branch `gh-readonly-queue/develop/...` (ADR-1458); no other event is a trigger (an "
     "added one would skip the job, so the tests pin the triggers). The guard's `head_branch` check "
     "compares without case as well (its job only reads the pull request). Branch names must therefore not be a case "
     "variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such "

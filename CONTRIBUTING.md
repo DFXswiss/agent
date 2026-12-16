@@ -159,7 +159,8 @@ The review does not change files.
   Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head".
   There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
   GitHub compares expressions and concurrency group names without case.
-  So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked; no other event is a trigger (an added one would skip the job, so the tests pin the triggers).
+  So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked,
+  a `merge_group` run only for a branch `gh-readonly-queue/develop/...` (ADR-1458); no other event is a trigger (an added one would skip the job, so the tests pin the triggers).
   The guard's `head_branch` check compares without case as well (its job only reads the pull request).
   Branch names must therefore not be a case variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such as `fix/A` and `fix/a`): their runs would share concurrency groups and cancel each other.
   A pull request from a case variant of a release branch of this repository (such as `Develop` into `staging`) passes the job condition of `a38 pr event`, which GitHub compares without case, but its first step compares in bash, with case, and fails before anything else, and `release source branch` fails it in its first step as well;

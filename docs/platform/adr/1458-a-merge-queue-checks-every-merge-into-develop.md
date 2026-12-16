@@ -1,7 +1,7 @@
 # ADR-1458: A merge queue checks every merge into develop on its merge result
 
 Status: Accepted (2026-12-16), on the owner's order "alles fixen" after develop turned red; the ruleset step of section 4 is a person's.
-Amends [ADR-902](902-no-ci-before-review-1.md) (the event `merge_group`, refused there, is allowed for `platform-pr-check` alone) and [ADR-957](957-fewer-ci-runs-per-head.md) (the canceller leaves the merge queue's branches alone).
+Amends [ADR-902](902-no-ci-before-review-1.md) (the event `merge_group`, refused there, is allowed for `platform-pr-check` alone) and [ADR-957](957-fewer-ci-runs-per-head.md) (`platform-pr-check` also runs on the merge queue, and the canceller leaves the queue's branches alone).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no

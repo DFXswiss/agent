@@ -86,16 +86,18 @@ and the pull request through the API, check out no code of it and build or test 
    `pull_request` trigger at all and no `labeled` trigger.
    Their triggers: `workflow_dispatch` with the inputs `pr` and
    `head` (required) and `push` to exactly develop, staging and main.
+   `platform-pr-check.yml` alone also runs on `merge_group` (`types: [checks_requested]`, `branches: [develop]`), the merge queue of develop, which a pull request enters only at its merge, after both reviews ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
    A release pull request takes the result of the
    push run of its head's commit, the tip of `develop` or `staging` ([ADR-957](957-fewer-ci-runs-per-head.md)).
    The job
-   condition is exactly
+   condition is exactly (the same in both light workflows; the `merge_group` part never fires in `platform-static.yml`, which does not name the event)
 
    ```yaml
    if: >-
      (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
      github.ref == 'refs/heads/main')) ||
-     github.event_name == 'workflow_dispatch'
+     github.event_name == 'workflow_dispatch' ||
+     (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
    ```
 
    and a first step, before the checkout, that fails a dispatch whose `inputs.head != github.sha`.
@@ -110,7 +112,8 @@ and the pull request through the API, check out no code of it and build or test 
    The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly `runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression).
 
    GitHub compares expressions and concurrency group names without case.
-   So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked; no other event is a trigger (an added one would skip the job, so the tests pin the triggers).
+   So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked,
+   a `merge_group` run only for a branch `gh-readonly-queue/develop/...` (ADR-1458); no other event is a trigger (an added one would skip the job, so the tests pin the triggers).
    The guard's `head_branch` check compares without case as well (its job only reads the pull request).
    Branch names must therefore not be a case variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such as `fix/A` and `fix/a`): their runs would share concurrency groups and cancel each other.
    A pull request from a case variant of a release branch of this repository (such as `Develop` into `staging`) passes the job condition of `a38 pr event`, which GitHub compares without case, but its first step compares in bash, with case, and fails before anything else, and `release source branch` fails it in its first step as well;
