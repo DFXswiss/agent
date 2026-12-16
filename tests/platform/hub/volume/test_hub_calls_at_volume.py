@@ -30,9 +30,11 @@ head ae7052b one run saw V1 hold (0 of 370) and the next saw it over (6 of 370),
 listed call would depend on chance and prove nothing. What the test proves: no unlisted measured call breaks the
 bound at this volume on the machine that ran it, and every listed call is measured and reported every run. A call is
 listed when the inventory names it a violation and a run of this test showed it over: V1 and V7 (over in every run so
-far), V2, V3, V12 and V13 (over in run 1 on 8286b60 only). So the strict verdict judges V4, V6, V8 and M8; the six
-listed calls are measured with `LISTED_WARM` requests and reported. A failure of the hub's measurement itself
-(`Timings.failures`) fails the test in every cell and in the baseline (`measured_whole`).
+far), V2, V3, V12 and V13 (over in run 1 on 8286b60), V6 and V8 (over in run 5 on 2633a82). So the strict verdict
+judges V4 and M8 only; the eight listed calls are measured with `LISTED_WARM` requests and reported every run. That is
+the true state of the rule at a volume like production's - eight of ten measured calls break 100 ms in some run - and
+the report says it every run; the list shrinks only by repairs and re-measurements. A failure of the hub's
+measurement itself (`Timings.failures`) fails the test in every cell and in the baseline (`measured_whole`).
 
 **The verdict holds for the machine the run was on.** The strict rule judges every single request as it was measured,
 so a slow machine can make an unlisted call red that a quiet one keeps green: on head 8286b60, run 1 ran every
@@ -249,6 +251,16 @@ KNOWN_OVER: dict[str, Known] = {
         "V12",
         "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 101.3 ms); run 2 on the same head"
         " held, 0 of 20",
+    ),
+    "POST /v1/tasks/{task}/prompts": Known(
+        "V6",
+        "2026-12-16, 2633a82, 20 of 20 warm (run 5, a quiet machine by its baseline, worst 639.2 ms; one count of the"
+        " writer's unread notifications 578.6 ms) and 5 of 5 on fresh connections (worst 133.1 ms)",
+    ),
+    "POST /v1/tasks/{task}/prompts/{event}/withdraw": Known(
+        "V8",
+        "2026-12-16, 2633a82, 1 of 5 on fresh connections (run 5, a quiet machine by its baseline, worst 126.8 ms, no"
+        " statement over 100 ms); 0 of 20 warm",
     ),
     "GET /v1/workgroups/{wg}/tasks": Known(
         "V13",

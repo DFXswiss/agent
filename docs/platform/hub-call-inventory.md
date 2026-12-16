@@ -37,9 +37,11 @@ Cells (as the pull requests name them): warm, a request to a running hub; audit 
 Figures are median, p95 and the slowest request, with the number of requests over 100 ms; "Repair" is the pull request that repairs it, or none yet.
 
 The volume test of #1382 (`tests/platform/hub/volume/test_hub_calls_at_volume.py`, 2026-12-16) measured ten calls at 12,035,898 audit rows, 5,385,500 session transitions and 1,625 tasks on a work VM with 8 CPUs, in two cells: warm, and on fresh connections of the hub's pool (the page cache warm in both).
-Its runs: run 1 and run 2 on head 8286b60, run 3 on head a9246d0; per cell an entry gives the requests over 100 ms of those sent, the slowest request and the slowest statement, as "warm / fresh".
+Its runs: run 1 and run 2 on head 8286b60, run 3 on head a9246d0, run 4 on head bc562fb, run 5 on head 2633a82; per cell an entry gives the requests over 100 ms of those sent, the slowest request and the slowest statement, as "warm / fresh".
 Run 1 ran on a machine slow overall: V1's 30 reads of context objects took 84.3 ms in all, against 7.4 ms in run 2; that run had no machine baseline yet (run 3 has one: `SELECT 1` median 0.12 ms, an indexed read median 0.14 ms).
 Whether a request over 100 ms seen only in run 1 is the code or the machine is not known; a run on a dedicated runner decides.
+Run 4 gave no figures and no verdict on 100 ms: `POST /v1/tasks` answered `429 rate_limited`, because the hub's rate limiter refills with the test's clock, which stands still (the test lifts the limit since 2633a82).
+Run 5 ran on a quiet machine by its baseline (`SELECT 1` median 0.11 ms, worst 0.29 ms; an indexed read median 0.16 ms, worst 0.45 ms), with 370 warm requests for V1, V2, V3, V7, V12 and V13 and 20 for the others.
 
 ### V1
 
@@ -51,7 +53,8 @@ Whether a request over 100 ms seen only in run 1 is the code or the machine is n
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 105 to 155 ms, 0 of 370 in one run and 6 of 370 in the next (slowest 154.7 ms); the request runs about 106 statements, their sum and single stalls of one of them (a read of context objects 88.7 ms) make the violation.
 - Measured: 2026-12-16 by #1382 (head ae7052b), with the volume test `tests/platform/hub/volume/test_hub_calls_at_volume.py`, two runs on one work VM.
 - Volume test of #1382, warm / fresh: run 1 32 of 370, 252.2 ms, statement 67.1 ms / 5 of 5, 154.0 ms, 14.1 ms; run 2 5 of 370, 148.7 ms, 42.4 ms / 0 of 5, 94.3 ms, 9.6 ms; run 3 2 of 370, 110.2 ms, 52.8 ms / 1 of 5, 105.6 ms, 10.9 ms.
-- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0; over 100 ms in every run, from the sum of about 100 statements, none of them over 100 ms.
+- Volume test of #1382, run 5, warm / fresh: 9 of 370, 159.4 ms, statement 60.6 ms / 1 of 5, 115.2 ms, 10.6 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82; over 100 ms in every run, from the sum of about 100 statements, none of them over 100 ms.
 - Repair: none yet; #1341 (merged 2026-12-16) repaired the warm cell (296 ms before).
 
 ### V2
@@ -62,7 +65,8 @@ Whether a request over 100 ms seen only in run 1 is the code or the machine is n
 - Volume: as V1; the `move_after_turn` cell at 4,010,980 audit rows and 7,824 sessions in 902 tasks.
 - Measured: 2026-12-16 by #1341 (head 517dbfd); the `move_after_turn` cell 2026-12-15 by #1190 (head 422a84d, merged 2026-12-15); KONZEPT part D, same row as V1.
 - Volume test of #1382, one transition, warm / fresh: run 1 1 of 20, 121.0 ms, statement 23.1 ms / 3 of 5, 126.8 ms, 27.3 ms; run 2 0 of 20, 74.6 ms, 46.2 ms / 0 of 5, 41.0 ms, 3.7 ms; run 3 0 of 20, 66.5 ms, 20.4 ms / 0 of 5, 45.7 ms, 3.5 ms.
-- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0.
+- Volume test of #1382, run 5, warm / fresh: 0 of 370, 93.1 ms, statement 57.2 ms / 0 of 5, 53.6 ms, 4.0 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82.
 - Not known: whether the requests over 100 ms of run 1, on a machine slow overall, are the code or the machine; a run on a dedicated runner decides.
 - Repair: none yet.
 
@@ -73,8 +77,9 @@ Whether a request over 100 ms seen only in run 1 is the code or the machine is n
 - Warm 19 ms and audit cold 41 ms (slowest 58 ms) hold.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Volume test of #1382, warm / fresh: run 1 1 of 20, 100.3 ms, statement 21.3 ms / 0 of 5, 33.1 ms, 5.0 ms; run 2 0 of 20, 31.2 ms, 6.2 ms / 0 of 5, 20.0 ms, 4.0 ms; run 3 0 of 20, 63.4 ms, 4.1 ms / 0 of 5, 23.0 ms, 4.0 ms.
-- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0.
-- Not known: whether the request over 100 ms of run 1, on a machine slow overall, is the code or the machine; a run on a dedicated runner decides.
+- Volume test of #1382, run 5, warm / fresh: 1 of 370, 108.1 ms, statement 9.8 ms / 0 of 5, 24.7 ms, 4.4 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82.
+- Not known: whether a single request over 100 ms (run 1 on a slow machine, run 5 on a quiet one, no statement over 100 ms) is the code or the machine; a run on a dedicated runner decides.
 - Repair: none yet.
 
 ### V4
@@ -84,7 +89,8 @@ Whether a request over 100 ms seen only in run 1 is the code or the machine is n
 - Warm 9 ms and audit cold 41 ms hold.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Volume test of #1382, warm / fresh: run 1 0 of 20, 37.8 ms, statement 3.6 ms / 0 of 5, 29.8 ms, 2.1 ms; run 2 0 of 20, 22.8 ms, 1.7 ms / 0 of 5, 20.4 ms, 1.5 ms; run 3 0 of 20, 24.5 ms, 1.4 ms / 0 of 5, 21.9 ms, 1.6 ms.
-- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0; it held in both cells of every run, so its violation stays the fully cold cell of #1341.
+- Volume test of #1382, run 5, warm / fresh: 0 of 20, 30.7 ms, statement 2.2 ms / 0 of 5, 27.3 ms, 1.8 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82; it held in both cells of every run, so its violation stays the fully cold cell of #1341.
 - Repair: none yet.
 
 ### V5
@@ -102,7 +108,14 @@ Whether a request over 100 ms seen only in run 1 is the code or the machine is n
 - Cells over 100 ms, when it creates a main session: warm 1 of 50 (slowest 148 ms); audit cold 109 ms, p95 119 ms, 15 of 20; fully cold 380 ms, p95 424 ms, 10 of 10.
 - Volume and measurement: as V1 (#1341, 2026-12-16), with 150 tasks of other devices whose newest main session ended.
 - Volume test of #1382, a follow-up to a live main session, warm / fresh: run 1 0 of 20, 69.9 ms, statement 10.8 ms / 0 of 5, 66.9 ms, 4.0 ms; run 2 0 of 20, 49.2 ms, 4.4 ms / 0 of 5, 45.5 ms, 2.8 ms; run 3 0 of 20, 52.3 ms, 4.4 ms / 0 of 5, 46.6 ms, 3.9 ms.
-- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0; it held in both cells of every run, so its violation stays the cells of #1341.
+- Cells over 100 ms, a follow-up while the device is offline (volume test of #1382, run 5): warm 20 of 20, slowest 639.2 ms; on fresh connections 5 of 5, slowest 133.1 ms.
+- Volume test of #1382, run 5, warm / fresh: 20 of 20, 639.2 ms, statement 578.6 ms / 5 of 5, 133.1 ms, 80.0 ms; the slowest request ran 67 statements in 630.5 ms, 578.6 ms of them one `SELECT count(*) FROM hub.notification WHERE recipient_id = %s AND read_at IS NULL AND org_id IS NOT NULL`.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82; in runs 1 to 3 the device was online and the call held in both cells.
+- Cause, as far as measured: a prompt to a session without an online device writes `prompt.waiting_for_device` (`agent_hub.tasks.service.notify_waiting`), and the route then counts the recipient's unread notifications (`agent_hub.notifications.rules.publish_rows`, `agent_hub.push.store.unread`).
+- In run 5 the device was offline because V2's 375 outbox pushes moved the test's clock by 0.3 s each (112.5 s) past the presence window of 30 s; in runs 1 to 3, 25 pushes moved it 7.5 s.
+- The scene's writer owns all 1,625 tasks, and the template gives it 1,611 unread `prompt.waiting_for_device`, copied with each task: 2,617,875 unread rows of one recipient (measured at 50 tasks: 80,550 = 1,611 × 50).
+- The count reads every row of the recipient (index `notification_recipient (recipient_id, created_at DESC, id DESC)`; no index covers `read_at` or `org_id`), measured on 2633a82 through the hub's pool: 1,000 unread 0.39 ms (index scan), 10,000 1.29 ms (bitmap heap scan), 100,000 7.50 ms (parallel seq scan), each median of 30.
+- The same statement runs in `GET /v1/me`, in the marking of notifications as read and after every route that writes notifications; nothing removes a notification except the cleanup of an orphaned user (`agent_hub.auth.jobs.USER_ROWS`), and no fixed limit bounds them.
 - Repair: none yet.
 
 ### V7
@@ -113,7 +126,8 @@ Whether a request over 100 ms seen only in run 1 is the code or the machine is n
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 1 of 370 in one run and 3 of 370 in the next (slowest 200.0 ms), from single stalls of one statement (a read of credentials and their pool 105.8 ms).
 - Measured: 2026-12-16 by #1382 (head ae7052b), as V1.
 - Volume test of #1382, warm / fresh: run 1 51 of 370, 267.5 ms, statement 98.4 ms / 5 of 5, 120.6 ms, 4.7 ms; run 2 4 of 370, 123.5 ms, 49.9 ms / 0 of 5, 94.6 ms, 3.5 ms; run 3 1 of 370, 119.0 ms, 52.3 ms / 0 of 5, 70.5 ms, 2.9 ms.
-- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0; over 100 ms in every run, from the sum of about 124 statements, none of them over 100 ms.
+- Volume test of #1382, run 5, warm / fresh: 6 of 370, 173.8 ms, statement 91.4 ms / 0 of 5, 73.3 ms, 3.1 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82; over 100 ms in every run, from the sum of about 124 statements, none of them over 100 ms.
 - Repair: none yet.
 
 ### V8
@@ -123,7 +137,10 @@ Whether a request over 100 ms seen only in run 1 is the code or the machine is n
 - Warm 22 ms and audit cold 39 ms hold.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Volume test of #1382, warm / fresh: run 1 0 of 20, 47.0 ms, statement 4.9 ms / 0 of 5, 64.1 ms, 5.3 ms; run 2 0 of 20, 31.1 ms, 3.5 ms / 0 of 5, 42.9 ms, 4.9 ms; run 3 0 of 20, 34.9 ms, 3.9 ms / 0 of 5, 30.8 ms, 3.9 ms.
-- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0; it held in both cells of every run, so its violation stays the fully cold cell of #1341.
+- Cells over 100 ms, volume test of #1382, run 5: on fresh connections 1 of 5, slowest 126.8 ms, no statement over 100 ms.
+- Volume test of #1382, run 5, warm / fresh: 0 of 20, 39.2 ms, statement 4.2 ms / 1 of 5, 126.8 ms, 4.3 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82 (a quiet machine by its baseline).
+- Not known: whether the single request over 100 ms on a fresh connection is the code (a cold plan cache) or the machine; a run on a dedicated runner decides.
 - Repair: none yet.
 
 ### V9
@@ -160,7 +177,8 @@ Whether a request over 100 ms seen only in run 1 is the code or the machine is n
 - Call: `GET /v1/orgs/{org}/session-starts`.
 - Cells over 100 ms: warm in run 1 of the volume test of #1382, 1 of 20, slowest 101.3 ms.
 - Volume test of #1382, warm / fresh: run 1 1 of 20, 101.3 ms, statement 15.5 ms / 0 of 5, 51.0 ms, 13.6 ms; run 2 0 of 20, 48.6 ms, 12.2 ms / 0 of 5, 37.0 ms, 9.6 ms; run 3 0 of 20, 33.9 ms, 9.1 ms / 0 of 5, 32.8 ms, 9.3 ms.
-- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0.
+- Volume test of #1382, run 5, warm / fresh: 2 of 370, 111.6 ms, statement 46.8 ms / 0 of 5, 41.5 ms, 9.2 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82 (over again on a quiet machine).
 - Before: 1,000 requests, median 31.3 ms, p99 47.4 ms, slowest 50.9 ms, measured by #1300 (merged 2026-12-15) on its scene; until #1382 this call was the entry M6 (held in every measured cell).
 - Not known: whether the request over 100 ms of run 1, on a machine slow overall, is the code or the machine; a run on a dedicated runner decides.
 - Repair: none yet.
@@ -170,7 +188,8 @@ Whether a request over 100 ms seen only in run 1 is the code or the machine is n
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`).
 - Cells over 100 ms: warm in run 1 of the volume test of #1382, 1 of 20, slowest 144.4 ms, of which one `COMMIT` took 121.2 ms.
 - Volume test of #1382, warm / fresh: run 1 1 of 20, 144.4 ms, statement 121.2 ms / 0 of 5, 33.0 ms, 6.1 ms; run 2 0 of 20, 26.3 ms, 4.2 ms / 0 of 5, 24.3 ms, 4.3 ms; run 3 0 of 20, 25.4 ms, 3.9 ms / 0 of 5, 17.4 ms, 3.7 ms.
-- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0.
+- Volume test of #1382, run 5, warm / fresh: 0 of 370, 30.0 ms, statement 4.6 ms / 0 of 5, 30.0 ms, 5.6 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82.
 - Before: 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms, measured by #1300 (merged 2026-12-15) on its scene; until #1382 this call was the entry M7 (held in every measured cell).
 - Not known: whether the request over 100 ms of run 1, on a machine slow overall, is the code or the machine (the `COMMIT` of 121.2 ms points to the disk of that machine, which proves nothing); a run on a dedicated runner decides.
 - Repair: none yet.
@@ -211,7 +230,8 @@ There is no M6 and no M7 since #1382: those two calls went over 100 ms in run 1 
 
 - Call: `GET /v1/me/host`.
 - Volume test of #1382 (section [Violations](#violations)), warm / fresh: run 1 0 of 20, 25.6 ms, statement 2.2 ms / 0 of 5, 19.0 ms, 2.3 ms; run 2 0 of 20, 17.3 ms, 1.4 ms / 0 of 5, 12.7 ms, 2.8 ms; run 3 0 of 20, 11.9 ms, 1.0 ms / 0 of 5, 13.6 ms, 1.3 ms.
-- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0: the current code per request at a volume like production's, so the call is no longer only partly measured.
+- Volume test of #1382, run 5, warm / fresh: 0 of 20, 23.5 ms, statement 2.1 ms / 0 of 5, 20.3 ms, 4.7 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82: the current code per request at a volume like production's, so the call is no longer only partly measured.
 - Before, as the entry P3 until #1382: measured warm by #1199 on the hub suite's scene (small), work VM with 4 vCPU; on the code of fc514f6, before #1199's recording, 160.8 ms in an earlier three-run measurement (300 requests per call and run) and a slowest request of 128.8 ms in the run at 2147f95; after the recording the slowest request of that run 43.1 ms.
 - Not measured: a cold page cache; the cause of the slow requests on the code before #1199 is not examined.
 
