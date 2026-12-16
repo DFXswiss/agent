@@ -38,7 +38,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Measured per request: 19 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 that held in every measured cell.
 - Partly measured: 7 rows.
 - Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- #1415 measured six routes: the violation [V14](#v14) and the held calls [M10](#m10), [M11](#m11), [M12](#m12), [M13](#m13) and [M14](#m14).
+- #1415 measured seven routes: the violation [V14](#v14) and the held calls [M10](#m10), [M11](#m11), [M12](#m12), [M13](#m13), [M14](#m14) and [M15](#m15).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 - Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
 - Partly measured: 4 rows.
@@ -429,6 +429,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - With the rollups and back-fills done and the pass 10 minutes back: median 18.4 → 19.1 ms, slowest 21.5 → 22.5 ms.
 - Volume and source: as M13.
 
+### M15
+
+- Call: `GET /v1/device/workgroups/{wg}/metrics` of a work VM's `cpu_ratio` over 6 hours, step 60 s, from the raw samples: 20 warm requests, median 7.9 ms, slowest 9.6 ms (before #1415: median 10.3 ms, slowest 12.4 ms).
+- Volume and source: as V14, measured by #1415 on a work VM with 2 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only before its repair, only on a small scene, or only as a percentile: neither a violation of the current code nor held at a volume like production's.
@@ -781,7 +786,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/device/vault/items/{id}/use` | device | plain | not measured |
 | WEBSOCKET | `/v1/device/vnc/{request}` | device | websocket | open, section 5 |
 | GET | `/v1/device/workgroups/{wg}/audit` | device | plain | not measured |
-| GET | `/v1/device/workgroups/{wg}/metrics` | device | plain | not measured |
+| GET | `/v1/device/workgroups/{wg}/metrics` | device | plain | holds [M15](#m15) |
 | GET | `/v1/device/workgroups/{wg}/operations` | device | plain | not measured |
 | GET | `/v1/device/workgroups/{wg}/tasks` | device | plain | not measured |
 | GET | `/v1/device/workgroups/{wg}/usage` | device | plain | not measured |
