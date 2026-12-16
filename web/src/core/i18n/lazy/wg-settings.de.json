@@ -28,7 +28,7 @@
   "conflict.overwrite": "Meine trotzdem speichern",
   "failed": "Speichern fehlgeschlagen: {reason}",
   "merge.legend": "Regeln für das Mergen (freiwillig)",
-  "merge.hint": "Standardmäßig aus: dann entscheiden nur die Regeln von GitHub. Die Merges des Hubs müssen jede hier gesetzte Regel erfüllen; kein Agent und keine Session merget.",
+  "merge.hint": "Standardmässig aus: dann entscheiden nur die Regeln von GitHub. Die Merges des Hubs müssen jede hier gesetzte Regel erfüllen; kein Agent und keine Session merget.",
   "merge.verdicts": "Nötige bestandene Prüfurteile von Review-Sessions",
   "merge.profile": "Profil dieser Sessions",
   "merge.approvals": "Nötige zustimmende GitHub-Reviews",
