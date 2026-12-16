@@ -102,18 +102,26 @@ def test_the_records_come_from_the_executors_central_secrets(monkeypatch: pytest
     for opened in (registry, app, gone):
         held.held[(opened.kind, opened.name)] = opened
     monkeypatch.setattr(tasks, "central_secrets", lambda context: held)
-    assert buildseams.record(None, secrets.REGISTRY, "registry-1.docker.io") == {
+    assert buildseams.record(None, secrets.REGISTRY, "registry-1.docker.io", "b1") == {
         "secret": "t",
         "username": "u",
         "token_host": "a.io",
     }
-    assert buildseams.record(None, secrets.APP, "example-builds") == {"secret": "pem", "app_id": 12345}
-    for kind, name in ((secrets.APP, "removed-app"), (secrets.APP, "other"), (secrets.REGISTRY, "other.io")):
+    assert buildseams.record(None, secrets.APP, "example-builds", "b1") == {"secret": "pem", "app_id": 12345}
+    missing = ((secrets.APP, "removed-app"), (secrets.APP, "other"), (secrets.REGISTRY, "other.io"))
+    for kind, name in missing:  # no answer of the hub read since the build missed it
+        with pytest.raises(builds.Refused, match=builds.UNREACHABLE):
+            buildseams.record(None, kind, name, "b1")
+    held.take([])  # a read of the hub's answer after the build missed them
+    for kind, name in missing:
         with pytest.raises(builds.Refused, match=buildseams.RECORD_MISSING):
-            buildseams.record(None, kind, name)
+            buildseams.record(None, kind, name, "b1")
+    buildseams.keep(None, [])
+    assert held.needed == {}
     monkeypatch.setattr(tasks, "central_secrets", lambda context: None)  # no central secrets on this installation
     with pytest.raises(builds.Refused, match=buildseams.RECORD_MISSING):
-        buildseams.record(None, secrets.APP, "example-builds")
+        buildseams.record(None, secrets.APP, "example-builds", "b1")
+    buildseams.keep(None, [])
 
 
 def test_the_archive_channel_is_not_built() -> None:
@@ -271,17 +279,97 @@ def test_the_pass_needs_a_desired_state_the_setting_and_the_role(
 
 
 def test_the_steps_of_an_executor_read_its_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    records = {
+    records: dict[tuple[str, str], Mapping[str, Any]] = {
         ("github_app", "example-builds"): {"secret": KEY.decode(), "app_id": 12345},
         ("registry_token", "registry-1.docker.io"): {"secret": "t", "username": "u", "token_host": "auth.docker.io"},
     }
-    monkeypatch.setattr(buildseams, "record", lambda context, kind, name: records[(kind, name)])
+    asked: list[str] = []
+
+    def record(context: Any, kind: str, name: str, build: str) -> Mapping[str, Any]:
+        asked.append(build)
+        return records[(kind, name)]
+
+    monkeypatch.setattr(buildseams, "record", record)
     context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
-    steps = buildrun.steps_of(context, buildrun.state_of(context))
+    steps = buildrun.steps_of(context, buildrun.state_of(context), "b1")
     rule = {**RULE, "registry": "registry-1.docker.io"}
     reads = steps.reads(rule)
     assert isinstance(reads, buildrun.AppReads)
     assert reads.app_id == 12345
     registry = steps.registry(rule)
     assert registry.host == "registry-1.docker.io"  # type: ignore[attr-defined]
+    assert asked == ["b1", "b1"]  # the records are asked for the order's build
     assert buildrun.state_of(context) is buildrun.state_of(context)
+
+
+def _executor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub) -> tuple[Any, secrets.CentralSecrets]:
+    """A central executor whose daemon just started: its central secrets hold no answer of the hub yet."""
+    context = _context(tmp_path, monkeypatch, hub)
+    context.config.platform_root_key = _root_context().config.platform_root_key
+    fresh = secrets.CentralSecrets(root_public=b"r" * 32, device="d", kem=X25519PrivateKey.generate())
+    monkeypatch.setattr(tasks, "central_secrets", lambda found: fresh)
+    return context, fresh
+
+
+def _judge(build: str, attempt: int) -> dict[str, Any]:
+    return {
+        "build_id": build,
+        "rule": buildrule.sign(ROOT, FIELDS),
+        "head": HEAD,
+        "state": "judge",
+        "step": "judge",
+        "attempt": attempt,
+    }
+
+
+def _reported(hub: Hub) -> list[tuple[str, str | None]]:
+    return [(body["outcome"], body["reason"]) for body in hub.posted]
+
+
+class SecretsHub:
+    """The hub's answer to the executor's read of its central secrets."""
+
+    def __init__(self, failing: bool = False) -> None:
+        self.failing = failing
+
+    async def request(self, method: str, target: str, body: Any = None) -> Any:
+        if self.failing:
+            raise HubTransportError("down")
+        return {"secrets": []}
+
+
+def test_an_executor_restart_with_an_ordered_step_waits_for_the_hubs_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = Hub()
+    context, held = _executor(tmp_path, monkeypatch, hub)
+    _step(context, {"central": {"builds": [_judge("b1", 0)]}})  # the build pass runs before the relay's first read
+    assert _reported(hub) == [(builds.UNREACHABLE, None)]
+    with pytest.raises(HubTransportError):
+        asyncio.run(secrets.refresh(held, SecretsHub(failing=True)))
+    _step(context, {"central": {"builds": [_judge("b1", 1)]}})  # a failed read settles nothing
+    assert _reported(hub)[-1] == (builds.UNREACHABLE, None)
+    asyncio.run(secrets.refresh(held, SecretsHub()))  # an answer without the record
+    _step(context, {"central": {"builds": [_judge("b1", 2)]}})
+    assert _reported(hub)[-1] == ("error", buildseams.RECORD_MISSING)
+    _step(context, {"central": {"builds": []}})
+    assert held.needed == {}  # the build is no longer ordered
+
+
+def test_a_record_stored_just_before_the_order_is_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub()
+    context, held = _executor(tmp_path, monkeypatch, hub)
+    asyncio.run(secrets.refresh(held, SecretsHub()))  # read before the operator stored the record
+    _step(context, {"central": {"builds": [_judge("b1", 0)]}})
+    assert _reported(hub) == [(builds.UNREACHABLE, None)]  # the answer held is older than the order
+    app = secrets.Opened("i2", secrets.APP, "example-builds", 1, KEY.decode(), app_id=12345)
+    held.held[(app.kind, app.name)] = app  # the relay's next read brings the record
+    asyncio.run(secrets.refresh(held, SecretsHub()))
+
+    async def head(self: buildrun.AppReads, repo: str, branch: str) -> str | None:
+        assert (self.app_id, repo, branch) == (12345, REPO, "release/1")
+        return "b" * 40
+
+    monkeypatch.setattr(buildrun.AppReads, "head", head)
+    _step(context, {"central": {"builds": [_judge("b1", 1)]}})
+    assert _reported(hub)[-1] == (builds.HEAD_MOVED, None)  # the record was taken and the head read with it

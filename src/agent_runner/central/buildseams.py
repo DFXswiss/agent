@@ -9,9 +9,12 @@ Each is read here and nowhere else:
 - `refusal`, `conflict` - the content check of a rule with the cores of the package catalogue (`vm_size.ALL_SIZES`) and
   the check across the rules in force (`buildrule.rule_refusal`, `buildrule.conflict`).
 - `record` - the newest opened body of a central record of the kinds `registry_token` and `github_app` sealed to this
-  executor (`agent_runner.relay.secrets.CentralSecrets`, read by the executor's relay task): `{secret, username,
-  token_host}` or `{secret, app_id}`. Without the record, or on an installation that holds no central secrets, the
-  step is refused `record_missing`.
+  executor (`agent_runner.relay.secrets.CentralSecrets`, read by the executor's relay task every 30 seconds and on a
+  changed desired state, so possibly after the build's pass): `{secret, username, token_host}` or `{secret, app_id}`.
+  Without the record the step is refused `unreachable`, which the hub orders again (at most five times), while the
+  executor has read no answer of the hub since the build first missed it (after a restart, or when the operator stored
+  the record just before the order: `CentralSecrets.settled`); after such a read, or on an installation that holds no
+  central secrets, it is refused `record_missing`. `keep` forgets the builds no longer ordered.
 - `channel_ready` - the archive channel of this executor carries archives (ADR-538 section 4b point 3). Its transport,
   the executor's TLS front of D-538-6, is not built: `channel_ready` is False, so the executor announces no
   `central.builds` (`agent_runner.central.buildrun.configured`) and the hub orders it no step, whatever the rules say.
@@ -22,12 +25,12 @@ Each is read here and nowhere else:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 from agent_runner import vm_size
-from agent_runner.central.builds import Refused
+from agent_runner.central.builds import UNREACHABLE, Refused
 from agent_runner.crypto.centralsecrets import buildrule
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.relay import secrets, tasks
@@ -55,18 +58,26 @@ def conflict(rule: Mapping[str, Any], others: list[Mapping[str, Any]]) -> str | 
     return buildrule.conflict(rule, others)
 
 
-def record(context: Any, kind: str, name: str) -> Mapping[str, Any]:
-    """The opened body of the executor's `registry_token` or `github_app` record `name` (module docstring);
-    `Refused(record_missing)` without it."""
+def record(context: Any, kind: str, name: str, build: str) -> Mapping[str, Any]:
+    """The opened body of the executor's `registry_token` or `github_app` record `name` for a step of `build` (module
+    docstring); without it `Refused(unreachable)` until a read of the hub's answer settles it, then
+    `Refused(record_missing)`."""
     held = tasks.central_secrets(context)
-    opened = None
-    if held is not None:
-        opened = held.registry_token(name) if kind == secrets.REGISTRY else held.github_app(name)
-    if opened is None:
+    if held is None:
         raise Refused(RECORD_MISSING)
+    opened = held.registry_token(name) if kind == secrets.REGISTRY else held.github_app(name)
+    if opened is None:
+        raise Refused(RECORD_MISSING if held.settled(build) else UNREACHABLE)
     if kind == secrets.REGISTRY:
         return {"secret": opened.value, "username": opened.username, "token_host": opened.token_host}
     return {"secret": opened.value, "app_id": opened.app_id}
+
+
+def keep(context: Any, builds: Iterable[str]) -> None:
+    """Forget the builds no longer ordered (module docstring, `record`)."""
+    held = tasks.central_secrets(context)
+    if held is not None:
+        held.keep(builds)
 
 
 def channel_ready(context: Any) -> bool:

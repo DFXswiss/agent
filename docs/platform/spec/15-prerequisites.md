@@ -857,7 +857,7 @@ packages that add them.
   - Handling: the step the platform starts (E-05): the client waits for the given time and retries
   - Started by: client
 - Code: `record_missing`
-  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`)
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`) after a read of the executor's central secrets begun after the build first missed the record; before it (an executor restart, a record stored just before the order) the step is `unreachable`, ordered again at most five times
   - Class: `technical`
   - Why it is needed: the central executor holds no opened `registry_token` or `github_app` record of the rule's registry or App (ADR-538 §4c point 1), so it cannot read the head or write the image
   - Handling: the step the platform starts (E-05): the hub shows the build as `error` with the reason; the operator stores the record with `agent-hub platform secret` (runbook central-executor.md section 9), and the next head of the rule is built
