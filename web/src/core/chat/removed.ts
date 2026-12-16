@@ -82,23 +82,13 @@ async function readRange(
   return entries;
 }
 
-const chains = new WeakMap<object, Map<string, Promise<void>>>();
-
-/** Runs the placeholder reads of one task one after another (per store): a read started for a higher floor never
- *  writes after the range "Earlier" added below it, so no shown placeholder is lost (`work` never rejects). A read
- *  whose store left `generation` (the one of its call) while it waited is skipped: it sends nothing and writes nothing
- *  (`Store.reset` keeps the store object). */
+/** Runs the placeholder reads of one task one after another in its store's queue (`Store.queue`): a read started for a
+ *  higher floor never writes after the range "Earlier" added below it, so no shown placeholder is lost (`work` never
+ *  rejects). A read whose store left `generation` (the one of its call) while it waited is skipped: it sends nothing
+ *  and writes nothing (`Store.reset` keeps the store object). */
 function serial(context: TasksContext, task: string, generation: number, work: () => Promise<void>): Promise<void> {
-  const map = chains.get(context.store) ?? new Map<string, Promise<void>>();
-  chains.set(context.store, map);
-  const run = (map.get(task) ?? Promise.resolve()).then(() =>
-    context.store.generation === generation ? work() : undefined,
-  );
-  map.set(task, run);
-  void run.then(() => {
-    if (map.get(task) === run) map.delete(task);
-  });
-  return run;
+  const { store } = context;
+  return store.queue(`removed ${task}`, () => (store.generation === generation ? work() : Promise.resolve()));
 }
 
 /** Replaces the slice's entry of `task` with the placeholders at or above `floor`. */
