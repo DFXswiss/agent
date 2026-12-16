@@ -705,21 +705,21 @@ def _announce(
     from agent_hub.workplan.notification_kinds import SPRINT_STATE, reference  # noqa: PLC0415 - imports this module
 
     found = connection.execute(
-        "SELECT t.assignee_id, t.id, t.wg_id FROM hub.task t WHERE t.assignee_id IS NOT NULL"
-        " AND (t.sprint_id = %s OR t.id = ANY(%s::uuid[])) ORDER BY t.assignee_id, t.rank",
+        "SELECT t.assignee_id, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM hub.task t"
+        " WHERE t.assignee_id IS NOT NULL AND (t.sprint_id = %s OR t.id = ANY(%s::uuid[]))"
+        " ORDER BY t.assignee_id, t.rank",
         (sprint.id, list(moved)),
     ).fetchall()
-    told: set[UUID] = set()
+    if not found:
+        return
+    # one read of who reads which workgroup, one write of every row and one signal: a statement per assignee grew with
+    # the assignees (ADR-1191)
+    reading = work.readers_of(connection, {item[3] for item in found}, {item[0] for item in found})
+    first: dict[UUID, TaskRow] = {}
+    for assignee, *task in found:
+        if assignee not in first and (task[2], assignee) in reading:
+            first[assignee] = TaskRow(*task)
     ref = reference(user, state, sprint.id)
-    for assignee, task, wg in found:
-        if assignee in told or assignee not in work.readers(connection, wg, [assignee]):
-            continue
-        row = cast(
-            tuple[Any, ...],
-            connection.execute(
-                "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (task,)
-            ).fetchone(),
-        )
-        if work.notify(connection, switches, SPRINT_STATE, TaskRow(*row), [assignee], actor=user, now=now, ref=ref):
-            work.announce(effects, task, now)
-        told.add(assignee)
+    pairs = [(task, assignee) for assignee, task in first.items()]
+    if work.notify_each(connection, switches, SPRINT_STATE, pairs, actor=user, now=now, ref=ref):
+        work.announce_ref(effects, SPRINT_STATE, ref, now)

@@ -6,7 +6,14 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from uuid import UUID
 
+import pytest
+
+from agent_hub import signals as hub_signals
+from agent_hub.notifications import signals as notification_worker
+from agent_hub.notifications import work
+from agent_hub.watchers import signals as watcher_signals
 from tests.platform.hub.sprints.support import (
     act,
     active,
@@ -22,6 +29,7 @@ from tests.platform.hub.sprints.support import (
     sprint_of,
     start,
     task_of,
+    topic,
 )
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import Flow, assign, move
@@ -128,6 +136,65 @@ def test_a_sprint_s_start_and_end_tell_its_assignees(desk: Desk) -> None:
     assert fields(desk, first, {"sprint_id": again}).status_code == 200
     start(desk, again, desk.scene.admin)
     assert len(told(reader)) == 2
+
+
+def test_the_rows_of_a_start_go_out_after_the_commit_with_one_signal(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rows of one start or end are written together and announced with one signal (`work.notify_each`,
+    `work.announce_ref`), whatever the number of assignees; its subscriber publishes every row of the occasion."""
+    board, topic_id = scrum(desk)
+    sprint = sprint_of(desk, board)
+    first, second, third = in_topic(desk, topic_id, 3)
+    reader, admin = desk.scene.reader, desk.scene.admin
+    for task in (first, second, third):
+        planned(desk, task, sprint)
+    desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = ANY(%s::uuid[])", reader.id, [first, second])
+    desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", admin.id, third)
+    effects: list[tuple[str, dict[str, Any]]] = []
+    original = hub_signals.emit
+
+    def recorded(name: str, **ids: Any) -> int:
+        effects.append((name, ids))
+        return original(name, **ids)
+
+    monkeypatch.setattr(hub_signals, "emit", recorded)
+    queued: list[Any] = []
+    monkeypatch.setattr(notification_worker, "queue", queued.append)
+    start(desk, sprint)
+    ((name, ids),) = [(name, ids) for name, ids in effects if name.startswith("work.notified")]
+    assert (name, ids["kind"]) == (work.REF_SIGNAL, "sprint.state")
+    # the subscriber queues one publication, which reads the rows of the occasion with one probe of an index
+    assert len(queued) == 1
+    with desk.hub.pool.connection() as connection:
+        rows = work.rows_of_ref(connection, ids["kind"], ids["ref"], int(ids["at"]))
+    assert sorted(str(row.recipient_id) for row in rows) == sorted([reader.id, admin.id])
+    assert watcher_signals.SUBSCRIBERS[work.REF_SIGNAL] == [watcher_signals.on_notified_ref]
+
+
+def test_the_rows_of_one_occasion_keep_the_rules_of_the_mechanism(desk: Desk) -> None:
+    """`work.notify_each` decides each pair as `notify` does: nothing for an unknown kind or while the feature is off,
+    never the acting person, only a reader of the task, a pair named twice written once, and a kind that collapses is
+    not taken."""
+    from agent_hub.features import WORK_MANAGEMENT, Switches  # noqa: PLC0415 - only this case builds switches
+    from agent_hub.sessions.taskstate import TaskRow  # noqa: PLC0415 - as above
+
+    (task_id,) = in_topic(desk, topic(desk), 1)
+    ((org, wg, owner),) = desk.rows("SELECT org_id, wg_id, owner_id FROM hub.task WHERE id = %s", task_id)
+    task = TaskRow(UUID(task_id), org, wg, owner, "idle", None)
+    reader, writer = UUID(desk.scene.reader.id), UUID(desk.scene.writer.id)
+    stranger = UUID(new_id())
+    now, on = desk.hub.clock(), Switches("dev", frozenset({WORK_MANAGEMENT}))
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        args: dict[str, Any] = {"actor": writer, "now": now, "ref": "r"}
+        assert work.notify_each(connection, on, "no.such.kind", [(task, reader)], **args) == []
+        assert work.notify_each(connection, Switches("dev"), "sprint.state", [(task, reader)], **args) == []
+        assert work.notify_each(connection, on, "sprint.state", [(task, writer)], **args) == []
+        assert work.notify_each(connection, on, "sprint.state", [(task, stranger)], **args) == []
+        written = work.notify_each(connection, on, "sprint.state", [(task, reader), (task, reader)], **args)
+        assert [(row.recipient_id, row.task_id) for row in written] == [(reader, task.id)]
+        with pytest.raises(ValueError, match="collapses"):
+            work.notify_each(connection, on, "task.status", [(task, reader)], **args)
 
 
 def test_an_assignee_is_told_of_a_task_they_read(desk: Desk) -> None:
