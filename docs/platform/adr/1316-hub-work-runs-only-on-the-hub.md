@@ -196,6 +196,7 @@ D-1 is open: that mandate left out everything that touches a secret, so nobody d
   Decided: it is checked only right before the merge call, by the pre-merge check under the merge lock.
   A breach is a loud refusal that names the rule.
   The hub builds every other fact of the auto-merge itself.
+  This is decision A of [ADR-695](695-auto-merge-per-task-and-pull-request.md) (P5): the coordinating session of the task chose it on 2026-12-15 while building pull request #1325 and asked the owner about it, who did not answer.
 
 ## Consequences
 

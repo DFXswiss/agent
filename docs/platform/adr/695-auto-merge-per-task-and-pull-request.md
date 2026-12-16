@@ -401,7 +401,7 @@ The reason without facts is therefore the hub's own: its reader's state is named
 The hub no longer asks for `read_errors`; a `read_error` an older runner sends all the same is taken in its form and ignored like its facts, because a device's read is no cause of facts the hub builds.
 A link of a repository outside the core list stays `not_tied` or `not_core` until the hub's coordination covers it (decision D-2 of ADR-1316, taken by the orchestrator on 2026-12-15 under the owner's mandate of that day and reversible by the owner).
 
-Decision A of the owner (2026-12-15): the hub builds every fact except `criteria`.
+Decision A (2026-12-15, D-7 of ADR-1316), decided by the orchestrator (the coordinating session of the task) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone) and reversible by the owner: the hub builds every fact except `criteria`.
 The workgroup's merge criteria, separate duties and protected branches are sealed for the hub, and review verdicts and committers live in the device's store, so `criteria` is enforced only where it always was enforced as well: by `github.merge`'s own checks under the merge lock right before the call (`merge_checks`).
 `merge._decide` does not check decision D4: the merger is none of the people of the head - its author, the posters of the Review 1 and Review 2 comments the guard counts for the head (the merger is no reviewer), an approver of the head (its own approval never counted), the authors and committers of its commits.
 So the attempt reads exactly that under the lock - the counted review comments of the ordered head (`review_rule.facts`, the guard's selection), the pull request's reviews and commits and the merge account's own user (`duties_hold`).
