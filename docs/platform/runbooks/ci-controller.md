@@ -478,8 +478,8 @@ Who may read the task reads the page; nobody else.
 - **Verify:** for an accepted head the runner's log shows `runner.ci reported run=<run> state=held` (or `queued`), then
   `state=running` and the final state per check, each followed by an outbox push; the task's tab **CI** shows the head
   within a few seconds.
-  An ended check with output shows the size of its output and "Full log not kept by the hub"; a red one also its
-  failure tail.
+  An ended check with output shows the size of its output and "Full log not kept by the hub".
+  A red check also shows its failure tail.
 - **No full log on the page:** expected since the ADR-080 addendum of 2026-12-12 - the hub keeps no full output of a check.
   A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output, secrets masked, in its sealed
   `ci.check` event (ADR-080 clarification of 2026-12-16): the page shows it under the check ("Why it failed"),

@@ -11,7 +11,9 @@ hub stores no full log.
   or basic credential and the value of an assignment whose name says it holds a secret (`PASSWORD=`, `api_key: ...`).
   A check gets no credential from the platform (spec 16 section 18.1, step 3), so these are secrets a repository or
   its tools print; masking runs on the whole text read before the tail is cut, so a secret across the cut is masked too.
-  Every pattern has bounded repetitions only, so untrusted output cannot slow the runner.
+  A value is masked to its end however long it is, and a key block that began before the text read is masked up to its
+  END line. Every pattern ends in one open character class after a bounded start, so untrusted output cannot slow the
+  runner.
 - `failure_tail`: the masked last `TAIL_BYTES` bytes of the output as text (a character cut at the start is dropped);
   None for empty output.
 """
@@ -30,27 +32,40 @@ _END_KEY = re.compile(r"-----END [A-Z0-9 ]{0,40}PRIVATE KEY( BLOCK)?-----")
 _TOKENS = re.compile(
     "|".join(
         (
-            r"\bgh[pousr]_[A-Za-z0-9]{20,255}",
-            r"\bgithub_pat_[A-Za-z0-9_]{20,255}",
-            r"\bglpat-[A-Za-z0-9_-]{20,255}",
-            r"\bxox[abposr]-[A-Za-z0-9-]{10,255}",
+            r"\bgh[pousr]_[A-Za-z0-9]{20,}",
+            r"\bgithub_pat_[A-Za-z0-9_]{20,}",
+            r"\bglpat-[A-Za-z0-9_-]{20,}",
+            r"\bxox[abposr]-[A-Za-z0-9-]{10,}",
             r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
-            r"\b(?:sk|rk)-[A-Za-z0-9_-]{20,255}",
-            r"\beyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}",
+            r"\b(?:sk|rk)-[A-Za-z0-9_-]{20,}",
+            r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
         )
     )
 )
-_URL_PASSWORD = re.compile(r"(://[^/\s:@]{1,256}:)[^@\s/]{1,256}(@)")
-_AUTHORIZATION = re.compile(r"(?i)(\b(?:bearer|basic|token)\s{1,8})[A-Za-z0-9._~+/=-]{8,4096}")
+"""A token is masked to its last character, however long (each form is one character class after a fixed prefix)."""
+_URL_PASSWORD = re.compile(r"(://[^/\s:@]{1,256}:)[^@\s/]+(@)")
+_AUTHORIZATION = re.compile(r"(?i)(\b(?:bearer|basic|token)\s{1,8})[A-Za-z0-9._~+/=-]{8,}")
 _ASSIGNMENT = re.compile(
     r"(?i)(\b[A-Za-z0-9_.-]{0,64}(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential)"
-    r"[A-Za-z0-9_.-]{0,64}[\"']?\s{0,8}[=:]\s{0,8})(\"[^\"\n]{1,4096}\"|'[^'\n]{1,4096}'|[^\s\"',;]{1,4096})"
+    r"[A-Za-z0-9_-]{0,64}[\"']?\s{0,8}(?:=|:(?![:\d]))\s{0,8})"
+    r"(\"[^\"\n]*\"?|'[^'\n]*'?|[^\s\"',;]+)"
 )
+"""The value of an assignment whose name holds a secret's word, to its closing quote or the end of its token or line,
+however long. The name may hold dots before the word (`db.password`) but none after it, and a colon followed by a colon
+or a digit is no assignment, so a file name with such a word (`tests/test_token.py::test_refresh`,
+`src/credential.ts:12:5`) keeps its test name and line."""
 
 
 def _keys_masked(text: str) -> str:
-    """Every line from a private key's BEGIN line to its END line (or to the end of the text) as one `MASK`."""
-    lines, out, inside = text.split("\n"), [], False
+    """Every line from a private key's BEGIN line to its END line (or to the end of the text) as one `MASK`. An END line
+    before any BEGIN line ends a block that began before the text (the 32 KiB the CI area reads): everything up to it is
+    masked as well."""
+    lines, out = text.split("\n"), []
+    first_end = next((n for n, line in enumerate(lines) if _END_KEY.search(line)), None)
+    first_begin = next((n for n, line in enumerate(lines) if _BEGIN_KEY.search(line)), None)
+    inside = first_end is not None and (first_begin is None or first_end < first_begin)
+    if inside:
+        out.append(MASK)
     for line in lines:
         if not inside and _BEGIN_KEY.search(line):
             inside = True

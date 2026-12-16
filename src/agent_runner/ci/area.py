@@ -96,7 +96,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   exit code, the summary counts, the log reference and the job ID of a job with output (`job_id`) - and a `check_id`
   of another owner or check is refused. A final report of a check the area has not ended yet (it still reads the
   summary and deletes the VM) is answered `not_ready` (`NOT_READY`) and asked again. A reason off the closed list is
-  `other`. No command, no environment and no line of output goes into the event.
+  `other`. No command and no environment goes into the event, and of the output only the masked failure tail of a red
+  check (`tail`, at most 8 KiB, `ci.tail`; ADR-080 clarification of 2026-12-16).
 - A final result stays readable for `KEEP_S` seconds. After a restart of the runner every check is gone (`result`
   answers `not_found`) and the work VM reconciliation deletes the VMs left over; the controller marks the status
   `error` and never repeats a check silently (decision D-14, the takeover of running VMs, is open): it runs one again

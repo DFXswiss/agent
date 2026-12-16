@@ -35,10 +35,29 @@ SLACK = "xo" + "xb-" + "1234567890-abc"
         ("client_secret: 'quoted value'", "client_secret: [masked]"),
         ("AWS_ACCESS_KEY_ID=abc;rest", "AWS_ACCESS_KEY_ID=[masked];rest"),
         ("nothing secret here: 42 passed", "nothing secret here: 42 passed"),
+        ("db.password=hunter2", "db.password=[masked]"),
+        ('token: "never closed', "token: [masked]"),
+        # a file or test name with a secret's word keeps its test name and line (Review 2 of #1420)
+        (
+            "FAILED tests/test_token.py::test_refresh - AssertionError",
+            "FAILED tests/test_token.py::test_refresh - AssertionError",
+        ),
+        ("src/credential.ts:12:5 - error TS2322", "src/credential.ts:12:5 - error TS2322"),
+        ("tests/test_password_reset::test_x", "tests/test_password_reset::test_x"),
     ],
 )
 def test_masked_replaces_every_known_secret_form(text: str, kept: str) -> None:
     assert masked(text) == kept
+
+
+@pytest.mark.parametrize("value", ["x" * 5000, "a1" * 3000])
+def test_a_value_is_masked_to_its_end_however_long(value: str) -> None:
+    """No length bound leaves a part of a secret behind (Review 2 of #1420)."""
+    for text in (f'password="{value}" next', f"SECRET={value} next", f"Authorization: Bearer {value} next"):
+        found = masked(text)
+        assert value[:8] not in found, text[:20]
+        assert found.endswith("[masked] next"), found[:60]
+    assert masked("ghp_" + "A" * 300 + " next") == "[masked] next"
 
 
 def test_a_private_key_block_is_one_mask_also_when_it_never_ends() -> None:
@@ -48,6 +67,18 @@ def test_a_private_key_block_is_one_mask_also_when_it_never_ends() -> None:
     assert masked(one_line) == f"{MASK}\nnext"
     open_ended = f"x\n{BEGIN}OPENSSH {PRIVATE}\nAAAA\nBBBB"
     assert masked(open_ended) == f"x\n{MASK}"
+
+
+def test_a_key_block_that_began_before_the_text_is_masked_up_to_its_end() -> None:
+    """The CI area reads the last 32 KiB of the output: a key block whose BEGIN line lies before them has only its END
+    line in the text, and its body lines before it are masked (Review 2 of #1420)."""
+    cut = f"MIIEpAIBAAKCAQEA\nbody2\n{END}RSA {PRIVATE}\nafter\n{BEGIN}{PRIVATE}\nkey2\n{END}{PRIVATE}\nlast"
+    assert masked(cut) == f"{MASK}\nafter\n{MASK}\nlast"
+    # many blocks in a row, the first cut by the window: no body line of any of them reaches the tail
+    blocks = "".join(f"{BEGIN}{PRIVATE}\n" + "Q" * 3000 + f"\n{END}{PRIVATE}\n" for _ in range(12))
+    tail = failure_tail("Q" * 2000 + f"\n{END}{PRIVATE}\n" + blocks + "done\n")
+    assert tail is not None
+    assert "Q" not in tail
 
 
 def test_the_tail_is_the_masked_last_8_kib_and_drops_a_cut_character() -> None:
@@ -71,8 +102,9 @@ def test_only_red_ends_keep_a_tail() -> None:
 
 
 def test_untrusted_output_does_not_slow_the_masking() -> None:
-    """Every pattern has bounded repetitions: a hostile 32 KiB output (the most the area reads) masks quickly."""
-    hostile = "a" * 32768 + "password" * 4096 + "=" + BEGIN * 3000
+    """Every pattern ends in one open character class after a bounded start: a hostile output larger than the 32 KiB
+    the area reads masks quickly."""
+    hostile = "a" * 32768 + "password" * 4096 + "=" + BEGIN * 3000 + 'token: "' + "x" * 32768 + "ghp_" * 8000
     started = time.monotonic()
     masked(hostile)
     assert time.monotonic() - started < 2.0

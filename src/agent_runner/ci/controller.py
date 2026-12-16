@@ -228,7 +228,8 @@ final state, `superseded`) is reported to the runner (`report`), which writes it
 the head's task with `ref` = the run; the web shows these on the task's tab "CI" and on the head's page
 `<task_url>?tab=ci&run=<run>` (`CiConfig.page`, `page_of`), with the log reference of each ended check (its size;
 the hub stores no full log). Reports carry
-names, states, closed reasons and times; never the command or a line of output. A final report waits while the runner
+names, states, closed reasons and times; never the command or a line of output (the runner adds a red check's masked
+failure tail to its final event itself, ADR-080 clarification of 2026-12-16). A final report waits while the runner
 still ends the check (`not_ready`: its summary and log reference are not taken yet), and the last reports of a head
 that ended are asked again for up to
 `ENDING_KEEP_S`. A report that fails changes no check and no status. Every status of a check - `agent/<name>` and the
