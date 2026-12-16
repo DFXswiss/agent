@@ -257,8 +257,11 @@ Paste the token, press Enter, then Ctrl-D.
 - Check: the command prints `secret registry_token registry-1.docker.io version <n>: <executor id>:stored` for every central executor; a refusal names its code (`secret_invalid`, `body_invalid`, `name_invalid`, `no_central_executor`).
 - Way back: the same command with `--remove` in place of `--file -` (a new version without the token), and the token revoked at the registry.
 
-**2. The key of the GitHub App.**
-Generate a new private key of the App for the central executor at GitHub (the App's settings, **Private keys → Generate a private key**); the executor reads only the tarball of a head with it.
+**2. The GitHub App of the image builds and its key.**
+The builds use a dedicated GitHub App of their own, never the App "agent CI" of the CI controller: its key can read the code of the build rules' repositories and nothing else.
+Create it from a manifest in the organization of the repositories (**Settings → Developer settings → GitHub Apps → New GitHub App**, or `POST https://github.com/organizations/<org>/settings/apps/new` with the manifest) with these repository permissions only: **Contents: Read-only** and **Metadata: Read-only**, no webhook, no event, no other permission.
+Install it with **Only select repositories** on exactly the repositories the build rules name, and on no other.
+Generate a private key for the central executor in the App's settings (**Private keys → Generate a private key**); the executor reads only the head and the tarball of a rule's branch with it, through installation tokens narrowed to the rule's repository.
 Never move the key file of a pool device, which stays where it is until the strip deletes it at GitHub (ADR-538 section 6).
 
 ```sh

@@ -70,7 +70,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/centralsecrets/secretformat.py",
-      "sha256": "e24c387f2838f93dc8ae0106eee436ec115f9ba157763a158711a8d75cea20f2",
+      "sha256": "8f49954d509e63d9107b0e795a707267f5bba0afd37380a7ff3e7d9a05d843f5",
       "source": "src/agent_hub/central/secretformat.py"
     },
     {

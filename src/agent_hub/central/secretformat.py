@@ -23,7 +23,8 @@ seals and when the central executor opens):
 - `registry_token`, named by the registry host (`HOST_RE`, for Docker Hub `registry-1.docker.io`): `{secret, username,
   token_host}` - the token with read and write on the images of the build rules, the account it belongs to and the
   host of the registry's token service;
-- `github_app`, named by the App's slug: `{secret, app_id}` - a private key of the GitHub App in PEM form (`pem`) and
+- `github_app`, named by the App's slug: `{secret, app_id}` - a private key of the dedicated GitHub App of the image
+  builds (Contents read and Metadata read only, never the App "agent CI") in PEM form (`pem`) and
   the App's numeric ID.
 
 The build rules themselves name no secret: they are root-signed records in clear at the hub
