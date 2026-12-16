@@ -24,7 +24,8 @@ after the lock of the audit chain):
   block a `401`/`403` put on it (`agent_hub.models.limits.renewed`), and a session that kept its order through that
   block gets the audit row `session.model_switched` with the cause `renewed` (HOT-26: the task's quiet line; its
   runner continues it on the renewed record). A stored own subscription of the second program ends the blocks of its
-  family's key alone (`limits.own_key` with the family), never the first program's;
+  family's key alone (`limits.own_key` with the family), never the first program's, and a session pinned to that
+  family that kept its order through the block gets the same row `renewed`;
 - `read(context, keys, now)` - new readings of some accesses reached the hub: the live sessions without an access
   that such an access may serve (`unserved`). An order without an access is no placement and names no access key,
   so neither a limit nor a reading of an access leads to its session by that key;
@@ -160,12 +161,14 @@ def task(
     return access.decide_again(connection, found, now, trigger=trigger, effects=effects, notices=notices)
 
 
-def _renewed(connection: Connection, owner: UUID, now: datetime) -> None:
-    """The owner's own subscription was stored again: its block ends, and each live session that kept its order
-    through the block gets the row `renewed` (module docstring). The caller holds the task rows of all the owner's
-    live sessions already (`credential`): the first row written here takes the lock of the audit chain, and no task
-    row may be locked after it - `lock_task` only reads a row this transaction holds."""
-    blocked = limits.renewed(connection, owner, now)
+def _renewed(connection: Connection, owner: UUID, now: datetime, family: str | None = None) -> None:
+    """The owner's own subscription was stored again - the first program's, or with `family` that further program's
+    record: the blocks of its key end (`limits.renewed`), and each live session that kept its order through the
+    block gets the row `renewed` (module docstring; `access._holds` keeps such a session of either program). The
+    caller holds the task rows of all the owner's live sessions already (`credential`): the first row written here
+    takes the lock of the audit chain, and no task row may be locked after it - `lock_task` only reads a row this
+    transaction holds."""
+    blocked = limits.renewed(connection, owner, now, family)
     for session, task_id, device, model in connection.execute(_RENEWED, (blocked, owner)).fetchall():
         row = lock_task(connection, task_id)
         assert row is not None  # a session names its task
@@ -202,9 +205,10 @@ def credential(
     if record is None and kind == SUBSCRIPTION and not removed:
         _renewed(connection, owner, now)
     elif record is None and kind in PROGRAM_SUBSCRIPTIONS and not removed:
-        # the second program's own record ends the blocks of its family's key alone (`limits.own_key`); no session
-        # keeps its order through such a block (`access._holds` is the first program's)
-        limits.renewed(connection, owner, now, PROGRAM_SUBSCRIPTIONS[kind])
+        # the second program's own record ends the blocks of its family's key alone (`limits.own_key`), and a pinned
+        # session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the first
+        # program's
+        _renewed(connection, owner, now, PROGRAM_SUBSCRIPTIONS[kind])
     trigger = access.STORED if record is None else access.RELEASE
     return access.decide_again(connection, asked, now, trigger=trigger, effects=effects, notices=notices)
 

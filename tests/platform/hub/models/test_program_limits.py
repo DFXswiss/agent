@@ -16,7 +16,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import access, limits, occasions
+from agent_hub.models import access, limits, moves, occasions
 from agent_hub.models.access import Order
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
@@ -109,6 +109,17 @@ def _effects(keys: Keys, session: str) -> list[str]:
     return [row[0] for row in rows]
 
 
+def _renewed_rows(keys: Keys, session: str) -> int:
+    """The audit rows `session.model_switched` with the cause `renewed` of a session."""
+    [(count,)] = keys.rows(
+        "SELECT count(*) FROM hub.audit WHERE action = %s AND session_id = %s AND detail->>'cause' = %s",
+        moves.ACTION,
+        session,
+        moves.RENEWED,
+    )
+    return int(count)
+
+
 def _decisions(keys: Keys, session: str) -> int:
     """The orders the hub made for the session (a decision that gives the same order records none)."""
     [(count,)] = keys.rows("SELECT count(*) FROM hub.access_decision WHERE session_id = %s", session)
@@ -166,6 +177,8 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
     assert [row[0] for row in _held(keys, first)] == ["exhausted", "blocked"]
     assert _held(keys, second) == [("blocked", None, None)]
     # a stored record of the second program ends its block alone; the first program's block holds
+    renewed_before = {session: _renewed_rows(keys, session) for session in (codex, claude, other)}
+    assert renewed_before == {codex: 0, claude: 0, other: 0}
     now = _wait(keys, 1)
     with keys.hub.pool.connection() as connection, connection.transaction():
         occasions.credential(
@@ -181,6 +194,10 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
     assert _held(keys, first)[-1] == ("blocked", None, None)
     # the session kept its order through the block and runs on the stored record
     assert _current(keys, codex)[1:4] == ("subscription", "own", None)
+    # it gets the hub's row for that, exactly once, as a first-program session does from its own stored record
+    # (`occasions._renewed`, ADR-818 section 6); the first program's sessions get none from the second program's record
+    renewed = {session: _renewed_rows(keys, session) for session in (codex, claude, other)}
+    assert renewed == {codex: 1, claude: 0, other: 0}
 
 
 def test_a_pinned_session_is_held_on_its_providers_refusal_unless_its_task_read_production_logs(keys: Keys) -> None:
