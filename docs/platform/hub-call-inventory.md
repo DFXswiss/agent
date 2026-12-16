@@ -53,8 +53,10 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Measured: 2026-12-16 by #1341 (head 517dbfd); the `move_after_turn` cell 2026-12-15 by #1190 (head 422a84d, merged 2026-12-15); KONZEPT part D, same row as V1.
 - Repair: none yet.
 - #1403 measured a `quota` item with `family` (the second agent program's own login) warm at the volume named in [V11](#v11), the slowest of 20 single requests per run, three runs per source, work VM with 4 cores and 8 GiB on an Apple silicon host.
-- On the base of #1403 (f0949e4): with windows 70.7, 65.7 and 74.6 ms, with `unavailable` 44.0, 46.6 and 48.2 ms.
-- With #1403 (ab94353, which also keeps a sample of the reading): with windows 75.4, 59.3 and 69.3 ms, with `unavailable` 124.9, 40.1 and 50.5 ms - one request over 100 ms in the first run; its cause is not examined.
+- On the base of #1403 (f0949e4): with windows 82.3, 61.0 and 64.7 ms, with `unavailable` 46.4, 45.0 and 37.9 ms.
+- With #1403 (3668aa3, which also keeps a sample of the reading): with windows 107.9, 93.3 and 70.1 ms, with `unavailable` 47.9, 34.8 and 47.9 ms; at ab94353 one push with `unavailable` took 124.9 ms.
+- A breakdown of 60 pushes per form on each source: with windows 1 of 60 over 100 ms on the base (105.3 ms) and 2 of 60 with #1403 (151.0 and 100.2 ms), medians 63.0 and 67.5 ms; with `unavailable` none of 60 on either side, medians 36.2 and 41.3 ms.
+- In the slowest pushes the decision after the reading (`agent_hub.models.outbox._read`) took 31 to 39 ms and the election of the polling device (`polls_for`) 14 to 29 ms on both sources; the sample of #1403 (`history.record_family_reading`) took 1.7 to 4.5 ms; the rest of a slow push lies outside these parts and is not examined.
 
 ### V3
 
@@ -133,8 +135,10 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
 - #1403 measured the route end to end for a caller with two own subscriptions at the volume of `tests/platform/hub/models/test_subscription_summary_program_timing.py`, the slowest of 20 single requests per run, work VM with 4 cores and 8 GiB.
 - That volume: 300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations, 100,000 records of other owners with their readings, 2.88 million samples of 1,000 of them, the caller's records with 90 days of samples.
-- On the base of #1403 (f0949e4, three runs): 22.0, 25.6 and 24.1 ms without a course, 36.4, 43.8 and 55.1 ms with the page's course of 24 hours; its read of the caller's samples (`history.own_rows`, 24 hours) 5.2, 3.4 and 3.3 ms.
-- With #1403 (ab94353, which adds the row of the second agent program with its verdict and its samples, three runs): 24.7, 24.7 and 25.7 ms, 53.8, 50.2 and 59.2 ms, and `history.own_rows` 22.6, 13.2 and 17.5 ms.
+- On the base of #1403 (f0949e4, three runs): 51.3, 22.8 and 23.3 ms without a course, 46.0, 33.8 and 36.0 ms with the page's course of 24 hours; its read of the caller's samples (`history.own_rows`, 24 hours) 4.0, 3.2 and 2.8 ms.
+- With #1403 (3668aa3, which adds the row of the second agent program with its verdict and its samples, three runs): 33.5, 47.9 and 26.3 ms, 47.7, 61.1 and 100.5 ms, and `history.own_rows` 4.1, 2.9 and 3.3 ms (with the families' logins 3.2, 3.0 and 7.0 ms).
+- The samples before the span come through the partial indexes `credential_owner_subscription` and `credential_owner_primary`, never a read of the whole hub.credential (the plan check of that test); at ab94353 a filter `kind = ANY(...)` fitted neither index and `history.own_rows` took 13.2 to 22.6 ms.
+- The one request of 100.5 ms with the course came in the third run of 3668aa3; 60 further requests with the course gave a median of 29.8 ms and a slowest of 63.3 ms (the base 26.5 and 53.4 ms), none over 100 ms: the read in the transaction took 14 to 25 ms of the slowest of them and the computation 3 to 4 ms; the cause of the one request is not examined further.
 - These figures do not touch the case of 200 subscriptions over 90 days above.
 
 ### V12
