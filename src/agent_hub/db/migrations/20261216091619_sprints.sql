@@ -36,8 +36,18 @@
 -- 4. no task enters a closed or an archived sprint (`task_sprint_closed`, the guard of last resort: the routes refuse it
 --    before).
 --
--- It fires only on a write that names one of its columns, so a write of the status, the person or any other field
--- takes nothing new. The capacity of a sprint (`agent_hub.workplan.store.CAPACITY`) is the routes' check under the
+-- It fires only on a write that names one of its columns, so a write of the person or any other field takes nothing
+-- new.
+--
+-- The trigger `task_reopen_sprint` keeps the other half of ADR-906 section 4 for every writer: completing a sprint
+-- leaves no open task in it, so a closed sprint holds only completed tasks, and a task reopened there - its category
+-- leaves `completed`, by its status, its workflow status, a prompt that reopens it or any other write - leaves the
+-- sprint: an open task stands in the backlog (a sub-task: in the sprint its parent is in while that takes tasks,
+-- rule 2). It runs after the row is written, because the category is the work of the triggers `task_status` and
+-- `task_workflow_status`, which run before it whatever the write names; its condition is read from the row, so a
+-- write that reopens nothing calls no function. The earlier sprint stays in the task's history (`task_history_sprint`).
+--
+-- The capacity of a sprint (`agent_hub.workplan.store.CAPACITY`) is the routes' check under the
 -- organization's lock of its sprints, never the trigger's: the previous code never puts a task into a sprint, and a
 -- trigger that refused what it writes would break invariant 6.
 
@@ -125,6 +135,20 @@ REVOKE ALL ON FUNCTION hub.task_tree_sprint() FROM PUBLIC;
 CREATE TRIGGER task_tree_sprint BEFORE UPDATE OF sprint_id, parent_id, issue_type, type_id, topic_id
   ON hub.task FOR EACH ROW EXECUTE FUNCTION hub.task_tree_sprint();
 ALTER TABLE hub.task ENABLE ALWAYS TRIGGER task_tree_sprint;
+
+CREATE FUNCTION hub.task_reopen_sprint() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM hub.sprint s WHERE s.id = NEW.sprint_id AND s.state = 'closed') THEN
+    UPDATE hub.task SET sprint_id = NULL WHERE id = NEW.id;
+  END IF;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.task_reopen_sprint() FROM PUBLIC;
+CREATE TRIGGER task_reopen_sprint AFTER UPDATE ON hub.task FOR EACH ROW
+  WHEN (OLD.status = 'completed' AND NEW.status <> 'completed' AND NEW.sprint_id IS NOT NULL)
+  EXECUTE FUNCTION hub.task_reopen_sprint();
+ALTER TABLE hub.task ENABLE ALWAYS TRIGGER task_reopen_sprint;
 
 CREATE TRIGGER sprint_history AFTER UPDATE OR DELETE ON hub.sprint
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '');

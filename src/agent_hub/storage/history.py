@@ -390,8 +390,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 suffix="history_time",
             ),
             # the sprint and the story points (ADR-906 section 4): overwritten by the fields route, by an act on a
-            # sprint or a board that moves its tasks, and by the trigger task_tree_sprint; every overwrite is kept
-            # (20261216091619_sprints)
+            # sprint or a board that moves its tasks, and by the triggers task_tree_sprint and task_reopen_sprint;
+            # every overwrite is kept (20261216091619_sprints)
             Kept(
                 (("task", "id"),),
                 ("id",),

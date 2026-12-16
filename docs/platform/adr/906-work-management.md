@@ -928,11 +928,27 @@ routes, commands and options, tests.
   The trigger `task_tree_sprint` holds these rules for every writer, the previous hub code included (invariant 6), and
   refuses only a task entering a closed or archived sprint (`task_sprint_closed`), which no writer of this release or
   of the previous one sends; the capacity is the routes' check, never the trigger's.
+- **A reopened task leaves a closed sprint.** The decision above says that completing a sprint leaves no open task in
+  it and that a task's earlier sprints are its history, so a closed sprint holds only completed tasks: a task of a
+  closed sprint whose category leaves `completed` - by its status or workflow status in the fields route, by a prompt
+  that reopens it, by the previous hub code or any other write - leaves the sprint in the same write, for the backlog;
+  a sub-task for the sprint its parent is in while that takes tasks, else the backlog too (the trigger
+  `task_reopen_sprint`, after the row is written, for every writer).
+  The fields route and the prompt name the sprint in the task's audit row `task.fields` (`sprint_id`); the earlier
+  sprint stays in the task's history.
+  A move of the workflow job keeps a task's category (section 1) and so never reopens one.
+  An archived sprint holds no task (archiving moves its tasks to the backlog), so no task is reopened in one.
+  The rejected alternative, a backlog that also lists the open tasks of closed sprints, would leave a task in a sprint
+  that the decision says it left, and its statement would read every closed sprint of the board.
 - **Completing** leaves no open unit in the sprint: a task with its sub-tasks in the sprint is open while one of them
   is, and moves whole (a done parent with an open sub-task moves with it).
   The units the person may write go to the planned sprint the request names, within its capacity, else to the backlog;
   every other open unit goes to the backlog (invariant 1's container rule); each moved task gets an audit row
   `task.fields {sprint_id, cause: sprint_complete}` under the acting person and its frame.
+  The decision says "within that sprint's capacity bound" and not what happens beyond it: a completion whose units
+  would fill the named sprint beyond `CAPACITY` is refused whole (`413 quota_exceeded`, scope `sprint`) and changes
+  nothing - the person completes into the backlog or makes room first -, since moving some units and not others
+  would be a choice the person did not make.
   The answer counts `moved` and `to_backlog` over the tasks the person reads (invariant 2); the audit row
   `sprint.complete` names the target and no number.
 - **The backlog** (`GET …/boards/{board}/backlog`, `…/backlog/tasks`, `agent_hub.workplan.view`): for a Scrum board the
@@ -965,7 +981,8 @@ routes, commands and options, tests.
 - **Concurrency.**
   The organization's advisory lock of its sprints (`SPRINT_LOCK`, `agent_hub.workplan.locks`) is place 2c of
   `agent_hub.workitems.store.LOCK_ORDER`: every act on a sprint takes it before the sprint's row and the rows of the
-  tasks it moves (in the order of their IDs, parents before their sub-tasks); the fields route takes it before the
+  tasks it moves (all of them in one statement, in the order of their IDs; the writes then move the parents before
+  their sub-tasks, on rows already held); the fields route takes it before the
   task's row for a request that names `sprint_id` or `parent_id`; a board write that settles its sprints takes it after
   the configuration lock and before the board's row.
   A write of any other field takes it not, so status, points, person and estimate writes wait for no planning.

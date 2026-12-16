@@ -18,6 +18,10 @@ Both belong to the feature `work_management`.
   completed sub-task that stays in a closed sprint; a sub-task that gets a parent takes its parent's sprint, and a task
   that moves to another topic leaves a sprint of the old topic's board (the trigger `task_tree_sprint`, which holds
   for every writer).
+- **A reopened task leaves a closed sprint**: a closed sprint holds only completed tasks, and a task of one whose
+  category leaves `completed` - by this route, a prompt, any writer - stands in the backlog after it (a sub-task in the
+  sprint its parent is in while that takes tasks; the trigger `task_reopen_sprint`); its audit row names the sprint
+  (`audit_detail`, `reopened`).
 - **Capacity**: the sprint a request fills holds at most `CAPACITY` tasks after it, the sub-tasks that followed
   counted (`413 quota_exceeded`, scope `sprint`; the request changes nothing then).
 - **Locks**: a request that names `sprint_id` or `parent_id` holds the organization's lock of its sprints before the
@@ -39,11 +43,12 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.audit.chain import append_audits
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit_row
 from agent_hub.tasks.fields import Connection, TaskField, optional_id
 from agent_hub.workitems import store as types
 from agent_hub.workitems.codes import CUSTOM, DEFAULT, EPIC, SUBTASK
@@ -95,6 +100,23 @@ def followed(connection: Connection, parent: UUID) -> UUID | None:
         (parent,),
     ).fetchone()
     return None if found is None else cast(UUID, found[0])
+
+
+def reopened(connection: Connection, task: UUID) -> dict[str, Any]:
+    """The sprint part of the audit row `task.fields` of a prompt that reopens a closed task
+    (`agent_hub.tasks.service`), which is appended before the reopening is written: a task in a closed sprint leaves it
+    then (the trigger `task_reopen_sprint`) - for the backlog, a sub-task for the sprint its parent is in while that
+    takes tasks -, `{}` for a task in no closed sprint."""
+    found = connection.execute(
+        "SELECT t.parent_id, hub.task_level(t.issue_type, t.type_id) FROM hub.task t"
+        " JOIN hub.sprint s ON s.id = t.sprint_id WHERE t.id = %s AND s.state = 'closed'",
+        (task,),
+    ).fetchone()
+    if found is None:
+        return {}
+    parent, level = found
+    new = followed(connection, parent) if level == SUBTASK and parent is not None else None
+    return {SPRINT: None if new is None else str(new)}
 
 
 def _topic(current: Mapping[str, Any], changes: Mapping[str, Any]) -> Any:
@@ -150,6 +172,49 @@ def audit_detail(connection: Connection, task: TaskRow, changed: Mapping[str, An
     return {} if now == before[1] else {SPRINT: None if now is None else str(now)}
 
 
+def _follow(
+    connection: Connection,
+    before: Mapping[UUID, UUID | None],
+    sprint: UUID | None,
+    *,
+    now: datetime,
+    actor: Actor,
+    effects: Effects,
+) -> None:
+    """Move the locked sub-tasks `before` (their sprint before) into `sprint`, with one update, one read of their rows,
+    one append of their audit rows and a frame each (ADR-1191, rule E-87: the cost of a statement per sub-task grew
+    with the sub-tasks). The trigger `task_tree_sprint` may keep a sub-task where it is (a completed one in a closed
+    sprint); only a sub-task whose sprint changed is audited."""
+    moved = {
+        row[0]: (row[1], TaskRow(*row[2:]))
+        for row in connection.execute(
+            "UPDATE hub.task SET sprint_id = %s WHERE id = ANY(%s::uuid[]) AND sprint_id IS DISTINCT FROM %s"
+            " RETURNING id, sprint_id, id, org_id, wg_id, owner_id, state, state_reason",
+            (sprint, list(before), sprint),
+        ).fetchall()
+        if row[1] != before[row[0]]
+    }
+    if not moved:
+        return
+    order = sorted(moved)
+    append_audits(
+        connection,
+        [
+            audit_row(
+                actor,
+                "task.fields",
+                moved[child][1],
+                now,
+                detail={SPRINT: None if moved[child][0] is None else str(moved[child][0]), "cause": PARENT_SPRINT},
+            )
+            for child in order
+        ],
+    )
+    tasks = rows.tasks_json(connection, order)
+    for child in order:
+        effects.org_frame(moved[child][1].org_id, "task", tasks[child])
+
+
 def after_update(  # noqa: PLR0917 - the signature of the extension point `agent_hub.tasks.fields.TASK_AFTER`
     connection: Connection,
     task: TaskRow,
@@ -177,29 +242,6 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
         (task.id,),
     ).fetchall()
     if subtasks:
-        connection.execute(
-            "UPDATE hub.task SET sprint_id = %s WHERE id = ANY(%s::uuid[]) AND sprint_id IS DISTINCT FROM %s",
-            (sprint, [row[0] for row in subtasks], sprint),
-        )
-    moved = [(row[0], row[1]) for row in subtasks]
-    after = {
-        row[0]: row[1]
-        for row in connection.execute(
-            "SELECT id, sprint_id FROM hub.task WHERE id = ANY(%s::uuid[])", ([row[0] for row in moved],)
-        ).fetchall()
-    }
-    for child, old in moved:
-        if after[child] == old:
-            continue
-        held = cast(
-            tuple[Any, ...],
-            connection.execute(
-                "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (child,)
-            ).fetchone(),
-        )
-        new = after[child]
-        detail = {SPRINT: None if new is None else str(new), "cause": PARENT_SPRINT}
-        audit(connection, actor, "task.fields", TaskRow(*held), now, detail=detail)
-        effects.org_frame(task.org_id, "task", rows.task_json(connection, child) or {})
+        _follow(connection, dict(subtasks), sprint, now=now, actor=actor, effects=effects)
     if sprint is not None and sprint != before[1]:
         store.check_capacity(connection, sprint)
