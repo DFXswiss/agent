@@ -5208,7 +5208,10 @@ model its request asked for), so it would start the child on another model.
 With the setting null nothing of this
 applies, and every answer is the one of before.
 Central executors (ADR-538 §4, step P1, §4.16a): an accepted operation that needs a credential (`github.*`,
-`mail.find`, `dfx.debug`, `web.request` of ADR-904 S1b, `mail.draft`, `mail.send`, `mail.label` of ADR-904 S2a, `telegram.find`, `telegram.send` of ADR-904 S2b) of a session on a platform device goes to a central executor only when its registration names the hand-over below: to the executor the operation's route names, an online valid central executor that announced `central.operations` and serves the
+`mail.find`, `dfx.debug`, `web.request` of ADR-904 S1b, `mail.draft`, `mail.send`, `mail.label` of ADR-904 S2a,
+`telegram.find`, `telegram.send` of ADR-904 S2b) of a session on a platform device goes to a central executor only
+when its registration names the hand-over below: to the executor the operation's route names, an online valid central
+executor that announced `central.operations` and serves the
 session's workgroup (the route names the one with the smallest ID, §4.16a).
 The row stores it (`executor_id`), the answer names it
 (`executor_id`, also on a repetition) and it gets the hint `reconcile`: it executes the operation and reports the
@@ -5221,9 +5224,12 @@ Without a hand-over, for a device of an organization (D-538-1) and for an
 older runner the session's device executes it as before; registration, rights and dedupe do not change.
 The hand-over per session (ADR-538 §4b point 1; the registration and its routing are built, `agent_hub.central.store.route_operation`, while no runner sends it yet, the next line names the runner's part, and the hub delivers `boot_key` and `boot_sig` to the executor in `central.operations` of `api` 3, §6.1).
 Sent only to a hub with `limits.api` 6, a registration names `handover: true`, the session's `boot_key` and the device's signature `boot_sig` over it (04-crypto.md §4.15f) only for a session whose guest reported a boot key and runs the guest change `ADR-538-P4-transfer`, and only after the central executor's pre-check answer (§4.16a).
-The three come together and only with `local_check: "passed"` (`400 request_invalid` with the pointer `/handover` otherwise); the hub stores `boot_key` and `boot_sig` with the operation, compares both on a repetition (`409 id_conflict`) and never checks `boot_sig`: it hands both to the executor, which seals nothing to a key whose signature does not verify against the session device's key in its own verified platform log.
+The three come together and only with `local_check: "passed"` (`400 request_invalid` with the pointer `/handover` otherwise).
+The hub stores `boot_key` and `boot_sig` with the operation, compares both on a repetition (`409 id_conflict`) and never checks `boot_sig`: it hands both to the executor, which seals nothing to a key whose signature does not verify against the session device's key in its own verified platform log.
 From `limits.api` 6 the hub routes an operation to a central executor only when its registration names `handover: true` and the registering runner announced `central.handover`; a registration without it stays with the session's device, also from a runner that announced `central.handover`.
-A handed-over operation goes to the executor the operation's newest route names (§4.16a, `central-checks/route`), which answered its pre-check and kept the parameters and the archive of that request for the execution, while that route names the registering device, the session and the type and its executor is still among the executors that may take the operation under the certification of the route; otherwise - also from a runner that did not announce `central.handover` - the operation is `rejected` with `params_lost` (nothing ran, retryable), so the registration and the route never disagree.
+A handed-over operation goes to the executor the operation's newest route names (§4.16a, `central-checks/route`), which answered its pre-check and kept the parameters and the archive of that request for the execution.
+That holds while that route names the registering device, the session and the type and its executor is still among the executors that may take the operation under the certification of the route.
+Otherwise - also from a runner that did not announce `central.handover` - the operation is `rejected` with `params_lost` (nothing ran, retryable), so the registration and the route never disagree.
 A registration with `handover: true` from a device that did not announce `central.handover` is `rejected` with `params_lost` as well, never `request_invalid`: nothing ran, and the runner registers the operation again without the hand-over.
 The hub's routing asks only that the route's executor still serves; whether that executor answered the pre-check it does not check, because the executor itself executes only parameters it kept from a pre-check request of that operation and refuses everything else.
 The registration carries no content; the operation row keeps `boot_key` and `boot_sig` (hub migration `20261216122456_operation_handover`) for the executor's result.
