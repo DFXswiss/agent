@@ -85,6 +85,7 @@ A hash of the work's key was considered and left: keyed on a random task ID it g
 `load.refreshed` reads the units after `pg_advisory_xact_lock` of the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), right before each decision and after the row locks of the work.
 A second placement waits for the first one's commit and counts it.
 It is the audit lock, not a lock of its own: every placement path appends its audit row in the same transaction and takes that lock anyway; a second lock would be taken in either order by different paths and could deadlock.
+The one lock order of the hub puts the audit lock last, after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`), so a placement decides only after that step: the creation of a task appends its events first and places its main session after them (`agent_hub.tasks.service.create_task`, recorded by `tests/platform/hub/workitems/test_lock_order.py`), as a follow-up prompt already did.
 The candidates themselves are read without the lock, because some paths read them before their row locks (`capacity.rebalance.prepare`).
 
 ### 4. What stays
@@ -106,7 +107,7 @@ So a balancing move frees the busy device at once and the target takes the work 
 
 A session may move only when all of these hold, checked again under the audit lock and the row locks (`SKIP LOCKED`, the job never waits):
 
-1. it is the newest main session of an open task, `idle` or `suspended`, without an open mark;
+1. it is the newest main session of an open task, `idle`, without an open mark (a `suspended` session takes no place, section 1, so releasing it would balance nothing);
 2. it has been idle for at least 600 s (`IDLE_SECONDS`);
 3. its task did not move within the cooldown of ADR-631 (`marks.MOVE_COOLDOWN`, 30 minutes) and waits for no move after a turn;
 4. it is not bound to its device (a dedicated Mac, an orchestrator), not chosen onto it by a platform operator, and not busy (a subagent's turn, a remote child, a running operation, an open mark);
@@ -116,10 +117,11 @@ A session may move only when all of these hold, checked again under the audit lo
 It moves only when the target's share once it takes the session is strictly smaller than the source's share now.
 For equal devices that is a difference of at least two units; afterwards the reverse move does not hold, so nothing oscillates.
 Each move lowers the sum of the squared shares, so the moves end once the devices are within one unit (convergence).
-The shares count the moves in flight: an open mark counts on its target, no longer on its source.
+The shares count the moves in flight: an open mark counts on its target and, while its session takes a place, no longer on its source.
+The targets are tried in the order of their share once they take the session, as the scheduler orders, so with devices of different cores no improving target is passed over.
 At most one such request per source device and round, never in a round in which another release was asked on the device, and at most five sessions judged per device and round.
 
-**What stays in place:** every running turn and every state but `idle` and `suspended`; a session with live work VMs; a subagent; a task bound to its device or chosen onto it by an operator; a task within the cooldown; every session on a device without `capacity.move`; every session for which no eligible target improves the distribution.
+**What stays in place:** every running turn and every state but `idle`; a `suspended` session; a session with live work VMs; a subagent; a task bound to its device or chosen onto it by an operator; a task within the cooldown; every session on a device without `capacity.move`; every session for which no eligible target improves the distribution.
 
 ### 7. Roll-out limits
 

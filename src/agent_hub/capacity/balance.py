@@ -12,7 +12,8 @@ after it; while it rests it counts on no device.
 
 **What may move** (every point must hold, checked again under the audit lock and the row locks, `_movable`):
 
-1. the newest main session of an open task, `idle` or `suspended`, on an online device, without an open mark;
+1. the newest main session of an open task, `idle`, on an online device, without an open mark (a `suspended` session
+   takes no place, `occupancy.OCCUPYING`: releasing it would balance nothing);
 2. idle for at least `IDLE_SECONDS` (its newest transition), so a session between two prompts of a person stays;
 3. its task did not move within `marks.MOVE_COOLDOWN` (`task.moved_at`, any move) and waits for no move after a turn;
 4. not bound to its device (`marks.bound_to_device`: a dedicated Mac, an orchestrator), not chosen onto a device by
@@ -29,21 +30,24 @@ after it; while it rests it counts on no device.
 strictly smaller than the source's share now (`occupancy.after(target) < source / weight`). For equal devices that is
 a difference of at least two units; after the move the reverse move does not hold, so a session never moves back and
 forth. Every move lowers the sum of the squared shares, so the moves end once the devices are within one unit of each
-other (convergence). The shares count the moves in flight (`inflight`): an open mark counts on its target and no longer
-on its source.
+other (convergence). The shares count the moves in flight (`inflight`): an open mark counts on its target and, while
+its session still takes a place there, no longer on its source. The targets are tried in the order of their share once
+they take the session, then their device ID (`order_key`), so with devices of different cores no improving target is
+passed over behind one that does not improve.
 
 **How fast**: at most `BALANCE_PER_ROUND` request per source device and round, never while a release was requested on
 the device within the round's interval (`rebalance.requested_lately`, any path), and at most `TRIES_PER_DEVICE`
 sessions judged per device and round.
 
-**What stays in place**: every running turn (`working`, `resuming`, and every other state but `idle` and
-`suspended`), a session with live work VMs, a subagent (a child is never moved by this step), a task bound to its device
+**What stays in place**: every running turn (`working`, `resuming`, and every other state but `idle`), a `suspended`
+session (it takes no place), a session with live work VMs, a subagent (a child is never moved by this step), a task bound to its device
 or chosen onto it by an operator, a task that moved within the cooldown, every session on a device without
 `capacity.move`, and every session where no eligible target improves the distribution.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from fractions import Fraction
 from typing import Any, cast
@@ -61,11 +65,13 @@ BALANCE_PER_ROUND = 1
 """Balancing releases per source device and round."""
 TRIES_PER_DEVICE = 5
 """Idle sessions judged per source device and round."""
+IDLE = "idle"
+"""The only state of a main session this step moves (module docstring, point 1)."""
 IDLE_SECONDS = 600
 """How long a main session must have been idle before it may move for balance."""
 IDLE_SQL = (
     "SELECT s.task_id, s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.device_id = %(device)s"
-    " AND s.depth = 0 AND s.state IN ('idle', 'suspended') AND t.state <> 'closed' AND t.move_after_turn IS NULL"
+    " AND s.depth = 0 AND s.state = 'idle' AND t.state <> 'closed' AND t.move_after_turn IS NULL"
     " AND (t.moved_at IS NULL OR t.moved_at <= %(cooled)s)"
     " AND s.id = (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
     " ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
@@ -77,10 +83,12 @@ IDLE_SQL = (
 )
 """The idle main sessions of a device that may be judged (module docstring, points 1-3), longest unused first."""
 INFLIGHT_SQL = (
-    "SELECT s.device_id::text, s.release_target::text FROM hub.session s"
-    f" WHERE {marks.OPEN_SQL} AND s.state NOT IN ('stopped', 'failed')"
+    "SELECT CASE WHEN s.state = ANY(%(occupying)s) THEN s.device_id::text END, s.release_target::text"
+    f" FROM hub.session s WHERE {marks.OPEN_SQL} AND s.state NOT IN ('stopped', 'failed')"
     " AND (s.device_id = ANY(%(devices)s::uuid[]) OR s.release_target = ANY(%(devices)s::uuid[]))"
 )
+"""The open marks of the devices: the source only while its session takes a place there (`occupancy.OCCUPYING`, so
+the unit `inflight` takes off was counted), and the target."""
 LIVE_WORK_VMS_SQL = (
     "SELECT EXISTS (SELECT 1 FROM (SELECT DISTINCT ON (m.entity_id) m.state FROM hub.metric_sample m"
     " JOIN hub.session s ON s.id = m.session_id AND m.device_id = s.device_id WHERE s.task_id = %(task)s"
@@ -105,10 +113,11 @@ def idle(connection: Connection, device_id: str, now: datetime) -> list[tuple[UU
 
 
 def inflight(connection: Connection, device_ids: list[str]) -> dict[str, int]:
-    """The change of each device's units by the moves in flight: -1 on the source and +1 on the target of every open
-    mark that has not ended (module docstring)."""
+    """The change of each device's units by the moves in flight: -1 on the source (while its session takes a place)
+    and +1 on the target of every open mark that has not ended (module docstring)."""
     found = dict.fromkeys(device_ids, 0)
-    for source, target in connection.execute(INFLIGHT_SQL, {"devices": device_ids}).fetchall():
+    params = {"devices": device_ids, "occupying": list(occupancy.OCCUPYING)}
+    for source, target in connection.execute(INFLIGHT_SQL, params).fetchall():
         if source in found:
             found[source] -= 1
         if target in found:
@@ -116,13 +125,30 @@ def inflight(connection: Connection, device_ids: list[str]) -> dict[str, int]:
     return found
 
 
-def shares(connection: Connection, devices: dict[str, room.Device], *, locked: bool) -> dict[str, Fraction]:
-    """The share of every device: its units with the moves in flight, per weight (`occupancy.weights`)."""
+@dataclass(frozen=True)
+class Fleet:
+    """The units of every device with the moves in flight, and its weight (`occupancy.weights`)."""
+
+    units: dict[str, int]
+    weights: dict[str, int]
+
+    def share(self, device_id: str) -> Fraction:
+        """The device's share now: its units per weight."""
+        return Fraction(self.units[device_id], max(self.weights[device_id], 1))
+
+    def order_key(self, device_id: str) -> tuple[Fraction, str]:
+        """The order of the targets: the share once the device takes the session (`occupancy.after`, as the
+        scheduler orders), then the device ID."""
+        return occupancy.after(self.units[device_id], self.weights[device_id]), device_id
+
+
+def fleet(connection: Connection, devices: dict[str, room.Device], *, locked: bool) -> Fleet:
+    """The units of every device with the moves in flight (never below 0), and its weight."""
     ids = sorted(devices)
-    units = occupancy.counts(connection, ids, locked=locked)
+    counted = occupancy.counts(connection, ids, locked=locked)
     moving = inflight(connection, ids)
     weights = occupancy.weights({key: occupancy.cores(item.capacity.optional) for key, item in devices.items()})
-    return {key: Fraction(max(units.get(key, 0) + moving[key], 0), max(weights[key], 1)) for key in ids}
+    return Fleet({key: max(counted.get(key, 0) + moving[key], 0) for key in ids}, weights)
 
 
 def improves(source: Fraction, target_units: int, target_weight: int) -> bool:
@@ -167,23 +193,21 @@ def consider(
     if not chosen.candidates:
         return False
     state = rebalance._locked(connection, source, pair, now)
-    if state not in rebalance.WAITING or rebalance.requested_lately(connection, source.device_id, now):
+    if state != IDLE or rebalance.requested_lately(connection, source.device_id, now):
         return False
     if not _movable(connection, task_id, session_id, now):
         return False
-    current = shares(connection, devices, locked=True)
-    weights = occupancy.weights({key: occupancy.cores(item.capacity.optional) for key, item in devices.items()})
+    current = fleet(connection, devices, locked=True)
     pairs = [
         (placement, item)
         for placement, item in zip(chosen.candidates, chosen.judged, strict=True)
-        if placement.device_id in current
+        if placement.device_id in current.units
     ]
-    pairs.sort(key=lambda pair: (current[pair[0].device_id], pair[0].device_id))
+    pairs.sort(key=lambda pair: current.order_key(pair[0].device_id))
     for placement, item in pairs:
         target = placement.device_id
-        units = int(current[target] * weights[target])
-        if not improves(current[source.device_id], units, weights[target]):
-            return False  # the targets are in the order of their shares: none further improves either
+        if not improves(current.share(source.device_id), current.units[target], current.weights[target]):
+            return False  # in the order of the share once they take it: no later target improves either
         booked = room.booked_mib(connection, target, now, without=task_id)
         if room.has_room(item, chosen.need_mib, booked):
             marks.request(
@@ -209,14 +233,14 @@ def run(context: Any) -> int:
         devices = room.devices(connection, now, online)
         if len(devices) < 2:
             return 0
-        current = shares(connection, devices, locked=False)
-        ordered = sorted(devices.values(), key=lambda item: (-current[item.device_id], item.device_id))
-        lowest = min(current.values())
+        current = fleet(connection, devices, locked=False)
+        ordered = sorted(devices.values(), key=lambda item: (-current.share(item.device_id), item.device_id))
+        lowest = min(current.share(device) for device in devices)
         # only a device above the least occupied one can give work away; `consider` judges each target exactly
         listed = {
             item.device_id: idle(connection, item.device_id, now)
             for item in ordered
-            if current[item.device_id] > lowest
+            if current.share(item.device_id) > lowest
         }
     asked = 0
     for source in ordered:

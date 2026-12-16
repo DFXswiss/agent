@@ -1669,8 +1669,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-796](../adr/796-calm-pages.md), work packages in [calm-pages-work-packages.md](../calm-pages-work-packages.md)
 - ID: E-71
   - Ref: [E-71](../KONZEPT.md#e-71)
-  - Rule (short): Every device gets one load score in percent every 15 seconds, made of the CPU use and the RAM use of the whole device; every measurement is stored; a new session always goes to the device with the lowest score.
-    Nothing else orders the devices: no levels, thresholds, steps or surcharges.
+  - Rule (short): Every device gets one load score in percent every 15 seconds, made of the CPU use and the RAM use of the whole device; every measurement is stored.
+    Changed on 2026-12-16 ([ADR-1452](../adr/1452-all-work-symmetric-across-eligible-runners.md)): all work is distributed symmetrically across the eligible devices - new work goes to the device with the fewest active and reserved work units, the load score decides between equal occupancies, and equal devices take turns; idle work moves towards clearly less occupied devices.
+    No levels, thresholds, steps or surcharges order the devices.
     Whether a device can take the session at all (online, assigned, keys, room for the VM, paid) is a yes-or-no question before the order.
     The hub alone decides; the device measures and reports.
   - Status: gebaut

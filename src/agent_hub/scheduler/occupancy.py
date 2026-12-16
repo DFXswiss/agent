@@ -82,8 +82,10 @@ COUNTS = (
     " + (SELECT count(*) FROM hub.ci_handover h WHERE h.target_id = d.id AND h.state = ANY(%(handed)s))"
     " FROM unnest(%(devices)s::uuid[]) AS d(id)"
 )
-"""One row per device: its work units (module docstring). The sessions are read through `session_device_live`, the
-handed runs through `ci_handover_target`, the newest row of a build through the primary key."""
+"""One row per device: its work units (module docstring). The sessions are read through the device's index
+(`session_device`, children included), the builds through `central_build_device` (migration
+`20261216220500_central_build_device`, only the rows of a running build) and the check for a newer row of a build
+through the primary key, the handed runs through `ci_handover_target`."""
 
 
 def lock(connection: Connection) -> None:
@@ -137,9 +139,8 @@ def after(occupancy: int, weight: int) -> Fraction:
 
 
 def turns(device_ids: Iterable[str]) -> dict[str, int]:
-    """The tie key of every device of one decision (module docstring): its rank among the decision's device IDs, moved
-    back by the round (their total units) and taken modulo their number, smaller first. Each placement raises the
-    round by one, so the first place among equal devices passes to the next device ID in turn."""
+    """The rank of every device of one decision among the decision's device IDs, from 0 (module docstring); `turn`
+    moves it by the round into the tie key."""
     ordered = sorted(set(device_ids))
     return {device: index for index, device in enumerate(ordered)}
 

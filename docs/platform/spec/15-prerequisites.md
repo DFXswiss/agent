@@ -529,7 +529,7 @@ packages that add them.
 - Code: `load_unknown`
   - Where: task wait
   - Class: `technical`
-  - Why it is needed: a new session goes to the eligible device with the lowest load score (E-71, ADR-819 §5); no online device that could take it reported a load measurement in the last 30 seconds, so nothing is known about their load
+  - Why it is needed: a new session goes only to an eligible device, and a fresh load score is one point of the eligibility (E-71, ADR-819 §5; the order is the occupancy, then the score, ADR-1452); no online device that could take it reported a load measurement in the last 30 seconds, so nothing is known about their load
   - Handling: the step the platform starts (E-05): the task waits and starts by itself with the next heartbeat that carries a measurement (every 15 s); a device of a former runner release reports none until it is updated
   - Started by: hub scheduler
 - Code: `local_session_removed`

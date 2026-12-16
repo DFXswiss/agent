@@ -200,8 +200,8 @@ def test_the_shares_count_the_moves_in_flight(moves: Moves) -> None:
     calm(moves)
     with transaction(moves.desk.hub.pool) as connection:
         devices = room.devices(connection, moves.now(), 30)
-        before = balance.shares(connection, devices, locked=False)
-        assert before[moves.short.id] > before[moves.room.id]
+        before = balance.fleet(connection, devices, locked=False)
+        assert before.share(moves.short.id) > before.share(moves.room.id)
         assert balance.inflight(connection, sorted(devices)) == dict.fromkeys(devices, 0)
     assert moves.run() == 1
     with transaction(moves.desk.hub.pool) as connection:
@@ -210,7 +210,31 @@ def test_the_shares_count_the_moves_in_flight(moves: Moves) -> None:
         assert balance.inflight(connection, [moves.short.id]) == {moves.short.id: -1}
         assert balance.inflight(connection, [moves.room.id]) == {moves.room.id: 1}
     assert (moving[moves.short.id], moving[moves.room.id]) == (-1, 1)
-    del found
+    # a marked session that takes no place on its source (suspended) takes no unit off it; its target still counts
+    marked_session = marked(moves, found)[0]
+    moves.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", marked_session)
+    with transaction(moves.desk.hub.pool) as connection:
+        moving = balance.inflight(connection, sorted(devices))
+    assert (moving[moves.short.id], moving[moves.room.id]) == (0, 1)
+
+
+def test_a_suspended_session_takes_no_place_and_is_not_balanced(moves: Moves) -> None:
+    found = tasks(moves, 3)
+    for _task, session in found:
+        moves.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
+    calm(moves)
+    assert moves.run() == 0
+    assert marked(moves, found) == []
+
+
+def test_the_targets_are_tried_by_their_share_once_they_take_the_session() -> None:
+    """Reviewer's case with devices of different cores: the source holds 4 units on 4 cores; A holds 0 on 1 core
+    (after the move 1 per core: no gain), B holds 1 on 8 cores (after the move a quarter: a gain). B is tried first."""
+    found = balance.Fleet({"S": 4, "A": 0, "B": 1}, {"S": 4, "A": 1, "B": 8})
+    ordered = sorted(["A", "B"], key=found.order_key)
+    assert ordered == ["B", "A"]
+    assert balance.improves(found.share("S"), found.units["B"], found.weights["B"]) is True
+    assert balance.improves(found.share("S"), found.units["A"], found.weights["A"]) is False
 
 
 def test_an_improving_target_without_room_beside_its_bookings_takes_nothing(moves: Moves) -> None:
