@@ -1,6 +1,8 @@
 # ADR-871: agent.dfx.swiss is the only approval authority, on the GitHub quota of its own App
 
 Status: Accepted (2026-12-09)
+Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c (pull request #1396, subject to the owner's merge): the image builds read GitHub with a further App of their own, with Contents read and Metadata read only.
+"DFX Agent" stays the App of the gate, the CI results and the company identity, and the reader App of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) exists beside it as well.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
