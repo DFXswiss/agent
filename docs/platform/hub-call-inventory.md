@@ -24,9 +24,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
+- Measured per request: 23 rows - 13 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 10 that held in every measured cell.
 - Partly measured: 5 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 370 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -129,6 +129,16 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
 
+### V12
+
+- Call: `GET /v1/orgs/{org}/boards/{board}/view` and `GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards` (`limit=50`), a board of three columns over a topic of 30,500 open tasks.
+- Cells over 100 ms: warm, every request, by the hub's own duration (`agent_hub.http.timing`): on develop 1ae552d the view median 671.5 ms, slowest 702.2 ms, 20 of 20, the cards median 334.4 ms, slowest 352.7 ms, 20 of 20.
+- With #1394 (head dc8a890, which passes the reader's day to the readers of both routes and leaves their statements as they are): the view 670.3 and 683.2 ms, the cards 333.6 and 344.1 ms (medians of two runs of 20), within the spread of develop's.
+- Cause: the board's statements over the topic's tasks (the counts per column, per category and of the page, and the ranks of each column's first cards), 165 to 224 ms each.
+- Volume: 40,000 tasks in one workgroup, 30,500 of them in the topic (500 epics with 20 children each), 2,000 `blocks` links; work VM with 8 cores, PostgreSQL 16 after VACUUM ANALYZE.
+- Measured: 2026-12-16 by #1394.
+- Repair: none yet (a pull request of its own).
+
 ## Held in every measured cell
 
 ### M1
@@ -168,6 +178,20 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
 - Measured by #1300 (merged 2026-12-15).
+- With the reader's day of #1394 (head dc8a890, the volume of [M8](#m8)), 200 requests each by the hub's own duration: `tz=Europe/Zurich` median 8.1 ms, slowest 19.7 ms; with the query `due < startOfDay()` median 8.9 ms, slowest 13.2 ms; ordered by `due` median 23.6 ms, slowest 63.5 ms; 0 over 100 ms.
+
+### M8
+
+- Calls of #1394 (work package WM-09), 200 requests each, by the hub's own duration (`agent_hub.http.timing`), warm, on head dc8a890:
+- `GET /v1/orgs/{org}/topics/{topic}/timeline`: the first page of 50 with `tz` median 27.6 ms, p99 37.0 ms, slowest 67.0 ms; a page of 100 median 31.8 ms, slowest 47.0 ms; a window of 731 days median 28.9 ms, slowest 78.2 ms; the children of an epic median 23.2 ms, slowest 30.9 ms.
+- `GET /v1/tasks/{task}` with `tz`: median 6.0 ms, slowest 10.6 ms; `PUT /v1/tasks/{task}/fields` with a due date: median 8.5 ms, slowest 12.8 ms.
+- 0 of 1,200 requests over 100 ms; the slowest statement behind them 22.4 ms (the timeline's summary, 800 runs, mean 15.6 ms, in a run that logged every statement over 10 ms).
+- Before the repair inside #1394 the timeline took 220 to 590 ms per request (two requests per series, measured from the test client with the planner's plans logged).
+- Its causes: the epic filter called `hub.task_level` for every task of the topic, and the summary's sub-selects per task pushed the statement over the planner's JIT threshold (476 ms of compilation).
+- #1394 writes the filter out, reads the epics through the index `task_topic_epic`, takes the children's bars from one grouped join and answers at most 100 rows a page.
+- The due-day job `dates.due` (no API call): a step of 200 due tasks, one transaction with its notifications and audit rows, 93 to 196 ms; every statement of it below 10 ms.
+- Volume: 40,000 tasks in one workgroup and one topic, 500 epics with 20 children each, every task with dates, 2,000 `blocks` links, 2,000 tasks due on the job's day; work VM with 8 cores, PostgreSQL 16 after VACUUM ANALYZE.
+- Measured: 2026-12-16 by #1394.
 
 ## Partly measured
 
@@ -596,10 +620,10 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/boards/{board}/archive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | violation [V12](#v12) |
 | GET | `/v1/orgs/{org}/boards/{board}/lanes` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/boards/{board}/unarchive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | violation [V12](#v12) |
 | GET | `/v1/orgs/{org}/catch-up` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/costs` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/costs/people/{user}` | browser | plain | not measured |
@@ -659,7 +683,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/orgs/{org}/topics/{topic}/boards` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/topics/{topic}/keys/start` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/topics/{topic}/keys/{number}` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/topics/{topic}/timeline` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/topics/{topic}/timeline` | browser | plain | holds [M8](#m8) |
 | GET | `/v1/orgs/{org}/topics/{topic}/types` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/topics/{topic}/types` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/topics/{topic}/work` | browser | plain | not measured |
@@ -723,13 +747,13 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/support/releases` | browser | plain | not measured |
 | POST | `/v1/tasks` | browser | plain | violation [V7](#v7) |
 | POST | `/v1/tasks/rank` | browser | plain | not measured |
-| GET | `/v1/tasks/{task}` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}` | browser | plain | holds [M8](#m8) |
 | PUT | `/v1/tasks/{task}/agent-profile` | browser | plain | not measured |
 | GET | `/v1/tasks/{task}/charges` | browser | plain | not measured |
 | POST | `/v1/tasks/{task}/close` | browser | plain | not measured |
 | GET | `/v1/tasks/{task}/consumption` | browser | plain | not measured |
 | GET | `/v1/tasks/{task}/contexts` | browser | plain | not measured |
-| PUT | `/v1/tasks/{task}/fields` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/fields` | browser | plain | holds [M8](#m8) |
 | PUT | `/v1/tasks/{task}/github-identity` | browser | plain | not measured |
 | GET | `/v1/tasks/{task}/glance` | browser | plain | partly measured [P2](#p2) |
 | PUT | `/v1/tasks/{task}/handling` | browser | plain | not measured |
