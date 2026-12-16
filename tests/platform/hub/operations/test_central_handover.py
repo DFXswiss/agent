@@ -27,6 +27,7 @@ from agent_runner.crypto.errors import CryptoError
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.operations.test_central_transfers import Scene, b64u
+from tests.platform.hub.operations.test_reviews import facts
 from tests.platform.hub.orgs.support import new_id
 
 Json = dict[str, Any]
@@ -248,6 +249,26 @@ def test_a_lost_hand_over_holds_no_dedupe_slot(scene: Scene, ops: Ops) -> None:
     copy.update(scene.handover(session, duplicate))
     answer = ops.register(copy, scene.device).json()
     assert (answer["state"], answer["duplicate_of"], "executor_id" in answer) == ("duplicate", again, False)
+
+
+def test_a_lost_hand_over_releases_its_review_claim(scene: Scene, ops: Ops) -> None:
+    """A review comment whose hand-over is lost claimed its review row (H3b) before the routing: the row stops holding
+    (`reviews.release`, kept), so the same review - the same facts - is accepted on a new attempt with a route instead
+    of `review_duplicate` for good."""
+    session = scene.session()
+    review = facts(posted=[])
+    first = new_id()
+    body = ops.request(session, "github.comment", operation=first, review_once=review, device=scene.device)
+    body.update(scene.handover(session, first))
+    assert ops.register(body, scene.device).json() == {"state": "rejected", "error_code": store.LOST}
+    released = "SELECT released_at IS NOT NULL FROM hub.review_claim WHERE operation_id = %s"
+    assert ops.desk.rows(released, first) == [(True,)]  # kept, no longer holding
+    again = new_id()
+    scene.route(again, session, "github.comment")
+    retry = ops.request(session, "github.comment", operation=again, review_once=review, device=scene.device)
+    retry.update(scene.handover(session, again))
+    assert ops.register(retry, scene.device).json() == {"state": "accepted", "executor_id": scene.executor.id}
+    assert ops.desk.rows(released, again) == [(False,)]  # the new attempt holds the review
 
 
 @pytest.mark.parametrize(

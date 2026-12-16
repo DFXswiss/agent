@@ -925,8 +925,9 @@ def _write_decision(
     online_seconds: int,
 ) -> tuple[str, str | None, UUID | None]:
     """Step 5: the routing of an accepted operation (step 4) - a hand-over the hub cannot route is `rejected` with
-    `params_lost` -, the decision in the operation row and transition 2; the state and error code written and the
-    central executor the operation was routed to, None when the session's device executes it."""
+    `params_lost`, and the review row it claimed (H3b) is released -, the decision in the operation row and transition
+    2; the state and error code written and the central executor the operation was routed to, None when the session's
+    device executes it."""
     state, error_code, duplicate_of = decision
     executor = None
     if state == "accepted":
@@ -943,6 +944,8 @@ def _write_decision(
             )
         except central.HandoverLost:
             state, error_code = "rejected", central.LOST
+            # the review row H3b claimed for it stops holding (kept, E-66), so the same review can be asked again
+            reviews.release(connection, operation, now)
     connection.execute(
         "UPDATE hub.operation SET state = %s, error_code = %s, duplicate_of = %s, decided_at = %s, executor_id = %s"
         " WHERE id = %s",
