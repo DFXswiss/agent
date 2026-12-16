@@ -898,12 +898,13 @@ routes, commands and options, tests.
   A board has at most one active sprint (`409 conflict`, `sprint_active`; the unique index `sprint_active`).
   Days are UTC days, both or neither, at most 366 days, required for an active or closed sprint; a sprint is started
   with its days, also an empty one.
-  Bounds: 20 planned and active and 2000 sprints per board (`413`, scope `board`), 1000 tasks per sprint (scope
-  `sprint`).
+  Bounds: 20 planned and active and 2000 sprints per board (`413`, scope `board`), 100 tasks per sprint (scope
+  `sprint`), so that an act which moves a sprint's tasks answers within 100 ms (rule E-87).
 - **Only a board of mode Scrum has sprints**: a `PUT` that changes a board to `kanban` and an archive of a board are
   refused while it has an active sprint (`409 conflict`, `sprint_active`) and archive its planned sprints, their tasks
-  going to the backlog (`sprint.archive` with `cause` `board_kanban` or `board_archived`); a restored board restores
-  none of them.
+  going to the backlog (`sprint.archive` with `cause` `board_kanban` or `board_archived`); while those sprints hold more
+  than 100 tasks together it is refused (`409 conflict`, `sprint_tasks`: archive some of them first); a restored board
+  restores none of them.
   A board of another mode and the computed default board take no sprint (`409 conflict`, `board_not_scrum`).
 - **A task's sprint and points** are `task.sprint_id` and `task.points` (a whole number from 0 to 999: the query
   language compares whole numbers), written by the fields route.

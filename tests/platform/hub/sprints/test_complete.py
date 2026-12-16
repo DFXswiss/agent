@@ -157,3 +157,28 @@ def test_archiving_a_board_archives_its_planned_sprints(desk: Desk) -> None:
     assert [row[3] for row in audited(desk, "sprint.archive")] == [{"board_id": board, "cause": "board_archived"}]
     ok(desk.scene.admin.browser.post(f"/v1/orgs/{desk.org}/boards/{board}/unarchive", json={}))
     assert state(desk, sprint) == ("planned", True)
+
+
+def test_a_board_whose_planned_sprints_hold_more_than_one_act_moves_keeps_them(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The planned sprints of a board that is archived or changed to Kanban go with it only while they hold at most
+    `CAPACITY` tasks together - every task counted, also one the acting person cannot read (rule E-87)."""
+    board, topic_id = scrum(desk)
+    first, second = sprint_of(desk, board), sprint_of(desk, board)
+    tasks = in_topic(desk, topic_id, 3)
+    planned(desk, tasks[0], first)
+    planned(desk, tasks[1], second)
+    planned(desk, tasks[2], second)
+    monkeypatch.setattr(store, "CAPACITY", 2)
+    before = len(audited(desk, "task.fields"))
+    archive = desk.scene.admin.browser.post(f"/v1/orgs/{desk.org}/boards/{board}/archive", json={})
+    assert refusal(archive) == (409, "conflict", {"reason": "sprint_tasks"})
+    assert (state(desk, first), state(desk, second)) == (("planned", False), ("planned", False))
+    assert sprints(desk, tasks) == [first, second, second]
+    assert len(audited(desk, "task.fields")) == before
+    # exactly `CAPACITY` tasks go with the board
+    planned(desk, tasks[2], None)
+    ok(desk.scene.admin.browser.post(f"/v1/orgs/{desk.org}/boards/{board}/archive", json={}))
+    assert (state(desk, first), state(desk, second)) == (("planned", True), ("planned", True))
+    assert sprints(desk, tasks) == [None, None, None]

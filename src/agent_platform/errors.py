@@ -665,6 +665,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The board has an active sprint: a board has one, and it is neither archived nor changed to Kanban while it "
         "has one. Complete it first with `agent-platform sprint complete --org <org_id> --sprint <sprint_id>`."
     ),
+    ("hub_refused", "sprint_tasks"): (
+        "The board's planned sprints hold more than 100 tasks together, more than one change moves; nothing was "
+        "changed. Archive some of them first with `agent-platform sprint archive --org <org_id> --sprint <sprint_id>`, "
+        "then change the board again."
+    ),
     ("hub_refused", "board_not_scrum"): (
         "Only a live board of mode Scrum has sprints; nothing was changed. Change the board's mode with "
         "`agent-platform board save --org <org_id> --board <board_id> --mode scrum` (admins)."
@@ -679,7 +684,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>`."
     ),
     ("hub_refused", "sprint_full"): (
-        "The sprint holds as many tasks as the platform allows (1000, every sub-task counted); nothing was changed. "
+        "The sprint holds as many tasks as the platform allows (100, every sub-task counted); nothing was changed. "
         "Plan the task into another sprint, or take tasks out with `agent-platform task plan --task <task_id> "
         "--backlog`."
     ),

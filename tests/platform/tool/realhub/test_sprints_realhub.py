@@ -44,6 +44,7 @@ def test_sprints_and_the_backlog_through_the_tool(real: RealHub) -> None:
         for title in ("One", "Two", "Three")
     ]
     assert run_ok(tool, "topic", "key", "--org", org, "--topic", topic, "--set", "SEC")["key"] == "SEC"
+    run_ok(tool, "topic", "keys-start", "--org", org, "--topic", topic)
     columns = '[{"name":"To do","statuses":"todo,inProgress"},{"name":"Done","statuses":"completed"}]'
     board = run_ok(
         tool,

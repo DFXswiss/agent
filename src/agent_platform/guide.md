@@ -775,7 +775,10 @@ agent-platform sprint list --org <org_id> --board <board_id> --state closed
 agent-platform sprint archive --org <org_id> --sprint <sprint_id>      # a planned sprint; its tasks go to the backlog
 agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>
 # refused with hub_refused/conflict reason sprint_active: the board has an active sprint; complete it first
+# board archive / board save --mode kanban refused with reason sprint_tasks: archive some planned sprints first
 ```
+
+A sprint holds at most 100 tasks, so every act on a sprint answers quickly.
 
 `task show` prints the fields of the task's topic and its labels.
 Field names, values, label and view names are

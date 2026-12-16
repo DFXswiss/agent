@@ -26,8 +26,9 @@ archived, a closed sprint stays.
   board's live sprints. The answer of an archive counts `to_backlog` over the tasks the person reads.
 - **A board that is archived or changed to `kanban`** keeps no planned or active sprint (`settle_board`, called by
   `agent_hub.boards.store` under its configuration lock): it is refused while the board has an active sprint (`409
-  conflict`, `sprint_active`), and its planned sprints are archived with their tasks going to the backlog. Restoring
-  the board restores none of them.
+  conflict`, `sprint_active`), and its planned sprints are archived with their tasks going to the backlog - while they
+  hold at most `CAPACITY` tasks together; more is refused (`409 conflict`, `sprint_tasks`: archive some of the sprints
+  first, each an act of its own). Restoring the board restores none of them.
 - **Capacity**: a sprint holds at most `CAPACITY` tasks, every task of a unit counted (the exception of a bound that
   ADR-906 section 12, invariant 2 decides: the refusal tells that the sprint is full). `LIVE_SPRINTS` planned and
   active sprints per board, `STORED_SPRINTS` sprints per board in all (`413 quota_exceeded`, scope `board`).
@@ -53,7 +54,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention.read import readable_workgroups
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import is_uuid7
@@ -62,7 +63,7 @@ from agent_hub.features import Switches
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit_row
 from agent_hub.tasks import days
 from agent_hub.workplan.locks import lock_sprints
 
@@ -72,8 +73,11 @@ POINTS_MAX = 999
 `20261216091619_sprints`), the fields route (`agent_hub.workplan.task_fields`), the contract `story_points` of
 `contracts/common.json` and the agent tool (`agent_platform.sprints.POINTS_MAX`) hold the same value (a test compares
 them). Whole numbers, because the query language compares whole numbers (`agent_hub.tasks.query.NUMBER`)."""
-CAPACITY = 1000
-"""The most tasks one sprint holds (`413 quota_exceeded`, scope `sprint`), sub-tasks counted."""
+CAPACITY = 100
+"""The most tasks one sprint holds (`413 quota_exceeded`, scope `sprint`), sub-tasks counted, and the most tasks one
+act on sprints moves (`settle_board`): every moved task costs a row update with its history, an audit row and a frame,
+about 0.6 ms at a volume like production's, so an act that moves `CAPACITY` tasks answers within 100 ms (rule E-87,
+ADR-1191; the figures are in `docs/platform/hub-call-inventory.md`)."""
 LIVE_SPRINTS = 20
 """The most planned and active sprints of one board that are not archived."""
 STORED_SPRINTS = 2000
@@ -511,7 +515,10 @@ def _audit_moves(
     now: datetime,
     effects: Effects,
 ) -> None:
-    """One audit row `task.fields {sprint_id, cause}` per moved task, in the order of their IDs, and its frame."""
+    """One audit row `task.fields {sprint_id, cause}` per moved task, in the order of their IDs, appended together
+    (one lock, one read of the chain's head and one insert, ADR-1191), and its frame."""
+    if not after:
+        return
     tasks = rows.tasks_json(connection, list(after))
     held = {
         row[0]: TaskRow(*row)
@@ -520,10 +527,21 @@ def _audit_moves(
             (list(after),),
         ).fetchall()
     }
+    actor = Actor("user", user)
+    append_audits(
+        connection,
+        [
+            audit_row(
+                actor,
+                "task.fields",
+                held[task],
+                now,
+                detail={"sprint_id": None if after[task] is None else str(after[task]), "cause": cause},
+            )
+            for task in sorted(after)
+        ],
+    )
     for task in sorted(after):
-        target = after[task]
-        detail = {"sprint_id": None if target is None else str(target), "cause": cause}
-        audit(connection, Actor("user", user), "task.fields", held[task], now, detail=detail)
         effects.org_frame(held[task].org_id, "task", tasks[task])
 
 
@@ -637,10 +655,23 @@ def settle_board(
 ) -> None:
     """The sprints' part of archiving a board or changing it to `kanban` (module docstring): `409 conflict`
     (`sprint_active`) while the board has an active sprint, else every planned sprint of it is archived with its tasks
-    going to the backlog (`sprint.archive` with `cause`, `task.fields` with `cause` per task). The caller holds the
-    organization's configuration lock and has taken the lock of its sprints before the board's row."""
+    going to the backlog (`sprint.archive` with `cause`, `task.fields` with `cause` per task) - at most `CAPACITY`
+    tasks in all, else `409 conflict` (`sprint_tasks`), so the act answers within 100 ms (rule E-87). The bound counts
+    every task, also one the person cannot read, as the capacity of a sprint does (the exception of a bound, ADR-906
+    section 12, invariant 2). The caller holds the organization's configuration lock and has taken the lock of its
+    sprints before the board's row."""
     if active_of(connection, board) is not None:
         raise _conflict("sprint_active")
+    held_tasks = cast(
+        tuple[int],
+        connection.execute(
+            "SELECT count(*) FROM hub.task t JOIN hub.sprint s ON s.id = t.sprint_id"
+            " WHERE s.board_id = %s AND s.state = 'planned' AND s.archived_at IS NULL",
+            (board,),
+        ).fetchone(),
+    )[0]
+    if held_tasks > CAPACITY:
+        raise _conflict("sprint_tasks")
     for held in open_of(connection, board):
         _empty(connection, user, held, cause=cause, now=now, effects=effects)
         connection.execute(

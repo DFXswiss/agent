@@ -80,8 +80,39 @@ def board_ref(board: str) -> str:
     return uuid_argument(board)
 
 
+SPRINT_REASONS = {
+    "sprint_active": "sprint_active",
+    "sprint_tasks": "sprint_tasks",
+    "board_not_scrum": "board_not_scrum",
+    "state": "sprint_state",
+    "closed": "sprint_closed",
+    "archived": "sprint_archived",
+}
+"""`detail.reason` of the hub's `409 conflict` of the sprint routes (ADR-906 section 4, WM-07) -> `reason` of the
+tool's refusal (`agent_platform.sprints`)."""
+BOARD_REASONS = ("sprint_active", "sprint_tasks")
+"""The reasons of `SPRINT_REASONS` a board's own routes answer (a change to Kanban and an archive); their other
+conflicts (`archived`: the board is archived) keep their form."""
+
+
+def refused(error: PlatformError, reasons: Sequence[str] = tuple(SPRINT_REASONS)) -> PlatformError:
+    """The hub's refusals of sprints with a reason of their own (`reasons` of `SPRINT_REASONS`, and `sprint_full` for a
+    full sprint); any other as it came."""
+    code, detail = error.fields.get("hub_error"), error.detail
+    quota = detail.get("quota")
+    if code == "quota_exceeded" and isinstance(quota, dict) and quota.get("scope") == "sprint":
+        return PlatformError("hub_refused", hub_error=code, status=413, reason="sprint_full")
+    reason = detail.get("reason")
+    if code == "conflict" and isinstance(reason, str) and reason in reasons:
+        return PlatformError("hub_refused", hub_error=code, status=409, reason=SPRINT_REASONS[reason])
+    return error
+
+
 def _call(account: Account, method: str, path: str, body: Any = None) -> dict[str, Any]:
-    return _object(account.call(method, path) if body is None else account.call(method, path, body))
+    try:
+        return _object(account.call(method, path) if body is None else account.call(method, path, body))
+    except PlatformError as error:
+        raise refused(error, BOARD_REASONS) from None
 
 
 # --- the sealed profiles ---

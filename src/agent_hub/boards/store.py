@@ -47,7 +47,7 @@ recommendation). Nothing is deleted: a board and a column are archived, a status
 - **Sprints** (work package WM-07): only a live board of mode `scrum` has planned or active sprints. A `PUT` that
   changes a board from `scrum` to `kanban` and an archive are refused while the board has an active sprint (`409
   conflict`, `sprint_active`), and archive the board's planned sprints with their tasks going to the backlog
-  (`agent_hub.workplan.store.settle_board`) - the only writes of a board that touch a task. They take the organization's
+  (`agent_hub.workplan.store.settle_board`; refused with `sprint_tasks` while they hold more than `CAPACITY` tasks) - the only writes of a board that touch a task. They take the organization's
   lock of its sprints after the configuration lock and before the board's row (place 2c of
   `agent_hub.workitems.store.LOCK_ORDER`); every other write of a board touches no task.
 """

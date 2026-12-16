@@ -250,6 +250,7 @@ def test_start_complete_archive_and_unarchive(monkeypatch: pytest.MonkeyPatch) -
     ("refusal", "expected"),
     [
         (_hub_refusal("conflict", 409, reason="sprint_active"), ("hub_refused", "sprint_active")),
+        (_hub_refusal("conflict", 409, reason="sprint_tasks"), ("hub_refused", "sprint_tasks")),
         (_hub_refusal("conflict", 409, reason="board_not_scrum"), ("hub_refused", "board_not_scrum")),
         (_hub_refusal("conflict", 409, reason="state"), ("hub_refused", "sprint_state")),
         (_hub_refusal("conflict", 409, reason="closed"), ("hub_refused", "sprint_closed")),
@@ -266,6 +267,21 @@ def test_start_complete_archive_and_unarchive(monkeypatch: pytest.MonkeyPatch) -
 def test_the_hubs_refusals(refusal: PlatformError, expected: tuple[str, Any]) -> None:
     hub = Hub({"POST /v1/orgs/": refusal})
     assert _refused(lambda: sprints.sprint_start(hub, ORG, SPRINT, start="2026-12-14", end="2026-12-27")) == expected  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("refusal", "expected"),
+    [
+        (_hub_refusal("conflict", 409, reason="sprint_active"), "sprint_active"),
+        (_hub_refusal("conflict", 409, reason="sprint_tasks"), "sprint_tasks"),
+        # a board's own conflict keeps its form: `archived` names the board there, not a sprint
+        (_hub_refusal("conflict", 409, reason="archived"), None),
+        (_hub_refusal("conflict", 409, reason="state"), None),
+    ],
+)
+def test_a_board_command_names_the_sprints_reasons_of_its_route(refusal: PlatformError, expected: Any) -> None:
+    hub = Hub({"POST /v1/orgs/": refusal})
+    assert _refused(lambda: boards.board_archive(hub, ORG, BOARD, True)) == ("hub_refused", expected)  # type: ignore[arg-type]
 
 
 def test_the_backlog_and_its_parts_page_by_page(monkeypatch: pytest.MonkeyPatch) -> None:

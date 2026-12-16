@@ -23,7 +23,8 @@ this tool seals and opens on its computer.
 
 Every object answered for a task carries its handle `#<number>` and its key (`taskkeys.Keys`). The hub's refusals of
 these routes keep their form (`hub_refused` with `hub_error`), and a refusal with a reason of its own names it in
-`reason` (`sprint_active`, `board_not_scrum`, `sprint_state`, `sprint_closed`, `sprint_archived`, `sprint_full`).
+`reason` (`sprint_active`, `sprint_tasks`, `board_not_scrum`, `sprint_state`, `sprint_closed`, `sprint_archived`,
+`sprint_full`).
 """
 
 from __future__ import annotations
@@ -52,14 +53,6 @@ NAME_RE = re.compile("[^\r\n]{1,60}")
 GOAL_MAX = 1000
 NONE = "none"
 PAGES_MAX = 50
-REASONS = {
-    "sprint_active": "sprint_active",
-    "board_not_scrum": "board_not_scrum",
-    "state": "sprint_state",
-    "closed": "sprint_closed",
-    "archived": "sprint_archived",
-}
-"""`detail.reason` of the hub's `409 conflict` -> `reason` of the tool's refusal."""
 
 
 def invalid(reason: str, **fields: Any) -> PlatformError:
@@ -76,23 +69,12 @@ def _path(org: str, *parts: str) -> str:
     return "/".join((f"/v1/orgs/{segment(uuid_argument(org))}", *parts))
 
 
-def refused(error: PlatformError) -> PlatformError:
-    """The hub's refusals with a reason of their own (module docstring); any other as it came."""
-    code, detail = error.fields.get("hub_error"), error.detail
-    quota = detail.get("quota")
-    if code == "quota_exceeded" and isinstance(quota, dict) and quota.get("scope") == "sprint":
-        return PlatformError("hub_refused", hub_error=code, status=413, reason="sprint_full")
-    reason = detail.get("reason")
-    if code == "conflict" and isinstance(reason, str) and reason in REASONS:
-        return PlatformError("hub_refused", hub_error=code, status=409, reason=REASONS[reason])
-    return error
-
-
 def _call(account: Account, method: str, path: str, body: Any = None) -> dict[str, Any]:
+    """A request of the sprint routes; their refusals with a reason of their own as `boards.refused` names them."""
     try:
         return _object(account.call(method, path) if body is None else account.call(method, path, body))
     except PlatformError as error:
-        raise refused(error) from None
+        raise boards.refused(error) from None
 
 
 # --- the sealed profiles ---
