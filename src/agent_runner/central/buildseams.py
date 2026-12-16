@@ -10,11 +10,15 @@ change of this module only:
   executor (`agent_runner.relay.secrets.CentralSecrets`, kinds of #1397); until then none exists.
 - `channel_ready` - the archive channel of this executor is set up (ADR-538 section 4b point 3, pull request #1384);
   until then the executor announces no `central.builds` (`agent_runner.central.buildrun.configured`).
+- `fetch_head`, `upload_image`, `run_build` - the runner device's side of a build (`agent_runner.ci.central_build`):
+  the head archive down and the image archive up over the executor's archive channel, and the CI area's build without
+  a repository; all with #1384, until then the device announces no `ci.central_build`.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 
@@ -38,3 +42,26 @@ def channel_ready(context: Any) -> bool:
     """The archive channel is set up (module docstring); never before #1384."""
     del context
     return False
+
+
+async def fetch_head(context: Any, order: Mapping[str, Any], target: Path) -> None:
+    """The head archive of a build from the executor the hub named, over its archive channel (kind `ci_head`, sealed
+    to this device's key, each part signed by the executor), into `target` (module docstring); before #1384 there is
+    no channel."""
+    del context, order, target
+    raise Missing("archive_channel")
+
+
+async def upload_image(context: Any, order: Mapping[str, Any], path: Path) -> None:
+    """The image archive of a build to the executor over its archive channel (kind `ci_image`, sealed to the
+    executor's key, each request signed by this device); before #1384 there is no channel."""
+    del context, order, path
+    raise Missing("archive_channel")
+
+
+async def run_build(context: Any, order: Mapping[str, Any], head: Path) -> Any:
+    """The CI area's build of the platform's fixed command in a fresh CI VM of scope `ci` with the order's cores and
+    limits (`agent_runner.ci.area.Area.build` without a repository); `agent_runner.ci.central_build.Built`. Comes with
+    the archive channel (#1384): before it no head reaches the device."""
+    del context, order, head
+    raise Missing("archive_channel")

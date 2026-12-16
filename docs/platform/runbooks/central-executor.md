@@ -239,9 +239,13 @@ The hub runs the loop of the build rules ([ADR-538 section 4c](../adr/538-a-runn
 It reads the head of each rule's branch with its read-only App, keeps every state of a build in `hub.central_build` and orders the central executor's steps and the runner device's build.
 Release order: the hub first, then the runner devices, then the central executor.
 
-Built so far: the hub's loop, its states, the placement, the desired-state fields and the reports.
-Not built yet, part B continues: the executor's steps and its setting of the builds (`central.builds`), the device's build job (`ci.central_build`) and the archive channel kinds `ci_head` and `ci_image`.
-The archive channel and the report `central_channel` come with pull request #1384; until it is merged the hub orders no build, whatever the rules say.
+Built: the hub's loop, its states, the placement, the desired-state fields and the reports; the executor's steps (`agent_runner.central.builds`) with its setting `CENTRAL_BUILDS=on`; the device's build job (`agent_runner.ci.central_build`) with its `ci.job` rows; the archive channel kinds `ci_head` and `ci_image` of the chunked form.
+Not built yet, it needs pull request #1384: the archive channel's transport and the report `central_channel`, the CI area's build without a repository, and the verification and records of pull request #1397 (`agent_runner.central.buildseams`).
+Until both are merged the executor announces no `central.builds`, the devices announce no `ci.central_build`, and the hub orders no build, whatever the rules say.
+
+The executor's setting (after #1384 and #1397, on the central executor only): `CENTRAL_BUILDS=on` in its runner configuration, then a restart of the runner.
+Check: the executor's announced features name `central.builds` (`SELECT features FROM hub.device WHERE id = '<executor id>'`).
+Way back: the setting removed and the runner restarted; the executor stops announcing `central.builds` and the hub orders no step and places no build any more.
 
 Checks after the hub release, each read-only:
 

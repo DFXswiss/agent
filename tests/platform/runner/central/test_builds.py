@@ -12,8 +12,9 @@ from typing import Any
 
 import pytest
 
-from agent_runner.central import builds
+from agent_runner.central import builds, handover
 from agent_runner.ci import publish
+from agent_runner.crypto.errors import CryptoError
 
 from ..ci.oci import facts, image_entries, write_tar
 
@@ -204,6 +205,32 @@ def test_the_channel_tag_moves_only_forward(
 ) -> None:
     found = steps(tmp_path, Reads(current=current, statuses=statuses), Registry(tagged=tagged))
     assert asyncio.run(found.may_move(RULE, HEAD)) is moves
+
+
+DEVICE = "01a27e33-0000-7000-8000-0000000000f2"
+
+
+def test_the_archive_channel_kinds_of_a_build() -> None:
+    data = b"x" * 3000
+    sha = handover.digest(data)
+    head = builds.build_header(kind="ci_head", build_id=BUILD_ID, device=DEVICE, size=len(data), parts=1, sha256=sha)
+    assert (head["direction"], head["kind"], head["operation_id"], head["session_id"]) == (
+        "down",
+        "ci_head",
+        BUILD_ID,
+        DEVICE,
+    )
+    key = handover.new_key()
+    parts = handover.seal_parts(key, head, [data])
+    assert handover.open_parts(key, head, parts) == data
+    image = builds.build_header(kind="ci_image", build_id=BUILD_ID, device=DEVICE, size=len(data), parts=1, sha256=sha)
+    assert image["direction"] == "up"
+    with pytest.raises(CryptoError):  # a part of the head does not open as a part of the image
+        handover.open_parts(key, image, parts)
+    large = 600 * 1024 * 1024  # above the head archive's 512 MiB, within an image's 64 GiB
+    assert builds.build_header(kind="ci_image", build_id=BUILD_ID, device=DEVICE, size=large, parts=600, sha256=sha)
+    with pytest.raises(CryptoError):
+        builds.build_header(kind="ci_head", build_id=BUILD_ID, device=DEVICE, size=large, parts=600, sha256=sha)
 
 
 def test_the_spool(tmp_path: Path) -> None:

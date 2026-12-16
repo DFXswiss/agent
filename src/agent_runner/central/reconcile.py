@@ -6,11 +6,14 @@
   Without a desired state (pending device, hub not reached) nothing happens.
 - `central_builds` (order 74): a central executor with the setting `CENTRAL_BUILDS` and its archive channel carries out
   the steps of the image builds the hub orders in `central.builds` (`central.buildrun`, ADR-538 section 4c).
+- `central_device_builds` (order 75): a runner device carries out the builds the hub placed on it in `central_builds`
+  (`ci.central_build`, ADR-538 section 4c point 3).
 """
 
 from __future__ import annotations
 
 from agent_runner.central import buildrun, minted
+from agent_runner.ci import central_build
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 
@@ -25,4 +28,5 @@ async def minted_step(run: Run) -> None:
 STEPS = [
     ReconcileStep(72, "central_minted", minted_step),
     ReconcileStep(74, "central_builds", buildrun.builds_step),
+    ReconcileStep(75, "central_device_builds", central_build.device_step),
 ]

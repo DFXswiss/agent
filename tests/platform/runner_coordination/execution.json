@@ -52,6 +52,7 @@
     "billing": "execution:support",
     "catchup": "execution:support",
     "central_builds": "credential",
+    "central_device_builds": "execution:CI",
     "central_minted": "credential",
     "credentials": "credential",
     "dfx_keys": "credential",
@@ -115,6 +116,9 @@
     },
     "agent_runner.central_models.records": {
       "/v1/device/model-credentials/{}/{}": "credential"
+    },
+    "agent_runner.ci.central_build": {
+      "/v1/device/central-builds/reports": "execution:CI"
     },
     "agent_runner.contexts.checkpoint": {
       "/v1/device/contexts/{}/chunks/{}": "execution:session",

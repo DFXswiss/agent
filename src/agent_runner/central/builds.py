@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from agent_runner.central import handover
 from agent_runner.ci import publish
 
 FEATURE = "central.builds"
@@ -82,8 +83,9 @@ class Registry(Protocol):
 
     def retag(self, image: str, sha: str, tag: str) -> None: ...
 
-    def publish(self, image: str, archive: Path, checked: publish.Image, sha: str, tag: str, *, channel: bool) -> None:
-        ...
+    def publish(
+        self, image: str, archive: Path, checked: publish.Image, sha: str, tag: str, *, channel: bool
+    ) -> None: ...
 
     def revision(self, image: str, tag: str) -> str | None: ...
 
@@ -227,6 +229,16 @@ class Steps:
         moves = await self.may_move(rule, head)
         self.registry(rule).publish(image, archive, checked, head, tag, channel=moves)
         return ("published", None) if moves else (HEAD_MOVED, None)
+
+
+def build_header(*, kind: str, build_id: str, device: str, size: int, parts: int, sha256: str) -> dict[str, object]:
+    """The header of a transfer of the archive channel of a build (ADR-538 section 4c point 4, 04-crypto.md section
+    4.15f): `ci_head` down to the device of the build's placement, `ci_image` up from it; the build ID in place of the
+    operation, the device in place of the session (`handover.transfer_header`)."""
+    direction = "down" if kind == "ci_head" else "up"
+    return handover.transfer_header(
+        direction=direction, kind=kind, operation_id=build_id, session_id=device, size=size, parts=parts, sha256=sha256
+    )
 
 
 def received(spool: Spool, build_id: str, data: Iterable[bytes], limit: int) -> int:
