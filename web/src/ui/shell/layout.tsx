@@ -78,6 +78,12 @@ export function Layout() {
     const landing = app.store.getState().session.activeOrg === null ? app.landingOrg() : null;
     if (landing !== null) app.activate(landing);
   }, [app, org, unlocked, profile, hosted]);
+  // while the row of a private org's task is still loading, that org's channel already runs, without making it the
+  // active one: leaving the orchestrator page for such a task never starts the selected org's stream in between
+  useEffect(
+    () => (unlocked && org !== null && hosted === 'unknown' ? app.show(org) : undefined),
+    [app, org, unlocked, hosted],
+  );
   useEffect(() => {
     if (org === null || !unlocked || !member) return;
     const orgs = meOrgs(app.store.getState().me.profile).map((item) => item.org_id);
