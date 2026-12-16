@@ -33,6 +33,14 @@ def routed(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return calls
 
 
+def _platform(ops: Ops, *devices: str) -> None:
+    """The scene's org devices become platform devices in `hub.device`, the one read of kind and features of the
+    section (`device_state.DEVICE`)."""
+    ops.desk.execute(
+        "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = ANY(%s::uuid[])", list(devices)
+    )
+
+
 def _section(ops: Ops, device: str, now: datetime) -> dict[str, Any]:
     """The section `central` of the device's desired state at `now`."""
     with ops.hub.pool.connection() as connection:
@@ -55,7 +63,7 @@ def test_the_desired_state_lists_routed_operations(ops: Ops, monkeypatch: pytest
     assert ops.register(body).json()["executor_id"] == ops.scene.other_device.id
     operation, executor, device = body["operation_id"], ops.scene.other_device.id, ops.device.id
     # the scene's org devices stand in for a platform device and a central executor
-    monkeypatch.setattr(central, "is_platform_device", lambda _connection, _device: True)
+    _platform(ops, executor, device)
     monkeypatch.setattr(central, "is_executor", lambda _connection, found, _root: str(found) == executor)
     now = ops.hub.clock()
     taken = _section(ops, executor, now)
@@ -92,7 +100,7 @@ def test_the_bound_of_routed_cuts_only_ended_operations(ops: Ops, monkeypatch: p
     ops.step(ended["operation_id"], "expired", error_code="timeout")
     newer = ops.request(session, "github.comment", dedupe="central-bound-2")
     assert ops.register(newer).json()["executor_id"] == ops.scene.other_device.id
-    monkeypatch.setattr(central, "is_platform_device", lambda _connection, _device: True)
+    _platform(ops, ops.device.id)
     monkeypatch.setattr(central, "is_executor", lambda _connection, _found, _root: False)
     now = ops.hub.clock()
     both = _section(ops, ops.device.id, now)["routed"]

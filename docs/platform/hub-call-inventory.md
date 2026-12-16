@@ -105,6 +105,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Their reads are per-task, per-session and per-device index probes, per-workgroup ranges (`monitor_wake`, `monitor`) and whole-table reads (`central_certificate`, `subscription_use` with `subscription_account` and `credential`, `hosted_orchestrator`, `dfx_issuer`, `price_list`), whose cost on production's rows the test does not show.
 - Measured: 2026-12-16 by #1382, the volume test runs above (heads and scenes in this section's introduction); V1 runs first, and the only call that writes its batch (V7 with sessions it places on the measured device) runs last, so every run measured its declared scene.
 - Repair: none yet; #1341 (merged 2026-12-16) repaired the warm cell (296 ms before).
+- Changed by #1384 (open on 2026-12-16): the section `central` of `central.api` 3 adds the lists `checks` and `redeliveries` for a central executor and `transfers` for a device that announced `central.handover` (`agent_hub.central.device_state`), three statements on partial indexes of `hub.central_transfer` and one of `hub.central_channel`, each at most 500 rows.
+- #1384 also bounds the field `routed` of every platform device (`device_state.ROUTED`, two new partial indexes of migration `20261216141431_operation_routed_window_indexes`): it read every routed operation of the device, 165 ms at one million.
+- Its figures with #1384 (head after 9a05af7), from the timing test `tests/platform/hub/operations/test_central_transfers_timing.py` at one million operations of one device, spread over 8,680 sessions in 620 tasks (the volume of this entry): 200 requests of the executor and the device per run, three runs, median 26.0 to 35.8 ms, p99 48.9 to 65.2 ms, slowest 72.9 ms, 0 over 100 ms.
+- The statements behind them (`EXPLAIN ANALYZE`): `checks` 4.1 ms, `redeliveries` 0.01 ms, `transfers` 1.4 ms in its window and 2.4 ms (generic plan 1.9 ms) with all two million values in it, `routed` 2.0 ms (generic plan 1.5 ms), `channel.NEWEST` 0.02 ms.
+- Measured: 2026-12-16 by #1384 on a work VM with 4 cores and a stock PostgreSQL 16, through the hub's application in a test process (ADR-1191 section 2, per request); the figures of the build host follow when it runs the test.
+- Earlier runs on that VM, with every operation in one task, had single requests of the test's routes (also of routes #1384 does not change) at 102 to 777 ms, each in its `COMMIT`; the three runs above passed: the build host's run decides.
 - #1419 (ADR-538 section 4c) adds `central.builds` and `central_builds` without a read of its own: the device's kind and features come from the one read the section ran before, and the builds are read only for a device that announced their feature while a rule exists.
 - Measured by #1419 warm, 50 requests per device at 1,000,000 audit rows, `develop` 5f615421 against the branch, alternately: median executor 42.2 and 34.8 ms against 41.6 and 39.9 ms, runner 34.9 and 28.8 against 34.7 and 33.4 ms, a device without either feature 35.7 and 30.2 against 35.8 and 32.7 ms, 0 of 50 over 100 ms; the same SQL statements per request (runner and plain device 89 each).
 - With 20 rules and a running build of each (four times production's rules): executor 39.8 ms and runner 34.5 ms, one statement more each; `tests/platform/hub/centralbuilds/test_device_state_timing.py`.
@@ -138,6 +144,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With #1403 (3668aa3, which also keeps a sample of the reading): with windows 107.9, 93.3 and 70.1 ms, with `unavailable` 47.9, 34.8 and 47.9 ms; at ab94353 one push with `unavailable` took 124.9 ms.
 - A breakdown of 60 pushes per form on each source: with windows 1 of 60 over 100 ms on the base (105.3 ms) and 2 of 60 with #1403 (151.0 and 100.2 ms), medians 63.0 and 67.5 ms; with `unavailable` none of 60 on either side, medians 36.2 and 41.3 ms.
 - In the slowest pushes the decision after the reading (`agent_hub.models.outbox._read`) took 31 to 39 ms and the election of the polling device (`polls_for`) 14 to 29 ms on both sources; the sample of #1403 (`history.record_family_reading`) took 1.7 to 4.5 ms; the rest of a slow push lies outside these parts and is not examined.
+- Changed by #1384 (open on 2026-12-16): the new item `central_channel {url, at}` of a central executor, appended to `hub.central_channel` after the role check `agent_hub.central.store.is_executor`; no other item changes.
+- Its figures with #1384, from the timing test named in V1 (200 pushes of the item `central_channel` per run, 10,000 addresses seeded, three runs): median 7.5 to 10.7 ms, p99 15.8 to 19.4 ms, slowest 40.8 ms, 0 over 100 ms; measured as in V1.
 
 ### V3
 
@@ -255,7 +263,13 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1332 (merged 2026-12-15): the route of a 50-task page 71 to 95 ms before, 61 to 69 ms after, on its VM; the client measures about 20 ms more.
 - #1353 (closed without merge): develop 60392bf9 failed the bound three times in three CI parts of platform-runner run 49664884862, and earlier rounds on its VM gave it 77 to 119 ms; in its last session develop 60392bf9 had 0 of 96 pages over 100 ms (pages of 50 tasks: min 58.2 ms, median 79.5 ms, max 98.4 ms).
 - #1353 was closed without merge on 2026-12-16: its gain lay within the measuring noise, the test passed on develop 9893904f on a build host, and a change with real margin belongs in a pull request of its own; its audit append part became #1372 (merged 2026-12-16).
-- Volume: the test's own seeded workgroup, not a production-like volume.
+- #1428 (merged 2026-12-16) reads two more columns of the reported links and may write GitHub's time over a merge the hub booked from the conflict watch; its test `test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_100_ms` (production volume of `VOLUME` and `OWN`, 50 such merges per page, every task completing) on a work VM with 4 cores, slowest page by tasks per page.
+- Before #1428 (base 622e8601, same pages): 5 tasks 63.3 ms, 25 tasks 74.4 ms, 50 tasks 101.0 ms (1 of 12 pages over 100 ms).
+- After #1428 (head b6332e60): 5 tasks 60.2 ms, 25 tasks 65.7 ms, 50 tasks 86.4 ms (0 of 12 pages over 100 ms); Review 1 of its head measured 94.3 ms as the slowest page on another VM.
+- #1442 adds two conditions to the fix check `_FIX` (`agent_hub.tasks.obligations`), which runs behind the call; `test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_100_ms` (a page of 50 merged items with obligations in every state, its volume of `SEED`) on a work VM with 4 cores, 8 first and 30 repeated reports each.
+- Before #1442 (develop d8abf3ca): first reports 52.7 to 65.4 ms, repeated 19.3 to 35.4 ms.
+- After #1442 (head of its Review 2): first reports 57.8 to 86.7 ms, repeated 22.4 to 37.1 ms; 0 reports over 100 ms; the test of #1428 above in the same run: slowest page of 50 tasks 72.2 ms before, 69.9 ms after.
+- Volume: the test's own seeded workgroup, not a production-like volume, except the #1428 test above.
 - State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the entry stays until a measurement at production-like volume shows that the call holds.
 - Repair: none yet.
 
@@ -459,22 +473,35 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `POST /v1/platform/build-rules` with one new version of a rule (stored, with its audit row): 100 requests, median 13.0 ms, p99 18.3 ms, slowest 23.4 ms; 0 of 100 over 100 ms.
 - Volume and measurement: as M23; the reads of a label's versions use the index `build_rule_label`, those of an ID's versions the primary key.
 
-### M25
+### M30
+
+- Call: `POST /v1/device/central-checks/route` (#1384: the answer names `channel` by `channel.NEWEST`), at one million operations routed to the executor, 300 certified platform devices, three executors and 10,000 channel addresses.
+- 200 requests per run (a new route and the same again), three runs: median 6.2 to 8.9 ms, p99 11.7 to 15.2 ms, slowest 19.1 ms; `channel.NEWEST` 0.02 ms, the statement of the candidates 0.16 ms.
+- Measured: 2026-12-16 by #1384 with the timing test named in [V1](#v1), on a work VM with 4 cores; the figures of the build host follow when it runs the test.
+
+### M31
+
+- Call: `POST /v1/device/operations`, the registration of an operation (#1371: with `handover` it reads the operation's newest route and the executors that may take it, `agent_hub.central.store.route_operation`), at one million operations spread over 8,680 sessions in 620 tasks as in [V1](#v1).
+- 100 requests of each kind per run, three runs: with the hand-over median 14.1 to 19.5 ms, p99 31.3 to 31.9 ms, slowest 35.3 ms; a hand-over without a route (`params_lost`) 11.6 to 16.5 ms, p99 20.3 to 27.4 ms, slowest 30.5 ms; without a hand-over 12.1 to 16.1 ms, p99 18.4 to 25.5 ms, slowest 31.0 ms; 0 over 100 ms.
+- With every operation in one task the registration took about 118 ms (the attention's read of its task's operations, `agent_hub.attention.store`, which no production task meets at that size).
+- Measured: 2026-12-16 by #1384 (with #1371's change) with the timing test named in [V1](#v1), on a work VM with 4 cores; the figures of the build host follow when it runs the test.
+
+### M32
 
 - Call: `GET /v1/workgroups/{wg}/merge-orders` (every order of the workgroup, 2,000 rows): 200 requests, median 14.8 ms, p99 20.5 ms, slowest 20.9 ms; 0 of 200 over 100 ms.
 - Volume: the core pull requests' timing scene (50 repositories with 1,000 pull requests each, about 303,000 task links) and 100,000 merge orders, 98,000 of other workgroups, 1,951 ended and 49 open ones of the measured workgroup (production holds a handful).
 - Measured: 2026-12-16 by #1433 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/automerge/test_merge_orders_timing.py` on a work VM with 4 cores.
 - The same test measured the pr-watch report and assignment of a candidate link, which read the covering order with every link (`orders.COVERING`): `POST /v1/device/pr-watch` slowest 14.6 ms, `GET /v1/device/pr-watch` slowest 9.5 ms.
 
-### M26
+### M33
 
 - Call: `POST /v1/workgroups/{wg}/merge-orders`: a new order (with its audit row) 200 requests, median 7.3 ms, p99 24.1 ms, slowest 30.4 ms; the same open order again 200 requests, median 4.5 ms, slowest 7.3 ms; 0 over 100 ms.
-- Volume and measurement: as M25.
+- Volume and measurement: as M32.
 
-### M27
+### M34
 
 - Call: `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (with its audit row): 200 requests, median 6.6 ms, p99 9.9 ms, slowest 10.8 ms; 0 of 200 over 100 ms.
-- Volume and measurement: as M25.
+- Volume and measurement: as M32.
 
 ## Partly measured
 
@@ -611,6 +638,8 @@ A search of the routes the app is built from found no other route with a body li
 
 Every route of the hub, one row per route and method (`HEAD` of a `GET` left out), as `python scripts/hub_routes.py` prints them, with the state described in [How it is kept](#how-it-is-kept).
 Auth is the route's auth class, kind the kind the hub's request timing gives its requests.
+`POST /v1/device/central-checks/route` is changed by #1384 (open on 2026-12-16): its answer names `channel`, the executor's newest archive channel address, read by the statement `channel.NEWEST` on the index (`executor_id`, `id` DESC) of `hub.central_channel`.
+Its figures with that change are [M30](#m30).
 
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
@@ -749,7 +778,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/device/central-builds/reports` | device | plain | holds [M12](#m12) |
 | POST | `/v1/device/central-builds/steps` | device | plain | holds [M11](#m11) |
 | POST | `/v1/device/central-checks` | device | plain | not measured |
-| POST | `/v1/device/central-checks/route` | device | plain | not measured |
+| POST | `/v1/device/central-checks/route` | device | plain | holds [M30](#m30) |
 | GET | `/v1/device/central-secrets` | device | plain | not measured |
 | POST | `/v1/device/central-transfers/answer` | device | plain | not measured |
 | POST | `/v1/device/central-transfers/peek` | device | plain | not measured |
@@ -784,7 +813,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | PUT | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
 | GET | `/v1/device/notices` | device | plain | partly measured [P4](#p4) |
 | POST | `/v1/device/notices/{id}` | device | plain | partly measured [P4](#p4) |
-| POST | `/v1/device/operations` | device | plain | not measured |
+| POST | `/v1/device/operations` | device | plain | holds [M31](#m31) |
 | POST | `/v1/device/orchestrator-pairings` | device | plain | not measured |
 | POST | `/v1/device/outbox` | device | plain | open, section 5; violation [V2](#v2) |
 | GET | `/v1/device/personal-rules/{owner}` | device | plain | not measured |
@@ -1123,9 +1152,9 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/workgroups/{wg}/mac-booking` | browser | plain | not measured |
 | POST | `/v1/workgroups/{wg}/mac-booking/end` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/mac-booking/holder` | browser | plain | not measured |
-| GET | `/v1/workgroups/{wg}/merge-orders` | browser | plain | holds [M25](#m25) |
-| POST | `/v1/workgroups/{wg}/merge-orders` | browser | plain | holds [M26](#m26) |
-| POST | `/v1/workgroups/{wg}/merge-orders/{order}/end` | browser | plain | holds [M27](#m27) |
+| GET | `/v1/workgroups/{wg}/merge-orders` | browser | plain | holds [M32](#m32) |
+| POST | `/v1/workgroups/{wg}/merge-orders` | browser | plain | holds [M33](#m33) |
+| POST | `/v1/workgroups/{wg}/merge-orders/{order}/end` | browser | plain | holds [M34](#m34) |
 | GET | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | POST | `/v1/workgroups/{wg}/pr-involvement` | browser | plain | not measured |

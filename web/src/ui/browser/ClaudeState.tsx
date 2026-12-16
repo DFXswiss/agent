@@ -18,6 +18,7 @@ import { useI18n } from '../i18n';
 import { ClaudeInvalid } from '../claude-items/workvm.run';
 import { Branch, Bullet, LINE_BUTTON, Meta } from '../task-tabs/terminal/look';
 import { CLAUDE } from '../task-tabs/terminal/theme';
+import { useTaskOrg } from '../task-org';
 import { useBrowserStateTitle } from './StateCard';
 
 const COLOR: Readonly<Record<string, string>> = { open: CLAUDE.success, failed: CLAUDE.error };
@@ -28,7 +29,8 @@ export default function ClaudeState({ item }: ChatItemProps) {
   const seconds = useSeconds();
   const title = useBrowserStateTitle();
   const now = useNow(true);
-  const { org } = useParams();
+  // the org of the shown task (its page, also at `/orchestrator`), else the route's
+  const org = useTaskOrg(useParams().org);
   const state = parseBrowserState(body);
   if (state === null) return <ClaudeInvalid />;
   const closed = state.state === 'closed';

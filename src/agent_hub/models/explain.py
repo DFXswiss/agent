@@ -10,8 +10,10 @@ is the one the decision was made with and logged.
   recorded and is no placement, ADR-818 section 7), `kind` and `source` of the ordered access, `wait` and `reason`
   (why the session got no access or waits);
 - `chosen`: the subscription of the organization the session was placed on (`source` `shared` or `file`), else null -
-  also for an order on the owner's own subscription, which is listed among the `candidates` (`source` `own`, without
-  a name) with its figure;
+  also for an order on the owner's own subscription, which is then no candidate either (the candidates are the other
+  subscriptions). The own subscription (`source` `own`, without a name) is a candidate only while the decision
+  excluded it as refused (`blocked`) or needing a login (`token`), or - eligible, with its selection figure - when it
+  competed with the organization's subscriptions and lost (`agent_hub.models.access.Reader.logged`);
 - `most_free`: the session runs on the chosen one - it was eligible and the order has no wait -, it had a figure and
   no eligible candidate ranked before it: it had the highest selection figure of the subscriptions the session may
   use. False for a session that keeps the subscription it runs on while another one has become freer (ADR-818
@@ -149,7 +151,7 @@ def decision(
     listed = [item for item in logged if isinstance(item, dict)]
     placed = key is not None and source in (SHARED, FILE)
     # an order on the owner's own subscription names no chosen one: the clients say that sentence themselves, and the
-    # own subscription is listed among the candidates (source `own`, without a name, `access.Reader.logged`)
+    # log does not list the own subscription then - only excluded, or when it competed and lost (`Reader.logged`)
     chosen = next((item for item in listed if placed and item["key"] == key), None)
     others = sorted((item for item in listed if item is not chosen), key=_order)
     if placed and chosen is None:
