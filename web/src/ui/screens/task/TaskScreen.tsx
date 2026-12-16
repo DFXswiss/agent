@@ -73,6 +73,7 @@ import { useDeviceNames } from '../devices/labels';
 import { placementText } from '../../task-tabs/sessions/SessionsTab';
 import { TaskCombination } from '../../combination/TaskCombination';
 import { otherProgram } from '../../../core/tasks/combination';
+import { TaskOrg } from '../../task-org';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/tasks';
 
@@ -438,7 +439,13 @@ export function TaskScreen({ taskId, back }: { readonly taskId?: string; readonl
     void loadChat(app.tasks, task);
   }, [app, task]);
   // one view per task: a link to another task starts with nothing of this one (drafts, editors, dialogs, links)
-  if (row !== null) return <TaskView key={row.task_id} row={row} back={back} />;
+  // the parts of the page work in the task's org, whatever org the address names or the user selected (`task-org.ts`)
+  if (row !== null)
+    return (
+      <TaskOrg.Provider value={row.org_id}>
+        <TaskView key={row.task_id} row={row} back={back} />
+      </TaskOrg.Provider>
+    );
   if (load?.status === 'error') {
     return <LoadError code={load.code!} testId="task.error" retry={() => void loadChat(app.tasks, task)} />;
   }
