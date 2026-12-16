@@ -110,6 +110,40 @@ def _records(database: HubDatabase, executor: Actor, *kinds: tuple[str, str]) ->
 
 
 BOTH = (("registry_token", "registry-1.docker.io"), ("github_app", "example-builds"))
+ORG_ID = "01a27e33-0000-7000-8000-0000000000e4"
+SESSION_ID, OLDER_SESSION = "01a27e33-0000-7000-8000-0000000000e5", "01a27e33-0000-7000-8000-0000000000e6"
+
+
+def _fixed_task(connection: psycopg.Connection[Any], *, sessions: bool = True) -> None:
+    """The rule's fixed task (`TASK_ID`) of organization `ORG_ID` and workgroup `WG_ID`, with an older and a newer main
+    session and a subagent session, which `store.with_owners` must not name."""
+    connection.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'idle', now(), now(), now())",
+        (TASK_ID, ORG_ID, WG_ID, WG_ID),
+    )
+    if not sessions:
+        return
+    for session, parent, depth, ago in (
+        (OLDER_SESSION, None, 0, 60),
+        (SESSION_ID, None, 0, 30),
+        ("01a27e33-0000-7000-8000-0000000000e7", SESSION_ID, 1, 0),
+    ):
+        connection.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth,"
+            " state, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, NULL, %s, %s, 'stopped', now() - make_interval(secs => %s))",
+            (session, TASK_ID, ORG_ID, WG_ID, WG_ID, parent, depth, ago),
+        )
+
+
+def test_an_order_whose_fixed_task_has_no_main_session_or_is_gone_is_left_out(executor: Actor, records: Any) -> None:
+    """Nobody would bear such a build: the device gets no order of it (`store.with_owners`)."""
+    with records(executor) as connection:
+        _fixed_task(connection, sessions=False)
+        orders = [{"task_id": TASK_ID, "build_id": "b1"}, {"task_id": "01a27e33-0000-7000-8000-0000000000e9"}]
+        assert store.with_owners(connection, orders) == []
+        assert store.with_owners(connection, []) == []
 
 
 def _decide(desk: Desk, connection: psycopg.Connection[Any], heads: dict[str, store.Read]) -> store.Changes:
@@ -212,11 +246,7 @@ def test_the_steps_the_placement_and_the_reports(
     ]
     monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
     with records(executor, *BOTH) as connection:
-        connection.execute(
-            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-            " VALUES (%s, %s, %s, %s, 'idle', now(), now(), now())",
-            (TASK_ID, WG_ID, WG_ID, WG_ID),
-        )
+        _fixed_task(connection)
         _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
         [build] = [order["build_id"] for order in store.executor_orders(connection, UUID(executor.id))]
         now, me = desk.hub.clock(), UUID(executor.id)
@@ -236,6 +266,9 @@ def test_the_steps_the_placement_and_the_reports(
             "executor": executor.id,
             "channel": CHANNEL,
             "task_id": TASK_ID,
+            "org_id": ORG_ID,
+            "wg_id": WG_ID,
+            "session_id": SESSION_ID,  # the newest main session of the fixed task, never a subagent's
             "cpus": 4,
             "timeout_seconds": 3600,
             "max_bytes": 8 * 1024**3,
@@ -271,11 +304,7 @@ def test_no_device_with_room_keeps_the_build_placing(
     with records(executor, *BOTH) as connection:
         view = store.RuleView(item())
         assert store.device_for(connection, view, desk.hub.clock(), ONLINE_SECONDS) is None  # no task
-        connection.execute(
-            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-            " VALUES (%s, %s, %s, %s, 'idle', now(), now(), now())",
-            (TASK_ID, WG_ID, WG_ID, WG_ID),
-        )
+        _fixed_task(connection)
         assert store.device_for(connection, view, desk.hub.clock(), ONLINE_SECONDS) is None
 
 
@@ -298,11 +327,7 @@ def test_the_device_with_the_lowest_load_is_chosen(
     ]
     monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
     with desk.hub.pool.connection() as connection:
-        connection.execute(
-            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-            " VALUES (%s, %s, %s, %s, 'idle', now(), now(), now())",
-            (TASK_ID, WG_ID, WG_ID, WG_ID),
-        )
+        _fixed_task(connection)
         assert store.device_for(connection, store.RuleView(item()), desk.hub.clock(), ONLINE_SECONDS) == second.id
         connection.rollback()
 
@@ -376,11 +401,7 @@ def test_two_builds_placed_in_one_pass_count_against_the_room_of_a_device(
         lambda connection, wg, now, seconds: [Candidate(device_id=runner.id, online=True, capacity=room)],
     )
     with records(executor, *BOTH) as connection:
-        connection.execute(
-            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-            " VALUES (%s, %s, %s, %s, 'idle', now(), now(), now())",
-            (TASK_ID, WG_ID, WG_ID, WG_ID),
-        )
+        _fixed_task(connection)
         _decide(desk, connection, {RULE_ID: store.Read(HEAD), other: store.Read(NEWER)})
         now, me = desk.hub.clock(), UUID(executor.id)
         for order in store.executor_orders(connection, me):

@@ -1,6 +1,6 @@
 """The runner device's job of a central image build (ADR-538 section 4c point 3; `agent_runner.ci.central_build`):
 the reports, the `ci.job` rows billed to the rule's task, the build in its own task and the upload, with the archive
-channel and the CI area's build driven through their seams."""
+channel and the build driven through their seams (the build itself: `test_area.py`, central image builds)."""
 
 from __future__ import annotations
 
@@ -55,13 +55,18 @@ def audited(monkeypatch: pytest.MonkeyPatch) -> list[Mapping[str, Any]]:
 
 
 def test_the_seams_of_the_device_wait_for_the_archive_channel(tmp_path: Path) -> None:
+    """The build itself is built (`test_area.py`, central image builds); the channel comes with task #1589."""
     for call in (
         buildseams.fetch_head(None, ORDER, tmp_path / "h"),
         buildseams.upload_image(None, ORDER, tmp_path / "i"),
-        buildseams.run_build(None, ORDER, tmp_path / "h"),
     ):
         with pytest.raises(buildseams.Missing):
             asyncio.run(call)
+
+
+def test_the_area_of_a_central_build_writes_no_audit_row_of_its_own() -> None:
+    """The `ci.job` rows of a central build come from `carry`; the area's own `audit` operation writes nothing."""
+    assert asyncio.run(central_build._no_audit({"action": "ci.job"})) is None
 
 
 def test_the_job_item_names_the_task_never_the_repository() -> None:

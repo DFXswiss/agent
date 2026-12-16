@@ -35,8 +35,9 @@ the attempt (the retries so far), and while a device works on it the device and 
 the newest signed item of every rule, removed ones included, in `central.build_rules` (`executor_section`): the
 executor verifies them and judges a rule's conflict with the other rules against that set, so a removal or a new
 version it was never ordered for still reaches it. The device reads its
-builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task,
-the cores, the time limit, the size limit, the head and the placement - no repository, branch, image or tag.
+builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task
+with its organization, workgroup and main session (`with_owners`), the cores, the time limit, the size limit, the
+head and the placement - no repository, branch, image or tag.
 
 **Reports** (`step_report`, `device_report`): only from the build's executor (a step) or the build's device; a report
 that does not fit the build's state changes nothing. Every row the hub appends writes the audit row
@@ -105,6 +106,12 @@ HOLDS = (
     " AND ((s.kind = 'registry_token' AND s.name = %s) OR (s.kind = 'github_app' AND s.name = %s))"
 )
 TASK_WG = "SELECT wg_id FROM hub.task WHERE id = %s"
+TASK_OWNERS = (
+    "SELECT t.id, t.org_id, t.wg_id, (SELECT s.id FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
+    " ORDER BY s.created_at DESC, s.id DESC LIMIT 1) FROM hub.task t WHERE t.id = ANY(%s::uuid[])"
+)
+"""The organization, workgroup and newest main session of the fixed tasks of a device's orders (`with_owners`; the
+primary key of `hub.task`, the sessions of each task)."""
 ANNOUNCED = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform' AND %s = ANY(features)"
 
 
@@ -522,7 +529,24 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
                 "state": build.state,
             }
         )
-    return out
+    return with_owners(connection, out)
+
+
+def with_owners(connection: Connection, orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The device's orders with the organization, workgroup and newest main session of each rule's fixed task
+    (`org_id`, `wg_id`, `session_id`), read in one statement (`TASK_OWNERS`): the device checks and ends a build by the
+    credit of that organization, and the build's CI VM is billed to that session and its `ci.job` rows written under
+    that task, as a build of ADR-865 section 2 belongs to the fixed task and its session (ADR-538 section 4c point 3).
+    An order whose task the hub no longer holds, or that has no main session, is left out: nobody would bear it."""
+    if not orders:
+        return orders
+    tasks = sorted({str(order["task_id"]) for order in orders})
+    owners = {
+        str(row[0]): {"org_id": str(row[1]), "wg_id": str(row[2]), "session_id": str(row[3])}
+        for row in connection.execute(TASK_OWNERS, (tasks,)).fetchall()
+        if row[3] is not None
+    }
+    return [{**order, **owners[order["task_id"]]} for order in orders if order["task_id"] in owners]
 
 
 # -- the reports -----------------------------------------------------------------------------------------------------

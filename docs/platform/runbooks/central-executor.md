@@ -319,7 +319,8 @@ It reads the head of each rule's branch with its read-only App, keeps every stat
 Release order: the hub first, then the runner devices, then the central executor.
 
 Built: the hub's loop, its states, the placement, the desired-state fields and the reports; the executor's steps (`agent_runner.central.builds`) with its setting `CENTRAL_BUILDS=on`; the device's build job (`agent_runner.ci.central_build`) with its `ci.job` rows; the archive channel kinds `ci_head` and `ci_image` of the chunked form.
-Not built yet: the archive channel's transport and the report `central_channel` and the CI area's build without a repository (pull request #1384), and the wiring of the seams `agent_hub.centralbuilds.seams` and `agent_runner.central.buildseams` to the build rules, their verification and the records of section 9 (a later pull request).
+Built as well: the CI area's build without a repository (`agent_runner.ci.central_build.build`, pull request #1461): the device builds from the head archive in its spool in a fresh CI VM of scope `ci` of the rule's fixed task, billed to that task's main session and ended by its organization's credit, which the hub's order names (`org_id`, `wg_id`, `session_id`).
+Not built yet: the archive channel's transport (task #1589), and the wiring of the seams `agent_hub.centralbuilds.seams` and `agent_runner.central.buildseams` to the build rules, their verification and the records of section 9 (a later pull request).
 Until #1384 and that wiring are merged the executor announces no `central.builds`, the devices announce no `ci.central_build`, and the hub orders no build, whatever the rules say.
 
 The executor's setting (after #1384 and the wiring pull request, on the central executor only): `CENTRAL_BUILDS=on` in its runner configuration, then a restart of the runner.

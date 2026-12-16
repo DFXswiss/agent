@@ -11,6 +11,9 @@ ADR-538 section 4c points 2 and 3 (pull request #1419, after #1397 and #1384).
 - The audit action `central_build.state` (`contracts/audit/central_build.state.json`): every state the hub appends to a build.
 - The audit action `central_build.read` (`contracts/audit/central_build.read.json`): a read of a rule's branch that gave another result than the read before, with the head or GitHub's code, HTTP status and the App account's quota (no message).
 - The hub tables `central_build` and `central_build_read` (migration `20261216134418_central_builds`), appended only.
+- Pull request #1461: every order of `central_builds` also names `org_id`, `wg_id` and `session_id`, the fixed task's organization, workgroup and newest main session (required).
+  The device bills the build's CI VM to that session and checks and ends it by that organization's credit.
+  No device announces `ci.central_build` before the archive channel exists, so no device of an earlier version reads such an order.
 
 ## Compatibility
 

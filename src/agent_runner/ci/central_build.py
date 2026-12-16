@@ -17,9 +17,12 @@ newest desired state (`device_step`, reconcile step 75):
   `ci_image`) in a task of its own; a placement counts as uploaded only once that succeeded, and a failed upload is
   sent again by the next pass. The executor confirms the complete upload to the hub.
 
-The order names the task, the cores and the limits, never the repository, branch, image or tag. The archive channel and
-the CI area's build without a repository come with #1384 (`agent_runner.central.buildseams`); until then the device
-announces no `ci.central_build`, so the hub places no build on it.
+The order names the task with its organization, workgroup and main session, the cores and the limits, never the
+repository, branch, image or tag. The build itself is the CI area's build without a repository (`build`,
+`agent_runner.ci.area.Area.build_head`): its VM belongs to that task and is billed to that session, the organization's
+credit is checked when the VM is asked for and ends the build when it is used up, and the VM gets no credential.
+The archive channel (`agent_runner.central.buildseams`: `fetch_head`, `upload_image`) comes with task #1589; until
+then the device announces no `ci.central_build`, so the hub places no build on it.
 """
 
 from __future__ import annotations
@@ -33,14 +36,17 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner.central import buildseams
+from agent_runner.ci.area import IMAGE_TOO_LARGE, Area, Owner
 from agent_runner.credentials import cache
 from agent_runner.orgs.db import session as store_session
 from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
+from agent_runner.workvm.service import workvms_for
 
 FEATURE = "ci.central_build"
 ERROR = "error"
+OVERSIZED = "oversized"
 """The reason of a build that failed outside its own command: the head's download or the VM (module docstring)."""
 REPORTS = "/v1/device/central-builds/reports"
 SPOOL = "central-builds"
@@ -56,6 +62,53 @@ class Built:
     sha256: str | None = None
     reason: str | None = None
     workvm_id: str | None = None
+
+
+REASONS = {"failed": "exit", "timed_out": "timeout"}
+"""The report's reason of a build that ended in its VM without its archive, by the check's state; an archive above the
+order's `max_bytes` is `oversized` (`IMAGE_TOO_LARGE`), every other end `error` - also a refused VM (no credit) and the
+credit's cancel."""
+
+
+def owner_of(order: Mapping[str, Any]) -> Owner:
+    """The owner of a build's VM: the rule's fixed task with its organization, workgroup and main session as the hub's
+    order names them (ADR-538 section 4c point 3)."""
+    return Owner(str(order["org_id"]), str(order["wg_id"]), str(order["task_id"]), str(order["session_id"]))
+
+
+async def build(context: Any, order: Mapping[str, Any], head: Path) -> Built:
+    """The build of an order from its head archive `head` (`seams.run_build`): the CI area's build without a repository
+    (`agent_runner.ci.area.Area.build_head`) in a fresh CI VM of scope `ci` with the order's cores, time limit and size
+    limit; the image archive at `<spool>/<build_id>.image`, where the upload takes it. `error` on a device without work
+    VMs."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return Built("failed", reason=ERROR)
+    area = Area(workvms, _no_audit, lambda text: _line(context, text))
+    found = await area.build_head(
+        owner_of(order),
+        str(order["head"]),
+        cpus=int(order["cpus"]),
+        timeout_seconds=int(order["timeout_seconds"]),
+        max_bytes=int(order["max_bytes"]),
+        head=head,
+        image=head.parent / f"{order['build_id']}.image",
+    )
+    if found.image is not None and found.image_target is not None:
+        size, digest = int(found.image["bytes"]), str(found.image["sha256"])
+        return Built("built", found.image_target, size, digest, workvm_id=found.workvm_id)
+    reason = OVERSIZED if found.reason == IMAGE_TOO_LARGE else REASONS.get(found.state, ERROR)
+    return Built("failed", reason=reason, workvm_id=found.workvm_id)
+
+
+async def _no_audit(item: Mapping[str, Any]) -> None:
+    """The area's socket operation `audit` is not used by a central build: its `ci.job` rows are written by `carry`."""
+    del item
+
+
+def _line(context: Any, text: str) -> None:
+    context.log.write(text + "\n")
+    context.log.flush()
 
 
 def target(order: Mapping[str, Any]) -> str:

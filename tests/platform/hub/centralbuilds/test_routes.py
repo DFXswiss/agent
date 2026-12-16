@@ -15,7 +15,7 @@ from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
 
-from .test_store import CHANNEL, HEAD, RULE_ID, item
+from .test_store import CHANNEL, HEAD, RULE_ID, SESSION_ID, _fixed_task, item
 
 STEPS, REPORTS = "/v1/device/central-builds/steps", "/v1/device/central-builds/reports"
 
@@ -71,8 +71,11 @@ def test_the_device_reports_its_build(desk: Desk, executor: Actor) -> None:
     features(desk, runner, store.DEVICE_FEATURE)
     build = _waiting(desk, executor, state=loop.BUILDING, device=runner.id)
     client = desk.client(runner)
+    assert client.get("/v1/device/state").json()["central_builds"] == []  # no fixed task the hub holds: nobody bears it
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        _fixed_task(connection)
     state = client.get("/v1/device/state").json()
-    assert [order["build_id"] for order in state["central_builds"]] == [build]
+    assert [(order["build_id"], order["session_id"]) for order in state["central_builds"]] == [(build, SESSION_ID)]
     assert "central_builds" not in desk.client(executor).get("/v1/device/state").json()
     for body in (
         {"build_id": build, "outcome": "built", "size": 3},  # without its SHA-256

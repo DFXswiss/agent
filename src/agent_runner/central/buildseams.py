@@ -11,9 +11,10 @@ change of this module only:
   executor (`agent_runner.relay.secrets.CentralSecrets`, kinds of #1397); until the wiring pull request none is read.
 - `channel_ready` - the archive channel of this executor is set up (ADR-538 section 4b point 3, pull request #1384);
   until then the executor announces no `central.builds` (`agent_runner.central.buildrun.configured`).
-- `fetch_head`, `upload_image`, `run_build` - the runner device's side of a build (`agent_runner.ci.central_build`):
-  the head archive down and the image archive up over the executor's archive channel, and the CI area's build without
-  a repository; all with #1384, until then the device announces no `ci.central_build`.
+- `fetch_head`, `upload_image` - the runner device's side of the archive channel (`agent_runner.ci.central_build`):
+  the head archive down and the image archive up; they come with the channel (task #1589), until then the device
+  announces no `ci.central_build`.
+- `run_build` - the CI area's build without a repository (`agent_runner.ci.central_build.build`), built.
 """
 
 from __future__ import annotations
@@ -75,8 +76,9 @@ async def upload_image(context: Any, order: Mapping[str, Any], path: Path) -> No
 
 
 async def run_build(context: Any, order: Mapping[str, Any], head: Path) -> Any:
-    """The CI area's build of the platform's fixed command in a fresh CI VM of scope `ci` with the order's cores and
-    limits (`agent_runner.ci.area.Area.build` without a repository); `agent_runner.ci.central_build.Built`. Comes with
-    the archive channel (#1384): before it no head reaches the device."""
-    del context, order, head
-    raise Missing("archive_channel")
+    """The CI area's build without a repository (`agent_runner.ci.central_build.build`, `Area.build_head`): the
+    platform's fixed command in a fresh CI VM of scope `ci` with the order's cores and limits, from the head archive
+    `head` in the device's spool; `agent_runner.ci.central_build.Built`."""
+    from agent_runner.ci import central_build  # noqa: PLC0415 - the device's build job imports these seams
+
+    return await central_build.build(context, order, head)

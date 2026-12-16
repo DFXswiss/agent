@@ -63,6 +63,20 @@ FROM generate_series(1, %(rules)s) r CROSS JOIN generate_series(1, %(builds)s) b
   CROSS JOIN generate_series(1, %(rows)s) s
 """
 RULE_IDS = "SELECT DISTINCT rule_id FROM hub.central_build WHERE label LIKE 'seeded-%%'"
+FIXED_TASK = "01a27e33-0000-7000-8000-0000000000e2"
+FIXED_SESSIONS = 2000
+"""The main sessions of the rules' fixed task (a long-lived fixed task restarts its main session often); the hub names
+the newest in every order of a runner device (`store.with_owners`)."""
+SEED_FIXED_TASK = """
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+VALUES (%(task)s, %(task)s, %(task)s, %(task)s, 'idle', now(), now(), now())
+"""
+SEED_FIXED_SESSIONS = f"""
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state, created_at)
+SELECT {UUID7.format("'fixed-session-' || i")}, %(task)s, %(task)s, %(task)s, %(task)s, NULL, NULL, 0, 'stopped',
+  now() - make_interval(secs => i)
+FROM generate_series(1, %(sessions)s) i
+"""
 
 
 class HubTime:
@@ -106,8 +120,11 @@ def _builds(desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.Monk
         connection.execute(SEED_BUILDS, values)
         connection.execute("ANALYZE hub.central_build")
         ids = [str(row[0]) for row in connection.execute(RULE_IDS).fetchall()]
+        connection.execute(SEED_FIXED_TASK, {"task": FIXED_TASK})
+        connection.execute(SEED_FIXED_SESSIONS, {"task": FIXED_TASK, "sessions": FIXED_SESSIONS})
+        connection.execute("ANALYZE hub.session")
     rule = {
-        "task": "01a27e33-0000-7000-8000-0000000000e2",
+        "task": FIXED_TASK,
         "repo": "example-org/api",
         "branch": "develop",
         "app": "example-builds",
