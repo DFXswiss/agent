@@ -37,7 +37,9 @@ the whiteboards). They pass the checks above and reach their consumers exactly a
 them; then the cursor is set to the position and kept with it in `runner.inbox_start` (migration
 `20261216093000_inbox_start`), in one transaction. Every later event comes through the pull as before. A begin that
 fails (the hub, a check that waits for a key or a log, a consumer) moves nothing: the scope waits like a blocked one
-and the next pull begins it again, from the start of its `BEGIN_KINDS`. The position is the hub's (rule E-76): an
+and the next pull begins it again, from the start of its `BEGIN_KINDS`. A workgroup scope the device gets while a pull
+runs (its log refresh verified the `device_assign`) is left out of that pull's rounds and begun by the next pull, never
+pulled from 0. The position is the hub's (rule E-76): an
 answer without it (an older hub, or `request_invalid` for `heads`) is such a failure, never a path of the device's
 own; a position 0 begins the scope at its start, without a `runner.inbox_start` row. The org scope holds only state
 (profiles, the org whiteboard, the skill sources of every epoch) and is pulled from its start as before.
@@ -246,6 +248,7 @@ class Inbox:
             keys_refreshed = [False]
             blocked: set[str] = set()
             workgroups = [scope_id for scope_id, (_org, kind) in book.pull_scopes().items() if kind == WG]
+            present = set(workgroups)
             for scope_id in sorted(await unpulled(conn, workgroups)):
                 failing = ("begin_failed", scope_id)
                 try:
@@ -259,8 +262,13 @@ class Inbox:
                     self.repeats.end(failing, f"begin_failed_ended scope={scope_id}")
             for _ in range(MAX_ROUNDS):
                 # a blocked scope (failing consumer, missing key, stopped org) is left out of the next rounds, so it
-                # never fills the pages of the other scopes
-                scopes = [scope_id for scope_id in book.pull_scopes() if scope_id not in blocked]
+                # never fills the pages of the other scopes; a workgroup scope the device got during this pull (a log
+                # refresh verified its `device_assign`) as well: the next pull begins it, never from 0 (docstring)
+                scopes = [
+                    scope_id
+                    for scope_id, (_org, kind) in book.pull_scopes().items()
+                    if scope_id not in blocked and (kind != WG or scope_id in present)
+                ]
                 if not scopes:
                     break
                 cursors = await load_cursors(conn, sorted(scopes))

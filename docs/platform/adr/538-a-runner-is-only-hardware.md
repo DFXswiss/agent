@@ -1054,6 +1054,7 @@ The rule:
    It hands them to their consumers through the unchanged checks (E1-E5, L10, the keys) and sets its cursor to the position, kept in `runner.inbox_start`.
    Those kinds are the latest state per object - a workgroup's settings, which may restrict rights; a task's title and agent name; the live whiteboard entries -, never the event stream of the scope.
    A begin that fails moves nothing and is tried again; the device then has no cursor for the scope and takes none of its events.
+   A workgroup scope the device gets while a pull runs is left out of that pull and begun by the next one.
    The position is the hub's (rule E-76): an answer without it (an older hub) is such a failure and never a path of the device's own; at position 0 the device pulls the scope from its start.
 2. **The org scope** holds only state (profiles, the org whiteboard, the skill sources of every epoch, ADR-433 section 1) and is pulled from its start as before.
 3. **What lies below the position is fetched only as something names it** (`Inbox.fetch`, the same checks and consumers, the cursor untouched).

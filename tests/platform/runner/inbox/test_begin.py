@@ -14,7 +14,7 @@ from agent_runner.operations import results
 from agent_runner.queries import refetch
 from agent_runner.reconcile import wire
 
-from ..reconcile.rig import Env, OrgSpec, Rig, World, pid, prompt, seal, standard_world
+from ..reconcile.rig import CERT_SEQ, DEVICE, Env, OrgSpec, Rig, World, pid, prompt, seal, standard_world, wrap_for
 from .test_pull import Recorder, cursors, ready, rejections
 
 KINDS = frozenset({"prompt", "settings.workgroup", "task.meta"})
@@ -379,6 +379,42 @@ def test_a_result_or_a_chat_below_the_position_is_asked_for_by_name(rig: Rig) ->
                     (wg, refetch.tag(task), head + 5),
                 )
                 assert await refetch.marked(conn, wg, task, ("prompt",)) == refetch.Mark(0, head + 5, 2, None)
+
+    asyncio.run(body())
+
+
+def test_a_workgroup_given_during_a_pull_is_begun_by_the_next_pull(rig: Rig) -> None:
+    """A workgroup scope the device gets while a pull runs (an org event at a newer `lh` makes the pull's log refresh
+    verify its `device_assign`) is left out of that pull's rounds and begun by the next pull at its present position:
+    never pulled from 0."""
+
+    async def body() -> None:
+        world, spec, _head = history(3)
+        world.pull_page = 1
+        one = pid("a/wg/one")
+        async with rig.env(world) as env:
+            recorder = Recorder(KINDS)
+            inbox = await ready(env, recorder)
+            spec.log.add("device_assign", "alice", device=pid(DEVICE), wg=one, platform_seq=CERT_SEQ)
+            world.wraps.append(wrap_for("alice", "wg", one, 1))
+            lh = len(spec.log.entries) - 1
+            for seq in range(2, 6):
+                profile = seal(spec, "alice", "org.profile", scope="org", label=f"o{seq}", lh=lh, body={"name": "n"})
+                world.add_event(spec.org, seq, profile)
+            for seq in range(1, 41):
+                world.add_event(one, seq, prompt(spec, label=f"one{seq}", scope_id=one))
+            await inbox.pull_all()
+            assert one in env.context.org_book.pull_scopes()
+            assert one not in await cursors(env)
+            assert not [e for e in recorder.seen if e.scope_id == one]
+            assert one not in inbox.drained
+            await inbox.pull_all()
+            assert (await cursors(env))[one] == 40
+            assert (await start_rows(env))[one] == 40
+            assert not [e for e in recorder.seen if e.scope_id == one]  # none of its history
+            assert [
+                t for t in env.hub.targets("/v1/device/pull") if f"cursor={one}:0&kinds=" in t and "heads=true" in t
+            ]
 
     asyncio.run(body())
 
