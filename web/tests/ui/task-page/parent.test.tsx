@@ -12,7 +12,7 @@ import { ParentField } from '../../../src/ui/screens/task/work/ParentField';
 import { TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
 import { mountWork, workWorld, type WorkWorld } from '../work/world';
-import { held, named, stored, TASK, titled } from './kit';
+import { heard, held, named, stored, TASK, titled } from './kit';
 
 afterEach(cleanup);
 
@@ -383,6 +383,42 @@ describe('the parent picker', () => {
     expect(screen.queryByTestId('task.parent.remove')).toBeNull();
     const asked = new URL(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target, 'https://x');
     expect(JSON.parse(asked.searchParams.get('query')!).where.and[1].values).toEqual(['story', 'task', 'bug']);
+  });
+
+  it('says each event of a parent change, also the same refusal twice in a row', async () => {
+    const { t, row } = await world();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      throw new HubError('conflict', 409, { reason: 'hierarchy' });
+    });
+    mountWork(t, <ParentField row={row} writer />);
+    const said = heard(screen.getByTestId('task.parent.live'));
+    for (let round = 0; round < 2; round += 1) {
+      await openPicker();
+      fireEvent.click(candidates()[0]!);
+      fireEvent.click(
+        within(await screen.findByTestId('task.parent.refused')).getByTestId('task.parent.refused.dismiss'),
+      );
+    }
+    await waitFor(() => expect(said.texts).toHaveLength(4));
+    said.stop();
+    expect(said.texts[0]).toBe('SEC-21 Payments becomes the parent of #9 Fix the login, waiting for confirmation.');
+    expect(said.texts[2]).toBe(said.texts[0]);
+    expect(said.texts[3]).toBe(said.texts[1]);
+  });
+
+  it('says where a search stands once the typing rested, never "Searching" with every key', async () => {
+    const { t, row } = await world();
+    mountWork(t, <ParentField row={row} writer />);
+    await openPicker();
+    const region = screen.getByTestId('task.parent.announce');
+    const said = heard(region);
+    for (const text of ['n', 'no', 'not', 'noth', 'nothing']) fireEvent.change(search(), { target: { value: text } });
+    // the visible line follows every key
+    expect(screen.getByTestId('task.parent.status')).toHaveTextContent('No task one level above matches.');
+    await waitFor(() => expect(region).toHaveTextContent('No task one level above matches.'));
+    said.stop();
+    expect(said.texts).toEqual(['No task one level above matches.']);
+    expect(region).toHaveAttribute('role', 'status');
   });
 
   it('says the hub refusal of a parent in words', async () => {

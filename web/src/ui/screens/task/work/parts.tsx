@@ -29,11 +29,21 @@ export function useSaid(): [{ readonly text: string; readonly round: number }, (
   return [said, say];
 }
 
-/** The polite live region of a part (module comment). */
-export function Said({ said, testId }: { readonly said: { readonly text: string }; readonly testId: string }) {
+/**
+ * The polite live region of a part (module comment). The text of each event stands in a node of its own (keyed by the
+ * event's round): an event that says the same text as the one before replaces the node, so the region changes and a
+ * screen reader says it again.
+ */
+export function Said({
+  said,
+  testId,
+}: {
+  readonly said: { readonly text: string; readonly round: number };
+  readonly testId: string;
+}) {
   return (
     <span className="sr-only" role="status" aria-live="polite" data-testid={testId}>
-      {said.text}
+      {said.round > 0 && <span key={said.round}>{said.text}</span>}
     </span>
   );
 }

@@ -193,6 +193,8 @@ export function TaskChildren({
     origin.current = wanted.current;
     setRefused(null);
     setMoving(child.task_id);
+    // each event said once, as every part does: pending, then moved or refused
+    say(t('work.page.children.pending', { task: words }));
     try {
       await rankTask(app.tasks, child.task_id, anchor);
       say(t('work.page.children.moved', { task: words }));
@@ -211,6 +213,8 @@ export function TaskChildren({
     }
   };
   const total = counts?.total ?? null;
+  // the rows the list will show, as the hub counted them (0 while the count is not read)
+  const expected = Math.min(total ?? 0, CHILDREN_SHOWN);
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-labelledby={`${id}-heading`} data-testid="task.children">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -220,9 +224,23 @@ export function TaskChildren({
         {counts !== null && counts.total > 0 && <ProgressBar counts={counts} testId="task.children.progress-all" />}
       </div>
       {read.status === 'loading' && (
-        <p className="text-sm text-theme-text-muted" data-testid="task.children.loading">
+        <p className={expected > 0 ? 'sr-only' : 'text-sm text-theme-text-muted'} data-testid="task.children.loading">
           {t('work.page.children.loading')}
         </p>
+      )}
+      {read.status === 'loading' && expected > 0 && (
+        // the space of the rows the hub counted, kept while they are read, so the page below does not jump (calm pages)
+        <ol
+          className="flex min-w-0 flex-col divide-y divide-theme-border"
+          aria-hidden="true"
+          data-testid="task.children.skeleton"
+        >
+          {Array.from({ length: expected }, (_, at) => (
+            <li key={at} className="flex min-w-0 items-center py-1" data-testid="task.children.skeleton.row">
+              <span className="block h-11 w-full rounded bg-theme-surface-sunken" />
+            </li>
+          ))}
+        </ol>
       )}
       {read.status === 'error' && (
         <p className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text" data-code={read.code}>

@@ -18,7 +18,7 @@ import { TaskChildren } from '../../../src/ui/screens/task/work/TaskChildren';
 import { TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
 import { mountWork, workWorld, type WorkWorld } from '../work/world';
-import { held, named, stored, TASK, titled } from './kit';
+import { heard, held, named, stored, TASK, titled } from './kit';
 
 afterEach(cleanup);
 
@@ -74,7 +74,11 @@ describe('the children on the task page', () => {
     const { t, row } = await world(3);
     mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />);
     expect(screen.getByTestId('task.children.loading')).toHaveTextContent('Loading the children …');
+    // the space of the three rows the hub counted is kept while they are read (the page below does not jump)
+    expect(screen.getAllByTestId('task.children.skeleton.row')).toHaveLength(3);
+    expect(screen.getByTestId('task.children.loading')).toHaveClass('sr-only');
     await waitFor(() => expect(items()).toHaveLength(3));
+    expect(screen.queryByTestId('task.children.skeleton')).toBeNull();
     const section = screen.getByTestId('task.children');
     expect(within(section).getByRole('heading', { name: 'Children' })).toBeInTheDocument();
     expect(screen.getByTestId('task.children.progress-all')).toHaveTextContent('1 of 3 children completed');
@@ -213,6 +217,27 @@ describe('a move of a child by anchor', () => {
     const arrow = within(items()[0]!).getByTestId('task.children.down');
     expect(arrow).toHaveAttribute('data-task', child(1));
     expect(arrow).toHaveFocus();
+  });
+
+  it('says each move, also the same child moved the same way twice: pending, then moved, each time', async () => {
+    const { t, row, rows } = await world(3);
+    t.client.on('POST /v1/tasks/rank', () => ({ tasks: [rows[0]] }));
+    mountWork(t, <TaskChildren row={row} writer directory={EMPTY_DIRECTORY} />);
+    await waitFor(() => expect(items()).toHaveLength(3));
+    const said = heard(screen.getByTestId('task.children.live'));
+    for (let round = 0; round < 2; round += 1) {
+      fireEvent.click(within(items()[0]!).getByTestId('task.children.down'));
+      await waitFor(() => expect(t.client.of('POST /v1/tasks/rank')).toHaveLength(round + 1));
+      await waitFor(() => expect(screen.queryByTestId('task.children.pending')).toBeNull());
+    }
+    await waitFor(() => expect(said.texts).toHaveLength(4));
+    said.stop();
+    expect(said.texts).toEqual([
+      'SEC-100 Child 1 is being moved, waiting for confirmation.',
+      'SEC-100 Child 1 moved.',
+      'SEC-100 Child 1 is being moved, waiting for confirmation.',
+      'SEC-100 Child 1 moved.',
+    ]);
   });
 
   it('says a failed move as a failure with its reason, not as the hub refusing the place', async () => {

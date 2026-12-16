@@ -45,6 +45,20 @@ import '../../../../core/i18n/lazy/work';
 const NO_TYPES: OrgTypes = { status: 'loading', types: {} };
 const NO_IDS: readonly string[] = [];
 
+/** How long the typing rests before the picker's live region says where a search stands. */
+export const ANNOUNCE_REST_MS = 400;
+
+/** `text` once it stood for `ANNOUNCE_REST_MS` (null: a search runs, the last settled text stays). */
+function useSettled(text: string | null): string {
+  const [settled, setSettled] = useState('');
+  useEffect(() => {
+    if (text === null) return;
+    const timer = setTimeout(() => setSettled(text), ANNOUNCE_REST_MS);
+    return () => clearTimeout(timer);
+  }, [text]);
+  return settled;
+}
+
 /** The parent as a link: its key before its title. */
 function ParentLink({ parent }: { readonly parent: TaskRow }) {
   const words = useTaskWords(parent);
@@ -192,6 +206,24 @@ function Picker({
               .slice(0, 8);
   const notAbove = lookup.status === 'found' && candidates.length === 0;
   const searching = lookup.status === 'resolving' || (number !== null && mine === null);
+  const busy = searching || (candidates.length === 0 && page.status === 'loading');
+  const statusText =
+    lookup.status === 'missed'
+      ? t(`work.key.${lookup.reason}`, { key: lookup.key })
+      : notAbove
+        ? t('work.page.parent.not-above', { key: lookup.key })
+        : lookup.status === 'found' && lookup.former
+          ? t('work.page.parent.former', { key: lookup.key })
+          : numberFailed !== null
+            ? t('work.page.parent.failed', { reason: error(numberFailed).title })
+            : busy
+              ? t('work.page.parent.searching')
+              : candidates.length === 0 && number === null && page.status === 'error'
+                ? ''
+                : candidates.length === 0
+                  ? t('work.page.parent.no-match')
+                  : '';
+  const announced = useSettled(busy ? null : statusText);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
@@ -230,23 +262,13 @@ function Picker({
           </li>
         ))}
       </ul>
-      <p className="text-sm text-theme-text-body" role="status" data-testid="task.parent.status">
-        {lookup.status === 'missed'
-          ? t(`work.key.${lookup.reason}`, { key: lookup.key })
-          : notAbove
-            ? t('work.page.parent.not-above', { key: lookup.key })
-            : lookup.status === 'found' && lookup.former
-              ? t('work.page.parent.former', { key: lookup.key })
-              : numberFailed !== null
-                ? t('work.page.parent.failed', { reason: error(numberFailed).title })
-                : searching || (candidates.length === 0 && page.status === 'loading')
-                  ? t('work.page.parent.searching')
-                  : candidates.length === 0 && number === null && page.status === 'error'
-                    ? ''
-                    : candidates.length === 0
-                      ? t('work.page.parent.no-match')
-                      : ''}
+      <p className="text-sm text-theme-text-body" data-testid="task.parent.status">
+        {statusText}
       </p>
+      {/* the live region says a search once it settled, never "Searching" with every key */}
+      <span className="sr-only" role="status" aria-live="polite" data-testid="task.parent.announce">
+        {announced}
+      </span>
       {numberFailed !== null && (
         <button
           type="button"
@@ -387,7 +409,10 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
     void write(
       { parent_id: next === null ? null : next.task_id },
       {
-        pending: t('work.dnd.pending', { task, target: name }),
+        pending:
+          next === null
+            ? t('work.page.parent.removing', { task })
+            : t('work.page.parent.pending', { task, parent: name }),
         accepted:
           next === null
             ? t('work.page.parent.removed', { task })

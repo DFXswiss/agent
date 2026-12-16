@@ -111,7 +111,7 @@ export function TypeField({ row, writer }: { readonly row: WorkRow; readonly wri
     void write(
       item.type_id === null ? { issue_type: item.issue_type } : { issue_type: 'custom', type_id: item.type_id },
       {
-        pending: t('work.dnd.pending', { task, target: name }),
+        pending: t('work.page.type.pending', { task, type: name }),
         accepted: t('work.page.type.accepted', { task, type: name }),
         refused: (found) =>
           refusedText(t, found, task, name, 'field', {
@@ -206,7 +206,7 @@ function EpicColour({ row, writer }: { readonly row: WorkRow; readonly writer: b
                 void write(
                   { color: name },
                   {
-                    pending: t('work.dnd.pending', { task, target: words }),
+                    pending: t('work.page.color.pending', { task, color: words }),
                     accepted: t('work.page.color.accepted', { task, color: words }),
                     refused: (found) => refusedText(t, found, task, words, 'field'),
                   },

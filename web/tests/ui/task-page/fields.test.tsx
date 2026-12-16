@@ -12,7 +12,7 @@ import { EpicField, KeyField, TypeField } from '../../../src/ui/screens/task/wor
 import { EMPTY_DIRECTORY } from '../../../src/core/tasks/directory';
 import { OWN_TYPE, putSealed, sealed, TOPIC } from '../../core/work/fixtures';
 import { mountWork, workWorld } from '../work/world';
-import { held, named, stored, TASK, withoutOrgKey } from './kit';
+import { heard, held, named, stored, TASK, withoutOrgKey } from './kit';
 
 afterEach(() => {
   cleanup();
@@ -97,6 +97,29 @@ describe('the type of the task', () => {
     await waitFor(() => expect(screen.queryByTestId('task.type.pending')).toBeNull());
     expect(screen.getByTestId('task.type.live')).toHaveTextContent('#9 Fix the login is now a Research spike.');
     expect(t.store.getState().tasks.tasks[TASK]).toMatchObject({ type_id: OWN_TYPE });
+  });
+
+  it('says each event in words of a type change, also the same refusal twice in a row', async () => {
+    const { t, row } = await world({ issue_type: 'task' });
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      throw new HubError('request_invalid', 400);
+    });
+    mountWork(t, <TypeField row={row} writer />);
+    const said = heard(screen.getByTestId('task.type.live'));
+    for (let round = 0; round < 2; round += 1) {
+      fireEvent.click(typeButton());
+      await waitFor(() => expect(choices()).toHaveLength(4));
+      fireEvent.click(choices()[2]!);
+      fireEvent.click(within(await screen.findByTestId('task.type.refused')).getByTestId('task.type.refused.dismiss'));
+    }
+    await waitFor(() => expect(said.texts).toHaveLength(4));
+    said.stop();
+    expect(said.texts).toEqual([
+      '#9 Fix the login becomes a Bug, waiting for confirmation.',
+      '#9 Fix the login keeps its type: its topic does not offer Bug.',
+      '#9 Fix the login becomes a Bug, waiting for confirmation.',
+      '#9 Fix the login keeps its type: its topic does not offer Bug.',
+    ]);
   });
 
   it('writes a built-in type by its code alone', async () => {
@@ -265,6 +288,26 @@ describe('the epic and its colour', () => {
     expect(refused).toHaveTextContent('#9 Fix the login was not changed: the hub did not take the value.');
     fireEvent.click(within(refused).getByTestId('task.color.refused.dismiss'));
     expect(buttons[1]).toHaveFocus();
+  });
+
+  it('says a colour change in its own words, and the same refusal twice in a row twice', async () => {
+    const { t, row } = await world({ issue_type: 'epic', color: null });
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      throw new HubError('request_invalid', 400);
+    });
+    mountWork(t, <EpicField row={row} writer />);
+    const said = heard(screen.getByTestId('task.color.live'));
+    for (let round = 0; round < 2; round += 1) {
+      fireEvent.click(screen.getAllByTestId('task.color.choice')[1]!);
+      fireEvent.click(
+        within(await screen.findByTestId('task.color.refused')).getByTestId('task.color.refused.dismiss'),
+      );
+    }
+    await waitFor(() => expect(said.texts).toHaveLength(4));
+    said.stop();
+    expect(said.texts[0]).toBe('The colour of #9 Fix the login becomes Red, waiting for confirmation.');
+    expect(said.texts[2]).toBe(said.texts[0]);
+    expect(said.texts[3]).toBe(said.texts[1]);
   });
 
   it('says a refusal of the colour in the words of a change made meanwhile', async () => {
