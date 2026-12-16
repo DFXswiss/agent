@@ -13,7 +13,9 @@ here: it is violation V1, near or over 100 ms on a hub from before the change as
 request of its own (ADR-1191 section 6, as `tests/platform/hub/scheduler/test_runner_version_timing.py` records it);
 the change must only not make it slower.
 
-Marked `timing` like the other volume tests of the hub: it runs without the coverage tracer.
+Before the first timed request the seeded tables are vacuumed and analyzed and the server is quieted
+(`tests.platform.hub.quiet`, ADR-1191 section 2). Marked `timing` like the other volume tests of the hub: it runs
+without the coverage tracer.
 """
 
 from __future__ import annotations
@@ -31,8 +33,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.quiet import quiet
 
 BASE = os.environ.get("E87_BASE") == "1"
 RULES = int(os.environ.get("E87_RULES", "20"))
@@ -75,6 +79,10 @@ SELECT DISTINCT ON (b.rule_id, v) b.rule_id, v, b.label, false,
   now(), decode(repeat('ab', 64), 'hex'), now()
 FROM hub.central_build b CROSS JOIN generate_series(1, %(versions)s) v WHERE b.label LIKE 'seeded-%%'
 """
+SEEDED = ("hub.audit", "hub.central_build", "hub.build_rule", "hub.central_channel")
+"""The tables the estate seeds, vacuumed and analyzed by the test server's superuser before the first timed request
+(`tests.platform.hub.quiet`): the writer pool owns none of them, so an `ANALYZE` of its own is skipped, and autovacuum
+would work off the seed during the timed requests."""
 SEED_CHANNELS = """
 INSERT INTO hub.central_channel (executor_id, url, reported_at)
 SELECT %(executor)s, 'https://executor.test:' || (8000 + i), now() FROM generate_series(1, %(count)s) i
@@ -109,7 +117,6 @@ def _audit(desk: Desk) -> None:
         found = connection.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         head, last, at = (0, "0" * 64, None) if found is None else (found[0], found[1], found[2])
         connection.execute(SEED_AUDIT, {"head": head, "hash": last, "at": at or datetime.now(UTC), "count": AUDIT_ROWS})
-        connection.execute("ANALYZE hub.audit")
 
 
 def _builds(desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -122,13 +129,10 @@ def _builds(desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.Monk
         connection.autocommit = True
         values = {"rules": RULES, "builds": BUILDS, "rows": ROWS, "executor": executor.id, "device": runner.id}
         connection.execute(SEED_BUILDS, values)
-        connection.execute("ANALYZE hub.central_build")
         ids = [str(row[0]) for row in connection.execute(RULE_IDS).fetchall()]
         if STORED:
             connection.execute(SEED_RULES, {"versions": VERSIONS})
             connection.execute(SEED_CHANNELS, {"executor": executor.id, "count": CHANNELS})
-            connection.execute("ANALYZE hub.build_rule")
-            connection.execute("ANALYZE hub.central_channel")
     if STORED:
         return
     rule = {
@@ -171,7 +175,9 @@ def _figures(name: str, seconds: list[float]) -> None:
 
 
 @pytest.mark.timing
-def test_the_device_state_with_the_builds_holds_the_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_device_state_with_the_builds_holds_the_bound(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
     online(desk, executor)
@@ -182,6 +188,7 @@ def test_the_device_state_with_the_builds_holds_the_bound(desk: Desk, monkeypatc
         features(desk, executor, "central.builds")
         features(desk, runner, "ci.central_build")
         _builds(desk, executor, runner, monkeypatch)
+    quiet(migrated_db, *SEEDED)  # the seed worked off before the first timed request
     stack = desk.hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
