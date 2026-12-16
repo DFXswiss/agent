@@ -957,6 +957,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("handed_object", U),
         ("handed_mib", INT),
         ("executor_id", U),  # ADR-538 step P1, migration 20261210111730_central_executor
+        ("boot_key", B),  # ADR-538 section 4b point 1, migration 20261216063512_operation_handover
+        ("boot_sig", B),
     ],
     # ADR-631 section 8, migration 0105_handed_runs: CI checks handed to a device with room
     "ci_handover": [
@@ -1131,6 +1133,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("told_key", T),  # 20261214182732_auto_merge_finished
         ("ordered", U),  # 20261214182732_auto_merge_finished
         ("reason_detail", J),  # 20261215194512_auto_merge_read_reasons (ADR-1316 P5)
+        ("head_sha", T),  # 20261215213012_core_pull_facts (ADR-1316 P5): the head of the hub's own facts
         ("class_reason", T),  # 20261216021500_auto_merge_class_reason
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull

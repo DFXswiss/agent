@@ -22,7 +22,7 @@ RUNNER_TESTS = tests/platform/runner tests/platform/guest tests/platform/guest_l
 TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \
-	platform-test-hub platform-test-runner platform-test-affected platform-web-check contracts-version runner-crypto-copy \
+	platform-test-hub platform-test-runner platform-test-affected platform-volume platform-web-check contracts-version runner-crypto-copy \
 	runner-crypto-copy-check native-opaque
 
 platform-ci: $(PLATFORM_CI_STEPS)
@@ -106,6 +106,12 @@ platform-web-check:
 
 platform-contracts:
 	$(PYTHON) -m pytest $(PYTEST_ARGS) -q tests/platform/test_contracts_version.py tests/platform/test_derived_files.py
+
+# The hub calls at a volume like production's (ADR-1191 section 7, marker volume, tests/platform/hub/volume): alone, in
+# one process, without the coverage tracer; it prints the figures of every call and the scene. A heavy test: started by
+# hand (CONTRIBUTING, "Heavy test suites"), never part of platform-ci.
+platform-volume:
+	$(PYTHON) -m pytest $(PYTEST_ARGS) -p no:cacheprovider -n 0 -m volume -s tests/platform/hub/volume
 
 platform-ci-linux:
 	scripts/guest-ci.sh

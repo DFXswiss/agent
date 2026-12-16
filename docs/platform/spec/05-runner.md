@@ -1512,6 +1512,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   and is kept instead of the volume's; 13 §6.1); a
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped.
+  A stopped VM whose slot another VM holds is deleted without the mark `deleting`, which holds the slot (`runner.workvm deleted ... slot_held=true`); when Lima fails it stays stopped, and its release answers `upstream_error`.
   A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
   its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),
   and at a restart.
@@ -2003,6 +2004,7 @@ missing or refusing, or a new connection broken before the request left: it is s
 holds for every op.
 A `pending.wait` whose connection ended after it was sent is asked again for the rest of its time
 (it only reads; the pending call is in the journal).
+A `final` wait - the tool's only wait for a read or work VM call - ends a call still unanswered only at its own time limit, with `guest.error pending_unanswered`.
 So a control process that is back within that wait (a restart:
 about one to three seconds) ends no session through a failed hook (`hook_unavailable`) and fails no platform tool
 with "The platform is not reachable right now" (2026-12-04).
@@ -3450,7 +3452,8 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   Each direct request holds one of the VM's model-request slots of the first program's gateway until its answer
   ended (`529 overloaded` when none is free), a request that can make the agent act is forwarded only in a confirmed
   turn (`403 turn_unconfirmed`, journaled), and the provisioning's budget applies (`429 budget_exceeded`).
-  The relay form keeps its checks at the relay (§10.2a), and a start in it on an access of the second program's family
+  The relay form of the second program passes the same checks in the gateway: the slot, the turn gate and the budget (`relay_gateway._gated`), as the first program's gateway keeps every check in both of its forms (ADR-538 §3a step 5).
+  The relay checks the grant and the order on top (§10.2a), and a start in the relay form on an access of the second program's family
   makes the check of production logs as on the direct path (`model.ordered._relay`).
 - **Usage.**
   As the first program's gateway journals one `usage` record per forwarded request (§10.4,
@@ -3462,7 +3465,10 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself
   (`gateway.Gateway._refuse`): the runner sends no `access_observation` for it and starts no quota read
   (`model.orders.observation`, `model.usage.handle`).
-  The relay form journals none: the relay reports.
+  The relay form of the second program journals the same `usage` record per request, its own answers with `gateway_refusal` (ADR-538 §3a step 7: the usage of a request for billing stays the guest's usage record).
+  The relay reports only what the provider answered about the access (`access_observation`, `quota`) and never tokens, and the runner sends no `access_observation` of a relayed session (`model.usage.handle`, `model.relay.relayed`), so nothing counts twice.
+  Known gap, issue #1398: the relay form of the relay-only program journals no usage, and the relay reports none either, so its requests are not counted; it also skips the slot, the turn gate and the budget.
+  This breaks ADR-538 §3a steps 5 and 7 and is no rule: the fix needs a usage meter for that wire in the guest, then the same `relay_gateway._gated` path.
 - **Renewal and withdrawal.**
   As for the first program (§2.6): a new record version is provisioned, a deleted record is
   withdrawn (the withdrawn body names the family's wire).

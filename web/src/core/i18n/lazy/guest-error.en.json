@@ -8,6 +8,7 @@
   "scanner_failed": "The detection of changed files stopped.",
   "journal_write_failed": "An entry of the session could not be stored.",
   "pending_expired": "A request to the platform went unanswered for an hour and was dropped.",
+  "pending_unanswered": "A read or work VM call of the session got no answer within its time limit and was ended.",
   "session_unit_failed": "The sandbox of the session failed.",
   "credential_missing": "The model access was briefly missing and has been provided again.",
   "auth_failed": "An access with a wrong session key was refused.",

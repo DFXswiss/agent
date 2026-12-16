@@ -1331,6 +1331,18 @@
       "action": "Prüfe deine Eingabe und versuche es noch einmal."
     }
   },
+  "params_lost": {
+    "en": {
+      "title": "The central executor lost the operation",
+      "body": "The central executor that checked this operation no longer serves the session, so the platform could not hand the operation to it; nothing was done.",
+      "action": "Let the agent try again; the new attempt goes to a central executor that serves the session."
+    },
+    "de": {
+      "title": "Der zentrale Ausführer hat die Operation verloren",
+      "body": "Der zentrale Ausführer, der diese Operation geprüft hat, bedient die Sitzung nicht mehr, darum konnte die Plattform sie ihm nicht übergeben; es ist nichts geschehen.",
+      "action": "Lass den Agenten es noch einmal versuchen; der neue Versuch geht an einen zentralen Ausführer, der die Sitzung bedient."
+    }
+  },
   "path_invalid": {
     "en": {
       "title": "Invalid path",
@@ -1945,13 +1957,13 @@
   },
   "device_failed": {
     "en": {
-      "title": "Cancelled because the device failed",
-      "body": "The device this ran on failed. The task continues from the last saved checkpoint once the device is back or another suitable device can take it over.",
+      "title": "Cancelled because the device failed or runs a runner below the minimum version",
+      "body": "The device this ran on failed or runs a runner below the minimum version. The task continues from the last saved checkpoint once the device is back or updated, or another suitable device can take it over.",
       "action": "Nothing to do – the task continues by itself."
     },
     "de": {
-      "title": "Wegen Geräteausfall abgebrochen",
-      "body": "Das Gerät, auf dem dies lief, ist ausgefallen. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter, sobald das Gerät zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
+      "title": "Abgebrochen, weil das Gerät ausgefallen ist oder mit einem Runner unter der Mindestversion läuft",
+      "body": "Das Gerät, auf dem dies lief, ist ausgefallen oder läuft mit einem Runner unter der Mindestversion. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter, sobald das Gerät zurück oder aktualisiert ist oder ein anderes passendes Gerät sie übernehmen kann.",
       "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
     }
   },

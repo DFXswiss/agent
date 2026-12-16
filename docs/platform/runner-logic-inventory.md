@@ -4087,6 +4087,7 @@ covers that.
   - Kind: schedule, threshold
   - Where: `src/agent_guest/journal.py` `Journal.prune` (353), `Journal.prune_pending` (361); `src/agent_guest/control.py` `ControlService._prune_loop` (363); `src/agent_guest/contexts.py` `prune` (775)
   - Decides: acknowledged journal records leave after 24 h; a pending call unanswered for 1 h is expired (`pending_expired`, a later answer is refused `not_found`); a staged context unused for 6 h is deleted.
+    A read or work VM call unanswered at the end of its tool's only wait is ended then (`pending_unanswered`).
   - Package: -
 - ID: GU-23
   - Risk: low

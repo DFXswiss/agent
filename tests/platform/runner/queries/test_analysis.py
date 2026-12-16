@@ -352,6 +352,34 @@ def test_a_guest_without_merge_release_base_sees_it_as_rights_denied(rig: Rig) -
     analysis(rig, body)
 
 
+def test_a_guest_without_params_lost_sees_it_as_upstream_error(rig: Rig) -> None:
+    """`subagents.guest_features.LOST`: a guest with every other change but without PARAMS-LOST knows no `params_lost`
+    (a hand-over the hub could not route, ADR-538 section 4b), in the counts and in the list; one with it reads the code
+    as it is."""
+
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        await k.instruct(sid, ALICE)
+        group = {"type": "github.commit", "state": "rejected", "error_code": "params_lost", "count": 1}
+        row = {**operation_row(), "type": "github.commit", "state": "rejected", "error_code": "params_lost"}
+        others = ["ADR-631", "HOST-BRIDGE", "ADR-983", "ADR-1145", "MERGE-RELEASE-BASE", "RUNNER-OUTDATED"]
+        found: list[object] = []
+        for changes in (others, [*others, "PARAMS-LOST"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", ("0.33.0", changes)
+                )
+            hub.raw["operations"] = (200, {"groups": [dict(group)], "truncated": False})
+            groups = (await k.ok(sid, "list_workgroup_operations", {"group_by": "type"}))["groups"]
+            found.append(groups[0]["error_code"])
+            hub.raw["operations"] = (200, {"operations": [dict(row)], "next_before": None})
+            listed = (await k.ok(sid, "list_workgroup_operations"))["operations"]
+            found.append(listed[0]["error_code"])
+        assert found == ["upstream_error", "upstream_error", "params_lost", "params_lost"]
+
+    analysis(rig, body)
+
+
 def test_get_metrics_reads_a_series_of_an_entity_of_the_workgroup(rig: Rig) -> None:
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)

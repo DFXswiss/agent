@@ -17,7 +17,9 @@ answers with ``POST /v1/pending/{id}/answer``; the API process waits for the ans
 * op ``pending.wait {pending_id, session_id, timeout <= 33} -> {state: "answered", answer} | {state: "waiting"}``;
   33 s is the longest MCP wait (``get_operation``/``get_subagent_result``: ``wait_seconds`` ≤ 30 plus the read margin,
   GST-07; the work VM tools: ``wait_seconds`` ≤ 30 plus 5 s, KOR-29); a longer wait (``request_operation`` of
-  ``mail.find``, ADR-099 section 5) asks again for the same ``pending_id``
+  ``mail.find``, ADR-099 section 5) asks again for the same ``pending_id``; the optional ``final: true`` (the tool's
+  only wait for a read or work VM call) ends a call still unanswered at the time limit at once with
+  ``guest.error pending_unanswered`` (``state.Pending.unanswered``) instead of an hour later as ``pending_expired``
 """
 
 from __future__ import annotations
@@ -85,8 +87,10 @@ def created(context: ControlContext, session_id: str, kind: Kind, body: dict[str
 
 def wait(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     pending_id, session_id, timeout = args.get("pending_id"), args.get("session_id"), args.get("timeout")
+    final = args.get("final", False)
     if (
-        set(args) != {"pending_id", "session_id", "timeout"}
+        not {"pending_id", "session_id", "timeout"} <= set(args) <= {"pending_id", "session_id", "timeout", "final"}
+        or not isinstance(final, bool)
         or not isinstance(pending_id, str)
         or not isinstance(session_id, str)
         or not isinstance(timeout, int | float)
@@ -94,7 +98,7 @@ def wait(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
         or not 0 <= timeout <= MAX_WAIT_SECONDS
     ):
         raise StateError("request_invalid")
-    result = context.pending.wait(pending_id, timeout, session_id)
+    result = context.pending.wait(pending_id, timeout, session_id, final)
     if result is None:
         return {"state": "waiting"}
     return {"state": "answered", "answer": result}

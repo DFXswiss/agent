@@ -826,6 +826,29 @@ def test_a_pending_call_is_taken_once(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [pending_id for pending_id, _ in env.answers] == [pending(1), pending(2), pending(3), pending(1)]
 
 
+def test_a_call_answered_elsewhere_is_taken_once_in_the_same_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Calls.elsewhere` takes a call like `spawn` (`Calls._take`): once, in the same bounded memory."""
+    monkeypatch.setattr(journal, "PENDING_MEMORY", 2)
+    env, workvms = FakeEnv(), FakeWorkVms()
+    calls = calls_with(workvms)
+
+    async def run() -> list[bool]:
+        taken = []
+        for n in (1, 1, 2, 3, 1):
+            task = calls.elsewhere(env, VM, pending_id=pending(n), tool="workvm_status")
+            taken.append(task is not None)
+        again = calls.spawn(env, VM, session(), pending_id=pending(3), tool="workvm_status", arguments={})
+        taken.append(again is not None)
+        await settle(calls)
+        return taken
+
+    # the third ID evicts the first, which is then taken again; a call answered elsewhere is not run by `spawn`
+    assert asyncio.run(run()) == [True, False, True, True, True, False]
+    assert list(calls.answered) == [pending(3), pending(1)]
+    assert workvms.calls == []
+    assert [pending_id for pending_id, _ in env.answers] == [pending(1), pending(2), pending(3), pending(1)]
+
+
 def test_calls_per_session_are_limited() -> None:
     release = asyncio.Event()
 
@@ -966,13 +989,37 @@ def test_handler_gives_the_profile_check_the_machine_target_only(
     assert env.answers == [(PENDING, refusal)]
 
 
-def test_handler_ignores_a_session_of_another_vm(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_handler_ignores_an_invalid_call_of_a_session_of_another_vm(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(journal, "workvms_for", lambda context: pytest.fail("no Calls needed"))
     env = FakeEnv()
     target = FakeJournal(env, None)
     asyncio.run(journal.workvm_call(target, cast(Any, None), record({"garbage": True})))
     assert env.attempts == []
     assert not hasattr(env.context, journal.ATTRIBUTE)
+
+
+def test_handler_answers_the_call_of_a_session_of_another_vm_with_a_named_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2026-12-16 (bursts of `guest.error pending_expired`): the valid call of a session that does not run on the VM
+    that journaled it is answered at once, once, with `unavailable` (`ELSEWHERE`); nothing of it runs. Red before: no
+    answer at all - the guest's call ended only at its own time limit and its pending row an hour later."""
+    workvms = FakeWorkVms()
+    monkeypatch.setattr(journal, "workvms_for", lambda context: workvms)
+    env = FakeEnv()
+    target = FakeJournal(env, None)
+    entry = record(body("workvm_status", {}))
+
+    async def run() -> None:
+        await journal.workvm_call(target, cast(Any, None), entry)
+        await journal.workvm_call(target, cast(Any, None), entry)  # the loop after the lane: answered once
+        await settle(journal.calls_for(env.context))
+
+    asyncio.run(run())
+    assert workvms.calls == []
+    elsewhere = {"status": "error", "error": {"error": "unavailable", "message": journal.ELSEWHERE}}
+    assert env.answers == [(PENDING, elsewhere)]
+    assert [line.split()[1] for line in env.lines] == ["call_elsewhere"]
 
 
 def test_handler_refuses_an_invalid_body(monkeypatch: pytest.MonkeyPatch) -> None:

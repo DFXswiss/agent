@@ -48,6 +48,13 @@ RECONNECT_MAX_SECONDS = 5.0
 READY_TIMEOUT_SECONDS = 30.0
 WAKE = ""  # the empty message: wakes listeners (stop), ignored by every process
 _AUDIENCE_KINDS = frozenset({"org", "user", "device", "all"})
+NOTIFY_ALL = (
+    "SELECT pg_notify(%s, m.text) FROM (SELECT text FROM unnest(%s::text[]) WITH ORDINALITY AS q(text, n) ORDER BY n)"
+    " AS m"
+)
+"""The messages of one batch of the sender (at most 100) in one statement, in their order: one round trip instead of
+one per message (ADR-1191: a page that completes 50 tasks sends about 250 frames). They are sent in one transaction as
+before, so PostgreSQL delivers them at its commit, in this order."""
 
 
 @dataclass(frozen=True)
@@ -125,6 +132,8 @@ class Bus:
         self._connect_kwargs = dict(connect_kwargs)
         self._pool = pool
         self.instance = instance
+        self._own = '{"i":' + _json(instance) + ","
+        """How every message this process sends begins (`encode` writes the instance first)."""
         self._on_event = on_event
         self._on_message = on_message
         self._on_gap = on_gap
@@ -181,8 +190,7 @@ class Bus:
                     batch.append(following)
             try:
                 with self._pool.connection() as connection:
-                    for text in batch:
-                        connection.execute("SELECT pg_notify(%s, %s)", (STREAM_CHANNEL, text))
+                    connection.execute(NOTIFY_ALL, (STREAM_CHANNEL, batch))
             except Exception:
                 LOG.error("live bus: %d message(s) could not be sent", len(batch), exc_info=True)
 
@@ -193,6 +201,8 @@ class Bus:
             if channel == EVENT_CHANNEL:
                 self._on_event(parse(payload))
                 return
+            if payload.startswith(self._own):
+                return  # a message of this process, which delivered it at once: skipped before it is parsed
             message = decode(payload)
             if message.instance != self.instance:
                 self._on_message(message)
