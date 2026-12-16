@@ -203,6 +203,34 @@ describe('removed events', () => {
     expect(store.getState().removed.byTask['task-2']!.map((entry) => entry.scopeSeq)).toEqual([8, 2]);
   });
 
+  it('runs the reads of a task one after another: a read for a higher floor keeps the range added below it', async () => {
+    const store = createStore();
+    let answerFirst!: (answer: unknown) => void;
+    const first = new Promise((resolve) => {
+      answerFirst = resolve;
+    });
+    const request = vi.fn((_method: string, path: string) =>
+      path.includes('before=50') ? Promise.resolve({ removed: [wire(40), wire(7)], next_before: null }) : first,
+    );
+    const context = { store, client: { request } } as unknown as TasksContext;
+    setRemoved(store, TASK, [placeholder(60)]);
+    // the chat's refresh reads at floor 50; while that read waits, "Earlier" lowers the floor to 0
+    const refresh = loadRemoved(context, WG, TASK, 50);
+    const earlier = loadRemovedBelow(context, WG, TASK, 50, 0);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // the range below 50 waits for the read at floor 50
+    expect(request).toHaveBeenCalledTimes(1);
+    answerFirst({ removed: [wire(60), wire(55)], next_before: null });
+    await Promise.all([refresh, earlier]);
+    expect(request.mock.calls.map((call) => call[1])).toEqual([
+      `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000`,
+      `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000&before=50`,
+    ]);
+    // every placeholder of the shown range (floor 0) is there
+    expect(store.getState().removed.byTask[TASK]!.map((entry) => entry.scopeSeq)).toEqual([60, 55, 40, 7]);
+  });
+
   it('drops the entry when the added range fails, and writes nothing over a dropped entry or a sign-out', async () => {
     const store = createStore();
     setRemoved(store, TASK, [placeholder(9)]);

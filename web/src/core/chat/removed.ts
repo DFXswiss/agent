@@ -9,7 +9,8 @@
 // the oldest event seq it shows) when a chat opens and again with every refresh of the chat (after the live channel's
 // `resync`, `actions.ts` `openChat`) - pages of at most `REMOVED_MAX` (the hub's largest page), newest first, following
 // `next_before` only while it lies above the floor - and keeps them in the slice `removed`. When "Earlier" lowers the
-// floor, `loadRemovedBelow` reads the range between the old and the new floor and adds it. A hub without the route, or
+// floor, `loadRemovedBelow` reads the range between the old and the new floor and adds it. The reads of one task run
+// one after another, so a read for a higher floor never overwrites a range added below it. A hub without the route, or
 // any failure, drops what the slice held of the task (no old copy stands for the hub's state), and the chat then shows
 // its events without placeholders.
 import { isRecord } from '../registry';
@@ -81,10 +82,23 @@ async function readRange(
   return entries;
 }
 
-/** Reads the placeholders of `task` in the workgroup scope `wg` at or above `floor` (the chat's floor; 0: the chat shows
- *  every event) into the slice `removed`, replacing what it held (module comment). A page that fails drops the task's
- *  entry; a store that was reset (sign-out) meanwhile gets nothing. */
-export async function loadRemoved(context: TasksContext, wg: string, task: string, floor = 0): Promise<void> {
+const chains = new WeakMap<object, Map<string, Promise<void>>>();
+
+/** Runs the placeholder reads of one task one after another (per store): a read started for a higher floor never
+ *  writes after the range "Earlier" added below it, so no shown placeholder is lost (`work` never rejects). */
+function serial(context: TasksContext, task: string, work: () => Promise<void>): Promise<void> {
+  const map = chains.get(context.store) ?? new Map<string, Promise<void>>();
+  chains.set(context.store, map);
+  const run = (map.get(task) ?? Promise.resolve()).then(work);
+  map.set(task, run);
+  void run.then(() => {
+    if (map.get(task) === run) map.delete(task);
+  });
+  return run;
+}
+
+/** Replaces the slice's entry of `task` with the placeholders at or above `floor`. */
+async function replace(context: TasksContext, wg: string, task: string, floor: number): Promise<void> {
   const generation = context.store.generation;
   try {
     const entries = await readRange(context, wg, task, null, floor);
@@ -94,25 +108,37 @@ export async function loadRemoved(context: TasksContext, wg: string, task: strin
   }
 }
 
-/** "Earlier" lowered the chat's floor from `above` to `floor`: reads the placeholders of that range and adds them to the
- *  ones the slice holds of `task`. Without an entry (none read yet, or the last read failed) the whole shown range is
- *  read (`loadRemoved`); a failure drops the task's entry, as for `loadRemoved`. */
-export async function loadRemovedBelow(
+/** Adds the placeholders below `above` down to `floor` to the slice's entry of `task` (without one: `replace`). */
+async function add(context: TasksContext, wg: string, task: string, above: number, floor: number): Promise<void> {
+  if (context.store.getState().removed.byTask[task] === undefined) return replace(context, wg, task, floor);
+  const generation = context.store.generation;
+  try {
+    const entries = await readRange(context, wg, task, above, floor);
+    const known = context.store.getState().removed.byTask[task];
+    // an entry dropped meanwhile (a sign-out) is not rebuilt from this range alone
+    if (entries !== null && known !== undefined) setRemoved(context.store, task, [...known, ...entries]);
+  } catch {
+    if (context.store.generation === generation) clearRemoved(context.store, task);
+  }
+}
+
+/** Reads the placeholders of `task` in the workgroup scope `wg` at or above `floor` (the chat's floor; 0: the chat shows
+ *  every event) into the slice `removed`, replacing what it held (module comment), after the task's earlier reads. A
+ *  page that fails drops the task's entry; a store that was reset (sign-out) meanwhile gets nothing. */
+export function loadRemoved(context: TasksContext, wg: string, task: string, floor = 0): Promise<void> {
+  return serial(context, task, () => replace(context, wg, task, floor));
+}
+
+/** "Earlier" lowered the chat's floor from `above` to `floor`: after the task's earlier reads, reads the placeholders of
+ *  that range and adds them to the ones the slice holds of `task`. Without an entry then (none read yet, or the last
+ *  read failed) the whole shown range is read; a failure drops the task's entry, as for `loadRemoved`. */
+export function loadRemovedBelow(
   context: TasksContext,
   wg: string,
   task: string,
   above: number,
   floor: number,
 ): Promise<void> {
-  if (floor >= above) return;
-  if (context.store.getState().removed.byTask[task] === undefined) return loadRemoved(context, wg, task, floor);
-  const generation = context.store.generation;
-  try {
-    const entries = await readRange(context, wg, task, above, floor);
-    const known = context.store.getState().removed.byTask[task];
-    // an entry dropped meanwhile (a failed refresh) is not rebuilt from this range alone
-    if (entries !== null && known !== undefined) setRemoved(context.store, task, [...known, ...entries]);
-  } catch {
-    if (context.store.generation === generation) clearRemoved(context.store, task);
-  }
+  if (floor >= above) return Promise.resolve();
+  return serial(context, task, () => add(context, wg, task, above, floor));
 }
