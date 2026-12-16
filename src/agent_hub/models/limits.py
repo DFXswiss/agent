@@ -776,11 +776,18 @@ _SESSIONS = (
     "SELECT a.session_id FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
     " JOIN hub.device d ON d.id = s.device_id"
     + PROGRAM_JOIN
-    + " WHERE a.applied AND s.state NOT IN ('stopped', 'failed')"
+    + " WHERE a.session_id = ANY(ARRAY(SELECT l.id FROM hub.session l WHERE l.state NOT IN ('stopped', 'failed')))"
+    " AND a.applied AND s.state NOT IN ('stopped', 'failed')"
     " AND (NOT %(waiting)s OR a.wait IS NOT NULL) AND "
     + ACCESS_KEY.format(key="a.key", order="a")
     + " = ANY(%(keys)s) ORDER BY a.session_id"
 )
+"""The live sessions on some accesses (`sessions_on`). The orders are read by their primary key from the live sessions
+(`session_live`, a few thousand at most), never by a scan of every order ever kept: with the join alone the planner
+hashed all of `hub.session_access` (one row per session, ended ones included: 300,000 at the volume of
+`tests/platform/hub/models/test_program_limits_timing.py`, 20 ms) against the live ones - the most of the cost of an
+observation that makes a limit (`agent_hub.models.outbox.access_observation`). The rows are the same; the live
+condition stays on `s` as well."""
 
 
 LIMIT_KEY = (
