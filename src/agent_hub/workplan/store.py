@@ -30,7 +30,7 @@ archived, a closed sprint stays.
 - **Capacity**: a sprint holds at most `CAPACITY` tasks, every task of a unit counted (the exception of a bound that
   ADR-906 section 12, invariant 2 decides: the refusal tells that the sprint is full). `LIVE_SPRINTS` planned and
   active sprints per board, `STORED_SPRINTS` sprints per board in all (`413 quota_exceeded`, scope `board`).
-- **Locks**: every write takes the organization's lock of its sprints first (`agent_hub.sprints.locks`, place 2c of
+- **Locks**: every write takes the organization's lock of its sprints first (`agent_hub.workplan.locks`, place 2c of
   `agent_hub.workitems.store.LOCK_ORDER`), then the rows of the sprint, then the rows of the tasks it moves (in the
   order of their IDs, parents before their sub-tasks), and the audit lock last.
 
@@ -38,7 +38,7 @@ Every stored change is an audit row (invariant 5): `sprint.put`, `sprint.start`,
 and `sprint.unarchive` of the organization for the sprint, and one `task.fields {sprint_id, cause}` per task whose
 sprint an act changed, under the acting person, `cause` `sprint_complete`, `sprint_archived` or the board's
 `board_archived` / `board_kanban`. The start and the end of a sprint tell the assignees of its tasks `sprint.state`
-(`agent_hub.sprints.notification_kinds`).
+(`agent_hub.workplan.notification_kinds`).
 """
 
 from __future__ import annotations
@@ -62,13 +62,13 @@ from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
-from agent_hub.sprints.locks import lock_sprints
+from agent_hub.workplan.locks import lock_sprints
 from agent_hub.tasks import days
 
 Connection = psycopg.Connection[Any]
 POINTS_MAX = 999
 """The largest story points of a task, a whole number from 0, for every writer: the CHECK `task_points` (migration
-`20261216091619_sprints`), the fields route (`agent_hub.sprints.task_fields`), the contract `story_points` of
+`20261216091619_sprints`), the fields route (`agent_hub.workplan.task_fields`), the contract `story_points` of
 `contracts/common.json` and the agent tool (`agent_platform.sprints.POINTS_MAX`) hold the same value (a test compares
 them). Whole numbers, because the query language compares whole numbers (`agent_hub.tasks.query.NUMBER`)."""
 CAPACITY = 1000
@@ -664,12 +664,12 @@ def _announce(
     effects: Effects,
     moved: Sequence[UUID] = (),
 ) -> None:
-    """`sprint.state` to the assignees of the sprint's tasks (`agent_hub.sprints.notification_kinds`): one row per
+    """`sprint.state` to the assignees of the sprint's tasks (`agent_hub.workplan.notification_kinds`): one row per
     assignee about the first of their tasks in the sprint by rank that they read, so it tells of no task they cannot
     read and nobody hears of a sprint none of whose tasks they read. The acting person is told nothing. For a sprint
     that is completed, its tasks are those it still holds and those the completion just moved out (`moved`)."""
     from agent_hub.notifications import work  # noqa: PLC0415 - the notifications area imports the tasks area
-    from agent_hub.sprints.notification_kinds import SPRINT_STATE, reference  # noqa: PLC0415 - imports this module
+    from agent_hub.workplan.notification_kinds import SPRINT_STATE, reference  # noqa: PLC0415 - imports this module
 
     found = connection.execute(
         "SELECT t.assignee_id, t.id, t.wg_id FROM hub.task t WHERE t.assignee_id IS NOT NULL"

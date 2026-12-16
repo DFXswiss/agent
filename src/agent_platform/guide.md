@@ -772,6 +772,8 @@ agent-platform sprint start --org <org_id> --sprint <sprint_id> --start 2026-12-
 agent-platform sprint show --org <org_id> --sprint <sprint_id>        # name, goal and health
 agent-platform sprint complete --org <org_id> --sprint <sprint_id> --to <sprint_id>
 agent-platform sprint list --org <org_id> --board <board_id> --state closed
+agent-platform sprint archive --org <org_id> --sprint <sprint_id>      # a planned sprint; its tasks go to the backlog
+agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>
 # refused with hub_refused/conflict reason sprint_active: the board has an active sprint; complete it first
 ```
 

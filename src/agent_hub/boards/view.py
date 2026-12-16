@@ -28,10 +28,10 @@ names: the hub's over all tasks of the column, the same for every reader.
   tasks of one sprint - the one `sprint` names (a sprint of the board, `400 request_invalid` at `/sprint` otherwise),
   else its active sprint, else none, and then no card. `sprint` of the answer is that sprint (null for none and for a
   board of another mode, which takes no `sprint`: `400` at `/sprint`), and its WIP counts are over the tasks of that
-  sprint. `summary.sprint` is its health for the reader (`agent_hub.sprints.health`, on the reader's day of `tz`).
+  sprint. `summary.sprint` is its health for the reader (`agent_hub.workplan.health`, on the reader's day of `tz`).
 - **The estimate** (work package WM-07): every column and the summary answer `estimate`, the hub's figure of the same
   cards in the board's unit (`estimate_unit`: points, remaining time in seconds, or tasks;
-  `agent_hub.sprints.store.UNIT_SQL`).
+  `agent_hub.workplan.store.UNIT_SQL`).
 
 A statement that takes longer than the query core allows is stopped (`agent_hub.tasks.query.bounded`).
 """
@@ -55,8 +55,8 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
-from agent_hub.sprints import store as sprints
-from agent_hub.sprints.health import health_of
+from agent_hub.workplan import store as sprints
+from agent_hub.workplan.health import health_of
 from agent_hub.tasks import query as task_query
 from agent_hub.tasks import reader
 from agent_hub.tasks.fields import URGENCIES

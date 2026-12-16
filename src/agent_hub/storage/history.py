@@ -389,6 +389,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 events="UPDATE",
                 suffix="history_time",
             ),
+            # the sprint and the story points (ADR-906 section 4): overwritten by the fields route, by an act on a
+            # sprint or a board that moves its tasks, and by the trigger task_tree_sprint; every overwrite is kept
+            # (20261216091619_sprints)
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("sprint_id", "points"),
+                events="UPDATE",
+                suffix="history_sprint",
+            ),
         ),
         # --- workflows, statuses, transitions and resolutions (ADR-906 section 1): archived, never deleted ---
         "workflow": (Kept(ORG, ("id",)),),
@@ -406,6 +416,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "board": (Kept(ORG, ("id",)),),
         "board_column": (Kept(ORG, ("id",)),),
         "board_column_status": (Kept(ORG, ("id",)),),
+        # --- the sprints of a board (ADR-906 section 4): a planned sprint is archived, a closed one stays - never
+        # deleted ---
+        "sprint": (Kept(ORG, ("id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (

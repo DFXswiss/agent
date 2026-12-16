@@ -6153,7 +6153,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 999,
-      "description": "the story points of a task (ADR-906 section 4): a whole number from 0 to 999, the same bound for every writer (agent_hub.sprints.store.POINTS_MAX, the CHECK task_points of hub.task, the fields route and the agent tool); whole numbers, because the query language compares whole numbers"
+      "description": "the story points of a task (ADR-906 section 4): a whole number from 0 to 999, the same bound for every writer (agent_hub.workplan.store.POINTS_MAX, the CHECK task_points of hub.task, the fields route and the agent tool); whole numbers, because the query language compares whole numbers"
     },
     "sprint_state": {
       "type": "string",

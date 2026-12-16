@@ -377,6 +377,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),
         "board_column": ("entity", "one per column of a board, at most 50 per board (ADR-906 section 3)"),
         "board_column_status": ("entity", "one per status a column showed; an ended row is kept (ADR-906 section 3)"),
+        "sprint": ("entity", "one per sprint of a board, at most 2000 per board (ADR-906 section 4)"),
         "task_pin": ("entity", "one per pin of a task by a person, an ended pin kept (E-66, ADR-715)"),
         "repo_watch": ("entity", "one per watched repository of an organization, a removed one kept (E-66, ADR-1035)"),
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),

@@ -17,8 +17,8 @@ the feature `work_management`: while it is off in the hub's environment the app 
 Unknown, malformed and forbidden IDs of a read answer `404 not_found` alike; a write runs in one transaction, its
 frames and notifications are sent after the commit, and a deadlock with another writer of the tasks it moves is `409
 conflict` (`agent_hub.workitems.store.concurrent`), never a failure. Every number, text and list of a request is
-bounded by the constants of `agent_hub.sprints.store` and `agent_hub.sprints.view` (`400 request_invalid` beyond them).
-The rules are `agent_hub.sprints.store` and `agent_hub.sprints.view`.
+bounded by the constants of `agent_hub.workplan.store` and `agent_hub.workplan.view` (`400 request_invalid` beyond them).
+The rules are `agent_hub.workplan.store` and `agent_hub.workplan.view`.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.sessions.effects import Effects
-from agent_hub.sprints import store, view
+from agent_hub.workplan import store, view
 from agent_hub.tasks import days
 from agent_hub.workgroups.routes import path_id
 from agent_hub.workitems.store import concurrent

@@ -1,10 +1,10 @@
 """Sprint health (ADR-906 section 4; work package WM-07): a figure set the hub computes over the current tasks of a
 sprint that the reader reads, in the unit of the sprint's board. Its one place is the board of the sprint
 (`summary.sprint` of the board view, `agent_hub.boards.view`); `GET /v1/orgs/{org}/sprints/{sprint}/health` answers it
-alone (`agent_hub.sprints.view`).
+alone (`agent_hub.workplan.view`).
 
 - `estimate {total, todo, inProgress, completed}`: the estimate of the tasks in the board's unit
-  (`agent_hub.sprints.store.UNIT_SQL`), in all and per category;
+  (`agent_hub.workplan.store.UNIT_SQL`), in all and per category;
 - `tasks {total, todo, inProgress, completed}`: their number, in all and per category;
 - `days {total, elapsed, remaining}`: the sprint's days, its first and its last day counted, and how many of them have
   begun on the reader's day (the time zone of the request, UTC without one; invariant 15) and how many are left; null
@@ -22,7 +22,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.sprints import store
+from agent_hub.workplan import store
 from agent_hub.tasks.fields import STATUSES
 
 Connection = psycopg.Connection[Any]

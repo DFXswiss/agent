@@ -202,7 +202,7 @@ change (ADR-906 section 1; `status_id`, `resolution_id`, `status_at` only while 
 `key {topic_id, number}`, null without a key; likewise only while the feature is on), and its time (ADR-906 section 9;
 `time {original, remaining, spent}`: the two estimates in seconds, null without one, and the time spent - the sum of
 the task's live work logs, `agent_hub.worklogs.store`; likewise only while the feature is on), and its sprint and
-story points (ADR-906 section 4; `sprint_id` and `points`, null without one, `agent_hub.sprints`; likewise only while
+story points (ADR-906 section 4; `sprint_id` and `points`, null without one, `agent_hub.workplan`; likewise only while
 the feature is on). The rank of a task
 (ADR-906 section 3) is hub-internal and never a column of the row: a list ordered by it answers the order, never the
 value (`agent_hub.boards.rank`)."""

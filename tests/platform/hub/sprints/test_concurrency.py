@@ -19,8 +19,8 @@ import httpx
 import psycopg
 import pytest
 
-from agent_hub.sprints import store
-from agent_hub.sprints.locks import SPRINT_LOCK
+from agent_hub.workplan import store
+from agent_hub.workplan.locks import SPRINT_LOCK
 from tests.platform.hub.sprints.support import (
     END,
     START,

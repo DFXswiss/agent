@@ -22,15 +22,24 @@ from agent_hub.tasks import fields, reader
 from agent_hub.watchers.store import watched
 from agent_hub.workitems.task_reader import children
 from agent_hub.worklogs.store import children_sums, total_sums
+from agent_hub.workplan.task_reader import children_points, total_points
 from tests.platform.hub.conftest import FixedClock, start_hub, switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, frames
 
 CALLS: list[tuple[str, list[str]]] = []
-DISCOVERED = {"watching": watched, "children": children, "time_children": children_sums, "time_total": total_sums}
+DISCOVERED = {
+    "watching": watched,
+    "children": children,
+    "time_children": children_sums,
+    "time_total": total_sums,
+    "points_children": children_points,
+    "points_total": total_points,
+}
 """The fields the areas register, areas sorted (`agent_hub.watchers.task_reader`, its own tests in
 tests/platform/hub/watchers; `agent_hub.workitems.task_reader`, ADR-906 section 2, in tests/platform/hub/workitems;
-`agent_hub.worklogs.task_reader`, ADR-906 section 9, in tests/platform/hub/worklogs)."""
+`agent_hub.worklogs.task_reader`, ADR-906 section 9, in tests/platform/hub/worklogs; `agent_hub.workplan.task_reader`,
+ADR-906 section 4, in tests/platform/hub/sprints)."""
 
 
 def _watching(connection: Any, user: UUID, tasks: Sequence[UUID]) -> Mapping[UUID, Any]:

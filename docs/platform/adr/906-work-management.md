@@ -889,7 +889,7 @@ routes, commands and options, tests.
 **Built by WM-07** (amendment of this section and of section 9's kind of a sprint's start and end; the contract is
 03-api.md §4.6.13, the tables 02-data-model.md §2.4.10, the contract changes `contracts/changes/WM-07.md`).
 
-- **Sprints** (`hub.sprint`, `agent_hub.sprints.store`).
+- **Sprints** (`hub.sprint`, `agent_hub.workplan.store`).
   A sprint belongs to a stored, live board of mode `scrum`, has the board's next number (1 to 2000) and is `planned`,
   `active` or `closed`; only a planned sprint is archived (`archived_at`, `archived_by`), and a closed one stays.
   Routes: `GET …/boards/{board}/sprints`, `GET …/sprints/{sprint}`, `PUT …/sprints/{sprint}` (create, or the days),
@@ -920,7 +920,7 @@ routes, commands and options, tests.
   `task.fields {sprint_id, cause: sprint_complete}` under the acting person and its frame.
   The answer counts `moved` and `to_backlog` over the tasks the person reads (invariant 2); the audit row
   `sprint.complete` names the target and no number.
-- **The backlog** (`GET …/boards/{board}/backlog`, `…/backlog/tasks`, `agent_hub.sprints.view`): for a Scrum board the
+- **The backlog** (`GET …/boards/{board}/backlog`, `…/backlog/tasks`, `agent_hub.workplan.view`): for a Scrum board the
   sprints that take tasks (the active one first, then the planned ones by number), each with its count, estimate and
   first five tasks by rank, then the open tasks of the topic in no sprint (no epic) with the first ten; each part page
   by page with a cursor that names a task, never a rank; `sprints_planned` the number of planned sprints.
@@ -933,7 +933,7 @@ routes, commands and options, tests.
 - **The board of a Scrum board** shows one sprint: the one the request names (`?sprint=`), else the active one, else
   none and no card; its WIP counts are over that sprint's tasks (the exception of a bound, as before).
   The view answers the sprint, an `estimate` per column and in the summary, and `summary.sprint`, the sprint's health.
-- **Sprint health** (`agent_hub.sprints.health`): over the current tasks of the sprint the reader reads - not over all
+- **Sprint health** (`agent_hub.workplan.health`): over the current tasks of the sprint the reader reads - not over all
   tasks of the sprint, since invariant 2 names no exception for it -, the estimate and the number of tasks per category
   and the sprint's days, `elapsed` on the reader's day of `tz` (invariant 15).
   Its one place is the board (`summary.sprint`); `GET …/sprints/{sprint}/health` answers it alone for the agent tool
@@ -948,7 +948,7 @@ routes, commands and options, tests.
 - **Sealed:** `sprint.profile` `{name, goal?}` (org scope, written by members), entered at every place of the base that
   lists event kinds and at the switch gate.
 - **Concurrency.**
-  The organization's advisory lock of its sprints (`SPRINT_LOCK`, `agent_hub.sprints.locks`) is place 2c of
+  The organization's advisory lock of its sprints (`SPRINT_LOCK`, `agent_hub.workplan.locks`) is place 2c of
   `agent_hub.workitems.store.LOCK_ORDER`: every act on a sprint takes it before the sprint's row and the rows of the
   tasks it moves (in the order of their IDs, parents before their sub-tasks); the fields route takes it before the
   task's row for a request that names `sprint_id` or `parent_id`; a board write that settles its sprints takes it after

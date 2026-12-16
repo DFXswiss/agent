@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from agent_hub.sprints import store
+from agent_hub.workplan import store
 from tests.platform.hub.sprints.support import (
     END,
     START,

@@ -46,7 +46,7 @@ from agent_runner.crypto.log.state import ORG
 
 KIND = "sprint.profile"
 POINTS_MAX = 999
-"""The largest story points of a task (`agent_hub.sprints.store.POINTS_MAX`; a test compares them)."""
+"""The largest story points of a task (`agent_hub.workplan.store.POINTS_MAX`; a test compares them)."""
 STATES = ("planned", "active", "closed")
 NAME_RE = re.compile("[^\r\n]{1,60}")
 GOAL_MAX = 1000
@@ -371,7 +371,7 @@ def register(tree: Tree) -> None:
         ),
         "the sprints of a board, newest first, with their names",
         example="agent-platform sprint list --org <org_id> --board <board_id>",
-        words="sprint sprints liste list iteration",
+        words="sprint list sprints liste iteration",
         then="agent-platform sprint show --org <org_id> --sprint <sprint_id>",
     )
     sub.add_argument("--org", required=True)
@@ -385,7 +385,7 @@ def register(tree: Tree) -> None:
         lambda account, args, _context: sprint_show(account, args.org, args.sprint),
         "one sprint with its name, goal and health",
         example="agent-platform sprint show --org <org_id> --sprint <sprint_id>",
-        words="sprint zeigen gesundheit health burndown show",
+        words="sprint show zeigen gesundheit health burndown",
         then="agent-platform board backlog --org <org_id> --board <board_id>",
     )
     sub.add_argument("--org", required=True)
@@ -406,8 +406,8 @@ def register(tree: Tree) -> None:
         ),
         "create a planned sprint of a Scrum board, or change its name, goal or days",
         writes=True,
-        example="agent-platform sprint save --org <org_id> --board <board_id> --name 'Sprint 1'",
-        words="sprint anlegen ändern ziel create change goal",
+        example='agent-platform sprint save --org <org_id> --board <board_id> --name "Sprint 1"',
+        words="sprint save anlegen ändern ziel create change goal",
         then="agent-platform task plan --task <task_id> --sprint <sprint_id>",
     )
     sub.add_argument("--org", required=True)
@@ -425,7 +425,7 @@ def register(tree: Tree) -> None:
         "start a planned sprint with its days; a board has one active sprint",
         writes=True,
         example="agent-platform sprint start --org <org_id> --sprint <sprint_id> --start 2026-12-14 --end 2026-12-27",
-        words="sprint starten beginnen start begin",
+        words="sprint start starten beginnen begin",
         then="agent-platform board view --org <org_id> --board <board_id>",
     )
     sub.add_argument("--org", required=True)
@@ -440,7 +440,7 @@ def register(tree: Tree) -> None:
         "complete the active sprint: its open tasks go to the next sprint or the backlog",
         writes=True,
         example="agent-platform sprint complete --org <org_id> --sprint <sprint_id> --to <sprint_id>",
-        words="sprint abschliessen beenden complete finish close",
+        words="sprint complete abschliessen beenden finish close",
         then="agent-platform board backlog --org <org_id> --board <board_id>",
     )
     sub.add_argument("--org", required=True)
@@ -471,7 +471,7 @@ def register(tree: Tree) -> None:
         lambda account, args, _context: board_backlog(account, args.org, args.board, sprint=args.sprint, rest=args.rest),
         "the backlog of a board: its open sprints with their first tasks, then the tasks in no sprint",
         example="agent-platform board backlog --org <org_id> --board <board_id>",
-        words="backlog planung sprints planning",
+        words="board backlog planung sprints planning",
         then="agent-platform task plan --task <task_id> --sprint <sprint_id>",
     )
     sub.add_argument("--org", required=True)
@@ -489,7 +489,7 @@ def register(tree: Tree) -> None:
         "put a task into a sprint or back into the backlog, and set its story points",
         writes=True,
         example="agent-platform task plan --task SEC-12 --sprint <sprint_id> --points 5",
-        words="planen sprint backlog story points schätzung plan estimate",
+        words="task plan planen sprint backlog story points schätzung estimate",
         then="agent-platform board backlog --org <org_id> --board <board_id>",
     )
     sub.add_argument("--task", required=True, help="the task's ID or key")

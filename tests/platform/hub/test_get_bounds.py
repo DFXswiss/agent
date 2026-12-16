@@ -256,6 +256,14 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/boards/{board}/view": "capped:100",  # LIVE_COLUMNS columns of CARDS cards (the window's LIMIT)
     "/v1/orgs/{org}/boards/{board}/columns/{column}/cards": "paged",
     "/v1/orgs/{org}/boards/{board}/lanes": "paged",
+    # ADR-906 section 4 (WM-07), agent_hub.workplan: the sprints of a board by `before` and `limit` (LIST_MAX 200); one
+    # sprint; its health (three categories); the backlog: LIVE_SPRINTS sprints of SPRINT_ROWS tasks and BACKLOG_ROWS
+    # tasks (the LIMITs of its statements); a part of it by `cursor` and `limit` (PAGE_MAX 200)
+    "/v1/orgs/{org}/boards/{board}/sprints": "paged",
+    "/v1/orgs/{org}/sprints/{sprint}": ONE,
+    "/v1/orgs/{org}/sprints/{sprint}/health": "structural: the figures of one sprint per category (closed list)",
+    "/v1/orgs/{org}/boards/{board}/backlog": "capped:110",
+    "/v1/orgs/{org}/boards/{board}/backlog/tasks": "paged",
     # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
     "/v1/orgs/{org}/milestones": "paged",
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items

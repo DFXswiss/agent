@@ -7,14 +7,14 @@
 -- never a column here (ADR-046).
 --
 -- `hub.sprint` is a sprint of a stored board of mode `scrum`: its number on the board (1, 2, ... in the order of
--- creation, at most 2000, `agent_hub.sprints.store.STORED_SPRINTS`), its state - `planned`, `active` or `closed` -, its
+-- creation, at most 2000, `agent_hub.workplan.store.STORED_SPRINTS`), its state - `planned`, `active` or `closed` -, its
 -- days (`start_date`, `end_date`: UTC days, invariant 15; a planned sprint may have none, an active or closed one has
 -- both), who started and completed it and when, and its archive mark (only a planned sprint is archived; a closed
 -- sprint stays for the reports). A board has at most one active sprint (`sprint_active`). Nothing is deleted (E-66):
 -- the history trigger `sprint_history` keeps every overwritten row.
 --
 -- `task.sprint_id` is the sprint a task is in, NULL for none (the backlog); `task.points` its story points, a whole
--- number from 0 to 999 (`agent_hub.sprints.store.POINTS_MAX`, the one bound of the route, the contract `story_points`
+-- number from 0 to 999 (`agent_hub.workplan.store.POINTS_MAX`, the one bound of the route, the contract `story_points`
 -- and the agent tool; a test compares them), NULL without an estimate. Existing tasks take NULL in both, which needs no
 -- rewrite of their rows.
 --
@@ -37,7 +37,7 @@
 --    before).
 --
 -- It fires only on a write that names one of its columns, so a write of the status, the person or any other field
--- takes nothing new. The capacity of a sprint (`agent_hub.sprints.store.CAPACITY`) is the routes' check under the
+-- takes nothing new. The capacity of a sprint (`agent_hub.workplan.store.CAPACITY`) is the routes' check under the
 -- organization's lock of its sprints, never the trigger's: the previous code never puts a task into a sprint, and a
 -- trigger that refused what it writes would break invariant 6.
 

@@ -47,7 +47,7 @@ recommendation). Nothing is deleted: a board and a column are archived, a status
 - **Sprints** (work package WM-07): only a live board of mode `scrum` has planned or active sprints. A `PUT` that
   changes a board from `scrum` to `kanban` and an archive are refused while the board has an active sprint (`409
   conflict`, `sprint_active`), and archive the board's planned sprints with their tasks going to the backlog
-  (`agent_hub.sprints.store.settle_board`) - the only writes of a board that touch a task. They take the organization's
+  (`agent_hub.workplan.store.settle_board`) - the only writes of a board that touch a task. They take the organization's
   lock of its sprints after the configuration lock and before the board's row (place 2c of
   `agent_hub.workitems.store.LOCK_ORDER`); every other write of a board touches no task.
 """
@@ -69,7 +69,7 @@ from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
-from agent_hub.sprints.locks import lock_sprints
+from agent_hub.workplan.locks import lock_sprints
 from agent_hub.tasks.fields import STATUSES, topic_known
 
 Connection = psycopg.Connection[Any]
@@ -95,7 +95,7 @@ _HEAD = (
     " archived_at, estimate_unit"
 )
 UNITS = ("points", "time", "tasks")
-"""The units a board counts in (`agent_hub.sprints.store.UNITS`)."""
+"""The units a board counts in (`agent_hub.workplan.store.UNITS`)."""
 DEFAULT_UNIT = "tasks"
 
 
@@ -482,7 +482,7 @@ def put_board(
         )
     else:
         if held[3] == "scrum" and mode != "scrum":
-            from agent_hub.sprints.store import BOARD_KANBAN, settle_board  # noqa: PLC0415 - imports the boards area
+            from agent_hub.workplan.store import BOARD_KANBAN, settle_board  # noqa: PLC0415 - imports the boards area
 
             settle_board(connection, user, org, board, cause=BOARD_KANBAN, now=now, effects=effects or Effects())
         connection.execute(
@@ -610,7 +610,7 @@ def archive_board(
         unchanged()
         return {"board": board_json(connection, held)}
     if archived:
-        from agent_hub.sprints.store import BOARD_ARCHIVED, settle_board  # noqa: PLC0415 - imports the boards area
+        from agent_hub.workplan.store import BOARD_ARCHIVED, settle_board  # noqa: PLC0415 - imports the boards area
 
         settle_board(connection, user, org, board, cause=BOARD_ARCHIVED, now=now, effects=effects or Effects())
     else:

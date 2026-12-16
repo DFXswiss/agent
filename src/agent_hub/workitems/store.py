@@ -46,7 +46,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
-from agent_hub.sprints.locks import lock_sprints
+from agent_hub.workplan.locks import lock_sprints
 from agent_hub.tasks.fields import topic_known
 from agent_hub.workitems.codes import BUILT_IN, COLORS, CUSTOM, ICONS, LEVELS
 
@@ -84,7 +84,7 @@ KEY_FIELDS = frozenset({"topic_id", "parent_id"})
 end or assign a key (the trigger `task_key_assign`): only a request that names one of them takes `KEY_LOCK`."""
 SPRINT_FIELDS = frozenset({"sprint_id", "parent_id"})
 """The fields whose write can put a task into a sprint - its own sprint, or the parent whose sprint a sub-task follows
-(ADR-906 section 4, WM-07): only a request that names one of them takes `SPRINT_LOCK` (`agent_hub.sprints.locks`)."""
+(ADR-906 section 4, WM-07): only a request that names one of them takes `SPRINT_LOCK` (`agent_hub.workplan.locks`)."""
 LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy and keys (ADR-906 section 2,
 "Concurrent writes"); the routes, the triggers and the migration cite it here.
 
@@ -95,7 +95,7 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
 2b. `RANK_LOCK` of the task's organization (`agent_hub.boards.ranks`, ADR-906 section 3) - only for a move: a write of
    `rank` and a move of many tasks (`POST /v1/tasks/rank`, before the rows it moves); no insert takes it (the trigger
    `task_rank_assign` ranks a new task on its organization's task counter row, which the insert locks already);
-2c. `SPRINT_LOCK` of the task's organization (`agent_hub.sprints.locks`, ADR-906 section 4) - only for a write of a
+2c. `SPRINT_LOCK` of the task's organization (`agent_hub.workplan.locks`, ADR-906 section 4) - only for a write of a
    field of `SPRINT_FIELDS` and for every act on a sprint (create, start, complete, archive, unarchive: before the
    sprint's row and the rows of the tasks it moves); a board write that settles its board's sprints takes it after the
    configuration lock (`CONFIG_LOCK`) and before the board's row; no insert of a task takes it;

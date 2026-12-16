@@ -974,6 +974,7 @@ src/agent_hub/db/migrations/20261215234413_prompt_route_start_index.sql
 src/agent_hub/db/migrations/20261216011500_approval_passkey.sql
 src/agent_hub/db/migrations/20261216020141_central_transfer.sql
 src/agent_hub/db/migrations/20261216021500_auto_merge_class_reason.sql
+src/agent_hub/db/migrations/20261216091619_sprints.sql
 src/agent_hub/deploy/__init__.py
 src/agent_hub/deploy/mailbox.py
 src/agent_hub/deploy/sshsig.py
@@ -1310,6 +1311,17 @@ src/agent_hub/sessions/rows.py
 src/agent_hub/sessions/starts.py
 src/agent_hub/sessions/taskstate.py
 src/agent_hub/sessions/transitions.py
+src/agent_hub/workplan/__init__.py
+src/agent_hub/workplan/health.py
+src/agent_hub/workplan/locks.py
+src/agent_hub/workplan/notification_kinds.py
+src/agent_hub/workplan/query_fields.py
+src/agent_hub/workplan/routes.py
+src/agent_hub/workplan/store.py
+src/agent_hub/workplan/task_fields.py
+src/agent_hub/workplan/task_reader.py
+src/agent_hub/workplan/transition_conditions.py
+src/agent_hub/workplan/view.py
 src/agent_hub/storage/__init__.py
 src/agent_hub/storage/bounds.py
 src/agent_hub/storage/classes.py

@@ -8,7 +8,7 @@ mechanism of WM-16a (`agent_hub.notifications.kinds`, `<area>/notification_kinds
 `<by>` is the person who started or completed the sprint; `<state>` is `started` or `completed`; `<sprint>` the
 sprint's ID, whose name the client opens from the sealed `sprint.profile`. A row names the first task of the
 recipient in the sprint by rank that the recipient reads, and opening it leads to that task
-(`agent_hub.sprints.store._announce`). The kind does not collapse: a start and an end are two facts.
+(`agent_hub.workplan.store._announce`). The kind does not collapse: a start and an end are two facts.
 """
 
 from __future__ import annotations

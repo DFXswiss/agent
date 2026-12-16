@@ -596,8 +596,11 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/boards/{board}/archive` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/backlog` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/backlog/tasks` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/boards/{board}/lanes` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/sprints` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/boards/{board}/unarchive` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/catch-up` | browser | plain | not measured |
@@ -651,6 +654,13 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/archive` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/unarchive` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/session-starts` | browser | plain | holds [M6](#m6) |
+| GET | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/archive` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/complete` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/sprints/{sprint}/health` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/start` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/unarchive` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |

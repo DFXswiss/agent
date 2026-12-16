@@ -4,7 +4,7 @@ sprint page by page, and sprint health.
 Every figure is the hub's over the tasks of the board's topic in the workgroups the caller reads (invariant 2 of
 ADR-906 section 12: no row, count or estimate tells of a task the caller cannot read), in the board's unit
 (`estimate_unit`: the sum of the story points, the sum of the remaining estimates in seconds - the original estimate
-where a task has no remaining one -, or the number of tasks; `agent_hub.sprints.store.UNIT_SQL`).
+where a task has no remaining one -, or the number of tasks; `agent_hub.workplan.store.UNIT_SQL`).
 
 - **The backlog** (`GET /v1/orgs/{org}/boards/{board}/backlog`): for a board of mode `scrum`, the sprints that take
   tasks - the active one first, then the planned ones by number -, each with its `count`, its `estimate` and its first
@@ -36,8 +36,8 @@ from agent_hub.attention.read import readable_workgroups
 from agent_hub.boards import store as boards
 from agent_hub.boards import view as boards_view
 from agent_hub.orgs import rights
-from agent_hub.sprints import store
-from agent_hub.sprints.health import health_of
+from agent_hub.workplan import store
+from agent_hub.workplan.health import health_of
 from agent_hub.tasks import query as task_query
 
 Connection = psycopg.Connection[Any]

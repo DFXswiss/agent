@@ -28,6 +28,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.watchers import notification_kinds as watched
 from agent_hub.watchers.notification_kinds import KINDS, reference
+from agent_hub.workplan.notification_kinds import KINDS as SPRINT_KINDS
 from tests.platform.hub.conftest import SWITCHED_OFF, FixedClock, start_hub, switched_off
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.watchers.support import capture, told
@@ -36,10 +37,18 @@ from tests.platform.hub.whiteboards.support import Board
 BY = "01930011-0000-7000-8000-000000000011"
 EVENT = "01930021-0000-7000-8000-000000000021"
 SETTINGS: dict[str, Any] = {"model_access": "auto", "model_id": None, "locale": "en"}
-ALL_ON = {"assigned": True, "changed": True, "conflict_fixes": True, "mentioned": True, "status": True}
-"""Every key of the test hub, where work management and auto-fix (ADR-1088, `pr.conflict_unfixable`) are on."""
-REGISTERED = {**KINDS, **FIX_KINDS}
-"""The kinds the app discovers: the watchers' and auto-fix's (ADR-1088)."""
+ALL_ON = {
+    "assigned": True,
+    "changed": True,
+    "conflict_fixes": True,
+    "mentioned": True,
+    "sprint": True,
+    "status": True,
+}
+"""Every key of the test hub, where work management and auto-fix (ADR-1088, `pr.conflict_unfixable`) are on; `sprint`
+is the key of `sprint.state` (ADR-906 section 4, WM-07)."""
+REGISTERED = {**KINDS, **FIX_KINDS, **SPRINT_KINDS}
+"""The kinds the app discovers: the watchers', auto-fix's (ADR-1088) and the sprints' (WM-07)."""
 
 
 def _due(ref: str | None) -> dict[str, Any] | None:
@@ -60,6 +69,7 @@ def test_the_four_kinds_of_the_watchers_are_registered(
         "task.changed": ("changed", True, WORK_MANAGEMENT),
         "task.mentioned": ("mentioned", False, WORK_MANAGEMENT),
         "pr.conflict_unfixable": ("conflict_fixes", False, AUTO_FIX_CONFLICTS),
+        "sprint.state": ("sprint", False, WORK_MANAGEMENT),
     }
     kinds._state.clear()
     assert kinds.registered() == REGISTERED

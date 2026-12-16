@@ -44,7 +44,7 @@ from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
-from agent_hub.sprints import store
+from agent_hub.workplan import store
 from agent_hub.tasks.fields import Connection, TaskField, optional_id
 from agent_hub.workitems import store as types
 from agent_hub.workitems.codes import CUSTOM, DEFAULT, EPIC, SUBTASK
