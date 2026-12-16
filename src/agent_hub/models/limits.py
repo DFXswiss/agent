@@ -394,9 +394,7 @@ _ORDERED = (
     "SELECT CASE WHEN o.applied THEN "
     + ACCESS_KEY.format(key="o.chosen", order="o")
     + " END, o.decided_at FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
-    " JOIN hub.device d ON d.id = s.device_id"
-    + PROGRAM_JOIN
-    + " WHERE o.session_id = %s AND o.seq = %s"
+    " JOIN hub.device d ON d.id = s.device_id" + PROGRAM_JOIN + " WHERE o.session_id = %s AND o.seq = %s"
 )
 
 
