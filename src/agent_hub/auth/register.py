@@ -225,11 +225,21 @@ def _insert_passkey(
     transports: list[str],
     now: datetime,
 ) -> None:
+    # an approval passkey (ADR-849 section 5) never becomes a sign-in passkey as well
     row = connection.execute(
         "INSERT INTO hub.passkey (credential_id, user_id, public_key, sign_count, transports, created_at,"
-        " last_used_at) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (credential_id) DO NOTHING"
-        " RETURNING credential_id",
-        (registration.credential_id, user_id, registration.public_key, registration.sign_count, transports, now, now),
+        " last_used_at) SELECT %s, %s, %s, %s, %s, %s, %s WHERE NOT EXISTS (SELECT 1 FROM hub.approval_passkey"
+        " WHERE credential_id = %s) ON CONFLICT (credential_id) DO NOTHING RETURNING credential_id",
+        (
+            registration.credential_id,
+            user_id,
+            registration.public_key,
+            registration.sign_count,
+            transports,
+            now,
+            now,
+            registration.credential_id,
+        ),
     ).fetchone()
     if row is None:
         raise HubError("credential_invalid")

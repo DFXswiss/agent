@@ -17,7 +17,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from agent_core.signing import b64url_decode, b64url_encode
-from agent_hub.auth import approval_passkeys
+from agent_hub.auth import approval_passkeys, jobs
 from tests.platform.hub.auth.authenticator import (
     FLAG_AT,
     FLAG_ED,
@@ -119,8 +119,7 @@ def test_the_options_offer_no_extension_and_a_handle_of_their_own(
     assert options["authenticatorSelection"]["userVerification"] == "required"
     assert options["user"]["name"] == approval_passkeys.USER_NAME
     assert b64url_decode(options["user"]["id"]) != bytes.fromhex(account.user_id.replace("-", ""))
-    excluded = [item["id"] for item in options["excludeCredentials"]]
-    assert excluded == [b64url_encode(account.credential_id), first]
+    assert [item["id"] for item in options["excludeCredentials"]] == [first]
 
 
 def test_begin_needs_a_fresh_assertion_of_a_sign_in_passkey(
@@ -135,13 +134,35 @@ def test_begin_needs_a_fresh_assertion_of_a_sign_in_passkey(
     assert (refused.status_code, refused.json()["error"]) == (400, "credential_invalid")
 
 
-def test_a_further_sign_in_passkey_is_excluded_as_well(
+def test_sign_in_passkeys_are_never_excluded(browser: FakeBrowser, account: Account, client: SignedClient) -> None:
+    # the authenticator that holds a sign-in passkey must be able to hold an approval passkey too
+    add_passkey(browser, client, account)
+    assert begin(browser, client, account).json()["options"]["excludeCredentials"] == []
+
+
+def test_an_approval_passkey_never_becomes_a_sign_in_passkey(
     browser: FakeBrowser, account: Account, client: SignedClient
 ) -> None:
-    second = add_passkey(browser, client, account)
-    options = begin(browser, client, account).json()["options"]
-    excluded = {item["id"] for item in options["excludeCredentials"]}
-    assert excluded == {b64url_encode(account.credential_id), b64url_encode(second.credential_id)}
+    approval = b64url_decode(register(browser, client, account)) or b""
+    proof = assertion(browser, account.credential_id, proof_begin(client))
+    started = client.post("/v1/passkeys/register/begin", json={"add": True, "assertion": proof}).json()
+    credential = browser.authenticator.create(started["options"], credential_id=approval)
+    body = {"ceremony_id": started["ceremony_id"], "credential": credential}
+    refused = client.post("/v1/passkeys/register/finish", json=body)
+    assert (refused.status_code, refused.json()["error"]) == (400, "credential_invalid")
+    assert rows(browser.hub, "SELECT count(*) FROM hub.passkey WHERE credential_id = %s", approval) == [(0,)]
+
+
+def test_releasing_an_unaccepted_registration_releases_its_approval_passkeys(
+    browser: FakeBrowser, account: Account, client: SignedClient
+) -> None:
+    hub = browser.hub
+    register(browser, client, account)
+    hub.clock.advance(24 * 3600)
+    assert jobs.release_orphan_registrations(hub.app.state.hub) == 1
+    assert rows(hub, "SELECT count(*) FROM hub.approval_passkey WHERE user_id = %s", account.user_id) == [(0,)]
+    kept = rows(hub, "SELECT count(*) FROM hub.row_history WHERE table_name = 'approval_passkey' AND op = 'delete'")
+    assert kept == [(1,)]
 
 
 def _with_extensions(browser: FakeBrowser, options: dict[str, Any]) -> dict[str, Any]:

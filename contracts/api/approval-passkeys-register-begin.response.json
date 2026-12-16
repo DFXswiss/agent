@@ -112,9 +112,9 @@
         },
         "excludeCredentials": {
           "type": "array",
-          "description": "every active sign-in passkey (at most 64, as in creation_options) and approval passkey (at most 20) of the caller",
+          "description": "the caller's active approval passkeys (at most 20), never the sign-in passkeys",
           "minItems": 0,
-          "maxItems": 84,
+          "maxItems": 20,
           "items": {
             "type": "object",
             "properties": {

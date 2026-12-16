@@ -13,7 +13,9 @@ fresh assertion and the identity bundle never know it (`credential_invalid` ther
   the challenge of `POST /v1/me/recovery/begin`, checked by `agent_hub.me.recovery_code` and audited as
   `auth.recovery {step: "passkey_add"}`. The ceremony `add_approval_passkey` answers creation options with ES256 only,
   user verification and a resident key required, a user handle of its own for each credential (never the account's),
-  the purpose as name, no extension and every passkey of the caller excluded.
+  the purpose as name, no extension and the caller's approval passkeys excluded (never the sign-in passkeys: a browser
+  refuses `create()` on an authenticator holding an excluded credential, so the synced provider or hardware key that
+  holds the sign-in passkey could never hold an approval passkey).
 - `POST /v1/me/approval-passkeys/register/finish {ceremony_id, credential}`: the attestation is verified as for a
   sign-in passkey (`verify_registration`: type, challenge, origin, RP ID, UP, UV, ES256 on P-256); an extension output
   (flag ED) is `credential_invalid`. Audit `auth.passkey_add {passkey_id, purpose: "approval"}`.
@@ -50,7 +52,6 @@ from agent_hub.auth.ceremonies import (
 )
 from agent_hub.auth.fields import Strict, Uuid7, decode
 from agent_hub.auth.keys import Principal
-from agent_hub.auth.passkeys_manage import active_passkeys
 from agent_hub.auth.register import AttestationCredential
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -143,7 +144,8 @@ def begin(context: HubContext, principal: Principal, body: ApprovalBegin) -> dic
         proven_by = recovery_code.verify_assertion(
             connection, context, user_id=user_id, assertion=body.assertion, ceremony=proof, now=now
         )
-        exclude = active_passkeys(connection, user_id) + _approval_ids(connection, user_id)
+        # only the approval passkeys: excluding a sign-in passkey would refuse the authenticator that holds it
+        exclude = _approval_ids(connection, user_id)
         append_audit(
             connection,
             AuditRow(

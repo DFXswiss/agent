@@ -18,6 +18,10 @@ CREATE INDEX approval_passkey_user ON hub.approval_passkey (user_id, created_at)
 CREATE TRIGGER approval_passkey_history AFTER UPDATE OR DELETE ON hub.approval_passkey
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'user_id', 'credential_id', '', 'public_key,retired_at', '');
 
+REVOKE ALL ON hub.approval_passkey FROM PUBLIC;
+-- DELETE only for the release of an unaccepted registration (agent_hub.auth.jobs.USER_ROWS); the trigger keeps it
+GRANT SELECT, INSERT, UPDATE, DELETE ON hub.approval_passkey TO {writer};
+
 ALTER TABLE hub.ceremony DROP CONSTRAINT ceremony_kind_check;
 ALTER TABLE hub.ceremony ADD CONSTRAINT ceremony_kind_check
   CHECK (kind IN ('register', 'login', 'add_passkey', 'recovery', 'recovery_rotate', 'add_approval_passkey'));
