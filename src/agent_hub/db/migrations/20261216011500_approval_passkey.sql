@@ -1,4 +1,6 @@
 -- 20261216011500_approval_passkey: the approval passkeys of deploy approvals (ADR-849 section 5) and their registration ceremony
+-- requires: 20261210092540_row_history
+-- requires: 0008_ceremony_recovery_rotate
 --
 -- An approval passkey is a dedicated ES256 credential whose WebAuthn assertion a deploy device verifies as an OpenSSH
 -- webauthn-sk signature. It lives apart from `hub.passkey`, so the sign-in, the proof of a fresh assertion and the

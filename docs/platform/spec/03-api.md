@@ -449,7 +449,8 @@ A user holds at most 20 active ones; the hub stores no name for a key, the authe
   - Request → Response: → `{rp_id,approval_passkeys:[{credential_id,public_key,created_at}]}`, the active ones oldest first; `public_key` is the 65-byte point (b64u), from which the browser builds the allowed-signers line and the fingerprint
 - Endpoint: `POST /v1/me/approval-passkeys/register/begin`
   - Right: user
-  - Request → Response: `{assertion}` (a fresh assertion of an active sign-in passkey over the challenge of `POST /v1/me/recovery/begin`, as for `passkeys/register/begin {add:true}`) → `{ceremony_id,options}`; the options offer ES256 only, require a resident key and user verification, carry a user handle of its own and the purpose as name, no extension, and exclude the caller's active approval passkeys (never the sign-in passkeys, so the authenticator that holds one can hold an approval passkey too)
+  - Request → Response: `{assertion}` (a fresh assertion of an active sign-in passkey over the challenge of `POST /v1/me/recovery/begin`, as for `passkeys/register/begin {add:true}`) → `{ceremony_id,options}`
+  - Options: ES256 only, a resident key and user verification required, a user handle of its own, the purpose as name, no extension; they exclude the caller's active approval passkeys, never the sign-in passkeys, so the authenticator that holds one can hold an approval passkey too
 - Endpoint: `POST /v1/me/approval-passkeys/register/finish`
   - Right: user (the ceremony's)
   - Request → Response: `{ceremony_id,credential}` → `{credential_id}`; the attestation is checked as for a sign-in passkey, an extension output is `credential_invalid`, a 21st active one `413 quota_exceeded`

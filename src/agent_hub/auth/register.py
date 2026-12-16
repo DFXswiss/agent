@@ -47,6 +47,7 @@ from agent_hub.auth.ceremonies import (
     create_ceremony,
     creation_options,
     credential_reference,
+    lock_credential_id,
     new_id,
     relying_party,
     take_ceremony,
@@ -225,7 +226,9 @@ def _insert_passkey(
     transports: list[str],
     now: datetime,
 ) -> None:
-    # an approval passkey (ADR-849 section 5) never becomes a sign-in passkey as well
+    # an approval passkey (ADR-849 section 5) never becomes a sign-in passkey as well (locked against a parallel
+    # approval registration of the same ID, agent_hub.auth.approval_passkeys.finish)
+    lock_credential_id(connection, registration.credential_id)
     row = connection.execute(
         "INSERT INTO hub.passkey (credential_id, user_id, public_key, sign_count, transports, created_at,"
         " last_used_at) SELECT %s, %s, %s, %s, %s, %s, %s WHERE NOT EXISTS (SELECT 1 FROM hub.approval_passkey"

@@ -186,6 +186,13 @@ def purge_ceremonies(pool: Pool, now: datetime) -> int:
         return cursor.rowcount
 
 
+def lock_credential_id(connection: Any, credential_id: bytes) -> None:
+    """Serialize the writers of one credential ID across `hub.passkey` and `hub.approval_passkey` until the end of the
+    transaction, so a sign-in and an approval registration of the same ID never both commit (ADR-849 section 5)."""
+    digest = hashlib.sha256(b"agent.dfx.swiss credential id\0" + credential_id).digest()
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (int.from_bytes(digest[:8], "big", signed=True),))
+
+
 def credential_reference(credential_id: bytes) -> str:
     """The audit `target_id` of a passkey: its b64u credential ID, or `sha256:<32 hex>` of it when too long."""
     text = b64url_encode(credential_id)

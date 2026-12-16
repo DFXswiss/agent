@@ -47,6 +47,7 @@ from agent_hub.auth.ceremonies import (
     Ceremony,
     create_ceremony,
     credential_reference,
+    lock_credential_id,
     relying_party,
     take_ceremony,
 )
@@ -196,7 +197,9 @@ def finish(context: HubContext, principal: Principal, body: ApprovalFinish) -> d
         connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (user_id,))
         if len(_approval_ids(connection, user_id)) >= PER_USER:
             raise HubError("quota_exceeded")
-        # a credential ID that is a sign-in passkey is never also an approval passkey
+        # a credential ID that is a sign-in passkey is never also an approval passkey (locked against a parallel
+        # sign-in registration of the same ID, agent_hub.auth.register._insert_passkey)
+        lock_credential_id(connection, registration.credential_id)
         sign_in = connection.execute(
             "SELECT 1 FROM hub.passkey WHERE credential_id = %s", (registration.credential_id,)
         ).fetchone()

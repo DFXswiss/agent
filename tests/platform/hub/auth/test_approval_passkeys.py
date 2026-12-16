@@ -86,7 +86,8 @@ def test_register_two_list_and_retire(browser: FakeBrowser, account: Account, cl
     assert [key["credential_id"] for key in body["approval_passkeys"]] == [first, second]
     for key in body["approval_passkeys"]:
         point = b64url_decode(key["public_key"]) or b""
-        assert len(point) == 65 and point[0] == 4
+        assert len(point) == 65
+        assert point[0] == 4
     # never a sign-in passkey
     assert rows(hub, "SELECT count(*) FROM hub.passkey WHERE user_id = %s", account.user_id) == [(1,)]
     retired = client.delete(f"{BASE}/{first}")
