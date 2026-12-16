@@ -110,6 +110,7 @@ FEATURES = (
     "vm.cpus",
     "capacity.move",
     "review.once",
+    "subagent.retry",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -160,7 +161,10 @@ takes `child_elsewhere` in the registration answer of `subagent.request` (a remo
 hub sends `outside_claims` (ADR-775 section 3), so the hub places a child elsewhere, moves a task and sends those two
 fields only for such a device (protocol compatibility, no switch); `review.once` - it names `review_once` in the
 registration of every type that can write a review comment (ADR-1145), so the hub refuses such a registration without
-the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15)."""
+the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15);
+`subagent.retry` - it follows the hub's next attempt of a subagent a device refused for lack of capacity
+(`subagents.retries`, the owner's order of 2026-12-15), so the hub retries such a child, places the attempt here and
+lists `retry_of` only for such a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

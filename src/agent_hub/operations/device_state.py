@@ -12,6 +12,10 @@ extension point `<area>/device_state.py:SECTION`).
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed
   with, nor a `subagent.stop`) and those it refused (`refused`, each with its code), both only while their operation is
   `accepted` or `executing`, oldest first, at most `LIST_MAX` each. Empty while no such child exists.
+- `refused_children` (SUBAGENT-RETRY), only to a device that announced `subagent.retry`: the children of its sessions
+  that have not ended that a device refused for capacity before they worked, each with the hub's next attempt or
+  without one (`agent_hub.operations.remote.refused`), so the parent's device learns the hub's decision instead of
+  waiting - as long as the parent lives, also when the device reads its state only much later.
 """
 
 from __future__ import annotations
@@ -19,7 +23,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.device.state import Section, StateRequest
+from agent_hub.device.features import SUBAGENT_RETRY, announced
+from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.operations import releases, remote
 
 API = 5
@@ -34,6 +39,7 @@ it (`agent_hub.operations.releases`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
+    follows = announced(request.connection, request.device_id, SUBAGENT_RETRY)
     return {
         "limits": {
             "api": API,
@@ -42,7 +48,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "release_heads": list(releases.RELEASE_HEADS),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
+        "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,
     }
 
 
-SECTION = Section(("limits", "remote_children"), provide)
+SECTION = Section(("limits", "remote_children", "refused_children"), provide)
