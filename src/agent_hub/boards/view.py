@@ -12,8 +12,8 @@ names: the hub's over all tasks of the column, the same for every reader.
   column shows is not on the board.
 - **A column** answers its status keys, its WIP limit, `count` - the hub's number of its cards for this reader under
   the request's filters -, `wip_count` - the hub's number of all tasks of the topic in the column, in every workgroup
-  and without the request's filters (`_wip`) - and `over_limit`, true when `wip_count` is above the limit: a mark,
-  never a refusal (a status change applies whatever a board's limit says), the same for every reader. `wip_count`
+  and without the request's filters (`_view_figures`) - and `over_limit`, true when `wip_count` is above the limit: a
+  mark, never a refusal (a status change applies whatever a board's limit says), the same for every reader. `wip_count`
   tells a number and never a card, key, title or field of a task the reader cannot read. `cards` are the first `CARDS`
   cards of the column by rank, each a task row, with the per-reader parts beside them (`readers`).
 - **Swimlanes** (the board's `swimlane`): `assignee` (a user ID), `epic` (the task's epic, derived from its parents
@@ -209,8 +209,11 @@ def _view_figures(
     names for it; it tells a number, never a task. Every other figure is over the shown ones only, the lanes in the
     order of `_lanes`: the figures six statements answered before, from one grouped pass over the topic (a group per
     column, category, lane and `shown`) instead of six scans, and each column's first cards from a walk of the index
-    `task_topic_rank` that stops after `CARDS` (`STATUS_KEY_ROW`)."""
+    `task_topic_rank` that stops after `CARDS` (`STATUS_KEY_ROW`). A board whose live columns show no status has no
+    task on it: every figure is empty, without a statement (its column `CASE` would have no `WHEN`)."""
     columns, keys = _keys(board)
+    if not keys:
+        return {}, [], {}, [], 0, {}
     lane = LANE_SQL.get(board["swimlane"], "NULL::text")
     shown = ["t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
     shown_params: list[Any] = [list(readable), *asked.where[1]]

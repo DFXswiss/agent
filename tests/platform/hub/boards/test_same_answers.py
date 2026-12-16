@@ -238,6 +238,9 @@ def test_the_board_answers_what_it_answered_before(desk: Desk, monkeypatch: pyte
         )[0]
         for swimlane in ("epic", "assignee", "urgency", "none")
     ]
+    # a board whose live column shows no status: no task stands on it, and its view is empty as before
+    empty = board_of(desk, subject, column(new_id()), swimlane="epic")[0]
+    boards.append(empty)
     lanes = ("none", epic, theme, scene.writer.id, "high")
 
     def taken() -> Json:
@@ -260,3 +263,7 @@ def test_the_board_answers_what_it_answered_before(desk: Desk, monkeypatch: pyte
     assert sum(entry["wip_count"] for entry in epic_view["columns"]) == 13
     assert all(task not in repr(now["reader"]) for task in unseen)
     assert sum(entry["count"] for entry in now["admin"][f"{boards[0]}/None/view"]["columns"]) == 13
+    empty_view = now["admin"][f"{empty}/None/view"]
+    assert [entry["count"] for entry in empty_view["columns"]] == [0]
+    assert empty_view["lanes"] == []
+    assert empty_view["lanes_total"] == 0
