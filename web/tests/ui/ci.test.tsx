@@ -43,6 +43,7 @@ const body = (overrides: Partial<Record<keyof CiCheck, unknown>> = {}): CiCheck 
     log: null,
     ...overrides,
   }) as CiCheck;
+// `tail` is left out of the default body: an event of a runner before it, read as null
 
 let seq = 1;
 function entry(t: TaskWorld, value: unknown, ref = RUN): EventEntry {
@@ -277,6 +278,53 @@ describe('task tab CI', () => {
     expect(note).toHaveAttribute('data-kept', 'nowhere');
     expect(note).toHaveTextContent('Full log not kept by the hub (2 KiB of output)');
     expect(screen.queryByTestId('log.open')).toBeNull();
+    expect(screen.queryByTestId('ci.check.tail')).toBeNull(); // an event of a runner before the tail
+  });
+
+  it('shows the masked failure tail of a red check as text only, closed until opened, its ID behind a copy control', async () => {
+    const w = await logWorld();
+    show(w.t);
+    const tail = '<script>alert(1)</script>\nFAIL src/example.spec.ts\nTOKEN=[masked]\nTests: 1 failed\n';
+    act(() =>
+      putEvents(w.t.store, w.t.wg, [
+        entry(
+          w.t,
+          body({
+            check: 'red',
+            state: 'failed',
+            check_id: CHECK_ID,
+            job_id: JOB_ID,
+            exit_code: 1,
+            log: { bytes: 29_594, kept: 'nowhere' },
+            tail,
+          }),
+        ),
+        entry(w.t, body({ check: 'lost', state: 'error', reason: 'vm_lost', tail: 'killed\n' })),
+        entry(w.t, body({ check: 'green', state: 'passed', exit_code: 0, tail: null })),
+      ]),
+    );
+    const row = (name: string) => screen.getAllByTestId('ci.check').find((node) => node.dataset.check === name)!;
+    const shown = within(row('red')).getByTestId('ci.check.tail');
+    // the calm building block, closed until asked for (ADR-796); nothing of the output is built before
+    expect(shown).toHaveAttribute('data-open', 'false');
+    expect(within(shown).getByTestId('ci.check.tail.toggle')).toHaveTextContent(
+      'Why it failed (last 8 KiB of the output)',
+    );
+    expect(within(shown).queryByTestId('ci.check.tail.text')).toBeNull();
+    fireEvent.click(within(shown).getByTestId('ci.check.tail.toggle'));
+    const text = within(shown).getByTestId('ci.check.tail.text');
+    expect(text.textContent).toBe(tail);
+    expect(text.querySelector('script')).toBeNull();
+    expect(shown).toHaveTextContent('Secrets masked.');
+    // the check ID only behind the copy control (C9), never as text on the page
+    expect(within(shown).getByTestId('ci.check.tail.id')).toHaveTextContent('Log reference of the check');
+    expect(within(shown).getByTestId('calm.copy-id')).toBeInTheDocument();
+    expect(shown).not.toHaveTextContent(CHECK_ID);
+    const lost = within(row('lost')).getByTestId('ci.check.tail');
+    fireEvent.click(within(lost).getByTestId('ci.check.tail.toggle'));
+    expect(within(lost).getByTestId('ci.check.tail.text').textContent).toBe('killed\n');
+    expect(within(lost).queryByTestId('ci.check.tail.id')).toBeNull(); // no check ID: no copy control
+    expect(within(row('green')).queryByTestId('ci.check.tail')).toBeNull();
   });
 
   it('opens the memory and CPU timeline of an ended check on its row (JOB-TIMELINE)', async () => {

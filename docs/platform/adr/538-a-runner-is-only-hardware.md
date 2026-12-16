@@ -37,6 +37,8 @@ The same amendment narrows "sealed to the central executor" of section 1 for the
 Amended 2026-12-15 (pull request #1320): D-538-6 is decided - large archives travel directly between the session's runner and the central executor (section 4b point 3, section 9); the GitHub reads of Q2, the CI controller's loop (Q3), `rules.set` of the level `personal` (Q4) and the Telegram bridge (Q5, variant A) are part of P4 (section 2, section 7 step 5).
 These decisions, variant A of Q5 among them, were taken by the orchestrator on 2026-12-15 (22:15 CET) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone), not by the owner, and the owner may reverse them.
 Amended 2026-12-15 (pull request #1320, rule E-88): the outcome reads and the branch keeper leave the central executor's part of P4 for the hub of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (section 4b points 6 and 7).
+Amended 2026-12-16 (pull request #1396, question Q3 of step P4): section 4c designs the image builds of the CI controller's loop - the loop and the build VM at the hub (rule E-88), every call with a credential at the central executor on the hub's order, and the archives over the archive channel of section 4b point 3.
+The registry token and the App key are central records there, the build rules are signed by the root, and section 8 names the residual risks.
 Amended 2026-12-16 (exception of the owner to rule [E-78](../KONZEPT.md#e-78), approved with the words "do it! jetzt umsetzen!"): new runner devices of the platform are added before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`, and P6 strips them like every other runner device (sections 6 and 7).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -192,6 +194,7 @@ sentence names devices of an organization itself, that sentence holds.
     the pool device's controller receives the client ID and the installation IDs as configuration, and the open jobs, their definitions and the head archives as data and reports the results back to it, which sets the statuses and opens the release pull requests (P4).
 - Function today on the runner: The registry token of the CI controller's image builds (`<base>/registry/<host>.json` of `agent-ci`, under the withdrawn exception of section 6) and the registry calls it is used for (reading the manifests of the build rules' tags, uploading, writing the commit and channel tags), as well as its check by `agent-ci registry set`
   - Central executor: The central executor holds the token as a record of the central family and makes the registry calls; the pool device's controller hands it the image archive its CI VM built, as data (P4).
+    Amended 2026-12-16 (pull request #1396): the hub runs the loop of the build rules and orders the build VM on any runner device, the image archive comes over the archive channel, and the token is a new one issued for the central executor (section 4c).
 - Function today on the runner: The operator's MDM connector of the dedicated Macs (`MAC_MDM_COMMAND`, [ADR-325](325-dedicated-mac.md) §6a), which calls the MDM's API with the operator's credential
   - Central executor: The central executor makes every MDM call of the connector - `devices`, `device`, `clear-activation-lock`, `erase`, `install` (the bootstrap package `agent-mac-bootstrap`) and `command` (the state of a command) - and runs the MDM follow-up of `MdmEraser`, also after a DFU restore (re-enrollment, package, Setup Assistant pane;
     [17-dedicated-mac.md](../spec/17-dedicated-mac.md)); the Mac controller asks it for the erase and the follow-up of its box by serial, reads the state from it and keeps the DFU restore, which needs no credential (P4).
@@ -451,7 +454,11 @@ for it - never a change of the relay's design, of the grant or of the protocol a
   - Wire: `openai-responses`
   - Routes (`<relay>/<wire>` + path): `POST /v1/responses` (JSON and server-sent events; usage in `response.completed`); model in the body
   - Access kind → credential kind → injection: `api_key` → `openai_api_key` → `Authorization: Bearer <key>`; `subscription` → `openai_subscription` → `Authorization: Bearer <access token>` and the account header the record names
+  - Account header of the subscription: `chatgpt-account-id: <account>`, as on the direct path (`agent_runner.model.provision`)
+  - Backend path of the subscription: the wire's `/v1/responses` goes to the backend's `/responses`, as on the direct path (`agent_guest.relay_gateway.UPSTREAM_PATHS`)
+  - Records: the owner's under `CK` (amendment of 2026-12-14, section 3), opened by the relay through the executor's credential cache exactly as the `claude` records, never from the records sealed only to the central executor; the headers and the upstreams are those of the direct path (`agent_runner.model.provision`)
   - Upstream setting: per injection: `MODEL_UPSTREAM_OPENAI`, `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`
+  - Upstream base: both are the direct path's fixed bases, no device setting (`agent_runner.model.access.UPSTREAMS`)
 - Family: `google` (ADR-1027)
   - Wire: `gemini`
   - Routes (`<relay>/<wire>` + path): `POST /v1beta/models/{model}:generateContent`, `:streamGenerateContent` (`alt=sse`), `:countTokens`; model in the path
@@ -820,6 +827,127 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - Only if D-4 gives the signed merge commit to the central executor, because it needs the identity's signing key (a credential), does this protocol apply to it: the export goes up as `keeper_export` and the merged files come down as `keeper_import` (04-crypto.md §4.15f), over the archive channel of point 3.
 - Until then a session keeps the keeper of today.
 
+### 4c. Image builds of the CI controller's loop (P4, Q3)
+
+Added 2026-12-16 (pull request #1396, question Q3 of step P4, section 7 step 5: "an amendment of its own within P4").
+Rule E-78 stopped the image builds of [ADR-865](865-container-images-of-branch-heads.md) on the pool device: no build rule and no registry token may be set up on a device.
+This section moves them, the part of the CI controller's loop that holds a credential and stands still, off the devices.
+Q3 placed the loop with its GitHub and registry calls on the central executor, and placed on the hub what [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) moves there (section 2, the row of the CI controller's loop).
+ADR-1316 does so for the loop's coordination: its timing, its queue and the placement of its VMs are coordination of the hub (rule E-88; ADR-1316 §2, D-3 and P11b).
+So the hub runs the loop of the build rules: it reads the branch heads, queues the builds, orders the build VM on a runner device and orders the central executor's steps.
+The central executor makes every call that needs a credential, on the hub's order: the download of the head, the registry's reads and writes, and the check of the image archive.
+The head archive and the image archive travel over the archive channel of section 4b point 3.
+The registry token and the App key are central records; the build rules are records the root signs.
+The other parts of the CI controller's loop - the checks of pull requests, their statuses and check runs, the gate dispatches and the release pull requests - follow ADR-1316 P11a (open decision D-1) and P11b, and this section does not move them.
+Until then they stay with the CI controller on the pool device, which takes no build rule any more (point 8).
+
+**1. Records.**
+
+- Two new kinds of central secret (04-crypto.md §4.15e) hold the credentials; each is authored and signed by the operator with the platform root and sealed to the device key of every valid central executor, like the secrets of step P3 (section 7 step 4).
+- The hub stores their ciphertext and the metadata of the listing (kind, name, version, recipients) and opens none.
+- `registry_token`, named by the registry host (for Docker Hub `registry-1.docker.io`): body `{secret, username, token_host}` - a token issued at the registry for the central executor, with read and write on the images of the build rules, the account it belongs to and the host of the registry's token service.
+- It is never the token of a pool device: that token is not moved; where a pool device still holds one, the rollout revokes it at the registry and deletes its file once the central path has published its first image (point 9), at the latest with the strip (section 5).
+- `github_app`, named by the App's slug: body `{secret, app_id}` - the private key of a GitHub App of its own for the image builds, whose only repository permissions are Contents read and Metadata read, installed only on the repositories of the build rules.
+- It is never the key of the App "agent CI" of the CI controller, which can write branches, workflows and check runs (ADR-871 §10), and never a key file of a pool device: no key moves between hosts.
+- `agent-hub platform secret` writes both kinds; it reads the token or the key only from standard input (`--file -`) or from a file, never from an argument, and a new version replaces the old one for every executor.
+- A **build rule** is no secret: the hub reads it, because it runs the loop.
+- It is a record the operator signs with the platform root (`agent-hub platform build-rule`), stored in clear at the hub, appended and never changed or deleted (E-66); a new version of the same label replaces the old one, and a version with `removed` ends the rule.
+- The field `task` of a rule names the repository's fixed task, as `task=` of the CI controller's `--repository` today.
+- Its other fields: `label`, `repo`, `branch`, `app` (the slug of a `github_app` record), `registry` (the host of a `registry_token` record), `image`, `tag`, `cpus`, `timeout_seconds` (default 3600, from 60 to 21600) and `max_bytes` (default 8 GiB, from 1 MiB to 64 GiB), the defaults and bounds of `build_timeout_seconds` and `build_max_bytes` of today (`agent_runner.ci.repos`).
+- The operator CLI refuses before it signs, the hub refuses when it stores, and the executor refuses when it is ordered: a `branch` that is `main`, `master`, `HEAD` or any ref form (in any case), a `tag` that is `latest` or has the form of a commit SHA, a `cpus` that is no size of the package catalogue (`contracts/vm/packages.json`), and a field outside its bounds.
+- Across the rules in force, as ADR-865 §1 requires: a branch is named once per repository, a pair of image and tag is named once, and an image is published from one repository only; the CLI and the hub refuse a rule that breaks this, and the executor refuses every order of rules that do.
+- The executor verifies the root's signature of the rule version named in every order (point 2), so the hub can neither add a rule nor change an image, a tag or a repository; a rule the root did not sign does not exist for the executor.
+- The executor keeps, per label, the highest version it verified, and refuses an order of a lower version or of a label whose highest version it saw is `removed` (`rule_stale`); so the hub cannot replay a replaced or removed rule to it.
+
+**2. The loop at the hub, the calls at the executor.**
+
+- The hub runs the loop for every rule in force (an ADR-1316 job): each poll it reads the head of the rule's branch with its own read-only App ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), ADR-1316 D-2), and a read failure is shown with GitHub's error, never as a silent wait (ADR-1316 §4).
+- A branch that does not exist builds nothing and is shown once until it changes.
+- A new head becomes a build of the rule (`hub.central_build`, appended, never changed or deleted, E-66); a newer head replaces a waiting one that did not start (`superseded`), one build per rule runs at a time, and a running one is never cancelled for a newer head.
+- Two rules of the same image whose branches stand on one commit (after a release) do not build it twice: the second waits and is judged once the first ended.
+- The hub assigns each build to one central executor: the online valid central executor with the smallest device ID among those that announced `central.builds` and hold a `registry_token` and a `github_app` record of the rule's names, the rule of the measurement's election (section 7 step 3).
+- It orders that executor's steps in its desired state (`central.builds[]`: the build ID, the rule's label and version with its signature, the head, the step), and the executor reports each step's end to the hub; the executor keeps no time of its own and decides no order (rule E-76).
+- In the steps `judge` and `fetch` the executor first reads the head of the rule's branch itself, with an installation token of the rule's App, and refuses an order whose head is not that head (`head_moved`); so the hub cannot have another commit judged or built, and the hub records a refused order as `superseded` and judges the current head at its next poll.
+- Step `judge`: the executor asks the registry, as the CI controller decides today (`publish.Publisher.state`): commit tag and channel tag name the same manifest - `unchanged`; only the commit tag exists - it moves the channel tag (`retagged`, no build); else `build`.
+- Step `fetch`: the executor downloads the head's tarball from GitHub with an installation token of the rule's App, which it mints from the `github_app` record and keeps in memory only, for at most its lifetime; the tarball goes into its spool, at most 512 MiB.
+- Step `publish`, once the image archive is complete (point 5).
+- Right before it writes a channel tag - in the retag of `judge` and in `publish` - the executor reads the branch head once more and checks that the branch still contains the built head (equal to the current head or an ancestor of it, GitHub's comparison `identical` or `behind`).
+- It also checks that the commit the channel tag names now is no newer than the built head (the built head contains it, or the tag names no commit of the branch), so the tag only moves forward along the branch.
+- The executor learns that commit from the image itself: the build command writes the label `org.opencontainers.image.revision` with the head's SHA into the image's configuration, and the executor reads it from the configuration of the manifest the channel tag names.
+- An image without that label, or whose label names no commit of the branch, does not hold the write back; a forged label of an earlier image can only block a write, never move the tag backward.
+- When both hold, the executor writes the channel tag, so a busy branch whose head moves during every build still gets each finished image, and the next head replaces it, as ADR-865 §2 builds today.
+- Otherwise - the branch no longer contains the head (it was force-pushed or reset away), or the tag already names a newer commit - the executor writes only the commit-SHA tag and reports `head_moved`, and the hub records the head as `superseded`.
+- Every installation token the executor mints for these steps is narrowed at GitHub to the rule's repository and to the permission Contents read.
+- A GitHub or registry call that did not answer (`unreachable`, a server error) ends no head: the executor reports it, and the hub orders the same step again at its next poll, at most five times per head, then ends it `error`.
+- A head that ended with `failed` - the build's own exit, `timeout` or `oversized` - or with any other `error` is not built again until the branch has a new head; the hub shows the outcome.
+- The operator has the hub judge the current head of a rule again by signing a new version of the rule with the same fields (`agent-hub platform build-rule`), for example after an outage of the registry on a branch that moves only with a release.
+
+**3. The hub orders the build VM.**
+
+- Once the executor fetched the head, the hub places the build VM like every VM it hands out: on a runner device of the platform that announced `ci.central_build`, runs the minimum runner version ([E-89](../KONZEPT.md#e-89)) and has room for the cores (`agent_hub.scheduler.load`), never on a central executor or a device of an organization.
+- It names the build in that device's desired state (`central_builds[]`: the build ID, the head's commit SHA, the executor, its channel, the rule's fixed task, the cores, the time limit and the size limit of the rule) - no repository, branch, image or tag.
+- No device with room: the build waits at the hub and is placed once a device has room.
+- The build VM belongs to the rule's fixed task, as in ADR-865 §2 and §3: the hub attributes and bills it to that task's organization with the `ci.job` audit rows of today, and the organization's credit ends a build there as it ends one today; the order to the device names the task, never the repository.
+- The device runs the platform's fixed build command (`agent_runner.ci.build.command`) in a fresh CI VM of scope `ci`, as its CI area runs a build today: no credential enters the VM, base images are pulled anonymously, and the VM writes an OCI archive and nothing else.
+- It applies only the limits of the order and reports to the hub `started`, then `built` with the size and SHA-256 of the archive, or `failed` with its reason (the build's exit, `timeout`, `oversized`).
+- A build whose device goes offline before it reported `failed` or before the executor confirmed the complete upload of the image archive is `lost`, which the hub decides by its presence rule; the hub then places it again on another device, at most three times per head, and the executor gives the head archive to the new placement.
+- A head is so placed at most four times in all; after the fourth loss it ends `error` with the reason `lost`.
+- A build whose central executor goes offline or is no valid central executor any more, by the hub's presence rule or its certificate, ends `error` with the reason `executor_lost`; unlike every other `error`, the hub judges the same head again at its next poll with another executor, from the step `judge`, so the rule does not stall.
+- Every such end is shown by the hub with its reason; no build waits without a state the hub decided (rule E-76).
+- The device decides nothing about a build: what, when and where come from the hub, and a build it cannot carry out fails visibly (rule E-76).
+
+**4. The archives over the archive channel.**
+
+- The head archive goes down and the image archive goes up over the executor's archive channel of section 4b point 3 (its TLS front, the address the executor reports in `central_channel` and the hub names), never through the hub.
+- Both take the chunked form of 04-crypto.md §4.15f with the kinds `ci_head` and `ci_image`, bound to the build ID and its placement in place of an operation and a session.
+- The head archive is sealed to the device key of the device the hub placed the build on, and the executor signs each part (`archive-channel`); the image archive is sealed to the executor's device key, and the device signs each request with its device key.
+- The executor gives the head archive only to the device of the build's current placement and takes the image archive only from it, by the placement in its own desired state; the device takes the head archive only from the executor the hub named, checked against its own verified platform log.
+- Bounds: the head archive at most 512 MiB, the image archive at most the rule's `max_bytes`, parts of at most 1 MiB in order, one transfer per build, placement and direction.
+- The device reads the head in plaintext to build it, as it reads every head it tests today: that is code, no credential (E-62), and the hub holds no copy of it (E-67).
+- The executor's spool holds at most one head archive and one image archive per rule; it removes both once the head's outcome is reported to the hub, and at its start every file of a build the hub no longer orders.
+
+**5. Check and push at the executor.**
+
+- On the complete image archive the executor runs the checks of `publish.check_archive` before any push: only the OCI layout, every blob of its digest, one manifest, `linux/arm64`, and the size and SHA-256 the device reported.
+- It pushes with the `registry_token` record as the CI controller does today (`publish.Publisher.publish`): the blobs the registry lacks, the manifest under the commit SHA, the confirmation, then the channel tag; the bearer token of the registry's token service stays in memory.
+- The executor writes no tag but the commit SHA and the channel tags of the signed rules of that image, and never `latest`.
+- The token itself can write every tag of the image repository: the registry offers no token narrower than a repository; that is a residual of section 8.
+- It reports the outcome to the hub (`published`, `retagged`, `unchanged`, `failed`, `error`, with `superseded` and `lost` decided by the hub), and the hub writes an audit row with the build ID; log lines and metrics name the rule's label, never the token.
+- The DEV and STG hosts follow their channel tags by themselves, so a new head of the branch reaches its environment without a further step.
+- The commit status `agent/image` of ADR-865 §4 is not written any more: statuses are coordination, which goes to the hub with ADR-1316 P11a (open decision D-1); until then the hub shows the outcome of each head.
+
+**6. ADR-1316 D-6 for image builds.**
+
+- This section narrows ADR-1316 D-6 ("An image build pushes the same way, with a registry token per job") for image builds: the build VM receives no registry token and no GitHub token; the central executor fetches the code and pushes.
+- Reason: the registry issues no token narrower than the image repository, so a token in a build VM - on a runner device, whose host controls the VM (section 8) - could write every tag, also one production follows.
+- The checks of pull requests keep D-6 as decided.
+
+**7. Hub, records and new names.**
+
+- Reused: `publish.check_archive` and `publish.Publisher` (state, retag, publish), `agent_runner.ci.build.command`, `agent_hub.scheduler.load`, the central secrets of 04-crypto.md §4.15e, the archive channel of section 4b point 3 with `central_channel`, and the chunked form of 04-crypto.md §4.15f.
+- New: the secret kinds `registry_token` and `github_app`, the signed build rule with `agent-hub platform build-rule`, `hub.central_build`, the executor's steps in `central.builds[]`, the device's `central_builds[]`, the features `central.builds` and `ci.central_build`, the transfer kinds `ci_head` and `ci_image`.
+- New as well: the GitHub App of the image builds (Contents read and Metadata read only) and the label `org.opencontainers.image.revision` of the build command.
+- New as well: the refusals `build_rule_central`, `head_moved` and `rule_stale`, the reason `executor_lost`, and the warning `ci.build_rules_ignored`.
+- The routes and their bounds are fixed in 03-api.md with the code; every call of them answers within 100 ms ([E-87](../KONZEPT.md#e-87)).
+
+**8. The CI controller on the pool device and its runbook.**
+
+- `agent-ci install` refuses `build=` and `agent-ci registry set` is refused (`build_rule_central`); a configuration that still names build rules or registries starts with the warning `ci.build_rules_ignored` and builds nothing.
+- The runbook [ci-controller.md](../runbooks/ci-controller.md) section "Build rule" points to the central steps and keeps only the strip check of the registry files (section 6).
+- [central-executor.md](../runbooks/central-executor.md) gets a section of its own for the image builds: the release order, the records and the rules with standard input for every secret, the check, and a way back for each step.
+
+**9. Rollout and way back.**
+
+- Release order: the hub first, then the runner devices (they announce `ci.central_build`), then the central executor.
+- Once the central path has published the first image of each rule, a registry token still held by a pool device is revoked at the registry and its file deleted (the strip check of [ci-controller.md](../runbooks/ci-controller.md)).
+- The executor announces `central.builds` only while its own setting of the builds is set and its archive channel is set up; the hub orders no build step without such an executor.
+- The hub's read App must be installed on the repository of every rule; a rule whose head it cannot read is shown with GitHub's error and builds nothing.
+- Nothing is built before the root signed a build rule; the records are the operator's steps, one per command, each with its way back.
+- Way back of a rule: `agent-hub platform build-rule --remove`; the hub starts no build of it any more, and the channel tag stays on the last image pushed.
+- Way back of the token or the key: a new version with `--remove`, and the token or the key revoked at the registry or at GitHub.
+- Way back of the whole step: the executor's setting of the builds removed; it stops announcing `central.builds`, the hub orders no step and no build VM any more, and the archive channel of section 4b stays as it is.
+- This step needs the archive channel of section 4b point 3 and the report `central_channel`; until both are built, no build is ordered.
+
 ### 5. Migration of existing data
 
 - `claude_subscription` and GitHub identity records keep their IDs, bodies and owners.
@@ -935,6 +1063,8 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
     and a new registry token of the CI controller's image builds (the old one revoked at the registry);
     the new values exist only as records of the central family.
     P6 counts as done when they are re-issued.
+    Amended 2026-12-16 (pull request #1396): the registry token of the image builds at the central executor is a new value of section 4c point 1, issued with P4, so P6 only revokes the token a pool device still holds, where the rollout of section 4c point 9 has not done so already.
+    The image builds read GitHub with an App of their own, whose key is a new central record of section 4c point 1; the re-issue of the key of the App "agent CI" above stays as it is.
   - **Long-lived secrets of persons and organizations** that runner devices opened in plaintext are not re-issued by
     the platform; each stays a residual (section 8) with its remedy, which the P6 release names to the owner in the
     web: a person's or company's commit signing key (a new key, the old one removed at GitHub), an organization's
@@ -1000,9 +1130,11 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
   - no build rule may name `main` or `master`.
     It ends with package P4: the central executor holds the token and makes the registry calls (section 2, the row of
     the registry token), and the pool device only builds the archive.
+    Amended 2026-12-16 (pull request #1396): the token at the central executor is a new one issued for it, never the pool device's; the hub runs the loop and orders the build VM on any runner device, and the pool device builds nothing (section 4c).
     Its residual is named in section 8.
     With the strip P6 the file is deleted and the token is
     re-issued at the registry (section 5).
+    Amended 2026-12-16 (pull request #1396): the central executor's token is a new one of section 4c point 1, so nothing is re-issued at P6; the rollout of section 4c point 9, at the latest P6, deletes the file and revokes the token a pool device still holds.
     The exception is an open deviation in
     [KONZEPT part D](../KONZEPT.md#d-offen).
 - Removed from the runner of a platform device: the `login` area, the quota, renewal and DFX key issuer tasks, the
@@ -1320,9 +1452,26 @@ path is removed only after every running session moved over by itself.
   The hosts of DEV and STG follow those tags by themselves, so this reach
   is code execution on DEV and STG.
   Bounds: the token's scope at the registry (only those image repositories, read and
-  write), and no build rule on `main` or `master`, so no tag production follows.
+  write), and no build rule on `main` or `master`.
+  Corrected 2026-12-16 (pull request #1396): that bound does not keep production's tag out of reach - the token can write every tag of those repositories, also one production follows (section 4c point 5).
   It ends with P4 (the central executor
   holds the token) and the re-issue of P6; its remedy is to revoke the token at the registry and issue a new one.
+  Corrected 2026-12-16 (pull request #1396): the central executor gets a token of its own (section 4c point 1), so a token on a pool device is not ended by P4 and not re-issued at P6; its reach lasts until the rollout of section 4c revokes it (point 9), at the latest until P6.
+- *Image builds on the central executor* (section 4c, pull request #1396), residual risks:
+  - The registry token can write every tag of its image repository, also a tag production follows (for example `latest`); the executor writes only commit SHAs and the channel tags of signed rules, but whoever controls the central executor, or its host, can write any tag; remedy: revoke the token at the registry and issue a new one.
+  - If the central executor runs on the hub host (the decision pull request #1387 records), whoever controls the hub host reaches that token, the App key of the `github_app` record and the root-signed build rules in clear as well; the rules give such a party no reach of their own, since it cannot sign a new one.
+  - A runner device the hub places a build on controls its VM and can hand up an image of its own choice; the executor checks the form of the archive, not that it was built from the head, and publishes it under the channel tag, which is code execution on DEV or STG - as on the pool device today.
+  - Bounds of that: only the channel tags of the signed rules, never a production branch, and builds go to any device the hub chooses, so the reach is not tied to one device; remedy: decertify the device, and the next head of the branch replaces the image.
+  - A build of each head on two devices with a comparison of the digests would close it; it needs reproducible builds and is not part of this step.
+  - A compromised hub, which runs the loop, can withhold or delay builds and place a build on a device of its choice, but it can neither name another repository, image or tag nor add a rule: the executor takes only rules the root signed.
+  - Nor can it have a commit judged or built that is not the current head of the rule's branch, or a channel tag moved to a commit the branch no longer contains (the executor reads the head itself before `judge` and `fetch` and checks containment before every write of a channel tag, section 4c point 2).
+  - It cannot move a channel tag back to an older head either: the executor writes a channel tag only forward along the branch (section 4c point 2).
+  - It can replay no rule version the executor has seen replaced or removed, but it can withhold a newer version or a removal from an executor that never saw it; remedy: revoke the registry token.
+  - A head force-pushed away between the executor's last check and the write of the channel tag is still published, a window of the registry call only; the next head replaces it.
+  - The executor's spool holds at most one head archive and one image archive per rule and removes them with the head's outcome (section 4c point 4); these files are code and images, no credential.
+  - The key of the `github_app` record belongs to the builds' own App, whose only permissions are Contents read and Metadata read on the repositories of the build rules: whoever controls the executor or its host can read the code of those repositories with it, and nothing else - no branch, workflow, status or check run, so no forged `agent/approval`.
+  - The App "agent CI" of the CI controller (ADR-871 §10, write on contents, workflows, actions, checks and pull requests) is not used by the builds, and its key never reaches the central executor through section 4c.
+  - Whoever can push to a branch of a rule decides the image of DEV or STG, as today.
 - *Compromised central executor*: every credential of the platform and the session content of every organization with
   platform access (it holds their keys, section 4a) – what a compromised platform device can open today under ADR-470
   and ADR-471, now on one host the operator hardens instead of on every device.
@@ -1471,6 +1620,10 @@ path is removed only after every running session moved over by itself.
   asks it for the erase of its box (section 2).
 - [spec 16 §18](../spec/16-ci-runners.md) (decision D-4 of 2026-11-30): the GitHub App "agent CI" and its calls move
   from the CI controller on the pool device to the central executor (section 2).
+- [ADR-865](865-container-images-of-branch-heads.md), [spec 16 §18.8](../spec/16-ci-runners.md): the hub runs the loop of the build rules, which the root signs, and orders the build VM; the registry token and the registry calls are a central record and calls of the central executor (section 4c).
+  The CI controller on the pool device builds no image, and the commit status `agent/image` of ADR-865 §4 is not written until ADR-1316 P11a.
+- [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) "Which App" (the owner's decision of 2026-12-09 to create no further App), for image builds only and subject to the owner's merge of pull request #1396: the builds read GitHub with an App of their own, with Contents read and Metadata read only (section 4c point 1).
+- [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) D-6, for image builds only: the build VM receives no registry token and no read token (section 4c point 6).
 - [ADR-072](072-session-context-resume.md) §8, [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md)
   §2, [ADR-691](691-ci-check-page.md): the pull-request links, the involvement rows and the CI area's link reads and
   `ci.check` events need the workgroup key, which runner devices of the platform lose with P7; who does them then is

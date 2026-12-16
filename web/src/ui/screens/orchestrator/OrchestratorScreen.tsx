@@ -14,8 +14,9 @@
 // when the hub names another one meanwhile, the held start ends with the stop `changed`. A refusal shows its message and
 // "Try again", which starts again: whatever an earlier try stored, the hub names the one (get or create, never two). A
 // wait that ended without what it waited for (`stopOf`: the session's keys or claim did not come in time, the claim
-// failed, the hub names another one) says exactly that, never "the platform is not reachable". The tabs of this
-// browser start one at a time (`navigator.locks`): a second tab says that another tab starts the orchestrator.
+// failed, the hub names another one, the confirmation outlasted the pairing, this browser's own steps after the hub
+// accepted the confirmation did not end in time) says exactly that, never "the platform is not reachable". The tabs of
+// this browser start one at a time (`navigator.locks`): a second tab says that another tab starts the orchestrator.
 // The route needs the unlocked identity (`shell/guard.ts`): an expired sign-in signs in again and comes back here.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';

@@ -463,6 +463,8 @@ start, duration, exit code, test counts and the size of the output once it ended
 The hub stores no full log (ADR-080, addendum of 2026-12-12):
 the page says "Full log not kept by the hub" for a check since then;
 the complete output goes with the check's VM.
+A red check keeps the last 8 KiB of its output, secrets masked, in its sealed event (ADR-080, clarification of
+2026-12-16), and the page shows it under the check.
 A log stored before still opens with "Open log"; there is no live log.
 Who may read the task reads the page; nobody else.
 
@@ -477,9 +479,28 @@ Who may read the task reads the page; nobody else.
   `state=running` and the final state per check, each followed by an outbox push; the task's tab **CI** shows the head
   within a few seconds.
   An ended check with output shows the size of its output and "Full log not kept by the hub".
-- **No full log on the page:** expected since the ADR-080 addendum of 2026-12-12 - no output of a check is kept.
-  To see a failure in full, run the command of the check again in a work VM of the task (`workvm_exec`) or as a
+  A red check also shows its failure tail.
+- **No full log on the page:** expected since the ADR-080 addendum of 2026-12-12 - the hub keeps no full output of a check.
+  A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output, secrets masked, in its sealed
+  `ci.check` event (ADR-080 clarification of 2026-12-16): the page shows it under the check ("Why it failed"),
+  `agent-platform task ci --task <task> --log` prints it, `--job <check_id|job_id>` prints one check, and a session of
+  the task reads it with `get_task` and `ci` (or `ci_check`).
+  The `ended` row of `ci.job` in the audit names the check (`check_id`) and its job (`job_id`).
+  To see more than the tail, run the command of the check again in a work VM of the task (`workvm_exec`) or as a
   `test.run`, whose tail the result keeps.
+- **Every check in the audit:** each check that ended has an `ended` row of `ci.job` (`result` its state, `check_id`,
+  `job_id`, duration, cores), also one a person's `/agent-ci run` ordered again or the hub's retry schedule repeated;
+  each accepted head an `accepted` row and each refused one a `refused` row.
+  Before the runner of CI-LOGS the `accepted` and `refused` rows named their cores as null and the hub refused them
+  (`runner.sync item_rejected`); a runner of this version leaves the key out.
+  After a restart of the controller its `ci:` targets change (below), so read the rows of a task by `task` and
+  `action`, not by target.
+- **`/agent-ci run` of an agent:** the command counts only from an account of type `User` with write access to the
+  repository (`AppGitHub.orders`); the controller ignores the platform's App and every other bot, and a task's GitHub
+  identity without write access (a fork account) as well.
+  This stays: heavy suites start only by a person's hand (ADR-863, ADR-902), the controller cannot tell an agent's
+  `User` account from a person's, and a red check's tail is enough to diagnose it; a light check runs again with the
+  next head.
 - **Refused by the hub** (`author_not_writer` for `item_kind=event`): the device writes checks only for a session
   that runs on it or that registered its pull request's link at the hub (the same binding as the check's log, CI-02),
   and only into a run it wrote first.

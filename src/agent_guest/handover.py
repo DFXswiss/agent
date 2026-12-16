@@ -66,6 +66,9 @@ RELAY_BYTES = 256 * 1024
 RESULT_BYTES = 64 * 1024 * 1024
 ARCHIVE_BYTES = 512 * 1024 * 1024
 KEY_BYTES = 32
+MAX_DEPTH = 64
+"""Nesting limit of an opened plaintext and of a sealed body, the same as ``MAX_DEPTH`` of
+``agent_hub.crypto.encoding`` and of the web's ``parseJson`` (04-crypto.md section 1)."""
 
 DOWN_KINDS = {"github.checkout": "checkout", "github.bundle": "bundle", "github.merge_base": "merge_base"}
 """The archive each operation type sends down; the keeper's kinds wait for ADR-1316 D-4 (ADR-538 section 4b
@@ -120,13 +123,42 @@ def encoded_bytes(raw: bytes) -> int:
     return -(-len(raw) * 4 // 3)
 
 
+_END = object()
+
+
+def within_depth(value: object) -> bool:
+    """True when no value of ``value`` lies deeper than ``MAX_DEPTH`` (the root is depth 0), counted like
+    ``_within_depth`` of ``agent_hub.crypto.encoding`` and ``parseJson`` of the web.
+
+    Without recursion and without a copy of any child: one iterator per open container (at most ``MAX_DEPTH``), so a
+    wide result (up to ``RESULT_BYTES``) costs no memory per child. A non-empty container at depth ``MAX_DEPTH`` holds
+    a value one deeper."""
+    open_: list[Iterator[object]] = []
+    item = value
+    while True:
+        if isinstance(item, dict | list) and item:
+            if len(open_) >= MAX_DEPTH:
+                return False
+            open_.append(iter(item.values()) if isinstance(item, dict) else iter(item))
+        while open_:
+            item = next(open_[-1], _END)
+            if item is not _END:
+                break
+            open_.pop()
+        else:
+            return True
+
+
 def parse(raw: bytes, pointer: str) -> Any:
     """JSON of an opened plaintext, as strict as the runner's ``parse_json`` (04-crypto.md section 1): the guest's
-    strict parser (``routing.parse_json``: UTF-8, no repeated key, no ``NaN``/``Infinity``, a nesting too deep refused
-    as well, issue #1367), and only a value body JSON can encode again - a number out of range (``1e400``) or a lone
-    surrogate is refused here, never handed on to an answer that cannot carry it. Anything else is ``Invalid``."""
+    strict parser (``routing.parse_json``: UTF-8, no repeated key, no ``NaN``/``Infinity``, a nesting beyond the
+    recursion limit refused as well), no value deeper than ``MAX_DEPTH`` (issue #1367; Python 3.14 parses far deeper),
+    and only a value body JSON can encode again - a number out of range (``1e400``) or a lone surrogate is refused
+    here, never handed on to an answer that cannot carry it. Anything else is ``Invalid``."""
     try:
         value = routing.parse_json(raw)
+        if not within_depth(value):
+            raise ValueError("nesting too deep")
         body_json(value)
     except (ValueError, RecursionError):  # UnicodeDecodeError, UnicodeEncodeError and a nesting too deep to encode
         raise Invalid(pointer) from None
@@ -165,9 +197,12 @@ def item_fields(kind: str, operation_id: str, session_id: str) -> dict[str, obje
 def seal_item(executor: Executor, operation_id: str, session_id: str, body: dict[str, Any]) -> dict[str, Any]:
     """The ``params`` item ``{fields, content, keys}`` of ``body`` (``{"params"}``, with ``transfer`` the envelope of
     the operation's archive) for the named executor; ``TooLarge`` above the relay's bound, ``Invalid`` at ``/params``
-    for params body JSON cannot encode (a number out of range, a lone surrogate, a nesting at the recursion limit)."""
+    for params body JSON cannot encode (a number out of range, a lone surrogate, a nesting at the recursion limit) and
+    for a body with a value deeper than ``MAX_DEPTH``, which the executor's ``parse_json`` refuses (issue #1367)."""
     fields = item_fields("params", operation_id, session_id)
     try:
+        if not within_depth(body):
+            raise ValueError("nesting too deep")
         plaintext = body_json(body)
     except (ValueError, RecursionError):  # UnicodeEncodeError included
         raise Invalid("/params") from None

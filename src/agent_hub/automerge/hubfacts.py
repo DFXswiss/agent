@@ -21,7 +21,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   `hub.core_check` rows, the merge commit's are written there as rows of its SHA by the build (`_merge_checks`); a
   link's named checks are computed from those rows when it is decided (`named_checks`).
 - **Due** (`due`): an open pull request of a listed core repository that a link of an open task names (an involvement
-  row with a task link of `hub.core_pull_task`, ADR-1137 section 6) and that is not set `off`, when it has no row yet,
+  row with a task link of `hub.core_pull_task`, ADR-1137 section 6) and that is not set `off`, or the pull request of
+  a task with the working mode `coordinator` (ADR-1417, `_COORDINATED`), when it has no row yet,
   its head moved, the reader recorded a change since the build (`hub.core_pull.changed_at` - a change of the pull
   request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
   webhook delivery - after `source_read_at`; a reconciliation that changes nothing is none), or the build is older than
@@ -579,12 +580,21 @@ _CANDIDATE = (
     " AND s.tag = l.tag AND s.setting = 'off'))"
 )
 """A link of an open task names the pull request and is not set `off` (module docstring, "Due")."""
+_COORDINATED = (
+    "EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.task_mode tm ON tm.task_id = ct.task_id"
+    " JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = p.repo_id AND ct.number = p.number"
+    " AND (ct.role = 'created' OR ct.source = 'title') AND tm.mode = 'coordinator' AND tm.state = 'on'"
+    " AND t.state <> 'closed')"
+)
+"""An open task with the working mode `coordinator` opened the pull request or names it in its title (ADR-1417, the
+pull request of `agent_hub.coordinator.store.facts`): the coordinator decides on these facts too, whatever auto-merge's
+setting of a link says; the facts merge nothing by themselves (module docstring, "Due")."""
 _DUE = (
     "SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL AND r.read_error IS NULL"
-    f" AND {_CANDIDATE} AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
+    f" AND ({_CANDIDATE} OR {_COORDINATED}) AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     " OR f.source_read_at < p.changed_at OR f.built_at < %(stale)s)"
     " ORDER BY f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
 )

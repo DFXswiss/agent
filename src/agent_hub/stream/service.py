@@ -2,8 +2,8 @@
 
 The app's lifespan creates one `StreamService` (`app.state.stream`), starts it (the bus listens before the first
 request is served) and attaches it to `agent_hub.stream.publish.LIVE`, so every frame published in this process
-reaches it. All registries live on the event loop; publishers and the bus threads hand frames over with
-`call_soon_threadsafe`.
+reaches it. All registries live on the event loop; publishers and the bus threads hand frames over in their order
+(`_call`), a burst of them with one wake-up of the loop.
 
 - `publish(item)` (any thread): sends the frame over the bus to the other processes and delivers it here.
 - Bus callbacks: a committed event (`hub_events`) is read once per process - only when a stream of its org is open
@@ -28,11 +28,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 import math
+import threading
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import datetime, timedelta
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 from uuid import UUID
 
 import psycopg
@@ -111,6 +113,10 @@ class StreamService:
         self._lease_lock = asyncio.Lock()
         self._tasks: set[asyncio.Task[None]] = set()
         self._renewer: asyncio.Task[None] | None = None
+        self._calls_lock = threading.Lock()
+        self._calls: list[tuple[contextvars.Context, Callable[..., object], tuple[Any, ...]]] = []
+        """The calls handed over to the event loop and not run yet (`_call`)."""
+        self._drain_scheduled = False
         self.bus = Bus(
             context.config.database.connect_kwargs(),
             context.pool,
@@ -162,11 +168,41 @@ class StreamService:
     # --- publishing (any thread) ---
 
     def _call(self, function: Callable[..., object], *args: Any) -> None:
+        """Run `function(*args)` on the event loop, after every call handed over before it, in the caller's context
+        (as `call_soon_threadsafe` runs it). The calls wait in `_calls`, and one scheduled `_drain` runs all that
+        arrived until it starts: a burst of frames - a page that closes 50 tasks publishes about 250 - wakes the loop
+        once instead of once per frame (ADR-1191: each wake-up wrote to the loop's pipe and took the interpreter from
+        the publishing request)."""
         loop = self.loop
-        if loop is None:
-            return
-        with contextlib.suppress(RuntimeError):  # the loop closed meanwhile: nobody is connected any more
-            loop.call_soon_threadsafe(function, *args)
+        if loop is None or loop.is_closed():
+            return  # nobody is connected any more
+        with self._calls_lock:
+            self._calls.append((contextvars.copy_context(), function, args))
+            if self._drain_scheduled:
+                return
+            self._drain_scheduled = True
+        try:
+            loop.call_soon_threadsafe(self._drain)
+        except RuntimeError:  # the loop closed meanwhile: nobody is connected any more
+            with self._calls_lock:
+                self._calls.clear()
+                self._drain_scheduled = False
+
+    def _drain(self) -> None:
+        """Run the calls handed over by `_call`, in their order (event-loop thread); a call that raises is reported to
+        the loop's exception handler, as the loop reports a callback of its own, and the next one runs."""
+        with self._calls_lock:
+            calls, self._calls = self._calls, []
+            self._drain_scheduled = False
+        for context, function, args in calls:
+            try:
+                context.run(function, *args)
+            except (SystemExit, KeyboardInterrupt):
+                raise
+            except BaseException as error:
+                cast(asyncio.AbstractEventLoop, self.loop).call_exception_handler(
+                    {"message": f"Exception in callback {function!r}", "exception": error}
+                )
 
     def publish(self, item: Published) -> None:
         """A frame published in this process: to the other processes and to the receivers here."""
