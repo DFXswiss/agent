@@ -73,9 +73,7 @@
   another VM holds is deleted without the mark `deleting`, which holds the slot (`_mark_deleting`, `_delete_parked`);
   when Lima fails it stays stopped, and its release answers `upstream_error` (`RELEASE_FAILED`) instead of `released`.
 - **calls** of the five tools (`journal.py`): the VM is always resolved from the session of the journal that carried
-  the call (its own session VM, else the task VM), never from arguments; a stopped VM is started on the way. A stopped
-  VM whose resume ran out of queue time for `RESUME_TIMEOUTS` queue times in a row while another VM held its slot goes
-  (`failed`, its disk with it) and the call gets a new VM (`_resume_given_up`).
+  the call (its own session VM, else the task VM), never from arguments; a stopped VM is started on the way.
 - **implicit start in flight**: the start of an implicit VM runs as its own asyncio task, remembered per scope (the
   task, or the session of a subagent: `_vm_of`) in memory only (`starting`); a further `workvm_exec` or
   `workvm_browse` of the scope joins it instead of starting another VM. A call waits for the start at most
@@ -338,9 +336,6 @@ RESUME_KEEPS = 3
 disk; the next failure deletes it like any other failed start (HOT-42)."""
 RELEASE_FAILED = "The work VM could not be removed yet. Try the release again in a minute."
 """The `upstream_error` of a release whose VM is still there (`WorkVms.release`)."""
-RESUME_TIMEOUTS = 2
-"""Queue times in a row that the resume of a stopped VM ran out of while another VM held its slot, after which it gives
-way to a new VM (`WorkVms._resume_given_up`)."""
 START_CANCELLED = "The start of the work VM was cancelled. Call the tool again to start a new one."
 UNRESPONSIVE_SECONDS = 120
 """A running work VM whose control channel has not answered for this long raises the alarm (HOT-45)."""
@@ -995,9 +990,6 @@ class WorkVms:
         """Implicit starts in flight per scope (`_start_key`)."""
         self.start_failed: dict[tuple[str, str], Starting] = {}
         """The last failed implicit start per scope that no waiting call saw: its failure goes once to the next call."""
-        self.resume_blocked: dict[str, datetime] = {}
-        """Per stopped VM: when (`Deps.now`) a resume for a call first ran out of queue time while another VM held its
-        slot, in a row (`_resume_given_up`)."""
         self.parked_deleting: set[str] = set()
         """Stopped VMs being deleted while another VM holds their slot (`_mark_deleting`): their resume waits."""
         self.places: dict[tuple[str, str], Place] = {}
@@ -2654,7 +2646,7 @@ class WorkVms:
     async def _delete_parked(self, vm: WorkVm, *, reason: str, by: str | None) -> bool:
         """Delete a stopped VM whose slot another VM holds (`_mark_deleting`; called under the VM's lock), outside the
         slot lock: Lima is never asked under the device's lock. When Lima fails the row stays `stopped` as before
-        (`_remove` with `kept`); the next release, replacement, idle pass or resume that gives up tries again."""
+        (`_remove` with `kept`); the next release, replacement or idle pass tries again."""
         try:
             if not await self._remove(vm, reason=reason, by=by, kept="stopped"):
                 return False
@@ -2685,7 +2677,7 @@ class WorkVms:
     async def _remove(self, vm: WorkVm, *, reason: str, by: str | None = None, kept: str = "deleting") -> bool:
         """Delete the instance and mark the row `deleted`; when Lima fails the row stays `kept` - `deleting` (no slot
         is given back for a VM that may still run; `sweep` tries again), or `stopped` for a stopped VM whose slot
-        another VM holds (`_delete_parked`; the next release, replacement, idle pass or giving up of its resume tries
+        another VM holds (`_delete_parked`; the next release, replacement or idle pass tries
         again). A VM of a retired slot (`_retired`) is only marked: Lima can no
         longer be asked as its account. A VM of another slot beyond the count (`_beyond`) stays `kept` (its RAM and
         slot stay counted, `slot_unavailable`) until a daemon that has its slot again deletes it. A run that was not
@@ -2715,7 +2707,6 @@ class WorkVms:
             self.requested.pop(vm.id, None)
         self.alerted.discard(vm.id)
         self.unavailable.discard(vm.id)
-        self.resume_blocked.pop(vm.id, None)
         self.volumes.forget(vm.id)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             # not settled (a VM not running, or beyond the slots): it ends with the VM all the same
@@ -3162,7 +3153,6 @@ class WorkVms:
                 raise
             else:
                 self.resume_failures.pop(vm.id, None)
-                self.resume_blocked.pop(vm.id, None)  # it started: a later block counts from its own first time-out
                 # shielded: a cancel waits for the row to be `running` (the instance runs) and is raised afterwards
                 running = await _to_the_end(
                     records.update(self.deps.db, vm.id, state="running", stopped_at=None, last_used_at=self.deps.now())
@@ -4154,16 +4144,11 @@ class WorkVms:
         if vm is not None and vm.state == "stopped":
             if self.deps.exhausted(session.org_id):
                 raise CallFailed("unavailable", NO_CREDIT)
-            stopped = vm
             try:
                 # the guest waits less than `VOLUME_WAIT` (`_volume_back`)
-                vm = await self._resume(stopped, session.id, wait=False)
+                vm = await self._resume(vm, session.id, wait=False)
             except OperationFailed as failed:
-                if not await self._resume_given_up(stopped, failed):
-                    raise CallFailed(
-                        "unavailable", f"The stopped work VM could not start yet: {failed.message}"
-                    ) from None
-                vm = None  # it went: the call gets a new VM like one without any (`_implicit`)
+                raise CallFailed("unavailable", f"The stopped work VM could not start yet: {failed.message}") from None
         start = self._in_flight(session, vm)
         found: WorkVm | dict[str, Any] | None = vm
         if tool in IMPLICIT_TOOLS and (vm is None or start is not None):
@@ -4173,33 +4158,6 @@ class WorkVms:
         if found is None:
             raise CallFailed("not_found", NO_VM)
         return found
-
-    async def _resume_given_up(self, vm: WorkVm, failed: OperationFailed) -> bool:
-        """Whether the stopped VM gives way to a new one after its resume for a call failed. Only a resume that ran out
-        of queue time (`timeout`) while another VM holds its own slot - the only one that holds its disk - counts; a
-        device that is only busy (no room while the slot is free), another failure or a free slot ends the count and
-        keeps the disk (HOT-42). Once that held for `RESUME_TIMEOUTS - 1` queue times after the first such time-out
-        (`resume_blocked`; concurrent calls of one queue time count once), the VM goes as a failed start does
-        (`failed`; what was only on its disk is lost, as after any failed start) and the caller gets a new VM in a free
-        slot. Before, such a VM stayed stopped for good and every call of its session ended `unavailable` (2026-12-16).
-        A VM that is busy meanwhile, or whose deletion did not finish, stays (False)."""
-        if failed.code != "timeout" or vm.slot not in await records.vm_slots(self.deps.db):
-            self.resume_blocked.pop(vm.id, None)
-            return False
-        now = self.deps.now()  # the clock of the queue's deadline (`_queued`)
-        first = self.resume_blocked.setdefault(vm.id, now)
-        blocked_s = (now - first).total_seconds()
-        if blocked_s < (RESUME_TIMEOUTS - 1) * self.deps.settings.queue_seconds:
-            return False
-        try:
-            gone = await self.delete(vm, reason="failed", unless_busy=True)
-        except InUse:
-            return False
-        self.deps.log(
-            f"runner.workvm resume_given_up workvm_id={vm.id} slot={vm.slot} blocked_s={int(blocked_s)}"
-            f" deleted={str(gone).lower()}"
-        )
-        return gone
 
     def _check_lease(self, session: LocalSession, tool: str) -> None:
         """The tools with internet egress need the runner's lease (module docstring)."""
