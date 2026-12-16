@@ -205,7 +205,14 @@ def _subtasks(connection: Connection, task: UUID) -> list[TaskRow]:
 
 
 def after_update(  # noqa: PLR0917 - the signature of the extension point `agent_hub.tasks.fields.TASK_AFTER`
-    connection: Connection, task: TaskRow, changed: Mapping[str, Any], now: datetime, actor: Actor, effects: Effects
+    connection: Connection,
+    task: TaskRow,
+    changed: Mapping[str, Any],
+    now: datetime,
+    actor: Actor,
+    effects: Effects,
+    *,
+    previous: Mapping[str, Any],
 ) -> None:
     """The sub-tasks the request changed with the task: those that followed it to another topic (the trigger
     `task_subtask_topic`) get an audit row `task.fields` with the topic, `cause` `parent_moved` and every other value
@@ -213,7 +220,9 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
     new topic, `task_workflow_status`) and `key_number` (`task_key_assign`) -, under the actor of the request; every
     sub-task whose
     epic changed - its parent's topic or parent changed; the epic is derived when a row is read, stored nowhere - gets
-    its frame, so no client holds a row with a stale topic or epic."""
+    its frame, so no client holds a row with a stale topic or epic. `previous` is not needed: the values of the
+    sub-tasks before the move are kept by `settle`."""
+    del previous
     before = _BEFORE.get({})
     _BEFORE.set({})
     if TOPIC not in changed and PARENT_ID not in changed:

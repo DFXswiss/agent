@@ -435,7 +435,8 @@
         "label_forbidden",
         "review_duplicate",
         "vm_size_invalid",
-        "merge_release_base"
+        "merge_release_base",
+        "runner_outdated"
       ],
       "description": "enums/operation-error-codes.json"
     },
@@ -681,6 +682,42 @@
         "at",
         "by",
         "reason"
+      ],
+      "additionalProperties": false
+    },
+    "device_runner_version": {
+      "type": "object",
+      "description": "KONZEPT E-89, ADR-1299: the runner version the device's runner named on its last live-channel connection (running, null when it named none: a runner older than the rule) and the minimum the hub release expects (expected); state below_minimum_version means the hub gives the device no new work (sessions, work VMs, subagents, moves, handed operations), ok that it meets the minimum. Judged by the hub; an older hub does not send it.",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "below_minimum_version"
+          ]
+        },
+        "running": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expected": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "state",
+        "running",
+        "expected"
       ],
       "additionalProperties": false
     },
@@ -5616,7 +5653,7 @@
         "reason"
       ],
       "additionalProperties": false,
-      "description": "why an access order was made (ADR-818 sections 5 and 6): the trigger of the decision (start, child, observation, reading, refusal, runner, setting, consent, model, credential, release, timer), for an order without an access or a child that would have to wait the reason (a session failure reason), and - for a session that ran on an access before this order - former: what it ran on and why it leaves it; detail (ADR-1027) only with the reason combination_unavailable"
+      "description": "why an access order was made (ADR-818 sections 5 and 6): the trigger of the decision (start, child, observation, reading, refusal, runner, setting, consent, model, credential, release, timer; urgency: the task's urgency changed, ADR-1148 section 4), for an order without an access or a child that would have to wait the reason (a session failure reason; urgency_hold: an order that keeps its access with a wait because the organization's free subscription quota is below the threshold of the task's urgency, ADR-1148, contracts/changes/URGENCY-HOLD.md), and - for a session that ran on an access before this order - former: what it ran on and why it leaves it; detail (ADR-1027) only with the reason combination_unavailable"
     },
     "access_former": {
       "type": "object",

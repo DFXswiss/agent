@@ -36,6 +36,7 @@ from agent_hub.pulls.github_app import (
     app_jwt,
     credentials,
     from_environ,
+    github_message,
     iso,
     reader_status,
 )
@@ -603,8 +604,10 @@ def test_a_partial_answer_keeps_its_data_and_names_the_failed_parts(app: GitHubA
     found = query(app)
     assert found.data == {**rate(), "api": None, "web": {"id": "R_1"}}
     assert found.issues == (
-        GraphQLIssue("NOT_FOUND", ("api", 0, "pullRequest")),
-        GraphQLIssue("UNKNOWN", ()),
+        GraphQLIssue(
+            "NOT_FOUND", ("api", 0, "pullRequest"), "Could not resolve to a Repository with the name 'dfxswiss/api'."
+        ),
+        GraphQLIssue("UNKNOWN", (), "no type"),
         GraphQLIssue("UNKNOWN", ("x",)),
         GraphQLIssue("UNKNOWN", ()),
     )
@@ -700,9 +703,12 @@ def test_graphql_rate_limited_holds_until_the_known_reset(app: GitHubApp, github
     )
     error = failure(app)
     assert (error.code, error.reset_at, error.types) == ("rate_limited", NOW + 900, ("RATE_LIMITED",))
+    # GitHub's own words of the first error that names any (ADR-1316 P5), never in the error's text
+    assert error.message == "API rate limit already exceeded for installation ID 77."
+    assert str(error) == "rate_limited (200)"
     # held: every query waits, and nothing is sent
     again = failure(app)
-    assert (again.code, again.reset_at, again.status) == ("throttled", NOW + 900, None)
+    assert (again.code, again.reset_at, again.status, again.message) == ("throttled", NOW + 900, None, None)
     assert github.paths() == [TOKEN_PATH, "/graphql"]
 
 
@@ -712,7 +718,8 @@ def test_graphql_rate_limited_without_a_known_reset_holds_a_minute(
     app.guard.observe(10, NOW - 5)  # an old reading: its reset has passed
     github.token()
     github.queue("/graphql", ok(None, errors=[{"type": "RATE_LIMITED"}]))
-    assert failure(app).reset_at == NOW + 60
+    error = failure(app)
+    assert (error.reset_at, error.message) == (NOW + 60, None)  # GitHub named no message
     clock.now += 61
     github.queue("/graphql", ok(rate()))
     assert query(app).data == rate()
@@ -749,6 +756,8 @@ def test_every_rate_limit_answer_holds_the_reader(
     github.queue("/graphql", answer)
     error = failure(app)
     assert (error.code, error.status, error.reset_at) == ("rate_limited", answer.status_code, reset_at)
+    # GitHub's message of a JSON answer is kept (ADR-1316 P5), none of an answer without a body
+    assert error.message == github_message(answer.json()["message"] if answer.content else None)
     assert app.status() == {"reader": "throttled", "reset_at": iso(reset_at)}
     assert failure(app).code == "throttled"
     assert github.paths() == [TOKEN_PATH, "/graphql"]
@@ -768,7 +777,35 @@ def test_every_error_status_of_graphql(app: GitHubApp, github: GitHub, answer: h
     github.queue("/graphql", answer)
     error = failure(app)
     assert (error.code, error.status) == (code, answer.status_code)
+    # a JSON answer's message (ADR-1316 P5); a body that is no JSON object names none
+    assert error.message == (None if code == "unavailable" else answer.json()["message"])
     assert app.status() == {"reader": "ok", "reconcile_seconds": 60}
+
+
+@pytest.mark.parametrize(
+    ("value", "kept"),
+    [
+        ("API rate limit exceeded for installation ID 77.", "API rate limit exceeded for installation ID 77."),
+        ("  two\n\tlines\x00and  aä control  ", "two lines and a control"),
+        ("x" * 250, "x" * 200),
+        ("x" * 199 + " y", "x" * 199),
+        ("äö", None),
+        ("", None),
+        (None, None),
+        (42, None),
+    ],
+    ids=["plain", "folded", "cut", "cut-at-space", "nothing-printable", "empty", "none", "no-text"],
+)
+def test_githubs_message_is_kept_printable_and_short(value: object, kept: str | None) -> None:
+    """`github_message`: printable ASCII only, whitespace folded, at most 200 characters, None for nothing left."""
+    assert github_message(value) == kept
+
+
+def test_a_json_answer_that_is_no_object_names_no_message(app: GitHubApp, github: GitHub) -> None:
+    github.token()
+    github.queue("/graphql", httpx.Response(403, json=["not", "an", "object"]))
+    error = failure(app)
+    assert (error.code, error.message) == ("forbidden", None)
 
 
 def test_a_refused_token_is_dropped_and_taken_again(app: GitHubApp, github: GitHub, key_b64: str) -> None:

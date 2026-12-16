@@ -17,6 +17,7 @@ from typing import Any, cast
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner import vm_size
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import identity as github_identity
 from agent_runner.github import moved_target
@@ -614,8 +615,12 @@ def test_device_counters_read_their_sources() -> None:
     readwatch.watch_for(context).slow += 2
     moved_target.counts(context).found += 4  # ADR-497
     github_identity.foreign_counts(context).total += 6  # ADR-628
-    # the work VMs without a daemon: only the admission they register with (`Deps.admission`) is needed here
-    workvms = WorkVms(cast(Deps, SimpleNamespace(admission=SimpleNamespace(lock=asyncio.Lock(), counters={}))))
+    # the work VMs without a daemon: only the admission they register with (`Deps.admission`) and the size table of
+    # the device's class (`Settings.sizes`, the disk of a pool entry the manager starts from, `WorkVms.pool_gib`) are
+    # needed here
+    settings = SimpleNamespace(sizes=vm_size.catalogue(vm_size.DEFAULT_CLASS))
+    deps = SimpleNamespace(admission=SimpleNamespace(lock=asyncio.Lock(), counters={}), settings=settings)
+    workvms = WorkVms(cast(Deps, deps))
     workvms.start_times = StartTimes(
         starts=3, cold=1, seconds={"queue": 0.25, "clone": 12.3456, "boot": 30.0, "ready": 4.0004}, failures=2
     )

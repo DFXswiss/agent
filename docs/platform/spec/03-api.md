@@ -224,6 +224,7 @@ The hub is operated as exactly one process
     Which environment has a feature on is the file's line and nowhere else: switching a feature on or off in an environment is a change of exactly that one line in a pull request (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), so this document names the switches, never their positions.
     `cost_monitoring` is the switch of the two routes of §4.11b (ADR-1010 §6).
     `ai_value` is the switch of the AI value overview of §4.11b (ADR-1164 §6).
+    `urgency_quota_pause` is the switch of the urgency rule (ADR-1148 §9): while it is off the hub holds no session by urgency and its answers name no `urgency_hold` (§4.6) and no `urgency_holds` (§4.8).
     `start_net_free` is the switch of the start page of the web client that shows the net free figure of "DFX Workspace" and its course (contracts/changes/START-NET-FREE.md); no route of the hub is behind it.
     That start page also shows the numbers of the situations without a single task (06-web.md §4.0, ADR-1189 §9).
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
@@ -606,7 +607,7 @@ New audit actions: `auth.method_add`,
     a candidate by default since the owner decision of 2026-12-14, ADR-695 "merge by default"; `off` is the opt-out) with its extra conditions `{github_approvals,checks,quiet_minutes}`,
     `effective` whether the link is a candidate (the setting is not `off`, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not ended it), `state` (null for a link nothing wants,
     for a link of a closed task and for a link whose pull request ended without the hub's merge - only the hub's own `merged` stays shown, and `merging` while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken -;
-    a link that is not set `off`, while its task is open and its pull request has not ended, shows `waiting` already before the hub's first decision, with `unread` or the switch's reason; else `waiting`, `merging`, `merged`, `stopped`) with its `reason` (`enums/auto-merge-reasons.json`;
+    a link that is not set `off`, while its task is open and its pull request has not ended, shows `waiting` already before the hub's first decision, with `not_read_yet` or the switch's reason; else `waiting`, `merging`, `merged`, `stopped`) with its `reason` (`enums/auto-merge-reasons.json`;
     a link not set `off` that the switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`, `merging` instead while the outcome of an ordered merge is pending), the refusals of the current head and the time of the last change; `404 not_found` for an unknown or malformed epoch or tag (ADR-072 §8, ADR-084 §1);
     `obligation` what the merge of the link left open as in the list below (ADR-1153 decision 8, `api/objects.json#/$defs/pr_link_obligation`; null without one), so `pr show` and the involvement read (`link` of `GET …/pr-involvement/{epoch}/{tag}` and `GET /v1/me/pr-involvement`) carry it too
 - Endpoint: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=&state=` **(KOR-48)**
@@ -1142,6 +1143,12 @@ lifetimes from `created_at`.
 `GET /v1/tasks/{task}` adds `model_switch` (the newest audit row `session.model_switched`
 of the task with `at`, `session_id` and its detail, null without one), `GET /v1/sessions/{session}` adds
 `device_online` (the hub's presence of the session's device, null without one).
+While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), `GET /v1/tasks/{task}` also adds `urgency_hold`, the newest open hold of a live session of the task by the urgency rule (ADR-1148 §7), null without one.
+It is `{session_id, urgency, threshold, variant, held_since, figure}`: the task's current urgency and its threshold, and `figure` `{free_percent, measured_at}` of the organization's figure in the variant of the hold as the hub stored it, null while the organization has none (`agent_hub.urgency.store.task_hold`).
+The job `urgency.sweep` computes that figure, in both variants, every 60 s (`hub.urgency_figure`), never at the request; it is the figure the rule judges by, at most about a minute old.
+The answer never shows one computed five minutes ago or earlier (null then, as the rule then has none); `measured_at` is the time of its oldest reading.
+The threshold is the one that decides the release, also after the urgency changed during the hold; the urgency and the threshold the session was held at stay in the row and the audit, and a task that is `urgent` now names no hold.
+While the switch is off the field is absent.
 
 Session rows (`GET /v1/tasks/{task}`, `GET /v1/sessions/{session}`, the `session` frame, the device API) carry `agent_path` (a subagent's
 place below its main agent, the handle `#<task number>.<agent_path>`; null for a main session; KOR-52, ADR-095 §1)
@@ -1167,7 +1174,7 @@ had a session, written before HOT-53, which `attention.recheck` re-derives once 
 (`working`, `result`, `question`, `merge`, `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; 06-web.md
 §4.0), `since_kind` the words of its "since" line, `overview` (`working`, `waiting`, `no_agent`) and `situation` (the
 tiles of HOT-53) of an open task (both null for a closed one), `next_action` the next step a person may take (`answer`,
-`approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`; null: none but opening the task; a
+`approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`; null: none but opening the task; a
 `blocked/device_failed` task moves by itself, also with a device chosen by hand, rule E-78) and `waits_for` the person
 it waits for (the person of `needs_decision/assigned`, else the task's owner; the filter `mine`).
 A change of the
@@ -1180,6 +1187,11 @@ given, kept for tasks stored with them; absent otherwise): the step of the count
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2
 (normative).
+The record `blocked/urgency_hold` (ADR-1148 §7) carries no `wait_until`: its main session is held by the urgency rule while its organization's free subscription figure is below the threshold of the task's urgency, and it continues by itself; its `agent_state` and `situation` are `paused`, its `next_action` is `urgency` (raise the task's urgency).
+While the organization's credit is used up such a task is `needs_decision/credit_empty` instead (credit first, ADR-081 §4 point 6).
+Both have the main session as their ref and come before the quota wait (`blocked/quota_wait`, `needs_decision/quota_choice`): a live main session with an open hold gives one of them, whatever its `wait_until` and its reason `model_quota_exhausted` say (rule 2a a of `agent_hub.attention.derive`); the hold is read only while the switch `urgency_quota_pause` is on.
+An open question of the task (rule 3a, `needs_decision/question` / `needs_decision/approval`) is shown above `blocked/urgency_hold` as above a quota wait, while `needs_decision/credit_empty` of a held task stays above the question (`BEFORE_ANSWER` of `agent_hub.attention.derive`).
+A quota wait keeps `blocked/quota_wait` also while the organization's credit is used up (ADR-1148 §10 point 1).
 Every change is sent to the org's browsers as the stream frame `attention` (the `attention_row`) for
 users who read the task's workgroup; a refresh that changes nothing sends nothing.
 Only `needs_decision` and `blocked`
@@ -1580,6 +1592,7 @@ main session at once for an ending one is off for this case), and every operatio
 fails `503 unavailable` (§8.3).
 After a person's stop the end creates no next session (below), so a prompt creates the
 next main session at once and operations are accepted, as for every ending session.
+**Withheld prompts (KONZEPT E-89):** a device whose runner is below the minimum version gets no new prompt either: its `pending_prompts` list nothing of a session that has started, a follow-up prompt sends it no hint, and the failover sweep continues the resting session elsewhere (§4.6.5).
 On
 `busy`, or without an answer within `RELEASE_TIMEOUT` plus the outbox's delivery window, the mark is cleared: the
 held-back prompts go to the session as today, operations are accepted again, the task stays and no cooldown starts.
@@ -1672,6 +1685,8 @@ stays.
 
 #### 4.6.5 Device failure (KOR-58, ADR-087)
 
+The code `device_failed` names both triggers: the device failed (below), or it runs a runner below the minimum version (KONZEPT E-89, the point "Device below the minimum runner version").
+
 - **Failed device.**
   Offline (no fresh heartbeat of a connection that has not ended, §6.2) since `device.offline_since` for at least
   `AGENT_HUB_DEVICE_FAILOVER_SECONDS` (default 300, at least twice `AGENT_HUB_DEVICE_ONLINE_SECONDS`; hub clock only).
@@ -1703,6 +1718,13 @@ stays.
   Its tasks move as above; a task whose main session finds no other
   device does **not** wait: its sessions there end `stopped` (`device_failed`) with their operations `failed`
   (`device_failed`), as for a closed task, and its next instruction is placed by the scheduler like any other.
+- **Device below the minimum runner version (KONZEPT E-89, ADR-1299 §3).**
+  For new instructions an online device whose runner is below the minimum version counts as offline: its device state lists no `pending_prompts` of a session that has started and no open `child_prompts`, and a follow-up prompt to such a main session sends no hint and notifies its author `prompt.waiting_for_device`.
+  The same job `failover.sweep` takes each task whose sessions there rest (`idle`, `suspended`) while one holds a pending prompt, an open instruction or monitor work (an undelivered wake, a due run; such a device gets no run, wake or notice in its device state); nothing is interrupted, a running turn is never ended.
+  It judges only a connection whose version the live channel of this release judged (`device_presence.runner_reported`).
+  It ends them as for a failed device, with the same code: sessions `stopped` (`device_failed`), operations `failed` (`device_failed`), and the successor (`failover_of`, first transition `requested` with `device_failed`).
+  The successor goes to a device that meets the minimum, or waits with `device_outdated` until the rescheduling places it; a child there whose main session runs elsewhere ends without a successor.
+  `device_failed` therefore means: the device failed or runs a runner below the minimum version; the code is kept, so an older guest needs no new text.
 - **Lost device.**
   Its later transitions for the session are refused, its registrations denied (H1), its events
   stamped after the move refused (E7); it gets `reconcile` and finds the session no longer listed.
@@ -2499,6 +2521,13 @@ Beside `at` the answer carries `owner_requests {count, subscriptions}`, once for
 They are every own record the hub verifies whose `need` names a blocker (the need of `GET /v1/me/subscriptions`, `provider_refused` included) and every token file of the answer that cannot be read; a record that takes a token file's reading keeps its own, and a subscription of another owner never asks the caller.
 The figure "Action needed" of the page is the number of the page's rows whose key the hub names there, and its list "Waiting for your login or check" shows exactly those rows; an older hub sends no `owner_requests`.
 `subscription_requests` of `GET /v1/me/attention/summary` counts by the same rule, without the keys of the sealed names, so there a token file is never taken for the record of its name.
+While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`) the answer also holds `urgency_holds` `{thresholds:{low,normal,high},orgs:[{org_id,held,general,fable}]}` (ADR-1148 §7).
+Per organization the caller is an active member of that holds at least one task now, by ID, `held` counts the tasks in the workgroups the caller reads whose main session the urgency rule holds now, and `general` and `fable` are the organization's kept figure in each variant as a plain number from 0 to 100, null when the organization has none or the kept one is five minutes old or older.
+The workgroups are those of every task count of the start page (`wg:read`, `agent_hub.attention.read.readable_workgroups`), so `held` matches the tile "Paused" it links to and names nothing of a workgroup the caller cannot read.
+An organization without such a held task is left out, so the list stays as short as the page's line; the most held come first, then by organization ID.
+The figures are those the hub keeps (`hub.urgency_figure`: both variants computed every 60 s by the job `urgency.sweep`, the only writer), the ones the rule judges by, never computed at the request, so each is at most about a minute old.
+The organization's figure is the headline of `workspace` over the subscriptions the sessions of that organization may use - the further subscriptions the one rule releases for it and, while it is granted, the operator's token files, never an own subscription of a member (`summary.org_rows`, `summary.org_figure`); every member sees it, also one without the platform role `operator`.
+While the switch is off the field is absent.
 The answer holds figures only, never the samples, so it stays below the 8 MiB the signed clients accept for 200 own subscriptions, 1000 token files and up to 5000 subscriptions of other owners (about 1.1 KB an item; ADR-788: those are never cut, a caller above 5000 is logged, `shared.SHARED_ANSWER`) (the paging `cursor` of the removed raw history is not needed).
 Malformed query: `400 request_invalid` with the pointer |
 | `GET /v1/me/subscriptions/usage` | user | `?period=five_hour\|week\|range[&since&until][&session][&task]` →
@@ -2929,12 +2958,15 @@ row a reader does not see.
 - Endpoint: `GET /v1/orgs/{org}/audit/verify`
   - Right: org:admin
   - Request → Response: → `{ok,state,head:{seq,hash},checkpoint,verified:{seq,hash,at},unverified,broken_seq,swept}`
+  - Also in the response since ADR-063 §6: `proof` and `anchor` (see the notes below).
   - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so it holds 100 ms at any length of the chain.
     The job verifies the rows after the last verified one in steps of at most 500 rows (`verified`: the last verified row and the time of the job's newest step, `{seq: 0, hash: "0" * 64, at: null}` before its first step), and again every row from `seq` 1 at most once a day (`swept`: `{started_at,seq}` of the newest complete sweep, or null).
     `unverified` is the number of rows of `head` after `verified`; `broken_seq` the first row the job found that does not verify, or null.
     `ok` is true when no such row was found and the newest checkpoint holds (its signature and the stored hash at its `seq`), or none exists yet.
     `state` is the hub's one statement about the chain, which a client shows as it comes: `broken_row` when a row was found that does not verify (`broken_seq`), `broken` when the checkpoint does not hold, `pending` while `unverified` is above 0, `intact` otherwise.
-    The operator's `agent-hub audit verify` recomputes the whole chain itself (`agent_hub.audit.query.verify`)
+    The operator's `agent-hub audit verify` recomputes the whole chain itself (`agent_hub.audit.query.verify`).
+    `proof` is `full`, or `from_anchor` with the signed `anchor` of ADR-063 §6 (`hub.audit_anchor`, null without one): the job verifies the chain from the anchor on without a gap, and before it the chain is provable only up to the anchor (the operator's command checks the rows the anchor sealed).
+    With an anchor, `ok` also needs the anchor's signature under the hub key; an anchor whose signature does not verify makes `state` `broken`, and a newest checkpoint whose row the anchor's removal took holds by its signature alone.
 - Endpoint: `POST /v1/telemetry/ui`
   - Right: anon
   - Request → Response: `{version,views:{<view type>:{count,blocked_ms,max_bucket}}}` (≤ 64 views, body ≤ 8 KiB; view types `contracts/enums/ui-views.json`, an unknown one counts as `other`; values clamped) → `{}`; anonymous UI health report, stored only as daily counters per version and view type (`08-monitoring.md` §6.1, ADR-086 §5)
@@ -3520,6 +3552,74 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists), `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head `central.platform_head` of §6.1) → `{}`:
     `written`, `gone` and `superseded` confirm every open hand-over of the same sender, record and replaced version, `refused` only the executor's own copy; a confirmation again changes nothing; nothing is deleted (E-66).
     Audit `renewal_handover.confirm {subscription, base_version, sender, outcome}`; hint `reconcile` to the sender
+- Method and path: `POST /v1/device/minted-handovers` **(step P4)**
+  - Auth, right: device (an active platform device that may read the owner's records, else `403 forbidden`)
+  - Answer: body `{owner_id, ref, items: [{device, seq, sealed, sig}]}` (1 to 8 items; `ref` the reference the token's hash yields, `seq` the executor's certification whose keys the item is sealed to) → `{handed, confirmed, outcome}`:
+    a runner device hands the hash of a GitHub token it minted through the device flow (`runner.github_minted`) to the central executors that take the revocation, each item sealed to one executor's device key and signed by the sender (04-crypto.md §4.15h).
+    `handed: false` (nothing stored): no central executor that takes the revocation is eligible for the owner - the device keeps its row and revokes the token itself as before.
+    Otherwise every item for such an executor whose signature verifies (`401 signature_invalid` otherwise) is stored once per sender, owner, reference, executor and the executor's valid certification `seq` (`hub.minted_handover`); an item for any other device or an older certification is passed over, and no such item at all is `400 params_invalid`.
+    `confirmed: true` with `outcome: kept` once one executor kept the hash: only then the device deletes its row.
+    `outcome: refused` with `confirmed: false` once the newest copy of every executor is refused: the device keeps its row and revokes the token itself; while a copy is open both are `false` and `null`, and only then are the executors named told to reconcile.
+    Audit `minted_handover.put {owner, executors}`; hint `reconcile` to the executors named
+- Method and path: `POST /v1/device/minted-handovers/confirm` **(step P4)**
+  - Auth, right: device (the central executor that holds the copy - addressed to it and sealed to its valid certification, else `404 not_found`)
+  - Answer: body `{handover_id, outcome}` with `kept` (the executor keeps the hash and revokes the token at GitHub on a disconnect) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head) → `{}`:
+    each outcome closes only the executor's own copy, so every executor of the owner keeps the hash it can open; a confirmation again changes nothing; nothing is deleted (E-66).
+    Audit `minted_handover.confirm {owner, sender, outcome}`; hint `reconcile` to the sender
+- Method and path: `POST /v1/device/central-checks/route` **(Target of ADR-538 §4b, step P4, not built)**
+  - Auth, right: device (the device of the session, a platform device that announced `central.handover`)
+  - Answer: body `{operation_id, session_id, type}` → `{executor_id, seq, channel}`, `channel` the URL of the executor's archive channel as the executor reported it (routing metadata).
+    The hub decides which central executor takes the operation, by the rule of the routing (§8.3), and records it with the operation's ID (metadata only); the same request again answers the same executor while it still serves the session.
+    The device checks the named executor's central certificate and device key at `seq` against its own verified platform log (a check, never a choice) and the guest seals to exactly that executor.
+    `executor_id` null: no executor serves the session now, and the device checks and registers the operation without `handover` as before.
+- Method and path: `POST /v1/device/central-checks` **(Target of ADR-538 §4b, step P4, not built)**
+  - Auth, right: device (the device of the session; the operation must have a route of this device, else `404 not_found`)
+  - Answer: body `{operation_id, items}` (`items` of 04-crypto.md §4.15g, kinds `params` and `gitstate`, each with one key entry, for the executor the route named; the body within the default limit of 1 MiB) → `{}`: the pre-check request of a handed-over session.
+    An item whose key entry names another device or certification is `400 params_invalid` and nothing is kept; otherwise the hub records the request's metadata without its items, keeps the items in the transfer relay and hints `reconcile` to the executor.
+    The archive of a `github.commit` (`commit_snapshot`) or a `github.merge_base` (`workspace_listing`) goes up with the request over the archive channel (below), sealed to the same executor, never in this body.
+    A `gitstate` item above 256 KiB (`merge_prep.changed` has no bound) goes up the same way, in the chunked form of 04-crypto.md §4.15f with kind `gitstate`; the body then carries only its key item.
+    When the named executor goes offline or loses its certificate before it answered, the device's `peek` of the answer is `{lost: "check_lost"}`: nothing ran, and the device fails the pre-check retryable; a new attempt starts with a new route.
+- Method and path: `POST /v1/device/central-transfers/answer` **(Target of ADR-538 §4b, step P4, not built)**
+  - Auth, right: device (the central executor the pre-check request or the operation is routed to, else `404 not_found`)
+  - Answer: body `{operation_id, kind, sealed?, key?, sig}` (at most 256 KiB) → `{}`, with `kind` one of:
+    - `check`: the pre-check answer of 04-crypto.md §4.15f, sealed to the session device's key;
+    - `gitstate`: the git metadata answer of §4.15f, sealed to the session device's key, posted before the result event and again with every re-delivery, only for `github.checkout`, `github.merge_base` and `github.commit` (none for any other operation); above 256 KiB only its key item, its parts over the archive channel;
+    - `result`: the result sealed to the boot key (§4.15f), also a re-delivered one, with `key` the key item of a data key when it has one;
+    - `result_gone`: no `sealed`, the answer to a re-delivery whose own copy the executor no longer holds.
+  - Signature: `sig` (and a signature per `key`) is the executor's `central-answer-sig` of 04-crypto.md §4.15f; the hub hands it on unchanged, and the session's runner takes no value whose signature does not verify against the executor's device key.
+  - Large result: a sealed result above 256 KiB is no such value: its `result` is the seal to the boot key whose body names only the chunked form (`{"result": {"large": {"bytes", "parts", "sha256"}}, "type"}`, 04-crypto.md §4.15f kind `result`), next to the key item of its data key, and its parts travel over the archive channel (below).
+    Both are ciphertext: nothing the relay holds names the size or the `sha256` of the result.
+    A result is at most 64 MiB, so every result type has a path (`github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies).
+  - Effect: the hub records that the value came (metadata only), keeps it in the transfer relay for the session's device, names it in that device's `central.transfers` and hints `reconcile` to it.
+    The executor posts the `gitstate` and the `result` before it reports the operation's result event and steps, so a result event the session's device sees has both in the relay unless the hub lost them.
+    The session's device takes the `gitstate` first and holds it unapplied, hands the `result` to the guest, and writes the held values to its store only once the guest opened the result and imported its archive (05-runner.md §12.5).
+- Method and path: `POST /v1/device/central-transfers/peek` **(Target of ADR-538 §4b, step P4, not built)**
+  - Auth, right: device (the executor for `params`, the session's device for `check`, `gitstate` and `result`, else `404 not_found`)
+  - Answer: body `{operation_id, kind}` → `{sealed}` or `{items}` without taking it, or one of:
+    - `{pending: true}`: the hub's recorded request is open and no value came yet (a pre-check not answered, a result or a re-delivery not posted yet) - not a loss;
+    - `{lost}` with `params_lost`, `check_lost`, `gitstate_lost` or `result_lost`: the hub recorded that the value came but no longer holds it (a restart), or the executor named for it went offline or lost its certificate before it answered;
+    - `{gone: true}` for `result` or `gitstate` after a re-delivery: the executor answered `result_gone`, or 30 minutes passed since the hub recorded the request for re-delivery; the hub decides this, and only on this answer does the session's device fail the operation `answer_lost`.
+      For `gitstate` this can come only while the result is still undelivered, since the device takes the `gitstate` before it hands the result to the guest; on `gone` for `gitstate` or `result` the device drops the held values, hands no result, marks the repository's merge state unknown and never keeps a stale preparation (ADR-538 §4b point 4).
+- Method and path: `POST /v1/device/central-transfers/take` **(Target of ADR-538 §4b, step P4, not built)**
+  - Auth, right: as `peek`
+  - Answer: body `{operation_id, kind}` → `{}`: the receiver took the value it read with `peek` once it stored it or handed it on (the executor: once it kept the items sealed to itself for the execution; the session's device: once it holds the pre-check answer or the git metadata answer, or once the guest opened the result), and the relay drops it; a repetition changes nothing
+- Method and path: `POST /v1/device/central-transfers/redeliver` **(Target of ADR-538 §4b, step P4, not built)**
+  - Auth, right: device (the device the session of a handed-over operation that ended runs on now - after a move of the session the new one, else `404 not_found`)
+  - Answer: body `{operation_id, boot_key, boot_sig}` (the session's current boot key, signed by the requesting device, 04-crypto.md §4.15f) → `{}`: the hub records the request, its time and the requesting device (metadata only), lists it to the operation's executor in `central.redeliveries` with that `device_id`, hands `boot_sig` on and hints `reconcile` to the executor.
+    The executor verifies `boot_sig` against the key of exactly the device the entry names, from its own verified platform log, seals its own copy of the result anew to that key and answers it as `result` (04-crypto.md §4.15f, re-delivery), or answers `result_gone`; the operation does not run again.
+    With the result it seals its kept git metadata answer anew to the device key of that device and answers it as `gitstate`, signed as every answer.
+    The executor keeps its own sealed copy of a result and its git metadata answer at least 30 minutes after the operation ended, so a re-delivery asked within that time finds them.
+- The archive channel **(Target of ADR-538 §4b point 3, step P4, not built; D-538-6 decided as option (a))**: not a route of the hub.
+  - Where: the central executor's TLS front, beside the relay (`RELAY_URL` of ADR-538 §3a); the hub hands no byte of it and sees only metadata (operation, kind, size).
+  - Address: the executor reports the URL of its channel - its setting `ARCHIVE_URL`, beside `RELAY_URL` - in the outbox item `central_channel {url, at}` (§6.1, accepted only from a valid central executor).
+    Each report is appended as routing metadata and never changed or deleted (E-66), and the newest row per executor counts; the hub names it as routing metadata in the answer of `central-checks/route` (`channel`) and in the entries of `central.transfers`.
+  - Authentication: the session's runner signs every request with its device key (the `agent-request-v1` form of device requests), and the executor verifies it against its verified platform log.
+  - The executor signs every answer with its device key (`archive-channel`, 04-crypto.md §4.15f), and the runner checks that signature against the named executor's key in its verified platform log as well as the executor's central certificate and the TLS name of its front; a wrong address therefore gains nothing.
+  - What it carries: the parts of the chunked form of 04-crypto.md §4.15f, as they are; any other request is refused with `404`.
+  - Upwards it takes parts only of an operation the hub routed to that executor from that device or of a pre-check the hub named it for (`central.operations`, `central.checks`).
+  - Downwards it gives the parts of a result (an archive or a large result) or of a large git metadata answer (kind `gitstate`) only to the device that registered the operation, as the `operations` entry it executed named it, or to a device a `central.redeliveries` entry names for that operation.
+    After a move of the session that is the new device, which asked with `redeliver`; and it gives them only while the executor still keeps its copy of that result.
+  - Bounds: an archive at most 512 MiB, a large result or git metadata at most 64 MiB, parts of at most 1 MiB in order, one transfer per operation and direction at a time; a broken transfer is sent again from its first part.
 
 A valid central executor takes a function once its runner announces the feature of it (`Agent-Features`):
 `requests` (`central.requests`: `GET /v1/me/devices?purpose=` prefers it for every purpose but `request`, §4.1),
@@ -3532,6 +3632,7 @@ one of them is eligible for, online or not: a platform device that is none of th
 every executor of the owner is offline nobody measures; an owner no such executor is eligible for keeps the election
 of before, and a device of an organization stays a candidate as before; the runner devices hand their pending
 renewals over with the two endpoints above).
+Since step P4 a valid central executor also takes `revocation` (`central.revocation`): the runner devices of the platform hand the hashes of the GitHub tokens they minted to the executors that announced it, with the two `minted-handovers` endpoints above, and such an executor revokes a token at GitHub on the owner's disconnect; without one nothing changes.
 The section `central` of `GET /v1/device/state` (§6.1) names the
 functions that run centrally now; a runner of a later step (P2-P4) stops doing what it names.
 The flag is the same for
@@ -3578,6 +3679,23 @@ the runners provision their sessions directly again and return to the relay once
 The operator names a central executor with
 `agent-hub platform central --device ID`, which signs the certificate at the head of the platform log it verified
 itself.
+
+**The operation protocol** (Target of ADR-538 §4b, step P4, not built; `limits.api` 6): this paragraph and the routes above marked so describe the target, and until they are built no operation is handed over.
+The content of a handed-over operation passes the hub only in the **transfer relay**, a store in the memory of the hub's process like the laptop bridge's (`agent_hub.hostbridge.relay`).
+It holds the items of a pre-check request for the executor (`params`), the executor's pre-check answer (`check`), its git metadata answer (`gitstate`) and its result (`result`), each signed by the executor where it comes from it, keyed by operation and kind, never written to a table and never opened by the hub, which checks only their form and size.
+Each item's content is sealed once under a data key, and that key to the one executor the hub named for the operation (04-crypto.md §4.15g, `central-checks/route`); the device chooses no recipient (rule E-76); every request and answer of the protocol stays within the default body limit of 1 MiB, so none is a large transfer of ADR-1191 §5.
+A value is read with `peek` and taken with `take` once the receiver stored or handed it on, as the laptop bridge's poll takes its parameters only after its transaction committed; it leaves the relay when taken, when its operation ends otherwise, or at the latest 30 minutes after it came, above the 29 minutes after which an accepted operation is no longer executed (ADR-798 §5).
+The hub records, as metadata, each request that waits for a value and when its value came, and answers `peek` from that record: `pending` while the request is open and nothing came, `lost` only when the value came and the relay no longer holds it or the named executor was lost, and `gone` as the route says; a device applies no time of its own (rule E-76).
+A restart of the hub loses what it held, and the outcome depends on whether the operation ran, as with the laptop bridge's `params_lost` and `answer_lost`:
+
+- `params` or `check` lost: nothing ran; the executor answers the pre-check `params_lost`, or the session's device fails the pre-check `check_lost`, both retryable;
+- `result` or `gitstate` lost: the operation ran and is never failed as retryable; the session's device asks for both again (`redeliver`) with the session's current boot key and its signature, and the executor answers both from its own sealed copies;
+- only when the hub answers `gone` does the session's device fail the operation `answer_lost`, whose message says that it ran and that its effect is checked before it is asked again; it then drops any git metadata it holds unapplied and marks the repository's merge state unknown.
+
+Every route of the protocol answers at once (ADR-1191); a party learns of a new value through the hint `reconcile` and its desired state and then reads it.
+The section `central` of `GET /v1/device/state` (§6.1, `api` 3) carries the fields of the protocol; each list is at most `PAGE` entries.
+Outcome reads and the branch keeper (ADR-538 §4b points 6 and 7): by rule E-88 the outcomes and obligations of merged pull requests come from the hub's state and the keeper runs on the hub ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9); this protocol adds no route or list for them.
+Who writes the keeper's merge commit is ADR-1316 D-4; only if it is the central executor do the keeper's archives (`keeper_export`, `keeper_import`, 04-crypto.md §4.15f) travel over the archive channel.
 
 ### 4.17 GitHub webhooks **(new, ADR-798 addendum 1)**
 
@@ -3659,7 +3777,8 @@ responsible person (`milestone.<state>`, `ref` `<milestone>:<seq>`).
 
 ### 4.19 Repository overview **(new, ADR-1035; feature `repo_overview`)**
 
-The watched repositories of an organization and the state the central executor keeps of them (`agent_hub.repos`).
+The watched repositories of an organization and the state the central executor kept of them (`agent_hub.repos`).
+The device reader that wrote that state (`GET /v1/device/repo-overview`, `POST /v1/device/repo-overview/{watch}` and the device hint `repo_overview`) is removed (ADR-1137 §9); the stored rows stay (E-66) and nothing writes them any more.
 While the feature is off the routes do not exist (`404`).
 Names and pull request bodies are sealed under the workgroup
 key (`04-crypto.md` §4.11c); the hub counts the clear states.
@@ -3669,7 +3788,7 @@ key (`04-crypto.md` §4.11c); the hub counts the clear states.
   - Answer: `{watches:[{id, wg_id, epoch, sealed, added_by, added_at, read_at, read_error}], max}` the active entries of the workgroups the caller reads, oldest first (read resource `org.repo_watches`)
 - Method and path: `POST /v1/orgs/{org}/repo-watches`
   - Auth, right: browser, `org:admin`
-  - Answer: `{id, wg_id, epoch, sealed}` (the ID made by the client, the name bound to it) → `{id}`; a workgroup of another organization or an epoch the workgroup does not have `400 params_invalid`, beyond 50 active `quota_exceeded`, an ID that exists `409 id_conflict`; audit `repo_watch.add`; live frame `repo_overview`, hint `repo_overview` to the reader
+  - Answer: `{id, wg_id, epoch, sealed}` (the ID made by the client, the name bound to it) → `{id}`; a workgroup of another organization or an epoch the workgroup does not have `400 params_invalid`, beyond 50 active `quota_exceeded`, an ID that exists `409 id_conflict`; audit `repo_watch.add`; live frame `repo_overview`
 - Method and path: `POST /v1/orgs/{org}/repo-watches/{id}/remove`
   - Auth, right: browser, `org:admin`
   - Answer: `{}` → `{id, removed:true}` (the row and everything read for it stay, E-66); an unknown or ended entry `404 not_found`; audit `repo_watch.remove`
@@ -3820,10 +3939,17 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `cause.former` - only for a session that ran on an access before - names that access (`subscription`, `api_key`, `operator`, `platform`), why the session leaves it (`why`: `exhausted`, `removed`, `unusable`, `released`, `model`) and, only with `exhausted`, until when it is used up (`until`, else null): the fields the runner renders the continuation sentence from (ADR-081 §5);
     `source` names the access of that kind - `own` the owner's own record, `shared` the further subscription `subscription_id`, `file` the token file `file` of this device; none for `platform` and without a kind; `kind` null: the session gets no access, `cause.reason` says why;
     `wait`: nothing the session may use is free, a main session with a kind starts on that access and waits until `wait.until`.
+    With `cause.reason` `urgency_hold` (ADR-1148 §4) the urgency rule holds the main session on the organization's subscription the order names: `wait.until` is then the time of the hub's next look, not a release, `dfx_choice` is false, and the runner carries it out like every wait.
+    A hold begins and ends only in a decision of the hub after every answer (ADR-1148 §4 point 4): a request or device call that makes it due leaves it to the notification worker, so it begins or ends up to that worker's delay after the request, at the latest at the next pass of the periodic review (60 s).
     `wait.until` is the release plus an offset of the session's own of up to 120 s (ADR-818 §6, "Amendment 2026-12-15"), or for an access whose release nobody knows the time of its next try plus that offset.
+    The next look of a hold by urgency (ADR-1148) carries the same offset.
+    `cause.trigger` `urgency` names a decision the hub made again because the task's urgency changed (`PUT /v1/tasks/{task}/fields`, while the switch `urgency_quota_pause` is on).
+    The request only records the change (signal `urgency.changed`), and the hub decides right after the answer on its notification worker (`agent_hub.urgency.signals`, ADR-1191 §4).
+    When that decision moves a session to another access, the notification `model.switched` of the task's owner is published after its commit.
+    Only that decision, for a raise, ends a hold at once when the figure reaches the new urgency's threshold; every other decision ends it by the figure after the minimum hold of 15 minutes (ADR-1148 §3).
     A runner that announced the feature `model.access_order` provisions exactly the ordered access after its own check, never another one, and reports a refused order as `access_refused`; without the field - a session the hub has not decided for, a hub with `subscriptions.api` below 6 - such a runner starts and resumes the session on no model access, and it fails with `access_order_missing`.
     An order made for such a runner is a placement that counts for the next choice; an order for an older runner, which reads past the field and still chooses itself, is recorded as not applied.
-    A new order is announced with the hint `reconcile`)`}],pending_prompts:[{task_id,session_id,scope_id,scope_seq,event_id}],delivered_prompt_event_ids:{session_id:[event_id]}` (last 100 per active session)`,requests:[{request_id}],pings:[{ping_id,session_id,kind,level,ref,created_at}]` (undelivered rows of
+    A new order is announced with the hint `reconcile`)`}],pending_prompts:[{task_id,session_id,scope_id,scope_seq,event_id}],delivered_prompt_event_ids:{session_id:[event_id]}` (last 100 per active session; `pending_prompts` withheld from a device below the minimum runner version, §4.6.5)`,requests:[{request_id}],pings:[{ping_id,session_id,kind,level,ref,created_at}]` (undelivered rows of
     `session_ping`)`,credentials_changed:[owner_id],rotation_pending:[…],github_defaults:[{scope,scope_id,identity_id}],github_enablement:[{identity_id,wg_id}],quota_poll_owners:[owner_id],platform_budget:{usd_per_org_day,spent_today_by_org}|null,model_fallback:{api:5},dfx_keys?:{requests:[{request_id,org_id,device_id,device_kem,headroom_usd}],keys:[{key_ref,org_id,device_id,headroom_usd,disabled,revoke}]},dfx_key_held?:[{org_id,key_ref,envelope,issuer_device_id}],prompt_queue?:{via_agent:[event_id],withdrawn:[event_id]},restore_reports?:true,contexts?:{api,max_object_bytes,log_max_object_bytes,exclude?},hub_time}`;
     `contexts`: the hub's limit of one checkpoint (`log_max_object_bytes` is still sent for older runners and bounds nothing since 2026-12-12, ADR-080 addendum of 2026-12-12), its rule of what a checkpoint leaves out (`exclude`, ADR-072 addendum 2026-12-12: the hub stores no pictures;
     the runner passes it on with every export order to a guest with `CHECKPOINT-EXCLUDE` and orders none without it), and the sign that it takes `size` with a chunk upload and refuses an object declared above its limit at the first chunk (ADR-111, addendum "a refused checkpoint stores nothing"; a runner sends `size` only to a hub that sends it); `contexts.api` 1: the limits and `size` alone;
@@ -3878,6 +4004,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `api` 2 since step P2: the function `measurement` and `renewals`), sent to every active device: `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization),
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
     at most 8), `platform_head` for a central executor the `seq` of the hub's stored platform-log head (it refuses a hand-over whose sender its copy shows decertified or whose signature fails only once its verified copy reached it).
+    Since step P4 also `minted` for a central executor: the hashes of minted GitHub tokens runner devices handed to it that it did not confirm (`[{handover_id,device_id,owner_id,ref,sealed,sig}]`, oldest first, at most 8; 04-crypto.md §4.15h), and the function `revocation`; an older runner ignores both.
+    `relay?` for a central executor that announced `central.relay`: `{sessions}` (ADR-538 §3a, §4.16a).
+    Target of ADR-538 §4b (step P4, not built; this line names what is built): `api` 3, with `limits.api` 6, adds the fields below, each list at most `PAGE` (500) entries, oldest first, and a runner before it ignores them.
+    Every entry of `operations` names `handover` (the registration's mark), `boot_key` and `boot_sig` (null without `handover`; 04-crypto.md §4.15f);
+    `checks` for a central executor the open pre-check requests the hub named it for (`[{operation_id,session_id,device_id,type,at}]`);
+    `redeliveries` for a central executor the results the session's current device asked for again (`[{operation_id,session_id,device_id,boot_key,boot_sig,at}]`, `device_id` the device that asked, against whose key the executor verifies `boot_sig` and to which alone it gives the result's parts);
+    `transfers` for the device of a session the values that came for it - answered pre-checks, git metadata answers and posted results, also re-delivered ones and `result_gone` (`[{operation_id,kind,executor_id,channel,at}]`, `channel` the executor's archive channel as routing metadata).
+    The outcomes, obligations and the branch keeper of merged and open pull requests are no fields of this section: they are the hub's own by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9).
     Each absent: nothing of it
 - Endpoint: `POST /v1/device/platform-join` **(ADR-471)**
   - Right: device
@@ -4105,12 +4239,6 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `PUT /v1/device/tasks/{task}/monitor/interval` **(ADR-940 P2)**
   - Right: device:wg
   - Request → Response: `{operation_id, interval_s}` → `{interval_s}`: the outcome of an open `monitor.configure`; `409 monitor_off`; audit `monitor.update {interval_s}` by the device when it changed
-- Endpoint: `PUT /v1/device/monitor/notices/{notice}` **(ADR-940 P3)**
-  - Right: device:any
-  - Request → Response: `{notices: [uuid, 1-100]}` → `{}`: the device of the owner's hosted orchestrator's live main session delivered the listed notices of the owner's monitors (a brake, stale, recovered or the end of a turn after a wake or the owner's own orchestrator's prompt;
-    ordered only while the owner has a hosted orchestrator) as **one** prompt of the platform (cause `monitor`, no content but each task's number and its latest event); `{notice}` is the newest of them and is among `notices`.
-    The section `monitor` of the device state lists, for the owners whose orchestrator session is live on that device, the newest undelivered notice of each task until then (`notices: [{notice_id, task_id, task_number, event, session_id}]`); each listed notice is delivered with the older undelivered notices of its task it superseded.
-    Another device, an unknown notice, notices of several owners or a path outside `notices` `404`; a repeat changes nothing; audit `monitor.notice {notice_id, event, delivery_id, superseded}` per listed notice
 - Endpoint: `PUT /v1/device/tasks/{task}/modes/{mode}/driver` **(KOR-75)**
   - Right: device:wg
   - Request → Response: `{driver: {step, counters, next_at, at}}` → `{on}`: the driver state as metadata while the mode is on (an older report changes nothing; a new step name is audited `task.mode_driver`); the device state section `task_modes {api, tasks}` carries the modes and the last reported state of the tasks of the device's live sessions
@@ -4124,14 +4252,6 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device:wg
   - Request → Response: → `{task_id,session_id,linked_by,sealed,created_at,outcome,outcome_at}` as `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, for a workgroup the device is assigned to; any other workgroup, and an unknown or malformed epoch or tag, `404 not_found`.
     The CI area of a runner opens `sealed` with the workgroup key and takes only a link a session registered: the attribution of a pull request another device's session created (16-ci-runners.md §18.6); read audit `read.device.pr_link`
-- Endpoint: `GET /v1/device/repo-overview` **(ADR-1035)**
-  - Right: device, `device` (platform devices only, else `403 forbidden`)
-  - Request → Response: `{entries:[{watch_id, org_id, wg_id, epoch, sealed, added_by, open:[{tag, epoch, sealed}]}], refresh_s, live_refresh_s, min_interval_s}`:
-    the watched entries of every organization whose reader the device is (the online valid central executor with the smallest ID that announced `central.repo_overview` and is an active member, §4.16a), with the pull requests the hub holds open and the timing the device follows; every other device `entries: []` (read resource `device.repo_overview`)
-- Endpoint: `POST /v1/device/repo-overview/{watch}` **(ADR-1035)**
-  - Right: device, `device` (the entry's reader, else `404 not_found`)
-  - Request → Response: `{read_at, snapshot?:{private, open_issues, branches}, pulls?:[{tag, state, class, draft, release, counted, ci, mergeable, review, epoch, sealed, fp, links}], error?}` → `{changed}` (at most 500 pull requests per report: a larger read is sent as several reports, the snapshot with the first;
-    a body or link tag under an epoch the workgroup does not have `400 params_invalid`): a version only on a change (also of the link tags alone), the older one kept (`superseded_at`), every change appended (`hub.repo_change`); the entry's `read_*` updated; a changed answer sends the frame `repo_overview` (§5)
 - Endpoint: `GET /v1/device/github-events?after=` **(ADR-798 addendum 1)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: `{events:[{seq, event, action?, epoch?, sealed?, received_at}], next, more, epoch?, hooks:[{owner, delivered_at?}]}`: GitHub's webhook deliveries after `after`, their routed fields `{head_sha, number, repo, state}` only sealed for the platform key of `epoch` (`04-crypto.md` §4.15;
@@ -4156,6 +4276,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     They are `unread` until the device read them on the hub's order (`read_reviews`: while none were read for the link, and while its obligation waits for its reviews or its instruction, at most 10 links per answer), and both `none` for a base whose rule asks no A38 reviews.
     Read facts that are not complete and clean open an obligation of the link (`hub.merge_obligation`); `unread`, `none` and an item without `reviews` (an older runner) open none.
     `obligation` = `{id, state, instruct, session_id?}` for a link that has one: `state` `review`, `fix` or `met`; `instruct` while no `instructed` was reported for it, with `session_id` the session the device hands the instruction to (the task's newest main session on the reporting device); the device then names it in `instructed`.
+    By rule E-88 the outcomes and obligations of merged pull requests come from the hub's own state and the hub writes the instruction ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P4); the central executor reports none of them (ADR-538 §4b point 6).
     Then, per task, the system's completion (`agent_hub.tasks.completion`, ADR-387): an open task whose pull requests all ended, on which no agent works and nobody is asked (attention `done` or `blocked`,
     no session running or starting) and which nobody reopened since its last outcome arrived is closed like `POST /v1/tasks/{task}/close` with `completed_by` `system` and audit `task.close {by:"system", reason:"pulls_done", pulls, epoch, tag, outcome, at}` (the number of its pull requests and the link of the last that ended).
     `task` = `{task_id, state}`: `completed` (booked by this request), `closed` (already closed) or `open` with `waiting` `pulls_open`, `agent` or `reopened`.
@@ -4242,6 +4363,20 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     An order of another device's session, or one that is unknown, is `404 not_found`; an outcome of an order that is not open, or a repeated `handed`, changes nothing and answers its state.
     While another request holds the order's pull request longer than 50 ms (ADR-1088 §14) it answers `503 unavailable` with `Retry-After: 1` and takes nothing; the device reports the outcome again with its next fetch.
     Audited `pr.auto_fix {pull_id, event, order_id, reason, code}` (actor the device); counted as `agent_auto_fix_total{event}`; while the switch is off the route does not exist (`404`).
+- Endpoint: `GET /v1/device/notices` **(ADR-1316 P4)**
+  - Right: device:any
+  - Request → Response: → `{notices:[{id,kind,session_id,prompt_id,text,line,covers}]}`: the open notices the calling device is to hand to sessions it runs, with the hub's text: the device writes no text (rule E-88).
+    `kind` `monitor`: the notices of the owner's monitors to the owner's hosted orchestrator (ADR-940 §7), for the owners whose orchestrator's newest main session is live on the device.
+    They are one prompt per session naming each task's number and its latest event (`text`, ending with the line that it is a notice of the platform), keyed by its newest notice (`id`); `covers` lists the newest undelivered notice of each task that the prompt carries.
+    `prompt_id` is the same for every hand-over of the same notice (a UUIDv7 with the key's time and bits of SHA-256 over `monitor.notice:<id>`), `line` the sender line the device shows with it.
+    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
+    A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
+- Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**
+  - Right: device:any
+  - Request → Response: `{kind,outcome,session_id,covers,code?}` → `{state}`: `delivered` delivers the notices of `covers` with the older undelivered notices of their tasks they superseded (audit `monitor.notice {notice_id, event, delivery_id, superseded}` per notice of `covers`).
+    `held` (the session cannot take a prompt now) and `refused` (the guest refused it, with its `code`) change nothing: the notice stays listed (`state` `open`) and is never dropped.
+    A notice no live orchestrator session of the calling device takes now, another `session_id`, an unknown notice, notices of several owners or a path outside `covers` `404`; a repeat changes nothing.
+    A device below the minimum runner version still reports the outcome of a notice it was handed before.
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
   - Right: device:wg
   - Request → Response: `{ids:[uuid]}` (1–100: the auto-merge attempts the device holds rows of that are not reported yet, its oldest first) → `{settled:[uuid]}`: of the IDs asked, in the order asked and each once, those the hub no longer awaits - no pull-request link is `merging` with the attempt any more (`hub.auto_merge_state.attempt`, `agent_hub.automerge.store.settled`):
@@ -4378,6 +4513,13 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     the hub lists `orchestrators` step `restore`, hints the device `session.orchestrator` when the report makes it list one, and the hosted orchestrator's status is `connecting`) or `lost` (missing with nothing kept, or still `missing` after `RESTORE_BOUND_SECONDS` = 1800 s of ordered restore,
     counted only while the session is `working` or `idle` from the later of the hub's time of the first `missing` report and the session's last resume, `vm_claim_missing_since`; a paused session is never revoked by the bound: the agent is revoked `session_ended`, its streams closed, the device hinted `session.orchestrator`; without a further report the hub's job `agents.restore_bound` does it);
     the device view `GET /v1/device/sessions/{id}/orchestrator` names the stored claim as `pairing.claim` (`11-agent-access.md` §11)
+- `item_kind`: `relay_key` **(ADR-538 §3a)**
+  - Body: `{session_id,boot_key,at}` (`boot_key` b64u of 32 bytes, the public boot key the session's guest named in its newest start or resume answer; sent by a runner that announced `model.relay`)
+  - Effect: for a session that runs on the reporting device (`device:session`; an unknown session `404 not_found`, one of another device `403 forbidden`, a malformed key `params_invalid`): appended to `hub.relay_key` with the device and `at` (no later than the hub's time), never changed or deleted (E-66); the newest row of a session counts (`agent_hub.central.relay.record_key`);
+    a key that is new for the session (another device or another key than its newest row) hints `reconcile`, after the commit, to the online valid central executors that serve the relay (`executors_to_tell`), so they seal its grant at once (§4.16a)
+- `item_kind`: `central_channel` **(Target of ADR-538 §4b, step P4, not built)**
+  - Body: `{url,at}` (the URL of the central executor's archive channel, its setting `ARCHIVE_URL`)
+  - Effect: accepted only from a valid central executor (any other device `403 forbidden`): stored as routing metadata of that executor, appended and never changed or deleted (E-66); the newest row per executor counts and is named in `channel` of the answer of `POST /v1/device/central-checks/route` and of the entries of `central.transfers` (§4.16a)
 - `item_kind`: `audit`
   - Body: `{action,result,task_id?,session_id?,target_kind,target_id,detail}` (closed list `contracts/enums/outbox-audit-actions.json`: `hook.denied`, `read.session.<tool>`, `ping.delivered` (for a hub ping, `whiteboard.entry`, also marks the `session_ping` row delivered;
     the runner's own `subagent.finished`/`operation.finished` pings are audited without a hub row, KOR-07), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `session.context_restored`,
@@ -4412,6 +4554,13 @@ and the audit `session.model_switched` itself, with the access order it makes (`
 that obeys the orders sends neither the model-quota `session_wait` nor an audit item with that action (the GitHub
 quota wait, `cause:"github_quota"`, and the continuation after a model error, `cause:"model_retry"`, stay the
 runner's).
+The hub also writes the audit rows of the urgency rule itself (ADR-1148 §8; actor `hub`, with the task and the session, no outbox item).
+`session.urgency_held` `{urgency, threshold, variant, free_percent}` is written when it holds a main session, `session.urgency_released` `{cause, free_percent, held_seconds}` when it releases one (`cause`: `figure`, `urgency`, `no_figure`, `switch_off`, `access`, `quota_wait`, `ended`).
+`figure` is the figure at the threshold of the task's current urgency after the minimum hold; `urgency` is a raise whose threshold the figure reaches, in the decision made for that change, or a task that is `urgent` (ADR-1148 §3).
+`switch_off` is written by the job `urgency.sweep` for every open hold of a live session while the switch `urgency_quota_pause` is off, or by a decision that meets an order still held then (ADR-1148 §9).
+The audit chain holds no fractions: `threshold` is an integer, `free_percent` is text with two decimals, cut off (`"5.99"` for 5.999, so a figure below its threshold never reads as the threshold), null in a release where the hub read no figure, and `held_seconds` an integer.
+No figure is read for the causes `no_figure`, `switch_off`, `access`, `quota_wait` and `ended`, and for `urgency` of a task that is `urgent` now; a raise to `low`, `normal` or `high` carries the figure, as `figure` does.
+The continued turn after a release keeps the runner's audit `session.continued` with the cause `model`.
 
 **Accepted for compatibility, no longer current** (ADR-818 §7 and §14 step 5: an old runner towards a new hub).
 A
@@ -4498,6 +4647,9 @@ on every connection; a runner whose feature set changes while connected (its log
 with the next one.
 `log.admit` (ADR-060): the runner verifies `admit` and `user_certify`/`user_decertify`; an
 `admit` batch is refused with `409 peer_outdated` (`detail.devices`) while an active device of the org lacks it.
+It carries `Agent-Runner-Version: <version>`, the runner version of the runner's release (a whole number from 1, no sign, no leading zero; KONZEPT E-89, ADR-1299).
+The hub stores it on every connection in `device.runner_version`; a missing or malformed header stores none, which counts as below every minimum.
+A device whose runner is below the version the hub release expects gets no new work (no session, move, child, handed operation or new device request, which `POST /v1/device-requests` refuses `409 peer_outdated`), and `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` serve `runner_version` per device (`{state, running, expected}`, `state` `ok` or `below_minimum_version`).
 It may also carry `Agent-Device-Name: <percent-encoded UTF-8>`, the hardware name the runner proposes for its device
 (a Mac: model and chip, "Mac Studio M5 Ultra"; Linux: maker and model; else the host name; 1–100 code points, one
 line).
@@ -4514,9 +4666,9 @@ Hints from hub to device (JSON frames `{"type":…}`): `hello {hub_time}`, `reco
 scope_id,scope_seq,via_agent?}`, `events {scope_id,scope_seq}`, `log {org_id,seq}`, `wraps {}`, `credentials {owner_id}`,
 `request {request_id}`, `ping {org_id,wg_id?,task_id?,level,entry_id}`, `decertified {}`, `browser {session_id}` (someone watches the session's browser, KOR-44: start the live frames),
 `github_events {}` (platform devices only: GitHub's webhooks delivered something new, read `GET /v1/device/github-events`,
-ADR-798 addendum 1), `repo_overview {}` (the reader of an organization's watched repositories: the list changed, and on every connection of
-a platform device that announced `central.repo_overview`; read `GET /v1/device/repo-overview`, ADR-1035), `fix_order_now {}` (ADR-1088 §6, feature `auto_fix_conflicts`: the hub made or
-re-opened an order to fix a merge conflict for a session of the device: read `GET /v1/device/fix-orders`).
+ADR-798 addendum 1), `fix_order_now {}` (ADR-1088 §6, feature `auto_fix_conflicts`: the hub made or
+re-opened an order to fix a merge conflict for a session of the device: read `GET /v1/device/fix-orders`), `notice_now {}` (ADR-1316 P4: the hub ordered a notice for a session of the device: read `GET
+/v1/device/notices`).
 Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce).
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP.
@@ -4788,11 +4940,13 @@ Integers reject booleans.
   - Result: `{entity_kind,entity_id,metric,points:[[ts,value]]}` – a monitoring series of an entity of a readable workgroup (≤ 1000 points)
 - Tool: `get_subagent_result`
   - Arguments: `{session_id,wait_seconds?≤30}`
-  - Result: `{session_id,state,final_text?,finished_at?,instruction_id?}` – only for child sessions of the calling session; answers the child's newest instruction (ADR-088 §1): `working` (or a start state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at` (end of that turn) and `instruction_id` once that turn ended;
+  - Result: `{session_id,state,final_text?,finished_at?,instruction_id?,reason?,cause?}` – only for child sessions of the calling session; answers the child's newest instruction (ADR-088 §1): `working` (or a start state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at` (end of that turn) and `instruction_id` once that turn ended;
     `stopped` with `final_text` of the last turn, `finished_at` and `instruction_id`; `failed` with `finished_at`.
     `final_text` = last assistant message of the turn (≤ 64 KiB); empty when read an hour or more after the turn ended (watch window and outbox retention, `05-runner.md` §2.3); for a child on another device (ADR-631 §7) readable while the child lives and empty from an hour after it ended (`05-runner.md` §13).
     `wait_seconds` (30 when absent) waits for the end of the newest instruction's turn or of the child; an answer while that turn waits or runs carries `wake?` for a main session (WAKE-NOTE): it gets a prompt when the turn ends, so with nothing else to do it ends its turn instead of asking again (`05-runner.md` §9 "Wake").
     A child on a guest before ADR-088 answers the former shapes (no `instruction_id`, `final_text` only once `stopped`)
+    A failed child and a child that waits because a device refused it for capacity carry `reason?` (`{code, detail?}`) and `cause?` (one sentence) for a guest with SUBAGENT-RETRY; with the first child's ID the tool answers the hub's newest attempt of a refused child (`05-runner.md` §13)
+    The `cause` of a waiting child with the hub's attempt listed says that the platform tries it again on another device; of one the hub has not decided about yet, only that the hub has not decided yet whether another device takes it
 
 The work VM tools (`workvm_*`, `13-work-vm.md` §3) and the platform browser tools (`browser_navigate`,
 `browser_snapshot`, `browser_click`, `browser_hover`, `browser_type`, `browser_select`, `browser_press`,
@@ -4864,9 +5018,9 @@ all others → `{}`.
 → `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused}}` (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
-`github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `params_invalid` when its registration names no
+`github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `runner_outdated` when its registration names no
 `label_ci` (the facts the device read at GitHub, in plaintext, sent only to a hub with `limits.api` 2: the hub never
-sees the parameters, so it fails closed, with a code an older runner knows) and with `label_forbidden` when
+sees the parameters, so it fails closed; a device that did not announce `code.runner_outdated` reads `params_invalid`, a code every runner knows, `agent_hub.compat`) and with `label_forbidden` when
 `requested` is not `false`, `present` is not `true` and `review1` is not `true`; H3b one review comment of a kind per
 head (ADR-1145): a type that can write a review comment (`github.comment`, `web.request`) is `rejected` with
 `params_invalid` when its registration names no `review_once` (`{review,run,head,defects,blocks_merge,posted,pull}`, read at GitHub,
@@ -4875,7 +5029,7 @@ ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 20
 `defects`, `posted` or `pull` is `null`, or a posted review of the same kind and head has the same result (`defects`,
 for a second run also `blocks_merge`; a Review 2 with `blocks_merge` false clears an older blocking one) or an unknown
 `defects`, or (after H5) another accepted operation that has not failed holds the same pull request, head, kind and result (`hub.review_claim`); H3c a release (ADR-695 addendum of 2026-12-14): a `github.merge` is
-`rejected` with `rights_denied` when its registration names no `merge_release` (`{base_release,head_release}`, sent only
+`rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `rights_denied`) when its registration names no `merge_release` (`{base_release,head_release}`, sent only
 to a hub with `limits.api` 5) and with `merge_release_base` when either fact is not `false`; H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
 `dedupe_slot` (`wg_id`,`epoch`,`tag`) held by an operation in `accepted|executing|succeeded` whose slot has not
 expired → `duplicate`; H6 accept: take the slot with `expires_at = now + window`.
@@ -4978,6 +5132,15 @@ names it as `executor_id` (null: the session's device executes it), so a client 
 of that author.
 Without such a pair, for a device of an organization (D-538-1) and for an
 older runner the session's device executes it as before; registration, rights and dedupe do not change.
+The hand-over per session (Target of ADR-538 §4b, step P4, not built; this and the next eight lines describe the target, and until it is built the routing above holds as it is).
+Sent only to a hub with `limits.api` 6, a registration names `handover: true`, the session's `boot_key` and the device's signature `boot_sig` over it (04-crypto.md §4.15f) only for a session whose guest reported a boot key and runs the guest change `ADR-538-P4-transfer`, and only after the central executor's pre-check answer (§4.16a).
+The hub stores `boot_key` and `boot_sig` with the operation and hands both to the executor, which seals nothing to a key whose signature does not verify against the session device's key in its own verified platform log.
+From `limits.api` 6 the hub routes an operation to a central executor only when its registration names `handover: true` and the registering runner announced `central.handover`; a registration without it stays with the session's device.
+A handed-over operation goes to the executor the hub named in its route (§4.16a, `central-checks/route`) and that answered its pre-check, which kept the parameters and the archive of that request for the execution; when that executor no longer serves the session, the operation is `rejected` with `params_lost` (nothing ran, retryable).
+The registration carries no content; the operation row keeps `boot_key` for the executor's result.
+The facts of H2a, H3a, H3b, H3c and H4c of a handed-over operation come from the central executor's pre-check answer (§4.16a, `POST /v1/device/central-checks`) instead of the device's own reads at GitHub; the checks and their order do not change.
+A handed-over operation's whole result reaches the session sealed to its boot key (04-crypto.md §4.15f) through the transfer relay, signed by the executor; the result event keeps the stored form (§10), and the session's git metadata comes back sealed to the device's key (kind `gitstate`), never in the stored form.
+Above 256 KiB and for an archive only the seal and the key item go through the relay, and the parts travel over the archive channel between the session's runner and the central executor (§4.16a).
 A task that moves (ADR-631; no gate since ADR-1284): while a release mark of the task's
 main session is open, or the session is `stopping` with `device_short` and no person asked to stop it
 (`session.control` `stop`; after a person's stop operations are accepted, §4.6.3), every registration of the task's
@@ -5136,7 +5299,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     where the repository's `CONTRIBUTING.md` requires them, ADR-702 amendment of 2026-12-14 (`section_missing`, `docs_only_impact`, `title_prefix`; a file list that does not read is `upstream_error`);
     each section shows every line its `CONTRIBUTING.md` names for it (the lines `Lines of`, those of the pull request template) once as `- <name>: <answer>`, with an answer that is no placeholder and a `none` with a reason of at least three words,
     a Markdown-only pull request only in a `Depends on` it shows, ADR-702 second amendment of 2026-12-14 (`section_line_missing`, `section_line_repeated`, `section_line_empty`, `section_line_none_reason`, each naming every line it concerns);
-    `params_invalid` pointer `/params/body` or `/params/title`, message `comment_rules=<codes>: …`); head not protected; `draft` default from settings
+    `params_invalid` pointer `/params/body` or `/params/title`, message `comment_rules=<codes>: …`); head not protected; `draft` default from settings;
+    an effective `draft` other than `true` (also from `pr_draft_default` false) is `rights_denied` with `ready_rule=new_pull_not_draft: …` and the pointer `/params/draft`, after the text rule: a new pull request is always a draft (ADR-1298)
   - Dedupe fields: repo, head, base
   - Window: 7 days; additionally, if the executor finds an open PR with the same head/base at GitHub, the operation ends `succeeded` with that PR and `result.existing:true`, and MCP reports `status:"duplicate"` - unless the session opened it itself:
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without getting the answer, then without `existing` (05-runner.md section 12.1); CI counts only a result without `existing` (16-ci-runners.md section 17.3)
@@ -5200,6 +5364,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     Markdown-only is read from `GET /repos/{r}/pulls/{n}/files` (at most five pages; a list past them is cut) checked against the pull request's `changed_files` (a shorter list may be cut: not Markdown-only);
     500 or more `changed_files` are not Markdown-only without a read (the guard's ceiling, `readme_only.MAX_FILES`); a release pull request of the release automation (`develop` → `staging`, `staging` → `main` from the repository's own branch, opened by a bot) is exempt;
     a rule or file list that cannot be read is `upstream_error` (`FILES_UNREADABLE` for the files), a pull request GitHub does not know whose rule needs the sections `not_found`; `draft` `true` turns the pull request into a draft, `false` marks it ready for review;
+    `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
+    (Review 2 with `defects` 0 and the base's `review2_model` where the approval policy names one; `one_review_authors` waives nothing), never on a repository whose trusted `.github/pr-guard.json` sets `lifecycle.enabled` and `lifecycle.auto_ready`;
+    otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`guard_owns_ready`, `guard_unreadable`, `review_unreadable`, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)
   - Dedupe fields: – (setting values is idempotent)
   - Window: –
@@ -5345,7 +5512,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Hub check H3c (ADR-695 addendum of 2026-12-14): the hub refuses a release with `merge_release_base`, because a person merges releases.
     A release is a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base.
     The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.
-    A fact that could not be read refuses as well, and a merge without `merge_release` is refused with `rights_denied`.
+    A fact that could not be read refuses as well, and a merge without `merge_release` is refused with `runner_outdated`, which a device that did not announce `code.runner_outdated` reads as `rights_denied`.
     Right before the merge call the executor merges only while base and head are the branches the pre-check read (`merge_outdated` otherwise).
   - Dedupe fields: repo, number, head_sha
   - Window: 24 h
@@ -5671,7 +5838,9 @@ A result another device stored reaches a session in its stored form: the origina
 request whose patches were left out `truncated` - the stored form sets it -, a job's excerpts empty and `cut`, a
 `host.file` read's content empty while `bytes` keeps its size, a `tail` that says the output stayed on the device that
 ran it).
-An operation routed to a central executor (§4.16a) would reach its session only through the hub: before the runners hand such operations over (ADR-538 step P4), its content needs a path through the hub's memory like the laptop bridge's (`hostbridge.relay`).
+An operation routed to a central executor (§4.16a) would reach its session only through the hub; no runner hands such operations over before step P4 is built (target of ADR-538 §4b, not built).
+With that step it would reach its session in two parts: the stored form as the result event, and the whole result sealed to the session's boot key (04-crypto.md §4.15f) through the hub's transfer relay, which keeps it in memory only, or, above 256 KiB, over the archive channel to the central executor.
+The executor would keep the whole result only in its own store, sealed to itself, and the git metadata the session's device keeps - whose preparation of a merge holds the literal lines of its conflict markers - would come back sealed to the device's key through the relay, never as fields of the stored form (E-67).
 Events written before 2026-12-12 keep their content (E-66); the contracts accept both forms.
 
 - Kind: `org.profile`
@@ -5785,6 +5954,8 @@ the host operations of ADR-904 stages S4a and S4b), `label_forbidden` (the opera
 `vm_size_invalid` (a `workvm.request`, `test.run` or a work VM tool that must obtain a VM names no cores and no declaration with `cpus` while the hub names no default `default_cpus`, a declaration without cores, names cores that are no size of the table of the device's class, a size name, or a RAM or disk that does not follow from the cores).
 With the hub's default such a request without a size gets 1 core; the runner refuses an invalid size before any other check (`13-work-vm.md` §2).
 `merge_release_base` (the hub refuses a `github.merge` of a release, which only a person merges: a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base, also when its base or head cannot be read; ADR-695 addendum of 2026-12-14).
+`runner_outdated` (the hub refuses a registration of a runner older than its release that does not send what the hub needs to judge the operation; only to a device that announced `code.runner_outdated`, with `runner_outdated: {needs}`; `contracts/changes/RUNNER-OUTDATED.md`).
+Every other device reads for it the code of the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`), also in its lists of operations.
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,

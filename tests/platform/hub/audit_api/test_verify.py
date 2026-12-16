@@ -1,7 +1,8 @@
 """U-HUB-audit (verification and checkpoints): `GET /v1/orgs/{org}/audit/verify` with the stored verification of the
-job `audit.verify` (ADR-1191) and the newest checkpoint, the full check `verify` of `agent-hub audit verify`,
-tampering in the database and in a copy, and the hourly checkpoint job (03-api.md section 4.11, 02-data-model.md
-section 2.9; R-6.7)."""
+job `audit.verify` (ADR-1191) and the newest checkpoint, also from a signed anchor on (ADR-063 §6); the full check
+`verify` of `agent-hub audit verify` (`verify_anchored`: every hash and link, or from the anchor on and the sealed rows
+before it), tampering in the database and in a copy, and the hourly checkpoint job (03-api.md section 4.11,
+02-data-model.md section 2.9; R-6.7)."""
 
 from __future__ import annotations
 
@@ -11,8 +12,9 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.audit import jobs
-from agent_hub.audit.chain import audit_hash, read_audit, verify_rows
+from agent_hub.audit import jobs, prune
+from agent_hub.audit.anchor import anchor_json
+from agent_hub.audit.chain import AuditRow, append_audit, audit_hash, read_audit, verify_rows
 from agent_hub.audit.checkpoint import checkpoint_signature_valid, newest_checkpoint
 from agent_hub.audit.jobs import CHECKPOINT_INTERVAL, hourly_checkpoint
 from agent_hub.audit.query import EMPTY_HASH, verify
@@ -54,6 +56,8 @@ def test_an_intact_chain_verifies(watch: Watch) -> None:
         "unverified": seq,
         "broken_seq": None,
         "swept": None,
+        "proof": "full",
+        "anchor": None,
     }
     watch.hub.flush_read_log()
     seq, digest = head(watch)
@@ -143,6 +147,8 @@ def test_an_empty_audit_has_the_empty_head(writer: psycopg.Connection[Any]) -> N
         "ok": True,
         "head": {"seq": 0, "hash": EMPTY_HASH},
         "checkpoint": None,
+        "proof": "full",
+        "anchor": None,
     }
 
 
@@ -169,6 +175,25 @@ def test_the_checkpoint_job_writes_one_per_hour(watch: Watch) -> None:
     assert third is not None
     with watch.hub.pool.connection() as connection:
         assert newest_checkpoint(connection, signer.key_id) == third
+
+
+def test_an_anchored_chain_verifies_from_its_anchor(watch: Watch, migrated_db: HubDatabase) -> None:
+    """ADR-063 section 6: the job verified the chain, then the legacy read rows went; the route answers what the job
+    stored after its next pass - from the anchor on, without a finding - names the anchor and says that the chain is
+    proven only from it on (the contract checks the shape of the answer)."""
+    checkpoint_now(watch)
+    with watch.hub.pool.connection() as connection:
+        for action in ("read.device.pull", "read.device.pull", "read.me"):
+            append_audit(connection, AuditRow(at=watch.now(), actor_kind="hub", action=action, result="ok"))
+    run_verify(watch.hub.app.state.hub)
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        applied = prune.apply(owner, watch.hub.config.signer(), watch.now())
+    assert applied.anchor is not None
+    run_verify(watch.hub.app.state.hub)
+    body = verification(watch)
+    assert (body["ok"], body["state"], body["broken_seq"], body["proof"]) == (True, "intact", None, "from_anchor")
+    assert body["anchor"] == anchor_json(applied.anchor)
+    assert body["verified"]["seq"] >= applied.anchor.seq
 
 
 def test_the_checkpoint_job_on_an_empty_audit(writer: psycopg.Connection[Any], hub_config: Any, clock: Any) -> None:

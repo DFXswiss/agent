@@ -252,6 +252,9 @@ Every authenticated read writes `read.<resource>` before its answer leaves the h
 A summary per reader and hour would drop which pages and filters were read within the hour - the
 query fingerprint is part of the read key on purpose (ADR-063 §3) - and would need a new decision against P6; the
 chain is never shortened (ADR-063).
+The one exception is ADR-063 §6 (the owner's decision of 2026-12-15): the production hub removes the rows of
+`read.device.pull`, `read.session.get_operation` and `read.session.get_subagent_result` from before their fixes once,
+and proves the chain from a signed anchor on.
 (Since the addendum of 2026-12-14 to ADR-063 §3 the position of a polled feed - `cursor` and `after` of the three
 feed routes - is left out of that fingerprint: it names no filter, only where the reader stands; `before`, which pages
 back through history, stays in it.)
@@ -911,6 +914,7 @@ A receipt records only that and when an item arrived, while what the item change
 A nonce only guards the replay check for 600 s, and a sample a rollup took in is summed up in that rollup.
 The last checkpoint of each session, logs, uploads, the metadata of every removed object, attachments, rollups, samples without a rollup, `hub.row_history`, the events and the audit stay under E-66.
 No audit row is changed or removed, and `audit verify` is not affected.
+The one exception for the audit is ADR-063 §6 (the owner's decision of 2026-12-15): it removes the legacy read rows on the production hub once and sets a signed anchor from which `audit verify` proves the chain; that is its own step, not part of these classes.
 
 **Stored rows.**
 This migration deletes no stored row.

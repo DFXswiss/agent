@@ -12,6 +12,7 @@
     "metrics": "execution:support",
     "model_fallback": "execution:session",
     "model_relay": "credential",
+    "notices": "execution:support",
     "operations": "execution:session",
     "operator_subscriptions": "credential",
     "prompts": "execution:session",
@@ -50,6 +51,7 @@
     "assignments": "execution:support",
     "billing": "execution:support",
     "catchup": "execution:support",
+    "central_minted": "credential",
     "credentials": "credential",
     "dfx_keys": "credential",
     "github_revoke": "credential",
@@ -84,6 +86,7 @@
     "fix_order_now": "execution:support",
     "hello": "execution:support",
     "log": "execution:support",
+    "notice_now": "execution:support",
     "ping": "execution:session",
     "prompt": "execution:session",
     "reconcile": "execution:support",
@@ -99,6 +102,9 @@
     },
     "agent_runner.catchup.reconcile": {
       "/v1/device/wraps": "execution:support"
+    },
+    "agent_runner.central.minted": {
+      "/v1/device/minted-handovers": "credential"
     },
     "agent_runner.central.renewals": {
       "/v1/device/renewal-handovers": "credential"
@@ -182,6 +188,9 @@
     },
     "agent_runner.monitor.turns": {
       "/v1/device/tasks/{}/monitor/turns/{}": "execution:session"
+    },
+    "agent_runner.notices.delivery": {
+      "/v1/device/notices": "execution:support"
     },
     "agent_runner.operations.register": {
       "/v1/device/operations": "execution:session"
@@ -289,6 +298,7 @@
     "agent_runner.github.push": "execution:session",
     "agent_runner.github.quota": "execution:support",
     "agent_runner.github.reach": "execution:session",
+    "agent_runner.github.ready_shapes": "execution:session",
     "agent_runner.github.rebase": "execution:session",
     "agent_runner.github.repos": "execution:session",
     "agent_runner.github.review_once": "execution:session",

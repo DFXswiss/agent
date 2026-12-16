@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/minted_handover.put.json",
+  "title": "audit detail minted_handover.put",
+  "description": "detail of audit rows with action minted_handover.put: a platform device (the row's device_id) handed the hash of a GitHub token it minted to the central executors that take the revocation (rule E-62, ADR-538 section 6, step P4): the owner of the token and for how many central executors the hub stored a sealed copy with this request. Neither the token nor its hash is recorded. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "owner": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "executors": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8
+    }
+  },
+  "required": [
+    "owner",
+    "executors"
+  ],
+  "additionalProperties": false
+}

@@ -53,6 +53,8 @@ AUDIT_ACTIONS = frozenset(
         "read.device.central_secrets",
         "renewal_handover.put",
         "renewal_handover.confirm",
+        "minted_handover.put",
+        "minted_handover.confirm",
         "read.support.releases",
         "read.org.support",
         "read.device.github_identity",
@@ -187,6 +189,8 @@ AUDIT_ACTIONS = frozenset(
         "session.interruption_ended",
         "session.recovered",
         "session.recovery_exhausted",
+        "session.urgency_held",
+        "session.urgency_released",
         "task.moved",
         "task.queue_wait",
         "read.org.quotas",
@@ -332,6 +336,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_link",
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
+        "read.device.notices",  # ADR-1316 P4
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
         "read.device.attachment.chunk",

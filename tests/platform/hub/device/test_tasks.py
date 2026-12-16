@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import compat
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.device import tasks
 from agent_hub.errors import HubError
@@ -126,6 +127,50 @@ def test_task_with_sessions_and_operations(world: World, fleet: Fleet) -> None:
     assert answer["sessions"][0]["device_id"] == scene.device.id
     assert answer["operations"] == [
         {"id": operation, "type": "github.push", "state": "failed", "error_code": "timeout", "result_event_id": None}
+    ]
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_runner_outdated_reads_in_the_form_the_device_knows(world: World, fleet: Fleet, known: bool) -> None:
+    """The hub's compatibility window (`agent_hub.compat`): a device whose runner did not announce
+    `code.runner_outdated` reads the code of the same refusal before - `params_invalid`, for a `github.merge`
+    `rights_denied` (`compat.fallback_for`); every other code as it is."""
+    scene = org_device_scene(world)
+    task, session = scene.start_session()
+    now = fleet.hub.clock()
+    outdated, other, merge = new_id(), new_id(), new_id()
+    pr = "github.update_pull_request"
+    with fleet.hub.pool.connection() as connection, connection.transaction():
+        for operation, op_type, code, offset in (
+            (outdated, pr, "runner_outdated", 0),
+            (other, pr, "label_forbidden", 1),
+            (merge, "github.merge", "runner_outdated", 2),
+        ):
+            connection.execute(
+                "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+                " error_code, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'rejected', %s, %s)",
+                (
+                    operation,
+                    scene.org,
+                    scene.wg,
+                    task,
+                    session,
+                    scene.device.id,
+                    scene.writer.id,
+                    op_type,
+                    code,
+                    now + timedelta(microseconds=offset),
+                ),
+            )
+        connection.execute(
+            "UPDATE hub.device SET features = %s WHERE id = %s",
+            ([compat.KNOWS_CODE] if known else [], scene.device.id),
+        )
+    answer = fleet.client(scene.device).get(f"/v1/device/tasks/{task}").json()
+    assert [(row["id"], row["error_code"]) for row in answer["operations"]] == [
+        (outdated, "runner_outdated" if known else "params_invalid"),
+        (other, "label_forbidden"),
+        (merge, "runner_outdated" if known else "rights_denied"),  # the code of a merge without facts before
     ]
 
 

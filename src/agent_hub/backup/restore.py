@@ -34,8 +34,9 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
    against the configured root key, stored hashes), every membership log (L1-L8 against the founder's registered
    key, stored hashes, the org's head), every event (canonical header, the extracted columns, the author's
    signature E4, `scope_seq` gapless per scope up to `scope_head` but for the terminal events `event_pruned`
-   accounts for, `verify_events`), the whole audit chain from `seq` 1 and every
-   checkpoint (signature by the hub key, hash of its audit row);
+   accounts for, `verify_events`), the whole audit chain from `seq` 1 (from the signed anchor on without a gap and
+   before it as the anchor sealed it, when the hub removed the legacy read rows, ADR-063 §6) and every checkpoint
+   (signature by the hub key, hash of its audit row unless the anchor's removal took that row);
 9. `insert`: the rows in the order of `agent_hub.backup.tables.RULES` (triggers stay enabled: rows are only
    inserted, append-only tables are never changed);
 10. `projections`: every registered rebuilder runs on the restored rows and must not change a table (the projections
@@ -76,7 +77,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from agent_core.record.connection import ConnectionString, ConnectionStringError, read_connection_string
 from agent_core.signing import b64url_decode
-from agent_hub.audit.chain import AuditRow, StoredAudit, verify_rows
+from agent_hub.audit.anchor import AuditAnchor, anchor_valid, removed_by, verify_anchored
+from agent_hub.audit.chain import AuditRow, StoredAudit
 from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_signature_valid
 from agent_hub.backup import rebuild
 from agent_hub.backup.export import HEADER_ORDER, TRAILER_ORDER, Selection, line, select, signed_text
@@ -795,9 +797,41 @@ def stored_audit(row: Row) -> StoredAudit:
     return StoredAudit(seq=row["seq"], row=audit, prev_hash=row["prev_hash"], hash=row["hash"])
 
 
-def verify_audit(rows: Iterable[Row], checkpoints: Sequence[Row], hub_key_id: str, public_key: bytes) -> None:
-    """The whole audit chain from `seq` 1 (rows in `seq` order, one at a time) and every checkpoint against the hub key
-    and the hash of its audit row (only the hashes at the checkpoints' `seq` are kept)."""
+def stored_anchor(row: Row) -> AuditAnchor:
+    """An encoded row of `hub.audit_anchor` as the verifier reads it."""
+    return AuditAnchor(
+        seq=row["seq"],
+        hash=row["hash"],
+        kept=row["kept"],
+        kept_digest=row["kept_digest"],
+        removed=row["removed"],
+        removed_first=row["removed_first"],
+        removed_last=row["removed_last"],
+        session_reads_before=_time(row["session_reads_before"]),
+        device_reads_before=_time(row["device_reads_before"]),
+        hub_key_id=row["hub_key_id"],
+        published_at=_time(row["published_at"]),
+        signature=cast(bytes, b64url_decode(row["signature"])),
+    )
+
+
+def verify_audit(
+    rows: Iterable[Row],
+    checkpoints: Sequence[Row],
+    hub_key_id: str,
+    public_key: bytes,
+    anchors: Sequence[Row] = (),
+) -> None:
+    """The whole audit chain from `seq` 1 (rows in `seq` order, one at a time) - from the signed anchor on without a
+    gap and before it as the anchor sealed it, when the audit has one (`agent_hub.audit.anchor.verify_anchored`, ADR-063
+    addendum of 2026-12-15) - and every checkpoint against the hub key and the hash of its audit row (only the hashes
+    at the checkpoints' `seq` are kept); a checkpoint whose row the anchor's removal took is checked by its signature
+    alone."""
+    if len(anchors) > 1:
+        raise _verify_failed("audit_anchor")
+    anchor = stored_anchor(anchors[0]) if anchors else None
+    if anchor is not None and not anchor_valid(anchor, hub_key_id, public_key):
+        raise _verify_failed("audit_anchor")
     wanted = {row["seq"] for row in checkpoints}
     hashes: dict[object, object] = {}
 
@@ -807,7 +841,7 @@ def verify_audit(rows: Iterable[Row], checkpoints: Sequence[Row], hub_key_id: st
                 hashes[row["seq"]] = row["hash"]
             yield stored_audit(row)
 
-    if not verify_rows(chain(), 1, None).ok:
+    if not verify_anchored(chain(), anchor).ok:
         raise _verify_failed("audit_chain")
     for row in checkpoints:
         checkpoint = AuditCheckpoint(
@@ -817,9 +851,10 @@ def verify_audit(rows: Iterable[Row], checkpoints: Sequence[Row], hub_key_id: st
             published_at=_time(row["published_at"]),
             signature=cast(bytes, b64url_decode(row["signature"])),
         )
+        stored = hashes.get(row["seq"])
         if (
             row["hub_key_id"] != hub_key_id
-            or hashes.get(row["seq"]) != row["hash"]
+            or (stored != row["hash"] if stored is not None else not removed_by(anchor, row["seq"]))
             or not checkpoint_signature_valid(public_key, checkpoint)
         ):
             raise _verify_failed("checkpoint")
@@ -841,7 +876,9 @@ def verify(connection: Connection, tables: Mapping[str, Table], config: HubConfi
         raise _verify_failed("membership_log")
     verify_events(rows("event"), list(rows("scope_head")), logs, list(rows("event_pruned")))
     signer = config.signer()
-    verify_audit(rows("audit"), list(rows("audit_checkpoint")), signer.key_id, signer.public_key)
+    verify_audit(
+        rows("audit"), list(rows("audit_checkpoint")), signer.key_id, signer.public_key, list(rows("audit_anchor"))
+    )
 
 
 # --- the database ----------------------------------------------------------------------------------------------------

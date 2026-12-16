@@ -230,6 +230,10 @@
         "start_device_capacity": {
           "type": "boolean",
           "description": "ADR-1291 (contracts/changes/START-DEVICE-CAPACITY.md): the route GET /v1/monitoring/runner-hours exists, the start page shows the chart Net free over time of the devices below the one of the subscriptions and the hourly charts of the used device capacity, which the monitoring page shows too; absent from a hub older than the feature, which a client reads as off"
+        },
+        "urgency_quota_pause": {
+          "type": "boolean",
+          "description": "ADR-1148 (contracts/changes/URGENCY-HOLD.md): the hub holds a task's main session by its urgency while its organization's free subscription quota is low, and names it in urgency_hold of GET /v1/tasks/{task} and urgency_holds of GET /v1/me/subscriptions/summary; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

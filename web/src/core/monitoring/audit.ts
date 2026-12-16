@@ -144,6 +144,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'milestone.state',
   'milestone.task_link',
   'milestone.task_unlink',
+  'minted_handover.confirm',
+  'minted_handover.put',
   'model.provider_outside_allowlist',
   'monitor.check_set',
   'monitor.delivered',
@@ -220,6 +222,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.model_credential',
   'read.device.monitor.check',
   'read.device.monitor.run',
+  'read.device.notices',
   'read.device.orchestrator',
   'read.device.personal_rules',
   'read.device.platform_key',
@@ -444,6 +447,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'session.stopped',
   'session.stopping',
   'session.suspended',
+  'session.urgency_held',
+  'session.urgency_released',
   'session.vm_assigning',
   'session.vm_ready',
   'session.working',
@@ -686,7 +691,9 @@ export interface Checkpoint {
 /**
  * What the hub's job `audit.verify` verified and stored (ADR-1191): the last verified row and the time of the job's
  * newest step (`at` null before its first step), the rows of the head not verified yet, the first row found that does
- * not verify, and the newest complete re-check from row 1 (`swept`).
+ * not verify, and the newest complete re-check (`swept`).
+ * A re-check starts at row 1, or at the signed anchor's row once the audit has one (`VerifyResult.anchor`, ADR-063
+ * section 6); the stored one may have started before the anchor was set.
  */
 export interface StoredVerification {
   readonly verified: { readonly seq: number; readonly hash: string; readonly at: string | null };
@@ -707,6 +714,30 @@ export interface VerifyResult {
   readonly checkpoint: Checkpoint | null;
   /** Null when the hub sent no stored verification (a hub before ADR-1191). */
   readonly stored: StoredVerification | null;
+  /**
+   * How the hub proves the chain (`proof`): `full` from row 1, `from_anchor` from the signed anchor on (ADR-063
+   * section 6); null when the hub sent none (a hub before the anchor).
+   */
+  readonly proof: VerifyProof | null;
+  /** The signed anchor the hub proves the chain from; present exactly when `proof` is `from_anchor`. */
+  readonly anchor: AuditAnchor | null;
+}
+
+export const VERIFY_PROOFS = ['full', 'from_anchor'] as const;
+export type VerifyProof = (typeof VERIFY_PROOFS)[number];
+
+/**
+ * The signed anchor of the audit as the hub sends it (`anchor_json`, ADR-063 section 6): its row (`seq`, `hash`), the
+ * key and time it was signed with, and the number and range of the rows its removal took.
+ */
+export interface AuditAnchor {
+  readonly hub_key_id: string;
+  readonly seq: number;
+  readonly hash: string;
+  readonly published_at: string;
+  readonly removed: number;
+  readonly removed_first: number;
+  readonly removed_last: number;
 }
 
 const isPosition = (value: unknown): value is { seq: number; hash: string } =>
@@ -742,6 +773,41 @@ function parseStored(body: Record<string, unknown>): StoredVerification | null {
 }
 
 /**
+ * The proof and anchor of the answer; `unavailable` for an unknown `proof`, a `from_anchor` without a well-formed
+ * anchor, or an anchor next to another `proof`.
+ */
+function parseProof(body: Record<string, unknown>): { proof: VerifyProof | null; anchor: AuditAnchor | null } {
+  const { proof, anchor } = body;
+  if (proof === undefined && (anchor === undefined || anchor === null)) return { proof: null, anchor: null };
+  if (proof === 'full' && anchor === null) return { proof: 'full', anchor: null };
+  if (
+    proof !== 'from_anchor' ||
+    !isPosition(anchor) ||
+    !isCount(anchor.seq) ||
+    typeof (anchor as Record<string, unknown>).hub_key_id !== 'string' ||
+    typeof (anchor as Record<string, unknown>).published_at !== 'string' ||
+    !isCount((anchor as Record<string, unknown>).removed) ||
+    !isCount((anchor as Record<string, unknown>).removed_first) ||
+    !isCount((anchor as Record<string, unknown>).removed_last)
+  ) {
+    throw new HubError('unavailable', 200);
+  }
+  const fields = anchor as Record<string, unknown>;
+  return {
+    proof: 'from_anchor',
+    anchor: {
+      hub_key_id: fields.hub_key_id as string,
+      seq: anchor.seq,
+      hash: anchor.hash,
+      published_at: fields.published_at as string,
+      removed: fields.removed as number,
+      removed_first: fields.removed_first as number,
+      removed_last: fields.removed_last as number,
+    },
+  };
+}
+
+/**
  * The body of `GET /v1/orgs/{org}/audit/verify`; a malformed one is `unavailable`, and so is a `broken_row` without
  * the row (`broken_seq`), so a page never shows a broken row without its number.
  */
@@ -765,6 +831,7 @@ export function parseVerify(body: unknown): VerifyResult {
     head: { seq: body.head.seq, hash: body.head.hash },
     checkpoint,
     stored,
+    ...parseProof(body),
   };
 }
 

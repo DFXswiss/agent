@@ -532,11 +532,21 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"
             " confirmation (ADR-538 section 6, step P2; the writer has no DELETE)",
         ),
+        "minted_handover": (
+            "record",
+            "one per minted GitHub token a runner device handed over and central executor it is sealed to, kept with"
+            " its confirmation (ADR-538 section 6, step P4; the writer has no DELETE)",
+        ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---
-        "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),
+        "audit": (
+            "record",
+            "the audit chain (ADR-063: repeats within 300 s are one row; shortened only once, by the legacy read rows"
+            " of the owner's decision of 2026-12-15 behind a signed anchor)",
+        ),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
+        "audit_anchor": ("record", "the signed anchor of the audit chain (ADR-063 addendum 2026-12-15; one row)"),
         "telegram_bot_use": (
             # not `record`: the row not removed is updated by every status report, so the table is not append-only;
             # an entity of the user's bot whose former rows are kept, marked removed (E-66) - it grows with each bot
@@ -599,6 +609,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per limit the hub made from the observations; ended by its time or a newer fact, never deleted (E-66,"
             " ADR-818 section 6)",
+        ),
+        "urgency_figure": (
+            "latest",
+            "one per organization and variant, the figure the hub last computed for the holds by urgency, replaced by a"
+            " newer computation (ADR-1148 section 6 point 5)",
+        ),
+        "urgency_hold": (
+            "record",
+            "one per hold of a main session by its task's urgency; ended by a mark, never deleted (E-66, ADR-1148"
+            " section 6)",
         ),
         "access_decision": (
             "record",

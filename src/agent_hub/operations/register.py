@@ -47,8 +47,9 @@ registration runs in one transaction:
      and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
    - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected` with
-     `params_invalid` when its registration names no `label_ci` (fail closed: the hub never sees the parameters; a
-     code an older runner reads), and with `label_forbidden` when its facts say the labels would add `ci` while the
+     `runner_outdated` when its registration names no `label_ci` (fail closed: the hub never sees the parameters; a
+     device that does not know the code reads `params_invalid`, `agent_hub.compat`), and with `label_forbidden` when
+     its facts say the labels would add `ci` while the
      target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
      forwarded to a device;
    - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a
@@ -60,7 +61,8 @@ registration runs in one transaction:
      kind and head with the same result (`defects`, for Review 2 also `blocks_merge`) - before anything is forwarded
      to a device;
    - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
-     with `rights_denied` when its registration names no `merge_release`, and with `merge_release_base` when its base
+     with `runner_outdated` when its registration names no `merge_release` (a device that does not know the code reads
+     `rights_denied`, `agent_hub.compat`), and with `merge_release_base` when its base
      or head is a release branch or could not be read - a person merges releases;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
@@ -150,6 +152,7 @@ from uuid import UUID
 import psycopg
 from pydantic import Field, StringConstraints
 
+from agent_hub import compat
 from agent_hub.agents import combinations, pinning
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
@@ -166,6 +169,7 @@ from agent_hub.device.features import (
     REVIEW_ONCE,
     VM_CPUS,
     announced,
+    features_of,
 )
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
@@ -177,7 +181,7 @@ from agent_hub.macbooking import store as mac_store
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
-from agent_hub.operations import children, dedupe, dispatch, labels, limits, releases, remote, reviews
+from agent_hub.operations import children, dedupe, dispatch, labels, limits, placement, releases, remote, reviews
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import (
@@ -216,6 +220,11 @@ CHILD_MODEL_REFUSAL = "model_not_allowed"
 announced `task.model` (module docstring, step 5; ADR-641 section 2 as amended): an existing code of the closed list,
 so the runner of the parent's outdated device reads the answer - its copy of the list refuses a code it does not know,
 and its decision parser takes a denied answer only with `state`, `replayed` and `error_code`."""
+CHILD_VERSION_REFUSAL = "workvm_unavailable"
+"""The error code of a `subagent.request` denied because the parent's device runs a runner below the minimum runner
+version and no other device takes the child (KONZEPT E-89, `agent_hub.operations.placement.below_minimum`): an
+existing code of the closed list that an older runner reads, and that says what is true for the session - no place
+for the request now, ask again later. It wins over `CHILD_MODEL_REFUSAL`: updating the runner settles both."""
 
 
 class DedupeRequest(Strict):
@@ -357,6 +366,8 @@ def _answer(
     lookups: bool = False,
     tools: bool = False,
     with_cpus: bool = False,
+    knows_outdated: bool = False,
+    request: RegistrationRequest | None = None,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
     named one (an older runner never does and would not know the field), as the device gets it
@@ -366,10 +377,13 @@ def _answer(
     order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
     `access.model_of`) only with `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of
     a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose
-    runner announced `vm.cpus`."""
+    runner announced `vm.cpus`; the error code in the form the device reads (`compat.device_code`: `runner_outdated`
+    only with `knows_outdated`, for a device whose runner announced `code.runner_outdated`, else the code that device
+    read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
-        body["error_code"] = error_code
+        op_type = None if request is None else request.type
+        body["error_code"] = compat.device_code(error_code, knows=knows_outdated, op_type=op_type)
     elif state == "duplicate":
         original = cast(
             tuple[str, UUID | None],
@@ -507,6 +521,8 @@ def _replay(
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
     child = children.child_of(connection, operation)
+    announced_now = features_of(connection, row[11])  # one statement for every feature flag of the answer
+    knows = compat.KNOWS_CODE in announced_now
     body = _answer(
         connection,
         decision[0],
@@ -514,11 +530,14 @@ def _replay(
         row[8],
         child,
         with_profile=_with_profile(connection, request),
-        with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
-        lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
-        tools=announced(connection, row[11], PROFILE_TOOLS),
-        with_cpus=announced(connection, row[11], VM_CPUS),
+        with_access=MODEL_ACCESS_ORDER in announced_now,
+        lookups=ORCHESTRATOR_LOOKUPS in announced_now,
+        tools=PROFILE_TOOLS in announced_now,
+        with_cpus=VM_CPUS in announced_now,
+        knows_outdated=knows,
+        request=request,
     )
+    body.update(compat.refusal_field(decision[1], request, knows=knows))
     captured = requests.request_task(connection, operation)
     if captured is not None:
         body["request_task_id"] = str(captured)
@@ -610,9 +629,9 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 def _type_refusal(connection: Connection, request: RegistrationRequest, device: UUID, features: Switches) -> str | None:
     """H3, H3a, H3b and H3c (module docstring): `unknown_type` (also a type of a feature that is off here),
-    `label_forbidden` or `params_invalid` (`labels.refusal`), `review_duplicate` or `params_invalid`
+    `label_forbidden` or `runner_outdated` (`labels.refusal`), `review_duplicate` or `params_invalid`
     (`reviews.refusal`; the latter only for a `device` that announced `review.once`), `merge_release_base` or
-    `rights_denied` (`releases.refusal`), None when all pass."""
+    `runner_outdated` (`releases.refusal`), None when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
@@ -844,7 +863,9 @@ def _child_placement(
         requested_model=_requested(connection, task, parent, request)["requested_model"],
     )
     if device is None:
-        return "denied", CHILD_MODEL_REFUSAL, None
+        # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
+        old = placement.below_minimum(connection, parent.device_id)
+        return "denied", CHILD_VERSION_REFUSAL if old else CHILD_MODEL_REFUSAL, None
     return state, error_code, device
 
 
@@ -1120,6 +1141,8 @@ def register(
         if device_of_child is not None
         else None
     )
+    announced_now = features_of(connection, device)  # one statement for every feature flag of the answer
+    knows = compat.KNOWS_CODE in announced_now
     outcome.body = _answer(
         connection,
         state,
@@ -1127,11 +1150,14 @@ def register(
         duplicate_of,
         child,
         with_profile=_with_profile(connection, request),
-        with_access=announced(connection, device, MODEL_ACCESS_ORDER),
-        lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
-        tools=announced(connection, device, PROFILE_TOOLS),
-        with_cpus=announced(connection, device, VM_CPUS),
+        with_access=MODEL_ACCESS_ORDER in announced_now,
+        lookups=ORCHESTRATOR_LOOKUPS in announced_now,
+        tools=PROFILE_TOOLS in announced_now,
+        with_cpus=VM_CPUS in announced_now,
+        knows_outdated=knows,
+        request=request,
     )
+    outcome.body.update(compat.refusal_field(error_code, request, knows=knows))
     _announce_executor(outcome, executor)
     if (state, error_code) == ("rejected", dispatch.CODE):
         outcome.body.update(dispatch.refused_field(dispatched))

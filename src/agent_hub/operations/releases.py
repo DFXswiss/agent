@@ -14,8 +14,9 @@ measures against the names this hub sends (`agent_hub.operations.device_state`);
 refuses before anything is forwarded to a device:
 
 - a `github.merge` registered without `merge_release` (an older runner, or one without the names): `OUTDATED_CODE`,
-  a code every runner knows (fail closed; a runner older than this change would retry an unknown code until the
-  operation expires, as with `label_forbidden` on 2026-12-14);
+  `runner_outdated` (fail closed); a device that does not know that code reads `rights_denied`, a code every runner
+  knows (`agent_hub.compat`, the `fallback` of `merge_release`: a runner older than this change would retry an unknown
+  code until the operation expires, as with `label_forbidden` on 2026-12-14);
 - `merge_release` whose `base_release` or `head_release` is not `false`: `CODE` (a fact that could not be read
   refuses as well).
 
@@ -27,11 +28,13 @@ merged. The hub's own auto-merge never orders a release either (`agent_hub.autom
 
 from __future__ import annotations
 
+from agent_hub import compat
 from agent_hub.auth.fields import Strict
 
 CODE = "merge_release_base"
-OUTDATED_CODE = "rights_denied"
-"""The refusal of a `github.merge` registered without `merge_release` (module docstring)."""
+OUTDATED_CODE = compat.CODE
+"""The refusal of a `github.merge` registered without `merge_release` (module docstring): `runner_outdated`, which a
+device that does not know it reads as `rights_denied`."""
 MERGE_TYPE = "github.merge"
 RELEASE_BASES = ("staging", "main")
 """The bases of the release path: the platform merges no pull request into them."""

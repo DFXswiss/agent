@@ -1,0 +1,313 @@
+"""U-HUB-operations (the owner's order of 2026-12-15): a subagent a device refused for lack of capacity gets a next
+attempt on another device, and its parent's device learns of it (`agent_hub.sessions.child_retry`).
+
+The scene has two org devices assigned to the workgroup: `device` (the parent's) and `other_device`. A child starts on
+its parent's device (`_child`: the parent's device has room for it, so the placement of ADR-1284 keeps it there) and
+that device refuses it `capacity_exhausted`. Every device state and hint is checked against the contracts by the test
+clients.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
+from agent_hub.operations import placement
+from agent_hub.scheduler import jobs, settings
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.device.support import CAPACITY
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.outbox.support import item
+from tests.platform.hub.tasks.support import hints
+
+SUBAGENT = "subagent.request"
+BUDGET = 65536
+
+
+def _room(ops: Ops, device: Actor, children: float) -> None:
+    """The device reports the free RAM of `children` children (`agent_hub.operations.placement.CHILD_MIB` each)."""
+    ops.desk.set_capacity(
+        device,
+        {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(children * placement.CHILD_MIB)},
+    )
+
+
+def _announce(ops: Ops, *devices: Actor) -> None:
+    for device in devices:
+        ops.desk.execute(
+            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", SUBAGENT_RETRY, device.id
+        )
+
+
+def _child(ops: Ops) -> tuple[str, str, str, str]:
+    """A task with a working parent on `device` and its child there: task, parent, request, child. The parent's device
+    has room for the child, so the placement keeps it there (ADR-1284, `agent_hub.operations.placement.device_for`)."""
+    _room(ops, ops.device, 2)
+    task, parent = ops.session()
+    operation, answer = ops.decide(parent, SUBAGENT)
+    child = str(answer["child_session_id"])
+    ops.scene.sessions[child] = (task, ops.desk.wg)
+    return task, parent, operation, child
+
+
+def _refuse(ops: Ops, child: str, device: Actor | None = None) -> None:
+    ops.desk.walk(child, "vm_assigning", device=device)
+    ops.desk.transition(child, "failed", "capacity_exhausted", device=device)
+
+
+def _attempts(ops: Ops, first: str) -> list[tuple[str, str, str | None, str | None, Any]]:
+    """`(session, state, device, first transition reason, not_before)` of the attempts of the chain of `first`."""
+    return [
+        (str(row[0]), row[1], None if row[2] is None else str(row[2]), row[3], row[4])
+        for row in ops.desk.rows(
+            "SELECT s.id, s.state, s.device_id, (SELECT t.reason FROM hub.session_transition t"
+            " WHERE t.session_id = s.id AND t.seq = 1), s.not_before FROM hub.session s WHERE s.retry_of = %s"
+            " ORDER BY s.created_at, s.id",
+            first,
+        )
+    ]
+
+
+def _state(ops: Ops, device: Actor) -> dict[str, Any]:
+    response = ops.fleet.client(device).get("/v1/device/state")
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def test_a_refused_child_gets_an_attempt_on_another_device(ops: Ops, published: MemoryPublisher) -> None:
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, other, 3)
+    _task, parent, operation, child = _child(ops)
+    published.clear()
+    _refuse(ops, child)
+    found = _attempts(ops, child)
+    assert [(state, device, reason, hold) for _id, state, device, reason, hold in found] == [
+        ("requested", other.id, "capacity_exhausted", None)
+    ]
+    attempt = found[0][0]
+    assert ops.desk.rows(
+        "SELECT parent_session_id::text, origin_operation_id::text, depth FROM hub.session WHERE id = %s", attempt
+    ) == [(parent, operation, 1)]
+    # the request is the attempt's first instruction, routed through the hub (ADR-631 section 7)
+    assert ops.desk.rows("SELECT session_id::text FROM hub.child_prompt WHERE operation_id = %s", operation) == [
+        (attempt,)
+    ]
+    assert hints(published, other, "session.start") == [{"type": "session.start", "session_id": attempt}]
+    assert hints(published, ops.device, "reconcile") != []
+    # the parent's device sees the attempt with the chain and the request
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert (listed[attempt]["retry_of"], listed[attempt]["operation_id"]) == (child, operation)
+    assert listed[attempt]["parent_session_id"] == parent
+    assert _state(ops, ops.device)["refused_children"] == [{"session_id": child, "attempt_id": attempt}]
+    # the attempt's device starts it as a child of a parent elsewhere, naming the first child of the chain
+    placed = {item["session_id"]: item for item in _state(ops, other)["sessions"]}
+    assert placed[attempt]["parent_elsewhere"] is True
+    assert placed[attempt]["retry_of"] == child
+    assert [entry["operation_id"] for entry in placed[attempt]["child_prompts"]] == [operation]
+    # the refused child stays failed with its reason; the audit names the hub's attempt with its reason
+    assert ops.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [
+        ("failed", "capacity_exhausted")
+    ]
+    assert ops.desk.rows(
+        "SELECT actor_kind, detail->>'reason' FROM hub.audit WHERE action = 'session.requested' AND session_id = %s",
+        attempt,
+    ) == [("hub", "capacity_exhausted")]
+
+
+def test_an_older_runner_keeps_the_refusal_as_the_childs_end(ops: Ops) -> None:
+    other = ops.scene.other_device
+    _announce(ops, other)  # only the parent's device decides
+    _room(ops, other, 3)
+    _task, _parent, _operation, child = _child(ops)
+    _refuse(ops, child)
+    assert _attempts(ops, child) == []
+    found = _state(ops, ops.device)
+    assert "retry_of" not in str(found["remote_children"])
+    assert "refused_children" not in found  # only to a device that announced `subagent.retry`
+
+
+def test_without_another_device_that_follows_the_chain_no_attempt_is_made(ops: Ops) -> None:
+    """An attempt could never run when no other device of the workgroup announced `subagent.retry` (here the only other
+    one runs an older runner): the child ends `failed` with its reason, and its parent's device learns that no attempt
+    follows (`refused_children` without `attempt_id`)."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device)
+    _room(ops, other, 3)
+    _task, _parent, _operation, child = _child(ops)
+    _refuse(ops, child)
+    assert _attempts(ops, child) == []
+    assert ops.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [
+        ("failed", "capacity_exhausted")
+    ]
+    assert _state(ops, ops.device)["refused_children"] == [{"session_id": child}]
+
+
+def test_a_device_that_reads_its_state_only_after_hours_still_gets_the_decision(ops: Ops) -> None:
+    """Review 2 of #1310: the hub lists its decision as long as the parent has not ended, whenever the parent's device
+    reads its state, with no time window, so a device that was away never leaves its child undecided; once the
+    parent ended the entry is gone."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, other, 3)
+    _task, parent, _operation, child = _child(ops)
+    _refuse(ops, child)
+    (attempt,) = [found[0] for found in _attempts(ops, child)]
+    ops.hub.clock.advance(3 * 3600)  # the device read no state for three hours
+    assert _state(ops, ops.device)["refused_children"] == [{"session_id": child, "attempt_id": attempt}]
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE id = %s", ops.hub.clock(), parent)
+    assert _state(ops, ops.device)["refused_children"] == []
+
+
+def test_no_attempt_for_a_closed_task_or_an_ending_parent(ops: Ops) -> None:
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, other, 3)
+    task, parent, _operation, child = _child(ops)
+    ops.desk.walk(parent, "stopping")  # the parent begins to end
+    _refuse(ops, child)
+    assert _attempts(ops, child) == []
+    task2, _parent2, _operation2, child2 = _child(ops)
+    ops.desk.execute("UPDATE hub.task SET state = 'closed' WHERE id = %s", task2)
+    _refuse(ops, child2)
+    assert _attempts(ops, child2) == []
+    assert task != task2
+
+
+def test_without_another_device_the_attempt_waits_and_never_goes_to_the_parents_device(ops: Ops) -> None:
+    """The refusing device counts as full until its next heartbeat; the parent's device takes no attempt at all (its
+    runner starts only the children it requested itself): the attempt waits, listed to the parent's device with the
+    reason, and the sweep places it only on another device."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    ops.desk.offline(other)
+    _task, _parent, _operation, child = _child(ops)
+    _refuse(ops, child)
+    found = _attempts(ops, child)
+    assert [(state, device, reason) for _id, state, device, reason, _hold in found] == [
+        ("requested", None, "capacity_exhausted")
+    ]
+    attempt = found[0][0]
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert (listed[attempt]["state"], listed[attempt]["reason"]) == ("requested", "capacity_exhausted")
+    ops.hub.clock.advance(1)
+    ops.desk.online(ops.device, CAPACITY)  # its next heartbeat: free again, but the parent's device
+    jobs.sweep(ops.hub.app.state.hub)
+    assert ops.desk.rows("SELECT device_id FROM hub.session WHERE id = %s", attempt) == [(None,)]
+    ops.desk.online(other, CAPACITY)  # another device comes back, without room for a child yet
+    _room(ops, other, 0.5)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert ops.desk.rows("SELECT device_id FROM hub.session WHERE id = %s", attempt) == [(None,)]
+    _room(ops, other, 3)  # now with room: the sweep places the attempt there
+    jobs.sweep(ops.hub.app.state.hub)
+    assert ops.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", attempt) == [(other.id,)]
+
+
+def test_the_sweep_places_a_setting_child_only_on_a_device_that_runs_the_setting(ops: Ops) -> None:
+    """The sweep filters as the creation does (`child_retry.fitting`): a child that took its owner's setting for
+    subagents goes only to a device that announced `model.access_order`."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    ops.desk.offline(other)
+    _task, _parent, _operation, child = _child(ops)
+    ops.desk.execute("UPDATE hub.session SET subagent_setting_model = 'claude-sonnet-5-5' WHERE id = %s", child)
+    _refuse(ops, child)
+    attempt = _attempts(ops, child)[0][0]
+    ops.desk.online(other, CAPACITY)
+    _room(ops, other, 3)
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", MODEL_ACCESS_ORDER, other.id
+    )
+    jobs.sweep(ops.hub.app.state.hub)
+    assert ops.desk.rows("SELECT device_id FROM hub.session WHERE id = %s", attempt) == [(None,)]
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", MODEL_ACCESS_ORDER, other.id
+    )
+    jobs.sweep(ops.hub.app.state.hub)
+    assert ops.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", attempt) == [(other.id,)]
+
+
+def test_the_moved_request_reaches_the_attempt_after_its_operation_finished(ops: Ops) -> None:
+    """A child refused on its parent's own device: the parent's runner completed the `subagent.request` when the start
+    ran (`succeeded` with the child's ID). The request moved to the attempt is still listed to the attempt's device
+    until that device accepts it."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, other, 3)
+    _task, _parent, operation, child = _child(ops)
+    ops.finish(operation, "succeeded")
+    assert ops.state(operation) == "succeeded"
+    _refuse(ops, child)
+    attempt = _attempts(ops, child)[0][0]
+    placed = {item["session_id"]: item for item in _state(ops, other)["sessions"]}
+    assert [entry["operation_id"] for entry in placed[attempt]["child_prompts"]] == [operation]
+    # the attempt's device accepts it: no longer listed
+    _accept(ops, operation, attempt, other)
+    placed = {item["session_id"]: item for item in _state(ops, other)["sessions"]}
+    assert "child_prompts" not in placed[attempt]
+
+
+def test_a_waiting_attempt_takes_instructions_and_ends_with_its_parent(ops: Ops, published: MemoryPublisher) -> None:
+    """An attempt without a device: an instruction routed to it is kept (no hint to a device it does not have), and
+    when its parent ends the hub stops it itself (no device would)."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    ops.desk.offline(other)
+    _task, parent, _operation, child = _child(ops)
+    _refuse(ops, child)
+    attempt = _attempts(ops, child)[0][0]
+    instruct = ops.decide(parent, "subagent.instruct")[0]
+    published.clear()
+    seq = ops.outbox.position() + 1
+    body = {"operation_id": instruct, "session_id": attempt, "step": "routed", "at": ops.outbox.now(-0.01)}
+    assert [status for _seq, status, _error in ops.outbox.statuses(item(seq, "child_prompt", body))] == ["ok"]
+    assert ops.desk.rows("SELECT session_id::text FROM hub.child_prompt WHERE operation_id = %s", instruct) == [
+        (attempt,)
+    ]
+    assert hints(published, kind="reconcile") == []
+    ops.desk.walk(parent, "stopping", "stopped")
+    assert ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", attempt) == [("stopped",)]
+
+
+def _accept(ops: Ops, operation: str, child: str, device: Actor) -> None:
+    seq = ops.outbox.position(device) + 1
+    body = {"operation_id": operation, "session_id": child, "step": "accepted", "at": ops.outbox.now(-0.01)}
+    statuses = ops.outbox.statuses(item(seq, "child_prompt", body), device=device)
+    assert all(status == "ok" for _seq, status, _error in statuses), statuses
+
+
+def test_attempts_at_the_limit_wait_for_the_hold(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never endlessly fast: from `AGENT_HUB_CAPACITY_REFUSALS` attempts of one chain on, the next attempt waits for
+    `AGENT_HUB_REFUSAL_HOLD_SECONDS`, as for a main session."""
+    monkeypatch.setattr(settings, "capacity_refusals", lambda: 2)
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, other, 3)
+    _task, _parent, _operation, child = _child(ops)
+    _refuse(ops, child)
+    first_attempt = _attempts(ops, child)[0][0]
+    ops.scene.sessions[first_attempt] = ops.scene.sessions[child]
+    ops.hub.clock.advance(1)
+    _refuse(ops, first_attempt, device=other)
+    found = _attempts(ops, child)
+    assert len(found) == 2
+    _id, state, device, reason, hold = found[1]
+    assert (state, device, reason) == ("requested", None, "capacity_exhausted")
+    assert hold is not None
+    # the parent's device sees the refused attempt with its failure reason and the waiting one with its reason
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert (listed[first_attempt]["state"], listed[first_attempt]["reason"]) == ("failed", "capacity_exhausted")
+    assert (listed[found[1][0]]["state"], listed[found[1][0]]["reason"]) == ("requested", "capacity_exhausted")
+
+
+def test_a_child_that_worked_gets_no_attempt(ops: Ops) -> None:
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, other, 3)
+    _task, _parent, _operation, child = _child(ops)
+    ops.desk.walk(child, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", "working")
+    ops.desk.transition(child, "failed", "capacity_exhausted")
+    assert _attempts(ops, child) == []

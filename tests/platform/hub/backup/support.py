@@ -26,6 +26,8 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from agent_hub.audit import prune
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.checkpoint import write_checkpoint
 from agent_hub.audit.eventbatch import summarise
 from agent_hub.backup.export import line, signed_text, write_export
@@ -138,7 +140,19 @@ class Estate:
         assert terminal.prune_all(hub.pool, hub.clock()).events == 2
         with hub.pool.connection() as connection:
             write_checkpoint(connection, hub.config.signer(), hub.clock())
+        estate._anchored()
         return estate
+
+    def _anchored(self) -> None:
+        """The legacy read rows of the owner's decision of 2026-12-15 leave the audit behind a signed anchor (ADR-063
+        addendum; the scene's clock lies before both cut-offs): a row in `audit_anchor` and gaps in the chain, which
+        the restore verifies from the anchor."""
+        with self.hub.pool.connection() as connection:
+            for action in ("read.device.pull", "read.me"):
+                append_audit(connection, AuditRow(at=self.hub.clock(), actor_kind="hub", action=action, result="ok"))
+            database = connection.info.dbname
+        with psycopg.connect(**{**admin_params(), "dbname": database}, autocommit=True) as admin:
+            assert prune.apply(admin, self.hub.config.signer(), self.hub.clock()).created
 
     def _sealed(self, author: Actor, kind: str, plaintext: str, **extra: Any) -> Json:
         draft, wg = self.scene.draft, self.scene.wg
@@ -544,6 +558,18 @@ class Estate:
                 (new_id(), now, now + timedelta(minutes=5), org, self.session, device.id, now),
             ),
             (
+                # the session held by its task's urgency while the organization's free quota was low (ADR-1148)
+                "INSERT INTO hub.urgency_hold (id, session_id, task_id, org_id, urgency, threshold, variant,"
+                " free_percent, measured_at, held_at) VALUES (%s, %s, %s, %s, 'normal', 6, 'general', 5.5, %s, %s)",
+                (new_id(), self.session, self.task, org, now, now),
+            ),
+            (
+                # the organization's figure as the hub last computed it for that hold (ADR-1148 section 7)
+                "INSERT INTO hub.urgency_figure (org_id, variant, free_percent, measured_at, computed_at)"
+                " VALUES (%s, 'general', 5.5, %s, %s)",
+                (org, now, now),
+            ),
+            (
                 "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib,"
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",
@@ -944,6 +970,21 @@ class Estate:
                     device.id,
                     new_id(),
                     writer.id,
+                    secrets.token_bytes(80),
+                    secrets.token_bytes(64),
+                    now,
+                ),
+            ),
+            # a minted GitHub token handed to a central executor (ADR-538 section 6, step P4): alike
+            (
+                "INSERT INTO hub.minted_handover (id, device_id, executor_id, executor_seq, owner_id, ref, sealed, sig,"
+                " created_at) VALUES (%s, %s, %s, 2, %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    device.id,
+                    device.id,
+                    writer.id,
+                    secrets.token_hex(32),
                     secrets.token_bytes(80),
                     secrets.token_bytes(64),
                     now,
