@@ -143,11 +143,14 @@ def changed(
     user: UUID,
     now: datetime,
     effects: Effects,
+    after: Mapping[str, Any] | None = None,
 ) -> None:
-    """The write of `user` between `snapshot` and now changed the task (module docstring)."""
+    """The write of `user` between `snapshot` and now changed the task (module docstring). `after`: the stored values
+    of the registered fields as the writer read them once its writes of the task's row were done
+    (`agent_hub.tasks.fields.update`); None: read here."""
     if before is None:
         return
-    after = fields.stored(connection, task.id)
+    after = fields.stored(connection, task.id) if after is None else after
     known = fields.registered()
     names = [name for name, entry in known.items() if entry.notifies and before[0][name] != after[name]]
     if not names:

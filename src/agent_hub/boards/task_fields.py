@@ -27,7 +27,6 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.attention.read import readable_workgroups
 from agent_hub.boards import ranks
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_MANAGEMENT
@@ -87,19 +86,24 @@ def settle(
     user = actor.id if actor is not None and actor.kind == "user" else None
     if anchor.task == task.id:
         raise _invalid()
-    readable = None if user is None else readable_workgroups(connection, task.org_id, user)
-    # the anchor, its right and the gap beside it in one statement (`agent_hub.boards.ranks.anchor_gap`)
-    place = ranks.anchor_gap(connection, user, task.org_id, anchor, excluded=[task.id], readable=readable)
+    # the workgroups the mover reads, the anchor, its right and the gap beside it in one statement
+    # (`agent_hub.boards.ranks.anchor_gap`)
+    place = ranks.anchor_gap(connection, user, task.org_id, anchor, excluded=[task.id])
     if place is None:
         raise _invalid()
-    anchor_wg, low, high = place
-    _ANCHOR.set((anchor, anchor_wg))
+    _ANCHOR.set((anchor, place.anchor_wg))
     own = str(current[RANK])
-    if ranks.in_place(low, high, [own]):
+    if ranks.in_place(place.low, place.high, [own]):
         result[RANK] = own
         return result
     planned = ranks.plan(
-        connection, task.org_id, low, high, moved=[task.id], current=[own], salted=readable is not None
+        connection,
+        task.org_id,
+        place.low,
+        place.high,
+        moved=[task.id],
+        current=[own],
+        salted=place.readable is not None,
     )
     if planned.neighbours:
         ranks.defer_uniqueness(connection)

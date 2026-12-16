@@ -331,7 +331,7 @@ def update(
     effects: Effects,
     current: Mapping[str, Any],
     workflows: bool = False,
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """`PUT /v1/tasks/{task}/fields` on a locked, writable task (module docstring); the caller checked the values'
     form (`requested`), this runs each named field's check against the stored data (person and topic against the
     organization), applies what a move to another topic does to the other fields and stops the sessions of a
@@ -340,8 +340,8 @@ def update(
     (`agent_hub.workflows.status.settle`, ADR-906 section 1); without it a status code is written as before the
     feature and the row's trigger leaves the task in the default status of its category. `current` is the stored value
     of every registered field (`stored`) as the caller read it under the task's row lock. The answer is the task row
-    of the request's frame (`rows.task_json`, read once every write of the task's row is done), None when the request
-    changed nothing."""
+    of the request's frame and the stored value of every registered field after the write (`_written`, read once every
+    write of the task's row is done), None when the request changed nothing."""
     known = registered()
     for name, value in changes.items():
         check = known[name].check
@@ -354,7 +354,7 @@ def update(
     if not changed:
         unchanged()
         return None
-    late ={name: value for name, value in changed.items() if known[name].after_status}
+    late = {name: value for name, value in changed.items() if known[name].after_status}
     plain = {name: value for name, value in changed.items() if name != STATUS and name not in late}
     status = changed.get(STATUS)
     # a request of plain fields alone (a move in the rank, a new urgency or topic) writes its activity in the same
@@ -391,12 +391,26 @@ def update(
     # kept for the request's next append inside `put_fields` (`agent_hub.audit.chain.held`): a move appends it with its
     # spread row in one append, at its place in the chain
     hold(connection, audit_row(actor, "task.fields", task, now, detail=detail))
-    row = rows.task_json(connection, task.id) or {}
-    effects.org_frame(task.org_id, "task", row)
+    written = _written(connection, task.id)
+    effects.org_frame(task.org_id, "task", written[0])
     previous = {name: current[name] for name in changed}
     for step in hooks("after"):
         step(connection, task, changed, now, actor, effects, previous=previous)
-    return row
+    return written
+
+
+def _written(connection: Connection, task_id: UUID) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The task row in the API form (`rows.task_json`) and the stored value of every registered field (`stored`), in
+    one read of the written row (ADR-1191)."""
+    names = tuple(registered())
+    found = cast(
+        tuple[Any, ...],
+        connection.execute(
+            f"SELECT {rows.TASK_COLUMNS}, {', '.join(f't.{name}' for name in names)} FROM hub.task t WHERE t.id = %s",
+            (task_id,),
+        ).fetchone(),
+    )
+    return rows.task_row_json(found[: -len(names)]), dict(zip(names, found[-len(names) :], strict=True))
 
 
 def put_fields(
@@ -433,16 +447,20 @@ def put_fields(
         # the task's own audit row joins the request's next append, or is appended at the end of the block: one append
         # for it and a move's spread row (`agent_hub.audit.chain.held`)
         with held(connection):
-            row = update(connection, task, changes, now=now, actor=actor, effects=effects, workflows=on, current=current)
-            # the watchers hear of the change, and a new assignee watches the task (ADR-906 section 9)
-            watched.changed(connection, switches, task, before, user=user, now=now, effects=effects)
+            written = update(
+                connection, task, changes, now=now, actor=actor, effects=effects, workflows=on, current=current
+            )
+            # the watchers hear of the change, and a new assignee watches the task (ADR-906 section 9); they compare
+            # with the values `update` read with the frame's row
+            after = None if written is None else written[1]
+            watched.changed(connection, switches, task, before, user=user, now=now, effects=effects, after=after)
             # the areas' last steps, after every other row of the request (`TASK_FINISH`)
             for step in hooks("finish"):
                 step(connection, now, Actor("user", user))
-        # the answer is the row of the frame: what runs after it writes no column the row shows - the areas' after
+        # the answer is the row of the frame: what runs after its read writes no column of the task - the areas' after
         # steps write other tasks (`TASK_AFTER`), the watchers their own rows, the finish steps audit rows - so a
         # second read would read the same row (ADR-1191); a request that changed nothing reads it here
-        body = {"task": rows.task_json(connection, task_id) if row is None else row}
+        body = {"task": rows.task_json(connection, task_id) if written is None else written[0]}
     return body, effects
 
 

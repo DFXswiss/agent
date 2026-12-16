@@ -66,7 +66,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention.read import readable_workgroups
+from agent_hub.attention.read import READABLE, readable_workgroups
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.boards import rank
@@ -422,31 +422,40 @@ def anchor_rank(
     return str(found[2]), found[1]
 
 
+@dataclass(frozen=True)
+class Place:
+    """Where a move of one task goes (`anchor_gap`): the anchor's workgroup, the gap `(low, high)` beside it and the
+    workgroups of the organization the mover reads (None: a move of no person, which reads every task)."""
+
+    anchor_wg: UUID
+    low: str
+    high: str | None
+    readable: list[UUID] | None
+
+
 def anchor_gap(
-    connection: Connection,
-    user: UUID | None,
-    org: UUID,
-    anchor: Anchor,
-    *,
-    excluded: Sequence[UUID],
-    readable: Sequence[UUID] | None,
-) -> tuple[UUID, str, str | None] | None:
-    """`anchor_rank` and `gap` of a move in one statement (ADR-1191): `(workgroup of the anchor, low, high)`, None
-    when the anchor is no task of `org` that `user` reads (None: any task of `org`). The rank next to the anchor is
-    read with the anchor's row - over the tasks of `readable` (None: every task), the `excluded` ones left out, as
-    `gap` reads it - and used only once the anchor is known readable."""
+    connection: Connection, user: UUID | None, org: UUID, anchor: Anchor, *, excluded: Sequence[UUID]
+) -> Place | None:
+    """`readable_workgroups`, `anchor_rank` and `gap` of a move in one statement (ADR-1191), None when the anchor is no
+    task of `org` that `user` reads (None: any task of `org`). The rank next to the anchor is read with the anchor's
+    row - over the tasks of the workgroups the user reads (`READABLE`; every task for no user), the `excluded` ones
+    left out, as `gap` reads it - and used only once the anchor is known readable (`_reads`)."""
     op, order = (">", "ASC") if anchor.after else ("<", "DESC")
     found = connection.execute(
-        "SELECT a.org_id, a.wg_id, a.rank, (SELECT n.rank FROM hub.task n WHERE n.org_id = a.org_id"
-        f" AND n.rank {op} a.rank AND NOT (n.id = ANY(%s::uuid[]))"
-        " AND (%s::uuid[] IS NULL OR n.wg_id = ANY(%s::uuid[]))"
-        f" ORDER BY n.rank {order} LIMIT 1) FROM hub.task a WHERE a.id = %s",
-        (list(excluded), readable, readable, anchor.task),
+        # no access row of the user is an empty list, never NULL: NULL stands for every task (a move of no person)
+        "WITH r AS (SELECT CASE WHEN %s::uuid IS NULL THEN NULL::uuid[] ELSE COALESCE("
+        f"(SELECT array_agg(x.wg_id ORDER BY x.wg_id) FROM ({READABLE}) x), '{{}}'::uuid[]) END AS wgs)"
+        " SELECT a.org_id, a.wg_id, a.rank, (SELECT n.rank FROM hub.task n WHERE n.org_id = a.org_id"
+        f" AND n.rank {op} a.rank AND NOT (n.id = ANY(%s::uuid[])) AND (r.wgs IS NULL OR n.wg_id = ANY(r.wgs))"
+        f" ORDER BY n.rank {order} LIMIT 1), r.wgs FROM hub.task a, r WHERE a.id = %s",
+        (user, org, user, list(excluded), anchor.task),
     ).fetchone()
+    readable = None if found is None or found[4] is None else list(found[4])
     if found is None or found[0] != org or (user is not None and not _reads(connection, user, found[1], readable)):
         return None
-    rank_, next_ =str(found[2]), None if found[3] is None else str(found[3])
-    return (found[1], rank_, next_) if anchor.after else (found[1], next_ or "", rank_)
+    rank_, next_ = str(found[2]), None if found[3] is None else str(found[3])
+    low, high = (rank_, next_) if anchor.after else (next_ or "", rank_)
+    return Place(found[1], low, high, readable)
 
 
 def _held(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> list[tuple[UUID, UUID, UUID, str]]:
