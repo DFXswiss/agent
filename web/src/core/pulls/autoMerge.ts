@@ -135,9 +135,11 @@ function parseConditions(value: unknown): AutoMergeConditions | null | undefined
 const KEYS = ['setting', 'conditions', 'effective', 'state', 'reason', 'refusals', 'updated_at'];
 /**
  * Optional: `detail` only with a reason without facts (contracts/changes/ADR-695.md, "Reasons without facts"),
- * `class_reason` only with `not_eligible` (ADR-1276); a hub before them sends neither.
+ * `class_reason` only with `not_eligible` (ADR-1276), `merge_order` only while a person's merge order covers the link
+ * (ADR-1433); a hub before them sends none of them.
  */
-const OPTIONAL_KEYS = ['detail', 'class_reason'];
+const OPTIONAL_KEYS = ['detail', 'class_reason', 'merge_order'];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const PRINTABLE = /^[ -~]{1,200}$/;
 
@@ -191,6 +193,7 @@ export function parseAutoMerge(value: unknown): AutoMerge | null {
   if (!Object.keys(value).every((key) => KEYS.includes(key) || OPTIONAL_KEYS.includes(key))) return null;
   const { setting, effective, state, reason, refusals, updated_at: updatedAt } = value;
   const classReason = value.class_reason ?? null;
+  const mergeOrder = value.merge_order;
   const conditions = parseConditions(value.conditions);
   const detail = parseDetail(value.detail);
   if (
@@ -201,6 +204,7 @@ export function parseAutoMerge(value: unknown): AutoMerge | null {
     !(state === null || (AUTO_MERGE_STATES as readonly unknown[]).includes(state)) ||
     !(reason === null || (AUTO_MERGE_REASONS as readonly unknown[]).includes(reason)) ||
     !(classReason === null || (AUTO_MERGE_CLASS_REASONS as readonly unknown[]).includes(classReason)) ||
+    !(mergeOrder === undefined || (typeof mergeOrder === 'string' && UUID.test(mergeOrder))) ||
     !count(refusals, Number.MAX_SAFE_INTEGER) ||
     !(updatedAt === null || typeof updatedAt === 'string')
   ) {
@@ -216,6 +220,7 @@ export function parseAutoMerge(value: unknown): AutoMerge | null {
     detail,
     refusals,
     updatedAt,
+    ...(mergeOrder === undefined ? {} : { mergeOrder: mergeOrder as string }),
   };
 }
 

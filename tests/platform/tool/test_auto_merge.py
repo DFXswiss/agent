@@ -87,8 +87,12 @@ def test_valid_auto_merge_and_conditions() -> None:
         assert pulls.valid_auto_merge({**MERGE, "reason": reason})
     assert pulls.valid_auto_merge({**MERGE, "reason": "read_throttled", "detail": THROTTLED})
     assert pulls.valid_auto_merge({**MERGE, "reason": "not_tied", "detail": {}})
+    # the person's merge order that covers the link (ADR-1433)
+    assert pulls.valid_auto_merge({**MERGE, "merge_order": uuid7()})
     for wrong in (
         "x",
+        {**MERGE, "merge_order": "x"},
+        {**MERGE, "merge_order": None},
         {**MERGE, "extra": 1},
         {**MERGE, "detail": "x"},
         {**MERGE, "detail": None},  # absent, never null (contracts/changes/ADR-695.md, "Reasons without facts")
