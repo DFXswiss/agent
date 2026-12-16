@@ -27,6 +27,7 @@ from agent_hub.attention.derive import (
     [
         ("working", "working", "working"),
         ("blocked", "quota_wait", "no_agent"),
+        ("blocked", "urgency_hold", "no_agent"),  # ADR-1148 section 7
         ("working", "queued", "working"),
         ("needs_decision", "question", "waiting"),
         ("needs_decision", "device_missing", "waiting"),
@@ -58,6 +59,8 @@ def test_every_category_is_in_one_overview() -> None:
         ("needs_decision", "later_reason", "decision"),
         # waiting for model quota continues by itself: "Paused", not "Stuck" (the card's word, #376)
         ("blocked", "quota_wait", "paused"),
+        # held by the urgency rule, it continues by itself as well (ADR-1148 section 7)
+        ("blocked", "urgency_hold", "paused"),
         ("blocked", "session_failed", "stuck"),
         ("done", "idle", "result"),
         ("done", "unstarted", "todo"),

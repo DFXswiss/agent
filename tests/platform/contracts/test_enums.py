@@ -399,7 +399,8 @@ SPEC_ATTENTION = {
         " vm_set_aside"  # HOT-34
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
         " skills_unavailable"  # ADR-433 section 5
-        " conflict_untold",  # ADR-608 amendment of 2026-12-12
+        " conflict_untold"  # ADR-608 amendment of 2026-12-12
+        " urgency_hold",  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
@@ -595,6 +596,9 @@ PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
 """A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
 (ADR-1106)."""
+URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
+"""ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
+the free subscription quota of its organization was low, and released it."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

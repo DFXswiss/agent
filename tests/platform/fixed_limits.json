@@ -2910,6 +2910,7 @@
    "/$defs/topic_types/properties/hidden/maximum": "open",
    "/$defs/topic_types/properties/offered/maximum": "open",
    "/$defs/topic_types/properties/types/maxItems": "open",
+   "/$defs/urgency_percent/maximum": "integer",
    "/$defs/vault_policy/properties/tasks/anyOf/0/maxItems": "answer",
    "/$defs/vault_policy/properties/tools/anyOf/0/maxItems": "answer",
    "/$defs/vault_policy/properties/wgs/maxItems": "answer",
@@ -3338,6 +3339,9 @@
   },
   "contracts/audit/session.pr_resealed.json": {
    "/properties/epoch/maximum": "integer"
+  },
+  "contracts/audit/session.urgency_held.json": {
+   "/properties/threshold/maximum": "integer"
   },
   "contracts/common.json": {
    "/$defs/agent_gen/maximum": "integer",
