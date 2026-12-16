@@ -31,13 +31,15 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
 from tests.platform.hub.autofix.test_autofix_timing import Timer, figures
+from tests.platform.hub.automerge.support import LINK_ONLY
 from tests.platform.hub.automerge.test_decision import facts, merge_item, ready, setting
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
-from tests.platform.hub.contexts.test_pr_links import TAG
+from tests.platform.hub.contexts.test_pr_links import TAG, sealed
 from tests.platform.hub.contexts.test_pr_links_timing import seed as seed_links
 from tests.platform.hub.contexts.test_pr_watch import TARGET
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED
@@ -106,19 +108,43 @@ def prepare(
     )
     device, reader = checkpoints.client(), scene.reader.browser
     links = f"/v1/workgroups/{wg}/pr-links"
-    unread = {"items": [merge_item(None)]}
-    read = {"items": [merge_item(facts(checks="pending"))]}
-    turns = iter([unread, read] * 1_000_000)
+    # ADR-1316 P5: the hub decides on the facts it built and kept itself (`hub.core_pull_facts`); a report carries only
+    # the attempt's outcome, and a runner before this change its facts, which the hub ignores
+    sent = {"items": [merge_item(None)]}
+    kept = {name: value for name, value in facts(checks="pending").items() if name not in LINK_ONLY}
+    # built at the hub's time after the reader's newest change of each pull request (`hubfacts.fresh`)
+    build = (
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, number, org_id, head_sha, 'develop', %(facts)s, true, %(at)s,"
+        " GREATEST(read_at, changed_at) FROM hub.core_pull WHERE org_id = %(org)s AND number = ANY(%(numbers)s)"
+        " AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha"
+    )
+    owner.execute(build, {**values, "facts": Jsonb(kept), "at": hub.clock(), "numbers": [NUMBER], "repo": REPO})
+    # the measured link's build of its current head, or only one of another head; every build as of the hub's time
+    built = (
+        "UPDATE hub.core_pull_facts SET head_sha = CASE WHEN number = ANY(%(numbers)s) THEN %(head)s ELSE head_sha END,"
+        " built_at = %(at)s"
+    )
+    current = (
+        "SELECT head_sha FROM hub.core_pull WHERE number = %(number)s"
+        " AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)"
+    )
+    [(head,)] = owner.execute(current, {"number": NUMBER, "repo": REPO}).fetchall()
+    many = candidates(checkpoints, owner, values, build=build, kept=kept)
+    turns = iter([True, False] * 1_000_000)
     flips = iter(["inherit", "on"] * 1_000_000)
-    first = ok(device.post(TARGET, json=unread))["items"][0]["auto_merge"]
-    # tied to its read core pull request: the hub's records say the device's read failed (`reads`, rule 8)
-    assert (first["state"], first["reason"]) == ("waiting", "read_failed"), first
+    first = ok(device.post(TARGET, json=sent))["items"][0]["auto_merge"]
+    # tied to its read core pull request with kept facts of its head: decided on them (the check still runs)
+    assert (first["state"], first["reason"]) == ("waiting", "checks"), first
 
-    def report(body: dict[str, Any] | None = None) -> Callable[[], Any]:
+    def report(facts_kept: bool | None = None, body: dict[str, Any] = sent) -> Callable[[], Any]:
         def call() -> Any:
             hub.clock.advance(1)
-            sent = next(turns) if body is None else body
-            answer = ok(device.post(TARGET, json=sent, extensions=NOT_CONTRACT))
+            keep = next(turns) if facts_kept is None else facts_kept
+            # the build of the current head kept, or only one of another head (outside the timer)
+            owner.execute(built, {"head": head if keep else "0" * 40, "numbers": [NUMBER], "at": hub.clock()})
+            answer = ok(device.post(TARGET, json=body, extensions=NOT_CONTRACT))
             assert answer["items"][0]["auto_merge"]["state"] == "waiting", answer
 
         return call
@@ -129,9 +155,10 @@ def prepare(
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     routes = {
-        "POST /v1/device/pr-watch (no facts)": report(unread),
-        "POST /v1/device/pr-watch (facts)": report(read),
+        "POST /v1/device/pr-watch (no facts)": report(False),
+        "POST /v1/device/pr-watch (facts)": report(True),
         "POST /v1/device/pr-watch (no facts and facts in turn)": report(),
+        f"POST /v1/device/pr-watch ({len(many['items'])} candidates)": report(True, many),
         "GET /v1/workgroups/{wg}/pr-links": lambda: ok(reader.get(links, extensions=NOT_CONTRACT)),
         "GET /v1/workgroups/{wg}/pr-links?state=open&limit=200": lambda: ok(
             reader.get(links, params={"state": "open", "limit": "200"}, extensions=NOT_CONTRACT)
@@ -140,6 +167,56 @@ def prepare(
         "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge": flip,
     }
     return timer, routes
+
+
+CANDIDATES = 50
+PER_LINK_SECONDS = 0.010
+"""The median cost of one candidate of the many-links report: the base's (about 7 ms) with room for the machine."""
+"""The candidates of one report of the many-links case: the measured link and 49 more of the same task, every one tied
+to a pull request of the seed, half of them with kept facts of their head (the rest decided without facts)."""
+
+
+def tag_of(index: int) -> str:
+    return f"{index:02d}" + "M" * 40 + "A"
+
+
+def candidates(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    values: dict[str, Any],
+    *,
+    build: str,
+    kept: dict[str, Any],
+) -> dict[str, Any]:
+    """`CANDIDATES` links of the scene's task, each tied to a pull request of `REPO` (an involvement row with its task
+    link), every second one with kept facts of its head; the report body that names all of them."""
+    device, task, session = checkpoints.client(), values["task"], values["session"]
+    tags, numbers = [], []
+    for index in range(1, CANDIDATES):
+        tag, number = tag_of(index), NUMBER - index
+        body = {"session_id": session, "epoch": 1, "tag": tag, "sealed": sealed(task, f"device:{session}", tag=tag)}
+        assert device.post("/v1/device/pr-links", json=body).status_code == 200
+        tie = uuid7()
+        owner.execute(
+            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+            " VALUES (%(id)s, %(wg)s, 1, %(tag)s, %(task)s, %(session)s, 'pushed', %(sealed)s, now(), now())",
+            {**values, "id": tie, "tag": tag},
+        )
+        owner.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role,"
+            " source, at) SELECT %(id)s, org_id, repo_id, number, %(task)s, %(session)s, %(id)s, 'pushed',"
+            " 'operation', now() FROM hub.core_pull WHERE org_id = %(org)s AND number = %(number)s"
+            " AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)",
+            {**values, "id": tie, "number": number, "repo": REPO},
+        )
+        tags.append(tag)
+        if index % 2 == 0:
+            numbers.append(number)
+    at = checkpoints.outbox.hub.clock()
+    owner.execute(build, {**values, "facts": Jsonb(kept), "at": at, "numbers": numbers, "repo": REPO})
+    owner.execute("ANALYZE hub.pr_involvement, hub.core_pull_task, hub.core_pull_facts")
+    item = merge_item(None)
+    return {"items": [item] + [{**item, "tag": tag} for tag in tags]}
 
 
 def measure(timer: Timer, call: Callable[[], Any]) -> list[float]:
@@ -165,6 +242,11 @@ def test_the_calls_of_the_reasons_without_facts_stay_below_100_ms(
     measured = {name: measure(timer, call) for name, call in routes.items()}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    # a report of `CANDIDATES` links breaks the bound before ADR-1316 P5 already (every item is decided on its own,
+    # about 7 ms each on the base); the hub's facts and reasons of a report are read in two statements for all of them
+    # (`store.prefetch`), so the cost per link stays the base's
+    many = measured.pop(next(name for name in measured if "candidates" in name))
+    assert sorted(many)[len(many) // 2] / CANDIDATES < PER_LINK_SECONDS
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()

@@ -243,7 +243,7 @@
       ]
     },
     "class_reason": {
-      "description": "ADR-1276: why the head is in no class, only with reason not_eligible (contracts/changes/ADR-1276.md): no_class, unread when a link asked for its class reported none, or not_asked for a link set on or of a task with the mode",
+      "description": "ADR-1276: why the head is in no class, only with reason not_eligible (contracts/changes/ADR-1276.md): no_class when the hub's facts put the head in no class, unread or not_asked when the facts the hub kept carry no class (a link left inherit, or one set on or of a task with the mode)",
       "type": "string",
       "enum": [
         "unread",

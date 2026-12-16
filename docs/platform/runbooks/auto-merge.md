@@ -110,7 +110,7 @@ The conditions of ADR-695 §3 stay the same.
 [ADR-1276](../adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (owner's rule of 2026-12-15): every automatic merge needs a head in a class of the trusted `.github/auto-merge.json` (`tests`, with the Markdown records of `markdown`), also for a pull request set `on` or a task with the mode.
 A head in no class waits `not_eligible`, and the pull request shows why ("Auto-merge: waiting - not_eligible: <reason>"); the task's session is not told of it.
 A bug fix and a feature behind a switch that is off for `prd` are in no class the hub decides today (ADR-1276 section 3): a person merges them.
-- The device reads the class only for a link left `inherit` with its task's mode off (`by_class`); a link set `on` or of a task with the mode waits `not_eligible: not_asked`: set it back to `inherit`, or a person merges it.
+- The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.
 - The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the person who merges it marks it ready and starts them, with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
@@ -181,11 +181,11 @@ every pull request a person set `off`.
   - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only (also a bug fix or a feature behind a switch that is off, which the hub does not decide yet)
   - Remedy: a person merges it
 - Shown: `not_eligible: unread`
-  - Meaning: the device reported no class for the head (a runner before the classes)
-  - Remedy: update the runner; until then a person merges it
+  - Meaning: the facts the hub kept for the head carry no class (facts kept before the hub built the class)
+  - Remedy: wait for the hub's next build of the head's facts (it rebuilds kept facts older than 5 minutes); otherwise a person merges it
 - Shown: `not_eligible: not_asked`
-  - Meaning: the pull request is set `on`, or its task has the mode `auto_merge`; for such a link the device reads no class (rule E-88)
-  - Remedy: set the pull request's auto-merge back to `inherit` with the task's mode off, so the hub merges it by its class; otherwise a person merges it
+  - Meaning: as `unread`, for a pull request set `on` or of a task with the mode `auto_merge`
+  - Remedy: wait for the hub's next build of the head's facts (it rebuilds kept facts older than 5 minutes); otherwise a person merges it
 - Shown: `guard` for a pull request of a repository in `a38.guard_removed`
   - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red

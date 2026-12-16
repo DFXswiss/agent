@@ -19,6 +19,7 @@ import pytest
 from agent_hub.automerge import metrics, store
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.automerge.support import hub_key, kept_facts, sha_of, translate
 from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
@@ -76,8 +77,8 @@ PINNED_PROTECTED_PATHS = (
     "contracts/audit/*auto_merge*.json",
     "contracts/enums/auto-merge-reasons.json",
 )
-"""ADR-695 section 4: the built-in protected paths, pinned (the device's matcher proves they cover the gate,
-`tests/platform/runner/github/test_automerge.py`)."""
+"""ADR-695 section 4: the built-in protected paths, pinned (the hub's matcher proves they cover the gate,
+`tests/platform/hub/automerge/test_protected_gate.py`)."""
 
 
 def test_the_built_in_protected_paths_are_pinned() -> None:
@@ -153,10 +154,35 @@ def decided(checkpoints: Checkpoints, *items: Any) -> list[Any]:
 
 
 def full(checkpoints: Checkpoints, *items: Any) -> list[Any]:
-    """The `auto_merge` of each answer item as the hub answers it."""
-    status, body = report(checkpoints, *items)
+    """The `auto_merge` of each answer item as the hub answers it. The facts an item names are the hub's own build of
+    the link's core pull request (ADR-1316 P5, `support.kept_facts`); the device reports only the attempt's outcome."""
+    sent = []
+    for entry in items:
+        merge = entry.get("auto_merge")
+        if isinstance(merge, dict) and "facts" in merge:
+            merge = dict(merge)
+            kept_facts(checkpoints, entry["tag"], merge.pop("facts"))
+        sent.append({**entry, "auto_merge": merge} if merge is not None else entry)
+    status, body = report(checkpoints, *sent)
     assert status == 200, body
+    for entry in body["items"]:
+        clear_heads(entry.get("auto_merge"))
     return [entry.get("auto_merge") for entry in body["items"]]
+
+
+def clear_heads(found: Any) -> Any:
+    """Check the head in the clear the hub names beside each head key - the SHA of that head (`support.sha_of`) - and
+    leave it out, so the tests compare the keys as before (ADR-1316 P5)."""
+    if not isinstance(found, dict):
+        return found
+    for name in ("attempt", "dispatch", "ready", "tell"):
+        sub = found.get(name)
+        if isinstance(sub, dict):
+            sub = translate(sub)  # the hub's own keys as the test's keys (`support.kept_facts`)
+            key = sub.get("head_key")
+            assert sub.pop("head_sha", None) in (None if key is None else sha_of(key), None), sub
+            found[name] = sub
+    return found
 
 
 def plain(entry: Any) -> Any:
@@ -229,7 +255,7 @@ def shown(checkpoints: Checkpoints) -> dict[str, Any]:
 
 def assignment(checkpoints: Checkpoints) -> Any:
     [found] = [entry for entry in watched(checkpoints)["items"] if entry["tag"] == TAG]
-    return found.get("auto_merge")
+    return clear_heads(found.get("auto_merge"))
 
 
 def ready(checkpoints: Checkpoints) -> tuple[str, str, str]:
@@ -260,7 +286,6 @@ def pending(identity: str | None, attempt: dict[str, Any] | None = None) -> dict
         "checks": [],
         "attempt": None,
         "finished": True,
-        "read_errors": True,
     }
     if attempt is not None:
         found["pending_attempt"] = {"id": attempt["id"]}
@@ -472,7 +497,7 @@ def test_a_merge_is_ordered_once_every_condition_holds(
     ready(checkpoints)
     before = dict(metrics.COUNTS)
     # facts that could not be read never pass
-    assert decided(checkpoints, merge_item(None)) == [{"state": "waiting", "reason": "not_tied", "attempt": None}]
+    assert decided(checkpoints, merge_item(None)) == [{"state": "waiting", "reason": "not_read_yet", "attempt": None}]
     assert decided(checkpoints, merge_item(facts(guard="pending"))) == [
         {"state": "waiting", "reason": "guard", "attempt": None}
     ]
@@ -501,14 +526,14 @@ def test_a_merge_is_ordered_once_every_condition_holds(
     assert (shown(checkpoints)["state"], shown(checkpoints)["effective"]) == ("merged", False)
     # the task was told why it waited (`waiting`): no facts of a repository the hub does not keep, then the guard
     assert events(checkpoints) == [
-        ("waiting", "not_tied", None),
+        ("waiting", "not_read_yet", None),
         ("waiting", "guard", None),
         ("ordered", None, None),
         ("merged", None, None),
     ]
     rows = audit_rows(desk, store.AUDIT)
     plain = {"epoch": 1, "attempt": attempt["id"], "reason": None, "code": None}
-    assert rows[0][3] == {**plain, "attempt": None, "event": "waiting", "reason": "not_tied"}
+    assert rows[0][3] == {**plain, "attempt": None, "event": "waiting", "reason": "not_read_yet"}
     assert rows[1][3] == {**plain, "attempt": None, "event": "waiting", "reason": "guard", **FLAGS, "guard": "pending"}
     assert rows[2][3] == {**plain, "event": "ordered", **FLAGS}  # the facts it decided on, never a key
     assert rows[3][3] == {**plain, "event": "merged"}
@@ -517,7 +542,7 @@ def test_a_merge_is_ordered_once_every_condition_holds(
     # the hub's decision keeps its history (E-66): the values each change replaced
     kept = history(desk.hub.pool, "auto_merge_state")
     assert [(old.get("state"), old.get("reason")) for _op, _key, old, _kind, _sel in kept] == [
-        (None, "not_tied"),
+        (None, "not_read_yet"),
         ("waiting", "guard"),
         ("merging", None),
     ]
@@ -688,7 +713,7 @@ def test_the_task_is_told_again_for_a_new_head_or_another_condition(checkpoints:
         (facts(guard="missing"), "guard"),
         (facts(review2="missing"), "review2"),
         (facts(review2="missing", head_key=NEW_HEAD), "review2"),
-        (None, "not_tied"),
+        (None, "not_read_yet"),
         (facts(review2="missing", head_key=NEW_HEAD), "review2"),
     ]
     for found, reason in reports:
@@ -697,7 +722,7 @@ def test_the_task_is_told_again_for_a_new_head_or_another_condition(checkpoints:
         ("waiting", "guard", None),
         ("waiting", "review2", None),
         ("waiting", "review2", None),
-        ("waiting", "not_tied", None),
+        ("waiting", "not_read_yet", None),
         ("waiting", "review2", None),
     ]
 
@@ -709,17 +734,19 @@ def test_unread_facts_are_told_exactly_once(checkpoints: Checkpoints) -> None:
     desk = checkpoints.outbox.desk
     ready(checkpoints)
     for _report in range(3):
-        assert decided(checkpoints, merge_item(None)) == [{"state": "waiting", "reason": "not_tied", "attempt": None}]
-    assert events(checkpoints) == [("waiting", "not_tied", None)]
+        assert decided(checkpoints, merge_item(None)) == [
+            {"state": "waiting", "reason": "not_read_yet", "attempt": None}
+        ]
+    assert events(checkpoints) == [("waiting", "not_read_yet", None)]
     [row] = audit_rows(desk, store.AUDIT)
-    assert row[3] == {"epoch": 1, "event": "waiting", "attempt": None, "reason": "not_tied", "code": None}
+    assert row[3] == {"epoch": 1, "event": "waiting", "attempt": None, "reason": "not_read_yet", "code": None}
     decided(checkpoints, merge_item(facts(checks="pending")))
     decided(checkpoints, merge_item(None))
     decided(checkpoints, merge_item(None))
     assert events(checkpoints) == [
-        ("waiting", "not_tied", None),
+        ("waiting", "not_read_yet", None),
         ("waiting", "checks", None),
-        ("waiting", "not_tied", None),
+        ("waiting", "not_read_yet", None),
     ]
 
 
@@ -800,7 +827,7 @@ def test_a_refusal_stays_shown_until_new_facts_and_a_persons_setting_decides_afr
     first = ordered(checkpoints)
     refused = merge_item(facts(), outcome(first, "refused", "rights_denied"))
     assert decided(checkpoints, refused) == [{"state": "waiting", "reason": "refused", "attempt": None}]
-    assert decided(checkpoints, merge_item(None)) == [{"state": "waiting", "reason": "not_tied", "attempt": None}]
+    assert decided(checkpoints, merge_item(None)) == [{"state": "waiting", "reason": "not_read_yet", "attempt": None}]
     assert decided(checkpoints, merge_item(facts(guard="pending"))) == [
         {"state": "waiting", "reason": "guard", "attempt": None}
     ]
@@ -1504,9 +1531,8 @@ def test_a_report_the_hub_does_not_take_carries_no_auto_merge(checkpoints: Check
 def test_a_conflict_and_auto_merge_in_one_report(checkpoints: Checkpoints) -> None:
     """The conflict watch keeps working next to auto-merge: one report audits both."""
     ready(checkpoints)
-    status, body = report(checkpoints, item(auto_merge={"facts": facts(mergeable=False), "attempt": None}))
-    assert status == 200
-    assert plain(body["items"][0]["auto_merge"]) == {"state": "waiting", "reason": "not_mergeable", "attempt": None}
+    [found] = full(checkpoints, item(auto_merge={"facts": facts(mergeable=False), "attempt": None}))
+    assert plain(found) == {"state": "waiting", "reason": "not_mergeable", "attempt": None}
     assert [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, "pr.conflict")] == ["detected"]
 
 
@@ -1723,9 +1749,13 @@ def test_a_finished_pull_request_is_merged_by_the_hub_without_any_opt_in(checkpo
     assert attempt["head_key"] == HEAD
     assert attempt["facts_key"] == FACTS
     assert attempt["merge_method"] == "squash"
+    # the answer's order of a link left `inherit` names its class (the device's merge comment); a repeated order of
+    # the assignment does not
+    assert attempt["change_class"] == "tests"
+    repeated = {name: value for name, value in attempt.items() if name != "change_class"}
     assert state_rows(checkpoints) == [("merging", None, True, None, "squash")]
     # a lost answer: the assignment hands the same attempt with its method again
-    assert assignment(checkpoints) == {**pending(identity), "attempt": attempt, "by_class": True}
+    assert assignment(checkpoints) == {**pending(identity), "attempt": repeated, "by_class": True}
     after = {**head, "open": False, "mergeable": False}
     [merged] = full(checkpoints, item("merged", auto_merge={"facts": after, "attempt": outcome(attempt, "merged")}))
     assert merged == {
@@ -1740,10 +1770,12 @@ def test_a_finished_pull_request_is_merged_by_the_hub_without_any_opt_in(checkpo
     assert state_rows(checkpoints) == [("merged", None, True, None, None)]
     assert watched(checkpoints)["items"] == []
     rows = audit_rows(desk, store.AUDIT)
-    assert [(row[3]["event"], row[3]["merge_method"], row[3]["review1"]) for row in rows] == [
+    # the order carries the facts it was decided on; the merge is an outcome, decided on no facts (ADR-1316 P5: the
+    # device reports none, and the hub decides nothing new on a link its merge ended)
+    assert [(row[3]["event"], row[3].get("merge_method"), row[3].get("review1")) for row in rows] == [
         ("waiting", "squash", "clean"),
         ("ordered", "squash", "clean"),
-        ("merged", "squash", "clean"),
+        ("merged", None, None),
     ]
     assert (rows[0][3]["reason"], rows[0][3]["class_reason"], "change_class" in rows[0][3]) == (
         "not_eligible",
@@ -1837,7 +1869,9 @@ def test_a_finished_head_that_cannot_be_merged_is_told_once(
     and reason, as the audit event), and the link shows the reason."""
     by_default(checkpoints)
     [first] = full(checkpoints, merge_item(facts(**changes)))
-    assert first["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD}
+    # a red guard names its source from the hub's own facts, which the device words (ADR-1316 P5)
+    source = {"guard_source": "approval"} if reason == "guard" else {}
+    assert first["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD, **source}
     assert first["dispatch"] is None
     [again] = full(checkpoints, merge_item(facts(**changes)))
     assert again["tell"] is None
@@ -1893,8 +1927,9 @@ def test_a_reason_that_becomes_one_to_tell_while_it_stays_is_told_once(
     assert (first["reason"], first["tell"]) == (reason, None)
     assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(None,)]
     [told] = full(checkpoints, merge_item(facts(**after, facts_key=OTHER_FACTS)))
-    assert told["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD}
-    assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(f"{HEAD} {reason}",)]
+    source = {"guard_source": after["guard_source"]} if reason == "guard" else {}  # the hub's facts name the source
+    assert told["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD, **source}
+    assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(f"{hub_key(HEAD)} {reason}",)]
     [again] = full(checkpoints, merge_item(facts(**after, facts_key=THIRD_FACTS)))
     assert again["tell"] is None
     # audited once per head and reason, as before: the tell does not add a second waiting event
@@ -1908,7 +1943,9 @@ def test_the_same_reason_is_told_again_only_for_a_new_head(checkpoints: Checkpoi
     assert full(checkpoints, merge_item({**red, "facts_key": OTHER_FACTS}))[0]["tell"] is None
     [newer] = full(checkpoints, merge_item({**red, "head_key": NEW_HEAD}))
     assert newer["tell"] == {"event": "waiting", "reason": "checks", "code": None, "head_key": NEW_HEAD}
-    assert checkpoints.outbox.desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(f"{NEW_HEAD} checks",)]
+    assert checkpoints.outbox.desk.rows("SELECT told_key FROM hub.auto_merge_state") == [
+        (f"{hub_key(NEW_HEAD)} checks",)
+    ]
 
 
 def test_missing_light_checks_are_started_once_per_head_and_the_head_merges_once_green(
@@ -1923,7 +1960,7 @@ def test_missing_light_checks_are_started_once_per_head_and_the_head_merges_once
     [first] = full(checkpoints, merge_item(waiting))
     assert (first["state"], first["reason"]) == ("waiting", "checks")
     assert first["dispatch"] == {"head_key": HEAD, "workflow": "ci-after-review-1.yml"}
-    assert state_rows(checkpoints) == [("waiting", "checks", True, HEAD, None)]
+    assert state_rows(checkpoints) == [("waiting", "checks", True, hub_key(HEAD), None)]
     # the same head again: never a second order
     [again] = full(checkpoints, merge_item(waiting))
     assert again["dispatch"] is None
@@ -1933,7 +1970,7 @@ def test_missing_light_checks_are_started_once_per_head_and_the_head_merges_once
     ]
     [ordered_] = decided(checkpoints, merge_item(facts(facts_key=THIRD_FACTS)))
     assert (ordered_["state"], ordered_["attempt"]["merge_method"]) == ("merging", "merge")
-    assert state_rows(checkpoints) == [("merging", None, True, HEAD, "merge")]
+    assert state_rows(checkpoints) == [("merging", None, True, hub_key(HEAD), "merge")]
     rows = audit_rows(desk, store.AUDIT)
     assert [(row[3]["event"], row[3]["reason"]) for row in rows] == [
         ("dispatched", "checks"),
@@ -1973,7 +2010,7 @@ def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merg
         ("waiting", "checks"),
         ("ordered", None),
     ]
-    assert desk.rows("SELECT readied FROM hub.auto_merge_state") == [(HEAD,)]
+    assert desk.rows("SELECT readied FROM hub.auto_merge_state") == [(hub_key(HEAD),)]
 
 
 @pytest.mark.parametrize(
@@ -2153,15 +2190,17 @@ def test_a_link_set_off_is_never_merged(checkpoints: Checkpoints) -> None:
 def test_unread_facts_of_a_link_nobody_set_are_told_once(checkpoints: Checkpoints) -> None:
     by_default(checkpoints)
     for _round in range(2):
-        assert decided(checkpoints, merge_item(None)) == [{"state": "waiting", "reason": "not_tied", "attempt": None}]
-    assert events(checkpoints) == [("waiting", "not_tied", None)]
-    assert state_rows(checkpoints) == [("waiting", "not_tied", True, None, None)]
+        assert decided(checkpoints, merge_item(None)) == [
+            {"state": "waiting", "reason": "not_read_yet", "attempt": None}
+        ]
+    assert events(checkpoints) == [("waiting", "not_read_yet", None)]
+    assert state_rows(checkpoints) == [("waiting", "not_read_yet", True, None, None)]
 
 
 def test_a_class_decides_and_the_audit_names_it(checkpoints: Checkpoints) -> None:
     """ADR-1276 (it replaces "a class is only audited" of the decision of 2026-12-14): a head in no class waits
     `not_eligible` before every other condition, a head in a class is decided on the conditions; the audit names the
-    class, or why the head is in none."""
+    class, or why the head is in none. The class is the one of the hub's own facts (ADR-1316 P5)."""
     by_default(checkpoints)
     for found, reason in (
         (facts(change_class="none", guard="pending"), "not_eligible"),
@@ -2173,6 +2212,23 @@ def test_a_class_decides_and_the_audit_names_it(checkpoints: Checkpoints) -> Non
         ("not_eligible", None, "no_class"),
         ("protected_path", "markdown", None),
     ]
+
+
+@pytest.mark.parametrize(("value", "change", "named"), [("inherit", "markdown", True), ("on", "tests", False)])
+def test_the_order_of_a_classed_link_names_the_class_of_its_head(
+    checkpoints: Checkpoints, value: str, change: str, named: bool
+) -> None:
+    """ADR-1316 P5: the device reads no facts, so the hub names the class it decided a classed link on in the order
+    of the report's answer (`change_class`), and the device's merge comment names it; a link a setting or the mode
+    wants is merged by the class of the hub's facts as well (ADR-1276), without the class in the order."""
+    by_default(checkpoints)
+    if value != "inherit":
+        assert setting(checkpoints, value)[0] == 200
+    [found] = full(checkpoints, merge_item(facts(change_class=change)))
+    assert found["state"] == "merging"
+    assert ("change_class" in found["attempt"]) == named
+    if named:
+        assert found["attempt"]["change_class"] == change
 
 
 def test_the_facts_of_the_owners_rule_are_checked_like_their_contract(checkpoints: Checkpoints) -> None:

@@ -2,40 +2,42 @@
 `unread`.
 
 Incident of 2026-12-15 (18:30-19:10 UTC): ten finished pull requests waited with the reason `unread`, and nothing said
-why: the device's read of the facts with the spent shared installation failed while the hub's own reader was fine.
-When a candidate's report carries no facts (`agent_hub.automerge.store.decide`), the hub now names the cause from what
-the device reported of its failed read (`read_error` of the report, `Failure`: the device reports its own state and
-decides nothing) and from its own records of the link's pull request, the first that applies (`reason_of`). What the
-device reported comes first, whatever the hub can tie the link to: it is the cause of the missing facts. The hub's
-reader is named only where it is what is missing - the hub's own row of the pull request (rules 4 to 7); it never
-reads the facts, so it is never named as the cause of facts the device did not read.
+why. When a candidate's report carries no facts (`agent_hub.automerge.store.decide`), the hub now names the cause from
+its own records of the link's pull request, the first that applies (`reason_of`). What an older device reports of
+its own failed read of the facts (`read_error`, `agent_hub.automerge.models.ReadErrorModel`) is ignored: the hub
+builds the facts itself (`agent_hub.automerge.hubfacts`), so a device's read is no cause of missing facts.
 
-1. The device reported why its read of the facts failed (`Failure`): `read_throttled` with `source` `device` when
-   GitHub held it by a rate limit (`code` `rate_limited`, HTTP `429`, or `403` with no points `remaining`), else
-   `read_failed` with `source` `device`; each with GitHub's `code`, HTTP `status`, the points `remaining`
-   (`x-ratelimit-remaining`) and the time GitHub resets them (`reset_at`), as far as the device named them - also for
-   a link the hub cannot tie (2) or of an unlisted repository (3).
-2. `not_tied` - the hub cannot tie the link to a pull request: no involvement row of the link carries a task link of
+1. `not_tied` - the hub cannot tie the link to a pull request: no involvement row of the link carries a task link of
    `hub.core_pull_task` (the device names a pull request in the clear only for a core repository,
    `agent_hub.pulls.tasks.link_operation`, under the involvement row's ID). The link is sealed, so the hub cannot tell
    why: a repository outside the core list, a person's row (`involvement.ask`), rows written before
    `20261214110324_core_pulls`, or a device that does not send the pull request. Detail: none. The owner decided D-2
    of ADR-1316 on 2026-12-15 (the hub's coordination covers every repository the hub's Apps are installed on); until
    that is built, `not_tied` and `not_core` hold for a link outside the core list.
-3. `not_core` - the link's pull request is in a repository that is no longer on the core list (its rows are kept,
+2. `not_core` - the link's pull request is in a repository that is no longer on the core list (its rows are kept,
    E-66). Detail: none.
-4. The hub has no row of the pull request (`hub.core_pull`), and its reader cannot read the repository at all:
-   `read_failed` with `source` `hub` and the `code` `not_configured` (no App) or the repository's `read_error`
-   (`not_installed`, `forbidden`, `alias_unmapped`).
-5. No row, and the reader's guard holds every read (`hub.core_repo.reader` `throttled`): `read_throttled` with
-   `source` `hub`, `reset_at` the time it reads again, and from the newest failed read (`read_failure*`,
-   `agent_hub.pulls.store.set_read_failure`) the points `remaining` then and GitHub's `code`, `status` and `message`.
-6. No row, and the reader's newest read of the repository failed with any code but `rate_limited` (whose hold has
-   passed once the reader is no longer throttled): `read_failed` with `source` `hub`, `code`, `status`, `message`,
-   `at`, `remaining`, `reset_at`.
-7. No row otherwise: `not_read_yet` with `reconcile_seconds`, the period within which the reader reads it.
-8. `read_failed` with `source` `device` and nothing else - the device sent no cause (a runner before this change, or
-   a failure it could not name).
+3. `read_failed` with `source` `hub` and the `code` `not_configured` - the hub runs without its reader's App.
+4. `read_failed` with `source` `hub` and the repository's `read_error` as `code` - GitHub does not let the App read
+   the repository (`not_installed`, `forbidden`, `alias_unmapped`).
+5. `read_throttled` with `source` `hub` - the reader's guard holds every read (`hub.core_repo.reader` `throttled`):
+   `reset_at` the time it reads again, and from the newest failed read (`read_failure*`,
+   `agent_hub.pulls.store.set_read_failure`) the points `remaining` then and GitHub's `code`, `status` and `message`
+   (for example "API rate limit exceeded for installation ID ...").
+6. `read_failed` with `source` `hub` - the newest read of the repository failed and no reconciliation succeeded since
+   (any code but `rate_limited`, whose hold has passed once the reader is no longer throttled): `code`, `status`,
+   `message`, `at`, `remaining`, `reset_at`.
+7. `not_read_yet` - the reader has not read the pull request yet (no `hub.core_pull` row): `reconcile_seconds`, the
+   period within which its reconciliation reads it.
+8. `read_failed` with `source` `hub` and the `code` of the hub's newest build of the facts of the pull request
+   (`agent_hub.automerge.hubfacts`, `hub.core_pull_facts.failure`: GitHub's code of a read, `config_invalid` for a
+   trusted `.github/pr-guard.json` the guard's schema refuses, `pull_invalid`, `moved`): the newest build failed, and
+   the facts of an earlier build are no longer decided on.
+9. `not_read_yet` without detail - the hub has no fresh facts of the current head (`hubfacts.fresh`): none built yet,
+   or built before the reader's newest change of the pull request, its checks or its review comments, or more than
+   `hubfacts.MAX_AGE_S` ago (the reader builds them again within its next passes, `hubfacts.due`).
+
+The rules 3 to 6 apply also while the hub keeps facts of the current head: those are not decided on while the reader
+cannot read the repository (`hubfacts.fresh`), so its state is the reason.
 
 `reason_of` is a pure function of the row `rows` reads; `rows` is one statement for any number of links (the index
 `pr_involvement_pull` and the primary keys of `hub.core_pull_task`, `hub.core_repo` and the unique key of
@@ -80,37 +82,11 @@ class Read:
     failure_remaining: int | None = None
     failure_reset_at: datetime | None = None
     pull_read: bool = False
+    build_failure: str | None = None
+    """The code of the hub's newest build of the facts when it failed (module docstring, 8)."""
 
 
 NOT_TIED = Read(mapped=False)
-
-
-@dataclass(frozen=True)
-class Failure:
-    """What the device reported of its failed read of the facts (`auto_merge_read_error` of contracts/api/
-    objects.json): GitHub's `code` as the device's client names it, the HTTP `status`, the points `remaining` and the
-    time GitHub resets them (`reset_at`, the contract's time); each but `code` only when the device saw it."""
-
-    code: str
-    status: int | None = None
-    remaining: int | None = None
-    reset_at: str | None = None
-
-    @property
-    def limited(self) -> bool:
-        """GitHub held the read by a rate limit (module docstring, 3)."""
-        return self.code == "rate_limited" or self.status == 429 or (self.status == 403 and self.remaining == 0)
-
-    def detail(self) -> Detail:
-        return _kept(
-            {
-                "source": "device",
-                "code": self.code,
-                "status": self.status,
-                "remaining": self.remaining,
-                "reset_at": self.reset_at,
-            }
-        )
 
 
 def _time(value: datetime | None) -> str | None:
@@ -135,12 +111,14 @@ def _failure(read: Read) -> Detail:
 
 
 def _unreadable(read: Read) -> str | None:
-    """Why the hub's reader cannot read the repository at all (module docstring, 4), None when it can."""
+    """Why the hub's reader cannot read the repository at all (module docstring, 3 and 4), None when it can."""
     return "not_configured" if read.reader == "not_configured" else read.read_error
 
 
-def _unread_pull(read: Read) -> tuple[str, Detail]:
-    """Why the hub has no row of the pull request (module docstring, 4 to 7)."""
+def reason_of(read: Read) -> tuple[str, Detail]:
+    """The reason and its detail of a candidate without facts (module docstring, the first rule that applies)."""
+    if not read.mapped or not read.listed:
+        return "not_tied" if not read.mapped else "not_core", {}
     unreadable = _unreadable(read)
     if unreadable is not None:
         return "read_failed", {"source": "hub", "code": unreadable}
@@ -149,25 +127,24 @@ def _unread_pull(read: Read) -> tuple[str, Detail]:
         return "read_throttled", _kept({"source": "hub", **failure, "reset_at": _time(read.reader_reset_at)})
     if read.failure is not None and read.failure != "rate_limited":
         return "read_failed", _kept({"source": "hub", **_failure(read)})
-    return "not_read_yet", _kept({"reconcile_seconds": read.reconcile_seconds})
-
-
-def reason_of(read: Read, failure: Failure | None = None) -> tuple[str, Detail]:
-    """The reason and its detail of a candidate without facts (module docstring, the first rule that applies);
-    `failure` what the device reported of its failed read, None when it sent no cause."""
-    if failure is not None:
-        return "read_throttled" if failure.limited else "read_failed", failure.detail()
-    if not read.mapped or not read.listed:
-        return "not_tied" if not read.mapped else "not_core", {}
     if not read.pull_read:
-        return _unread_pull(read)
-    return "read_failed", {"source": "device"}
+        return "not_read_yet", _kept({"reconcile_seconds": read.reconcile_seconds})
+    return _built(read)
+
+
+def _built(read: Read) -> tuple[str, Detail]:
+    """The pull request is read: its build of the facts failed (8), or none of its head was built yet (9)."""
+    if read.build_failure is not None:
+        return "read_failed", {"source": "hub", "code": read.build_failure}
+    return "not_read_yet", {}
 
 
 _ROWS = (
     "SELECT w.wg, w.epoch, w.tag, c.repo_id IS NOT NULL, r.unlisted_at IS NULL, r.reader, r.reader_reset_at,"
     " r.reconcile_seconds, r.read_error, r.read_failure, r.read_failure_status, r.read_failure_words,"
-    " r.read_failure_at, r.read_failure_remaining, r.read_failure_reset_at, p.id IS NOT NULL"
+    " r.read_failure_at, r.read_failure_remaining, r.read_failure_reset_at, p.id IS NOT NULL,"
+    # the failure of the newest build (`hubfacts.keep` clears it with every build that kept facts)
+    " f.failure"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     # the newest involvement row of the link that carries a task link of a core pull request (one probe of
     # `pr_involvement_pull` per link, then the primary key of `core_pull_task`)
@@ -176,6 +153,7 @@ _ROWS = (
     " LIMIT 1) c ON true"
     " LEFT JOIN hub.core_repo r ON r.id = c.repo_id"
     " LEFT JOIN hub.core_pull p ON p.repo_id = c.repo_id AND p.number = c.number"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = c.repo_id AND f.number = c.number"
 )
 
 
@@ -196,6 +174,6 @@ def rows(connection: Connection, keys: Iterable[Key]) -> dict[Key, Read]:
     return {(str(row[0]), int(row[1]), str(row[2])): Read(*row[3:]) if row[3] else NOT_TIED for row in found}
 
 
-def why(connection: Connection, key: Key, failure: Failure | None = None) -> tuple[str, Detail]:
-    """The reason and detail of one candidate without facts (`reason_of` of its row and the device's `failure`)."""
-    return reason_of(rows(connection, [key]).get(key, NOT_TIED), failure)
+def why(connection: Connection, key: Key) -> tuple[str, Detail]:
+    """The reason and detail of one candidate without facts (`reason_of` of its row)."""
+    return reason_of(rows(connection, [key]).get(key, NOT_TIED))

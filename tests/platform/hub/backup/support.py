@@ -480,6 +480,13 @@ class Estate:
                 (new_id(), org, core_repo, "b" * 40, now, now),
             ),
             (
+                # the hub's build of the facts of auto-merge of that pull request (ADR-1316 P5)
+                "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+                " merge_sha, built_at, source_read_at) VALUES (%s, 7, %s, %s, 'develop', '{\"open\": true}', true, %s,"
+                " %s, %s)",
+                (core_repo, org, "b" * 40, "c" * 40, now, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
                 " VALUES (%s, %s, %s, 7, %s, 'opened', 'open', 'reconcile')",
                 (new_id(), org, core_repo, now),

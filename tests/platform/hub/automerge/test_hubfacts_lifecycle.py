@@ -1,0 +1,293 @@
+"""The life of the hub's facts of auto-merge through the real path (ADR-1316 P5; Review 1 of #1325 at 1d76c921): a pass
+of the hub's pull reader (`agent_hub.pulls.reader.Reader._pass`) builds the facts of a due pull request
+(`hubfacts.build_due`), keeps them (`hubfacts.keep`: the row of `hub.core_pull_facts`, the merge commit's checks as
+`hub.core_check` rows), and the decision of `POST /v1/device/pr-watch` takes them only while they are fresh
+(`hubfacts.kept_many`, `hubfacts.fresh`): a review or check written after the build, an old build and a reader that
+cannot read give no order until the next build.
+
+A real PostgreSQL. GitHub is left out where its own tests cover it: the reader's reads of the pull requests
+(`tests/platform/hub/pulls/test_pull_reader.py`) and the build's reads (`test_hubfacts_build.py`,
+`test_hubfacts_device_parity.py`) are stand-ins here, so the pass runs exactly the build loop, the keeping and the
+decision."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.automerge import hubfacts
+from agent_hub.automerge.conditions import Conditions
+from agent_hub.crypto.ids import uuid7
+from agent_hub.pulls import reader as pull_reader
+from agent_hub.pulls.github_app import GitHubAppError
+from tests.platform.hub.automerge import support
+from tests.platform.hub.automerge.test_decision import PASSING, merge_item, ready, setting
+from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_links import TAG
+from tests.platform.hub.contexts.test_pr_watch import report
+
+HEAD = "a" * 40
+"""The head of the link's pull request as the reader stored it (`support.core`)."""
+MERGE = "c" * 40
+"""GitHub's merge commit of the head."""
+BUILT = {name: value for name, value in PASSING.items() if name not in support.LINK_ONLY}
+"""The facts of a finished head as a build keeps them."""
+
+
+class Scene:
+    """The reader of the link's core repository: an App whose guard reads, the pass's own reads left out, and the
+    build of each pass answering `builds` in turn (a `Built`, or an exception the build raises)."""
+
+    def __init__(self, checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.checkpoints = checkpoints
+        self.desk = checkpoints.outbox.desk
+        task, session, _identity = ready(checkpoints)
+        self.repo = support.core(checkpoints, task, session, tag=TAG)
+        self.builds: list[Any] = []
+        self.built: list[tuple[str, int]] = []
+        guard = SimpleNamespace(paused_until=lambda _at: None, reconcile_seconds=lambda _at: 60)
+        self.reader = pull_reader.Reader(SimpleNamespace(guard=guard))  # type: ignore[arg-type]
+        self.context = SimpleNamespace(pool=self.desk.hub.pool, clock=self.desk.hub.clock)
+
+        async def nothing(*_args: Any) -> None:
+            return None
+
+        async def build(_read: Any, repo: str, number: int, *, protected: Any, now: Any) -> hubfacts.Built:
+            self.built.append((repo, number))
+            found = self.builds.pop(0)
+            if isinstance(found, Exception):
+                raise found
+            assert isinstance(found, hubfacts.Built), found
+            return found
+
+        monkeypatch.setattr(pull_reader.Reader, "_reconcile_due", nothing)
+        monkeypatch.setattr(pull_reader.Reader, "_read_queue", nothing)
+        monkeypatch.setattr(hubfacts, "build", build)
+
+    def run(self, *builds: Any) -> None:
+        """One pass of the reader with these builds."""
+        self.builds = list(builds)
+        self.reader.loop.run_until_complete(self.reader._pass(self.context))
+
+    def decided(self) -> dict[str, Any]:
+        """The `auto_merge` of the hub's answer to a report of the link (the device sends only its attempt's
+        outcome)."""
+        status, body = report(self.checkpoints, merge_item(None))
+        assert status == 200, body
+        return dict(body["items"][0]["auto_merge"])
+
+    def row(self) -> tuple[Any, ...]:
+        [found] = self.desk.rows(
+            "SELECT head_sha, checks_read, merge_sha, failure, facts IS NOT NULL FROM hub.core_pull_facts"
+            " WHERE repo_id = %s",
+            str(self.repo.id),
+        )
+        return tuple(found)
+
+    def later(self, sql: str) -> None:
+        """A write of the reader after the build's read: one second later than the row's newest time."""
+        self.desk.execute(sql, str(self.repo.id))
+
+
+def built(facts: dict[str, Any] | None = None, *, merge: Any = None, read: bool = True) -> hubfacts.Built:
+    return hubfacts.Built(HEAD, "develop", dict(BUILT if facts is None else facts), hubfacts.Checked(read, merge))
+
+
+@pytest.fixture
+def scene(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Scene:
+    return Scene(checkpoints, monkeypatch)
+
+
+def test_a_reader_pass_builds_keeps_and_the_decision_orders_on_the_kept_facts(scene: Scene) -> None:
+    """Without facts the link waits; a pass builds and keeps them (the row, the merge commit's checks once as
+    `hub.core_check` rows of its SHA), the next report orders the merge of exactly that head; a pass with nothing due
+    builds nothing."""
+    assert (scene.decided()["state"], scene.decided()["reason"]) == ("waiting", "not_read_yet")
+    runs: list[dict[str, Any]] = [{"name": "e2e", "status": "completed", "conclusion": "success", "id": 5}]
+    merge: tuple[str, list[dict[str, Any]], list[dict[str, Any]]] = (MERGE, runs, [])
+    scene.run(built(merge=merge))
+    assert scene.built == [("invented-org/invented-core", support.NUMBER)]
+    assert scene.row() == (HEAD, True, MERGE, None, True)
+    assert scene.desk.rows(
+        "SELECT kind, name, status, conclusion, github_id FROM hub.core_check WHERE head_sha = %s", MERGE
+    ) == [("check_run", "e2e", "completed", "success", 5)]
+    found = scene.decided()
+    assert (found["state"], found["reason"]) == ("merging", None), found
+    assert found["attempt"]["head_sha"] == HEAD
+    scene.run()
+    assert len(scene.built) == 1  # fresh: nothing due
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        # GitHub's review decision: a review that requests changes
+        "UPDATE hub.core_pull SET review_decision = 'CHANGES_REQUESTED', read_at = changed_at + interval '1 second'"
+        " WHERE repo_id = %s",
+        # a red check of the head (a named check, the guard's status)
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " SELECT gen_random_uuid(), org_id, repo_id, head_sha, 'status', 'agent/approval', 'completed', 'failure', 9,"
+        " changed_at + interval '1 second' FROM hub.core_pull WHERE repo_id = %s",
+        # an A38 review comment
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at) SELECT gen_random_uuid(), org_id, repo_id, number, 501, 2, head_sha, 'defects', 1, 'dev-two',"
+        " now(), changed_at + interval '1 second' FROM hub.core_pull WHERE repo_id = %s",
+    ],
+    ids=["review-decision", "check", "review-comment"],
+)
+def test_a_change_written_after_the_build_gives_no_order_until_the_facts_are_built_again(
+    scene: Scene, change: str
+) -> None:
+    """Review 1 of #1325, defect 1: the reader recorded a change of the pull request, its checks or its review
+    comments after the build's read (`hub.core_pull.changed_at`): the kept facts are stale, so the link waits without
+    an order; the next pass builds them again (due), and the decision follows the new facts."""
+    scene.run(built())
+    scene.later(change)
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "not_read_yet", None)
+    scene.run(built({**BUILT, "changes_requested": True}))
+    assert len(scene.built) == 2
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "changes_requested", None)
+
+
+def test_a_reconciliation_that_changes_nothing_keeps_the_facts_fresh(scene: Scene) -> None:
+    """The reader's time of the row moves with every reconciliation (`read_at`); only a change makes the facts
+    stale - a rewrite of the same values orders the merge as before and builds nothing."""
+    scene.later(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " SELECT gen_random_uuid(), org_id, repo_id, head_sha, 'check_run', 'lint', 'completed', 'success', 3, read_at"
+        " FROM hub.core_pull WHERE repo_id = %s"
+    )
+    scene.run(built())
+    scene.later("UPDATE hub.core_pull SET read_at = read_at + interval '5 seconds' WHERE repo_id = %s")
+    scene.later(
+        "UPDATE hub.core_check SET read_at = read_at + interval '9 seconds', conclusion = 'success' WHERE repo_id = %s"
+        " AND name = 'lint'"
+    )
+    found = scene.decided()
+    assert found["state"] == "merging", found
+    scene.run()
+    assert len(scene.built) == 1
+
+
+def test_an_old_build_gives_no_order_and_a_held_reader_is_named(scene: Scene) -> None:
+    """A build older than `MAX_AGE_S` (GitHub's merge commit and workflow runs may have changed) is not decided on; the
+    reader's guard holds every read meanwhile: the link waits `read_throttled`, never on the old facts."""
+    scene.run(built())
+    scene.desk.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "not_read_yet", None)
+    scene.desk.execute(THROTTLED, str(scene.repo.id))
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "read_throttled", None)
+
+
+THROTTLED = (
+    "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL,"
+    " reader_reset_at = now() + interval '1 hour' WHERE id = %s"
+)
+"""The reader's guard holds every read (`agent_hub.pulls.store.set_reader`)."""
+
+
+def test_fresh_facts_are_not_decided_on_while_the_reader_cannot_read(scene: Scene) -> None:
+    """A throttled reader cannot see a change of the pull request: even a fresh build is not decided on, and the
+    reader's state is the reason."""
+    scene.run(built())
+    scene.desk.execute(THROTTLED, str(scene.repo.id))
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "read_throttled", None)
+
+
+def test_a_build_the_budget_holds_ends_the_pass_and_keeps_nothing(scene: Scene) -> None:
+    """`hubfacts.build_due` raises a failure of the budget to the reader (`agent_hub.pulls.reader`, a held pass): no
+    row is kept, the pass ends held, and the next pass builds the pull request."""
+    scene.run(GitHubAppError("rate_limited", 403))
+    assert scene.reader.was_held is True
+    assert scene.desk.rows("SELECT 1 FROM hub.core_pull_facts") == []
+    assert scene.decided()["reason"] == "not_read_yet"
+    scene.run(built())
+    assert scene.decided()["state"] == "merging"
+
+
+def test_a_failed_build_is_kept_and_named_and_any_other_failure_of_the_pass_is_raised(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build that fails for another cause keeps its code (`hubfacts.keep`), and the decision names it; facts of an
+    earlier build of the same head are not decided on beside it. A failure of the reader's App that is no hold ends the
+    pass with the error."""
+    scene.run(built())
+    scene.desk.hub.clock.advance(hubfacts.REBUILD_S + 1)
+    scene.run(GitHubAppError("unavailable", 502))
+    assert scene.row() == (HEAD, True, None, "unavailable", True)
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "read_failed", None)
+
+    async def broken(*_args: Any) -> int:
+        raise GitHubAppError("unavailable", 502)
+
+    monkeypatch.setattr(hubfacts, "build_due", broken)
+    with pytest.raises(GitHubAppError, match="unavailable"):
+        scene.run()
+
+
+def test_the_named_checks_come_from_the_reader_and_the_merge_commit(scene: Scene) -> None:
+    """E-67: a link's named checks are computed from `hub.core_check` - the reader's rows of the head and the build's
+    rows of the merge commit -, never from a copy in the facts row."""
+    assert setting(scene.checkpoints, "on", {"checks": ["e2e"]})[0] == 200
+    scene.run(built(merge=(MERGE, [], [])))
+    found = scene.decided()
+    assert (found["state"], found["reason"]) == ("waiting", "named_checks")
+    scene.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " SELECT %s, org_id, id, %s, 'check_run', 'e2e', 'completed', 'success', 8, now() FROM hub.core_repo"
+        " WHERE id = %s",
+        uuid7(),
+        MERGE,
+        str(scene.repo.id),
+    )
+    assert scene.decided()["state"] == "merging"
+
+
+@pytest.mark.parametrize(
+    ("checks", "read", "expected"),
+    [
+        ((), True, "missing"),
+        ((("check_run", "e2e", "completed", "success"),), True, "success"),
+        ((("check_run", "e2e", "in_progress", None),), True, "pending"),
+        ((("status", "e2e", "pending", None),), True, "pending"),
+        ((("status", "e2e", "completed", "error"),), True, "failure"),
+        ((("check_run", "e2e", "completed", "success"),), False, "failure"),  # the checks did not read in the build
+    ],
+)
+def test_the_named_checks_over_the_kept_rows(checks: tuple[Any, ...], read: bool, expected: str) -> None:
+    kept = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT}, read, checks)
+    assert hubfacts.named_checks(("e2e",), kept) == expected
+    assert hubfacts.named_checks((), kept) == "none"
+    assert hubfacts.facts_of(kept, Conditions(0, ("e2e",), 0)).named_checks == expected
+
+
+def test_freshness_reads_every_condition() -> None:
+    """`hubfacts.fresh` row by row (module docstring, "Decided on")."""
+    now = FIXED_NOW
+    row: tuple[Any, ...] = (HEAD, HEAD, {}, None, now, now, now, "ok", None, None)
+    assert hubfacts.fresh(row, now)
+    stale = [
+        (HEAD, "b" * 40, *row[2:]),  # another head
+        (*row[:3], "moved", *row[4:]),  # a failure since
+        (*row[:4], now - timedelta(seconds=hubfacts.MAX_AGE_S + 1), *row[5:]),  # old
+        (*row[:6], now + timedelta(seconds=1), *row[7:]),  # changed after the build's read
+        (*row[:7], "throttled", *row[8:]),
+        (*row[:7], "not_configured", *row[8:]),
+        (*row[:8], "forbidden", None),
+        (*row[:9], "unavailable"),
+        (*row[:2], None, *row[3:]),  # no facts
+    ]
+    for found in stale:
+        assert not hubfacts.fresh(found, now), found
+    assert hubfacts.fresh((*row[:9], "rate_limited"), now)  # its hold is the throttle's

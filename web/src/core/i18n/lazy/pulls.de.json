@@ -191,7 +191,7 @@
   "auto-merge.reason.not_eligible.why": "nicht zulässig: {why}",
   "auto-merge.class-reason.unread": "die Klasse des Stands konnte nicht gelesen werden; eine Person merget ihn",
   "auto-merge.class-reason.no_class": "die Änderung ist nicht nur Tests; eine Person merget sie",
-  "auto-merge.class-reason.not_asked": "die Klasse wird nur für einen Pull Request mit der Einstellung „Standard“ ohne Auto-Merge des Tasks gelesen; so einstellen, oder eine Person merget ihn",
+  "auto-merge.class-reason.not_asked": "die Klasse des Stands ist noch nicht gelesen; eine Person merget ihn",
   "auto-merge.detail.until": "bis {time}",
   "auto-merge.detail.within": "gelesen innert {seconds} Sekunden",
   "auto-merge.detail.source.hub": "Lesen des Hubs",
