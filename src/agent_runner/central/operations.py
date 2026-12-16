@@ -6,7 +6,8 @@ A session whose operations are handed over sends its credential operations to th
 for each of them. This module is that executor's side of the hub's transfer relay:
 
 - **Pre-checks** (`Executor.checks`, the list `central.checks` of the desired state, `central.api` 3): for each open
-  pre-check request the hub named this executor for, it reads the sealed items with `peek` (kind `params`), opens each
+  pre-check request the hub named this executor for, it reads the sealed items (`Relay.read`, the hub's route `peek`,
+  kind `params`), opens each
   with its own device key and checks that it names this operation, session, executor and certification
   (`handover.open_item`), keeps the items as they came - sealed to itself - for the execution (`Kept.params`), seals
   its answer `{"data", "outcome"}` to the device key of the session's runner from its own verified platform log, signs
@@ -38,10 +39,14 @@ the next one, and the entry is tried again with the next round.
 - The archive channel (D-538-6) is not built: an item that names an upward transfer (`transfer`) is answered `rejected`
   with `upstream_error` (`NO_CHANNEL`), and `deliver` refuses a result or git metadata answer above the relay's bound
   with `size_exceeded` instead of the chunked form.
-- Its copies live only in the memory of this daemon (`Kept`), at least `KEEP_S` after they were kept while the process
+- Its copies live only in the memory of this daemon (`Kept`), `KEEP_S` after the hub took the result while the process
   lives; a restart loses them, and a re-delivery then answers `result_gone`, which the session's device reports
   `answer_lost` (it ran; its effect is checked before it is asked again). The persistent table that keeps them at least
   30 minutes follows with the execution part.
+- The items of a pre-check (`Kept.params`) are kept `KEEP_S` from the moment they came, the time the hub's relay keeps
+  them too; the protocol asks only that they last for the execution. An operation registered so late that its execution
+  starts more than 30 minutes after its pre-check finds them gone (`params_lost` once the execution part is built):
+  a declared deviation until the execution part, which sees the registration, keeps them until the execution ended.
 - It is not wired yet: nothing calls `run`. A later part - the execution above, after the persistent table of the copies
   and after the hand-over of a registration and the lists of `central.api` 3 at the hub (pull requests #1371 and
   #1384) - adds its reconcile step.
@@ -81,8 +86,10 @@ GITSTATE_TYPES = frozenset({"github.checkout", "github.merge_base", "github.comm
 point 4)."""
 LOST_CODES = frozenset({"params_lost", "check_lost", "gitstate_lost", "result_lost"})
 KEEP_S = 30 * 60
-"""How long this executor keeps the items of a pre-check and its copy of a result: at least 30 minutes after the
-operation ended (ADR-538 section 4b point 3), counted here from the moment it kept them."""
+"""How long this executor keeps a copy of a result: 30 minutes after the operation ended (ADR-538 section 4b point 3),
+counted from the moment the hub took the result - the executor reports the result event only after that, so the
+operation cannot end earlier -, and while the post is still due from the moment it was kept. The items of a pre-check
+are kept the same time from the moment they came (module docstring, "What this part does not do yet")."""
 ATTRIBUTE = "central_operations"
 ENTRY_ERRORS = (HubRefusal, HubTransportError, wire.ResponseInvalid, CryptoError, handover.ItemRefused)
 """What ends one entry of a round, never the round."""
@@ -177,7 +184,8 @@ class Relay:
     def __init__(self, request: Request) -> None:
         self._request = request
 
-    async def peek(self, operation: str, kind: str) -> Peeked:
+    async def read(self, operation: str, kind: str) -> Peeked:
+        """The value of `kind` without taking it (the hub's route `peek`)."""
         answer = await self._request("POST", PEEK, {"operation_id": operation, "kind": kind})
         return _peeked(answer, kind)
 
@@ -206,7 +214,7 @@ def _peeked(answer: Mapping[str, object], kind: str) -> Peeked:
         return Peeked("pending")
     if keys == {"gone"} and answer["gone"] is True:
         return Peeked("gone")
-    if keys == {"lost"} and answer["lost"] in LOST_CODES:
+    if keys == {"lost"} and isinstance(answer["lost"], str) and answer["lost"] in LOST_CODES:
         return Peeked("lost", code=str(answer["lost"]))
     if kind == PARAMS and keys == {"items"} and isinstance(answer["items"], list):
         return Peeked("value", value=dict(answer))
@@ -231,7 +239,8 @@ class Params:
 @dataclass
 class Copy:
     """This executor's own copy of a result and of its git metadata answer, sealed to its own device key, with the
-    device and boot key it goes to and whether its post is still due (module docstring)."""
+    device and boot key it goes to and whether its post is still due (module docstring). `kept_at` is the moment the
+    hub took the result, before that the moment the copy was kept (`KEEP_S`)."""
 
     session: str
     type: str
@@ -343,7 +352,7 @@ class Executor:
         if device is None:
             self.log(f"check_waiting operation={found.operation} reason=device_unknown")
             return False
-        peeked = await self.relay.peek(found.operation, PARAMS)
+        peeked = await self.relay.read(found.operation, PARAMS)
         if peeked.state == "pending":
             return False
         if peeked.state != "value":
@@ -458,6 +467,8 @@ class Executor:
             copy.due = what == "result"
             self._failed(f"{what}_failed", operation, exc)
             return "post_failed"
+        if what == "result":  # the operation ends after this: its 30 minutes count from here (`KEEP_S`)
+            copy.kept_at = self.wall()
         copy.due = False
         self.log(f"{what}_delivered operation={operation} gitstate={down is not None}")
         return "delivered"

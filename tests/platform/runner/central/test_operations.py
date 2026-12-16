@@ -618,6 +618,37 @@ def test_a_due_copy_for_a_device_unknown_to_the_platform_log_waits() -> None:
     run(body)
 
 
+def test_the_30_minutes_of_a_copy_count_from_its_delivery_not_from_deliver() -> None:
+    async def body(rig: Rig) -> None:
+        start = rig.now[0]
+        rig.hub.fail[ops.ANSWER] = HubTransportError("hub_unreachable")
+        assert await rig.executor.deliver(rig.routed(), result={"n": 1}, gitstate=None) == "post_failed"
+        rig.now[0] = start + 29 * 60  # the post comes through at minute 29: the operation ends after it
+        await rig.executor.round({"central": {"api": 3}})
+        assert rig.lines[-1] == f"result_delivered operation={OPERATION} gitstate=False"
+        assert rig.executor.memory.kept.copies[OPERATION].kept_at == start + 29 * 60
+        rig.hub.calls.clear()
+        rig.now[0] = start + 40 * 60  # 11 minutes after the end: the copy is still kept
+        new_boot = identity()
+        listed = {
+            "operation_id": OPERATION,
+            "session_id": SESSION,
+            "device_id": MOVED,
+            "boot_key": b64u_encode(new_boot.kem_public()),
+            "boot_sig": rig.boot_sig(rig.moved_keys, new_boot),
+            "at": AT,
+        }
+        await rig.executor.round({"central": {"api": 3, "redeliveries": [listed]}})
+        [answer] = rig.hub.answers()
+        assert rig.opened_result(answer, new_boot) == ("github.get_pull_request", {"n": 1})
+        assert rig.executor.memory.kept.copies[OPERATION].kept_at == start + 29 * 60  # a re-delivery restarts nothing
+        rig.now[0] = start + 59 * 60  # 30 minutes after the end
+        await rig.executor.round({"central": {"api": 3}})
+        assert rig.executor.memory.kept.copies == {}
+
+    run(body)
+
+
 def test_a_due_copy_ends_with_its_time() -> None:
     async def body(rig: Rig) -> None:
         rig.hub.fail[ops.ANSWER] = HubTransportError("hub_unreachable")
@@ -820,6 +851,8 @@ def test_a_peek_answer_of_each_form(answer: Json, kind: str, state: str) -> None
         ({"items": {}}, "params"),
         ({"sealed": 1, "sig": "s"}, "result"),
         ({"gone": 1}, "result"),
+        ({"lost": []}, "result"),  # unhashable: refused, not a TypeError that would end the round
+        ({"lost": {}}, "params"),
         ({"sealed": "AA", "sig": "s"}, "params"),  # a seal is no answer for the items
         ({"items": []}, "result"),  # items are no answer for a seal
     ],
