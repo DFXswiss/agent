@@ -357,12 +357,13 @@ def _orders(keys: Keys, session: str) -> int:
     return int(count)
 
 
-def _outbox(keys: Keys, session: str, label: str) -> dict[str, float]:
+def _outbox(keys: Keys, session: str, label: str) -> tuple[dict[str, float], dict[str, int]]:
     """`POST /v1/device/outbox` with an observation (`429`), a success and a runner's refusal of `session`, each kind
-    `TRIES` times through the hub's application; it prints how many orders of the session each kind changed. A changed
-    order is the decision reacting to the fact (written, announced and audited after the push); on the base the
-    pinned session's own step did not read its limits, so its order never changed there."""
+    `TRIES` times through the hub's application; the figures, and how many orders of the session each kind changed
+    (also printed). A changed order is the decision reacting to the fact (written, announced and audited after the
+    push); on the base the pinned session's own step did not read its limits, so its order never changed there."""
     figures: dict[str, float] = {}
+    changed: dict[str, int] = {}
     pushes: tuple[tuple[str, Callable[[], object]], ...] = (
         ("access_observation", lambda: _ok(_observe(keys, session, "429"))),
         ("usage success", lambda: _ok(keys.bill.meter.usage(session, keys.device, output_tokens=7))),
@@ -371,8 +372,9 @@ def _outbox(keys: Keys, session: str, label: str) -> dict[str, float]:
     for name, push in pushes:
         made = _orders(keys, session)
         figures[f"POST /v1/device/outbox ({name}, {label})"] = _slowest(push)
-        print(f"\nORDERS {label}, {name}: {_orders(keys, session) - made} changed")
-    return figures
+        changed[name] = _orders(keys, session) - made
+        print(f"\nORDERS {label}, {name}: {changed[name]} changed")
+    return figures, changed
 
 
 def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, float]:
@@ -455,15 +457,22 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     # the device's outbox (`POST /v1/device/outbox`, an open call of ADR-1191 section 5) with the items whose handlers
     # read the orders and limits this change touches (`agent_hub.models.outbox`: `limits.ordered`, `observe`,
     # `success`, `refuse`), each through the hub's application from the request to the last byte, past the grace of
-    # the session's order - for the pinned session, and for a session of the first program, whose limits the base
-    # judged the same way already: the like-for-like figure of the same work on both sources
+    # the session's order - for a session of the first program, whose limits the base judged the same way already
+    # (the like-for-like figure of the same work on both sources), and for the pinned session. The first program's
+    # session goes first: on the base both sessions run under the same key (`own:<owner>`), and the pinned session's
+    # streak would mark that key used up and move the first program's session before its own block.
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     first = _claude(keys)
     _wait(keys, 120)
-    figures.update(_outbox(keys, codex, "pinned session"))
-    figures.update(_outbox(keys, first, "first program's session"))
+    timed, first_changed = _outbox(keys, first, "first program's session")
+    figures.update(timed)
+    timed, _pinned_changed = _outbox(keys, codex, "pinned session")
+    figures.update(timed)
     if not BEFORE:  # the cases of this change's own calls (module docstring)
         figures.update(_after_only(keys, codex, own, now))
     # one line per timed call, each at the start of a line (pytest's progress may stand before the first print)
     print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures
+    # the first program reacts as on the base: its streak's third `429` changes its order once, a success none, and
+    # each runner's refusal of its order one
+    assert first_changed == {"access_observation": 1, "usage success": 0, "access_refused": TRIES}, first_changed

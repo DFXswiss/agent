@@ -1174,12 +1174,13 @@ def program_step(connection: Connection, facts: Facts) -> Step:
         return found
     subscription = pinned.kind == "subscription"
     own = (limits.own_key if subscription else limits.own_api_key)(facts.owner, pinned.family)
-    barred_until = limits.refused(connection, own, facts.device, facts.now)
+    # one read of the record's limits serves the runner's refusal and the marks of its provider
+    held = limits.active(connection, [own], facts.now).get(own, [])
+    barred_until = limits.refused_by(held, facts.device, facts.now)
     if barred_until is not None:
         return Step(UNUSABLE, until=barred_until)
     if not subscription:
         return Step(FREE)
-    held = limits.active(connection, [own], facts.now).get(own, [])
     # every limit that holds has an end after `now` (`limits.active`), except a block
     ends = [
         limit.until

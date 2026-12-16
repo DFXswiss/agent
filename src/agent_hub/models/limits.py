@@ -838,9 +838,14 @@ def refuse(connection: Connection, refused: Refused, now: datetime) -> bool:
 def refused(connection: Connection, key: str, device: UUID, now: datetime) -> datetime | None:
     """Until when the runner of `device` refused the access `key` (the latest end; a refusal always has one), None
     while it did not."""
+    return refused_by(active(connection, [key], now).get(key, []), device, now)
+
+
+def refused_by(held: Iterable[Limit], device: UUID, now: datetime) -> datetime | None:
+    """`refused` from the limits of one access that hold at `now` (`active`), for a caller that reads them anyway."""
     ends = [
         limit.until or now + RUNNER_REFUSED_TIME
-        for limit in active(connection, [key], now).get(key, [])
+        for limit in held
         if limit.kind == RUNNER_REFUSED and limit.device == device
     ]
     return max(ends, default=None)

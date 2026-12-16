@@ -109,6 +109,12 @@ def _effects(keys: Keys, session: str) -> list[str]:
     return [row[0] for row in rows]
 
 
+def _decisions(keys: Keys, session: str) -> int:
+    """The orders the hub made for the session (a decision that gives the same order records none)."""
+    [(count,)] = keys.rows("SELECT count(*) FROM hub.access_decision WHERE session_id = %s", session)
+    return int(count)
+
+
 def _keys(keys: Keys) -> tuple[str, str]:
     writer = keys.bill.scene.writer.id
     return limits.own_key(writer), limits.own_key(writer, FAMILY)
@@ -173,6 +179,26 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
         )
     assert _held(keys, second) == [("blocked", None, now)]
     assert _held(keys, first)[-1] == ("blocked", None, None)
+
+
+def test_an_observation_changes_no_order_of_the_other_programs_session(keys: Keys) -> None:
+    """One `429` of a first-program session is counted and changes none of its orders, as on the base; a streak of the
+    second program's session marks only the family's own key used up, so it decides again for the pinned session and
+    changes no order of the first program's session, which runs under the first program's key."""
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    first, second = _keys(keys)
+    _record(keys, "subscription")
+    codex, claude = _pinned(keys, "subscription"), _claude(keys)
+    _wait(keys, 120)
+    made = _decisions(keys, claude)
+    assert _observe(keys, claude, "429") == ("ok", None)
+    assert _effects(keys, claude) == ["counted"]
+    assert _decisions(keys, claude) == made
+    for _ in range(limits.STREAK):
+        assert _observe(keys, codex, "429") == ("ok", None)
+    assert [row[0] for row in _held(keys, second)] == ["exhausted"]
+    assert _held(keys, first) == []
+    assert _decisions(keys, claude) == made
 
 
 def test_a_refusal_of_the_second_programs_login_right_after_its_renewal_blocks_nothing(keys: Keys) -> None:
