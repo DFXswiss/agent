@@ -35,6 +35,11 @@
 //    `confirmPairing`: certificate, one batch per organization that adds the agent next to the user's other agents,
 //    `alongside`, ADR-432 – the user's other orchestrators stay connected), the signed handover (`handOver`) and the
 //    session's claim (the agent list, every `POLL_MS`, at most `CLAIM_MS`).
+//    Until the hub accepted the confirmation, it ends at the latest when the pairing expires (stop `expired`; nothing is
+//    sent from then on): it waits for the browser's own jobs, which have no bound of their own, and an expired pairing
+//    can never be confirmed. From the hub's acceptance on, the rest of the confirmation (its log jobs and the
+//    credential-key rotation) and the handover end at the latest `CLAIM_MS` later (stop `unfinished`; no handover
+//    from then on): the hub holds an accepted pairing only for a short claim window.
 //    A confirmation or handover the hub refuses with `id_conflict` was made for the same pairing with other values by
 //    another tab or browser of the user (the hub takes a repeat only with the same values): this start sends nothing
 //    more and waits for that claim like its own, it never shows the refusal.
@@ -47,7 +52,9 @@
 // Without an unlocked identity the step is the normal sign-in (`unauthorized`; the page sends the user to the login
 // and back). Any refusal ends with its code; the page offers to try again. A wait that ends without what the page waited
 // for ends with `unavailable` and `detail.stop` (`STOPS`, `stopOf`): the hub answered, but the session's keys or its
-// claim did not come in time, the claim failed, or the hub names another orchestrator meanwhile; the page says which
+// claim did not come in time, the claim failed, the confirmation outlasted the pairing (`expired`), this browser's own
+// steps after the hub accepted the confirmation did not end in time (`unfinished`), or the hub names another
+// orchestrator meanwhile; the page says which
 // (never "the platform is not reachable", which stays for requests that got no answer).
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
@@ -66,7 +73,14 @@ import {
   waitForPairing,
   type Waiting,
 } from './orchestrator';
-import { type ConfirmContext, confirmPairing, pairingGen, pairingOutcome, preparePairing } from './pairing';
+import {
+  type ConfirmContext,
+  type ConfirmGate,
+  confirmPairing,
+  pairingGen,
+  pairingOutcome,
+  preparePairing,
+} from './pairing';
 
 /** How often the page reads the hosted orchestrator while it starts, and how long it waits at most. */
 export const POLL_MS = 2_000;
@@ -145,8 +159,10 @@ function fail(code: string): never {
 
 /** Why a wait ended without what it waited for (module comment): `keys` the session's VM registered no keys within
  * `WAIT_MS`, `claim` it did not claim within `CLAIM_MS`, `claim_failed` the agent list no longer names the pairing as
- * confirmed, `changed` the hub names no or another orchestrator meanwhile. */
-export const STOPS = ['keys', 'claim', 'claim_failed', 'changed'] as const;
+ * confirmed, `changed` the hub names no or another orchestrator meanwhile, `expired` the confirmation did not end
+ * before the pairing expired, `unfinished` the browser's own steps after the hub accepted the confirmation did not end
+ * within `CLAIM_MS` (nothing was handed over). */
+export const STOPS = ['keys', 'claim', 'claim_failed', 'changed', 'expired', 'unfinished'] as const;
 export type Stop = (typeof STOPS)[number];
 
 function stop(kind: Stop): never {
@@ -363,6 +379,61 @@ async function reconnect(env: HostedEnv, first: Hosted, progress: Progress): Pro
   return phase === 'running' || phase === 'connecting' ? current : { held: current.status, resumed: false };
 }
 
+/** What `work` of `beforeExpiry` is given: `still` before each step that sends something, `gate` for the confirmation
+ * (`confirmPairing`, which asks it right before its request and tells it the hub's answer). */
+interface Bound {
+  readonly still: () => void;
+  readonly gate: ConfirmGate;
+}
+
+/**
+ * `work` - the confirmation and the handover - bounded in time, read every `POLL_MS` and never while a confirmation is on
+ * its way to the hub: the confirmation waits for the browser's own jobs (the log job of every organization, the
+ * credential-key lock), which have no bound of their own, before and after its request.
+ * - Until the hub accepted the confirmation, by the pairing's expiry `expiresAt` (epoch ms), stop `expired`: a pairing
+ *   the hub no longer holds open can never be confirmed.
+ * - From the acceptance on, by `CLAIM_MS` after it, stop `unfinished`: the hub holds an accepted pairing only for a
+ *   short claim window, so the rest of the confirmation and the handover must end within it.
+ * Once the bound passed, `work` sends nothing more: `still` and the gate's `before` refuse at once (also the request a
+ * confirmation would send once its waits ended, and the handover).
+ */
+async function beforeExpiry(env: HostedEnv, expiresAt: number, work: (bound: Bound) => Promise<void>): Promise<void> {
+  let over = false;
+  let settled = false;
+  let sending = false;
+  let deadline = expiresAt;
+  let kind: Stop = 'expired';
+  const still = () => {
+    if (over || env.now() >= deadline) stop(kind);
+    going(env);
+  };
+  const gate: ConfirmGate = {
+    before: () => {
+      still();
+      sending = true;
+    },
+    answered: (accepted) => {
+      sending = false;
+      if (!accepted) return;
+      // the hub accepted: from now on the claim window bounds the rest
+      deadline = env.now() + CLAIM_MS;
+      kind = 'unfinished';
+    },
+  };
+  const done = work({ still, gate }).finally(() => {
+    settled = true;
+  });
+  done.catch(() => undefined); // a work that fails after the bound ended the start changes nothing
+  const bound = (async () => {
+    while (!settled && (sending || env.now() < deadline)) await env.sleep(POLL_MS);
+    // a work that ended meanwhile decides, also with a refusal (it must never be read as a success here)
+    if (settled) return done;
+    over = true;
+    return stop(kind);
+  })();
+  await Promise.race([done, bound]);
+}
+
 /** Step 3 of the module comment for the running session `sessionId` of `org`. */
 async function pair(env: HostedEnv, org: string, sessionId: string): Promise<void> {
   const { client, store } = env.tasks;
@@ -372,16 +443,19 @@ async function pair(env: HostedEnv, org: string, sessionId: string): Promise<voi
   const state = orgEntry(store.getState().orgs, org).log?.state ?? null;
   const found = await checkSessionPairing(view, verifiedPlatform(store), view.pairing!, state, env.userId);
   const gen = await pairingGen(client, found.pairingId);
-  const prepared = await preparePairing(found, sessionLabel(null, env.label), env.userId, identity, env.rootKey, gen);
-  going(env);
-  try {
-    await confirmPairing(env.confirm, prepared);
-    going(env);
-    await handOver(client, prepared, found, sessionId, identity, env.rootKey);
-  } catch (caught) {
-    // another tab or browser confirmed or handed over this pairing first: its claim is awaited like this one's
-    if (!isTaken(caught)) throw caught;
-  }
+  await beforeExpiry(env, found.expiresAt, async ({ still, gate }) => {
+    const label = sessionLabel(null, env.label);
+    const prepared = await preparePairing(found, label, env.userId, identity, env.rootKey, gen);
+    still();
+    try {
+      await confirmPairing(env.confirm, prepared, gate);
+      still();
+      await handOver(client, prepared, found, sessionId, identity, env.rootKey);
+    } catch (caught) {
+      // another tab or browser confirmed or handed over this pairing first: its claim is awaited like this one's
+      if (!isTaken(caught)) throw caught;
+    }
+  });
   const until = env.now() + CLAIM_MS;
   for (;;) {
     await loadAgents(env.tasks);
