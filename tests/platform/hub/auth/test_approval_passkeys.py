@@ -109,7 +109,11 @@ def test_register_two_list_and_retire(browser: FakeBrowser, account: Account, cl
         ("auth.passkey_add", second, "approval"),
         ("auth.passkey_remove", first, "approval"),
     ]
-    assert rows(hub, "SELECT count(*) FROM hub.audit WHERE action = 'read.me.approval_passkeys'") == [(2,)]
+    hub.flush_read_log()
+    # the same read twice in one window: one row and its repeat (ADR-063 section 3, `agent_hub.http.readlog`)
+    assert rows(hub, "SELECT count(*) FROM hub.audit WHERE action = 'read.me.approval_passkeys'") == [(1,)]
+    repeats = rows(hub, "SELECT detail->>'action', detail->>'repeats' FROM hub.audit WHERE action = 'audit.repeat'")
+    assert repeats == [("read.me.approval_passkeys", "1")]
 
 
 def test_the_options_offer_no_extension_and_a_handle_of_their_own(
@@ -128,7 +132,8 @@ def test_the_options_offer_no_extension_and_a_handle_of_their_own(
 def test_begin_needs_a_fresh_assertion_of_a_sign_in_passkey(
     browser: FakeBrowser, account: Account, client: SignedClient
 ) -> None:
-    missing = client.post(f"{BASE}/register/begin", json={})
+    # a body the contract refuses: the client's own contract check is off, so the hub's answer is what is checked
+    missing = client.post(f"{BASE}/register/begin", json={}, extensions={"contract": False})
     assert missing.status_code == 400
     approval = b64url_decode(register(browser, client, account)) or b""
     # an approval passkey is no sign-in passkey: it cannot give the proof
