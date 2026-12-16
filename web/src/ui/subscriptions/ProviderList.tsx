@@ -43,6 +43,7 @@ import {
   providerName,
   sharedGroups,
   sharedOrg,
+  startLoginPath,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
@@ -144,7 +145,7 @@ export function NeedLine({
   const action = row.status === 'check_needed' ? 'check' : 'login';
   const label = t(`subscriptions.action.${action}`);
   // a token file is replaced by the operator on the device: no login here (a record and the second agent program's
-  // own login log in, `loginPath`)
+  // own login log in, `startLoginPath`)
   const asking = asksOwner(row.status) && (row.source === 'record' || row.source === 'program');
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
@@ -156,7 +157,7 @@ export function NeedLine({
           <>
             {' – '}
             {onLogin === undefined ? (
-              <Link to={loginPath(row)} className={ACTION} data-testid="subscriptions.need.action">
+              <Link to={startLoginPath(row)} className={ACTION} data-testid="subscriptions.need.action">
                 {label}
               </Link>
             ) : (

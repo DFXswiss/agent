@@ -1859,6 +1859,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     fireEvent.click(within(account(id(3))).getByTestId('subscriptions.need.action'));
     expect(await screen.findByTestId('settings')).toBeVisible();
     expect(router.state.location.hash).toBe('#settings-credentials');
+    expect(router.state.location.search).toBe('?renew=1');
   });
 
   it('a click after a check for humans ran out starts a new login with a new check', async () => {
@@ -1902,6 +1903,8 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(await screen.findByTestId('settings')).toBeVisible();
     expect(router.state.location.pathname).toBe('/subscriptions/access');
     expect(router.state.location.hash).toBe('#settings-credentials');
+    // the mark that opens the own subscription's login there at once ("Log in again")
+    expect(router.state.location.search).toBe('?renew=1');
   });
 
   it('a link to a subscription that is not there opens nothing', async () => {

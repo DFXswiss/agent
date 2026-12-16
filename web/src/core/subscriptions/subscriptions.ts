@@ -736,6 +736,17 @@ export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary
   return `/subscriptions?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }
 
+/** The search parameter of the page "Model access" that opens the own subscription's login at once ("Log in again"). */
+export const RENEW_PARAM = 'renew';
+
+/** Where one click starts a login (an action, a notification): `loginPath`, for the own subscription with
+ *  `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). */
+export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
+  return row.primary && row.source === 'record'
+    ? `/subscriptions/access?${RENEW_PARAM}=1#settings-credentials`
+    : loginPath(row);
+}
+
 /** By what is left: `ok`, `warn` (30 % left or less, from 70 % used) or `low` (10 % left or less, from 90 % used). */
 export const freeLevel = (freePercent: number): 'ok' | 'warn' | 'low' =>
   freePercent <= 10 ? 'low' : freePercent <= 30 ? 'warn' : 'ok';
