@@ -19,6 +19,7 @@ from agent_hub.models.access import FILE, SHARED, Order
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
+    DEEPSEEK,
     OPUS,
     _candidates,
     _child,
@@ -103,14 +104,32 @@ def test_the_highest_product_wins_across_own_shared_and_operator(keys: Keys) -> 
     _own_week(keys, writer, 0)
     third = _session(keys, device)
     assert _decide(keys, third, _now(keys), applied=True) == Order("subscription", "own")  # 80 % x 100 %
-    own = _candidates(keys, third)[access.OWN_CANDIDATE]
+    # the candidates are the other subscriptions: the own one the order names is not among them
+    assert access.OWN_CANDIDATE not in _candidates(keys, third)
+    own = _candidates(keys, first)[access.OWN_CANDIDATE]  # it competed and lost there
     assert (own["source"], own["eligible"], own["reason"]) == ("own", True, None)
-    assert own["rank"] == pytest.approx(80.0)
-    # the crossing rule stays: without the setting or the task's consent the own subscription is the only one
+    # the crossing rule stays: without the setting or the task's consent the own subscription is the only one - it
+    # competed with nothing, so it is no candidate either
     _settings(keys, "auto")
     _own_week(keys, writer, 90)  # 80 % x 10 % = 8 %
     barred = _session(keys, device)
     assert _decide(keys, barred, _now(keys), applied=True) == Order("subscription", "own")
+    assert access.OWN_CANDIDATE not in _candidates(keys, barred)
+
+
+def test_the_own_subscription_is_no_candidate_when_its_catalog_does_not_serve_the_model(keys: Keys) -> None:
+    """A required model the subscriptions' catalog does not allow: the own free subscription was never compared, so
+    the decision log lists it nowhere - and the pool is not looked at for it either (`access._higher_pool`)."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "auto", own_to_dfx=True)
+    _own(keys, writer, 0, 0)
+    _shared(keys, 40, 40)
+    session = _session(keys, device)
+    _task(keys, session, model_id=DEEPSEEK, model_by_role=False)  # a model only DFX access runs
+    order = _decide(keys, session, _now(keys), applied=True)
+    assert order == Order("platform")
+    assert access.OWN_CANDIDATE not in _candidates(keys, session)
 
 
 def _shared_reading(keys: Keys, record: str, five: float, week: float) -> None:

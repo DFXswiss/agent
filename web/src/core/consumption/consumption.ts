@@ -248,12 +248,13 @@ export function sessionSubscriptions(value: unknown): SessionSubscriptions | nul
   return 'decision' in value ? { ...found, decision: accessDecision(value.decision) ?? null } : found;
 }
 
-/** One subscription of the organization a decision of the model access looked at (ADR-818 section 8): named by its
- * record ID or the label of its token file where the hub shows it to the reader (both null otherwise), with the
- * figure "net free" the decision was made with (`freePercent`, the hub's number - never computed here), the sessions
- * placed on it since that reading, its rank and, when it was excluded, the reason and the release (Unix ms). Source
- * `own` is the owner's own subscription, listed without a name only while it was excluded as refused or needing a
- * login (ADR-818 amendment 2026-12-16). */
+/** One subscription a decision of the model access looked at (ADR-818 section 8): named by its record ID or the label
+ * of its token file where the hub shows it to the reader (both null otherwise), with the figure the decision was made
+ * with (`freePercent`, the hub's number - never computed here: for an eligible one the product of its 5-hour and week
+ * share, for an excluded one the figure "net free"), the sessions placed on it since that reading, its rank and, when
+ * it was excluded, the reason and the release (Unix ms). Source `own` is the owner's own subscription, listed without
+ * a name - excluded as refused or needing a login, or eligible when it competed with the organization's
+ * subscriptions and lost (ADR-818 amendments 2026-12-16). */
 export interface AccessCandidate {
   readonly source: 'own' | 'shared' | 'file';
   readonly subscriptionId: string | null;

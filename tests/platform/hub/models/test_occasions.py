@@ -477,7 +477,18 @@ def test_no_start_and_no_review_child_is_placed_on_a_refused_own_subscription(ke
     # the model picker offers it as no access, as a start gets it ("My subscriptions" shows the block)
     with keys.hub.pool.connection() as connection:
         at = _now(keys)
-        offered = choice._own(connection, UUID(writer), OPUS, at, True)
+        assert choice._own_refused(connection, UUID(writer), at) is True
+        found = choice.org_models(
+            connection,
+            UUID(keys.org),
+            UUID(writer),
+            now=at,
+            window=keys.hub.config.device_online_seconds,
+            platform=None,
+            catalog=keys.hub.config.model_catalog,
+        )
+        [entry] = [item for item in found["models"] if item["model_id"] == OPUS]
+        offered = next(item for item in entry["access"] if item["kind"] == "subscription")
         assert (offered["available"], offered["reason"]) == (False, choice.NO_ACCESS)
         assert quotas.own_release(connection, UUID(writer), [], at) == at
         assert quotas.own_release(connection, UUID(writer), [], at, blocked=False) is None

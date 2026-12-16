@@ -141,6 +141,8 @@ and says how to do it again; the runner's walk itself is gone with step 5.
 
 ### 3. Within the organization's subscriptions: the most free quota wins
 
+Since the amendment of 2026-12-16 (section 6) "the most free quota" is the selection figure below - the product of the 5-hour and the week share -, and the owner's own subscription competes by it as well.
+
 **Candidates** for a session of organization O on device D:
 
 - the further subscriptions `released_in` releases for O, with the key eligibility of `store.shared_for` (D may open
@@ -385,8 +387,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The walk skips such a record as a missing one for the free subscriptions: it puts the owner into no cost class `own`, so it never bars the organization's further subscriptions and the operator's token files (the owner's order of 2026-12-16 about this incident: "wie kann es sein dass es an einem abo login hängt? nimm die abos die frei sind").
   It opens no paid access: the DFX access (`platform`) stays barred for such an owner without the setting `fallback_own_to_dfx` or the task's consent, which the session is offered as the choice (`dfx_choice`), as for an owner of the class `own` (`access.barred` with `refused`).
   The pinned combination, the bound family, the catalog of a required model, the rule of production logs and the rule `fallback_operator_to_platform` stay as they are.
-  A session that already runs on the record moves to the next free access at its next decision - the observation of its `401` or the report of its expired token decides again for it - and keeps its order only while nothing else is free (`_holds`).
-  A session that runs on the record keeps its order while nothing else is allowed (`_holds`), and a start with nothing else gets no access (`model_access_unavailable`) instead of a start that fails with `401`.
+  A session that already runs on the record moves to the next allowed free access at its next decision - the observation of its `401`, or the periodic review - and keeps its order only while no allowed access is free (`_holds`); a start with nothing allowed and free gets no access (`model_access_unavailable`) instead of a start that fails with `401`.
   This departs from section 2 for this one state: the state `r` of `walk-vectors.json` is no longer answered like a free own subscription, and `test_walk_parity.py` checks those cases against the same walk with the own subscription skipped.
   A block of the own subscription ends with its record's next version (`limits.renewed`, the renewal or the login) or with a readable reading of its current version taken after the block (`limits.read`), so one wrong `401` keeps the owner's sessions away no longer than until the next reading.
   A refusal of the own subscription that names the version its gateway held is judged by that version, as a refusal of a record of the organization (amendment 2026-12-14): a late `401` of a token a rotation replaced blocks nothing.

@@ -157,7 +157,7 @@ admins are told once per outage that none of them is usable until the earliest t
 (`_outage`, `agent_hub.notifications.rules.no_access_rule`); the periodic job asks the same for every organization
 with a waiting session, whose order may stay as it is (`agent_hub.models.occasions.outage`).
 
-**Within the organization's subscriptions the most free quota wins** (ADR-818 sections 3 and 4; `candidates`,
+**Among the subscriptions the highest selection figure wins** (ADR-818 sections 3 and 4; `candidates`,
 `choose`). Candidates are the further subscriptions the one rule releases for the organization
 (`agent_hub.subscriptions.shared.released_in`) and, when the verified platform log grants the organization the
 operator's subscriptions, the token files the session's device reports (`hub.operator_quota`). Each excluded one keeps
@@ -1330,7 +1330,7 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
     reading = reading_of(connection, facts.owner, facts.owner, True)
     windows = [] if reading is None else reading["windows"]
     week = quotas.model_family(model) if facts.required and model is not None else None
-    # the release besides a block: a block has none, and it counts only for the session that runs on the record
+    # the release besides a block: a block has none; the block itself is read below (`own_refusal`)
     release = quotas.own_release(connection, facts.owner, windows, facts.now, family=week, blocked=False)
     held = limits.active(connection, [own], facts.now).get(own, [])
     refused = [
@@ -1511,19 +1511,24 @@ class Reader:
         found, self.candidates = pool(self.connection, scope, locked=self.locked)
         return found
 
-    def logged(self) -> list[Candidate]:
+    def logged(self, order: Order) -> list[Candidate]:
         """The candidates the decision log keeps (`record`): those of the organization's subscriptions, and first the
-        owner's own subscription as the candidate `own` when the walk read it free - eligible, with its selection
-        figure, which it was compared by (`_higher_pool`) - or refused (`REFUSED`) - excluded with its reason
-        (`blocked` or `token`) -, so the log and `GET /v1/sessions/{session}` say why it was taken or skipped
-        (`agent_hub.models.explain`). Never a record ID, an owner or a token."""
+        owner's own subscription as the candidate `own` - excluded with its reason (`blocked` or `token`) while the
+        walk read it refused (`REFUSED`), or eligible with its selection figure when it competed with the
+        organization's subscriptions and lost: it was free, its catalog serves the session, the pool was read, and
+        the order names a subscription of the organization (`_higher_pool`). Never while the order is on the own
+        subscription itself - the candidates are the other subscriptions -, nor when the crossing rules kept the pool
+        out or its catalog does not serve the model: then nothing was compared. So the log and `GET
+        /v1/sessions/{session}` say why it was skipped (`agent_hub.models.explain`). Never a record ID, an owner or a
+        token."""
         own = self.seen.get("subscription")
-        if own is not None and own.state == FREE:
+        if own is not None and own.state == REFUSED:
+            return [Candidate(OWN_CANDIDATE, OWN_CANDIDATE, own.why or BLOCKED), *self.candidates]
+        compared = OPERATOR in self.seen and order.source in (SHARED, FILE) and self.serves("subscription")
+        if own is not None and own.state == FREE and compared:
             listed = Candidate(OWN_CANDIDATE, OWN_CANDIDATE, None, own.rank, own.measured_at)
             return [listed, *self.candidates]
-        if own is None or own.state != REFUSED:
-            return self.candidates
-        return [Candidate(OWN_CANDIDATE, OWN_CANDIDATE, own.why or BLOCKED), *self.candidates]
+        return self.candidates
 
     def former(self, current: Sequence[Any] | None) -> moves.Former | None:
         """What the session ran on by its current order (`CURRENT`) and why a new order leaves it
@@ -1734,7 +1739,7 @@ def decide(
     found: list[Notification] = []
     if judged.changed:
         former = reader.former(current)
-        record(connection, facts, order, reader.logged(), trigger=trigger, former=former, since=judged.since)
+        record(connection, facts, order, reader.logged(order), trigger=trigger, former=former, since=judged.since)
         bind(connection, facts, order, catalog)
         # the hold before the wait: the derivation of the task that `_written` runs reads the hold as it is now
         _held(connection, task, judged)

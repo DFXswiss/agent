@@ -175,6 +175,57 @@ def test_candidates_of_one_rank_are_explained_in_the_order_of_the_choice(keys: K
         assert shown["in_flight"] is False
 
 
+def test_a_decision_logged_before_the_amendment_is_explained_as_it_was_made(keys: Keys) -> None:
+    """A decision logged before the amendment of 2026-12-16 of ADR-818 keeps the rank it was made with - the figure
+    less 10 points per placement - and the explanation reads it as it is: the chosen one with 70 % free ranked first
+    against one with 80 % free and a placement (rank 70), so `most_free` holds and `in_flight` says that the starts in
+    flight decided."""
+    writer = keys.bill.scene.writer
+    chosen, freer = sorted([_further(keys, writer.id, 30), _further(keys, writer.id, 20)])
+    session = _session(keys)
+    assert _decide(keys, session, AT, applied=True) is not None
+    old = [
+        {
+            "key": chosen,
+            "source": "shared",
+            "eligible": True,
+            "reason": None,
+            "free": 70.0,
+            "measured_at": format_time(T0),
+            "placements": 0,
+            "rank": 70.0,
+            "until": None,
+        },
+        {
+            "key": freer,
+            "source": "shared",
+            "eligible": True,
+            "reason": None,
+            "free": 80.0,
+            "measured_at": format_time(T0),
+            "placements": 1,
+            "rank": 70.0,
+            "until": None,
+        },
+    ]
+    keys.execute(
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen,"
+        " wait, reason, candidates, applied, decided_at) VALUES (%s, %s, 2, %s, %s, 'timer', 'subscription',"
+        " 'shared', %s, NULL, NULL, %s::jsonb, true, %s)",
+        uuid7(),
+        session,
+        keys.org,
+        keys.device.id,
+        chosen,
+        json.dumps(old),
+        AT,
+    )
+    shown = _get(writer, session)["decision"]
+    assert (shown["seq"], shown["chosen"]["subscription_id"], shown["chosen"]["rank"]) == (2, chosen, 70.0)
+    assert (shown["most_free"], shown["in_flight"]) == (True, True)
+    assert [(item["subscription_id"], item["rank"]) for item in shown["candidates"]] == [(freer, 70.0)]
+
+
 def test_token_files_are_named_for_the_members_of_a_granted_organization(keys: Keys) -> None:
     scene = keys.bill.scene
     writer = scene.writer

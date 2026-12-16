@@ -1202,6 +1202,54 @@ def test_an_answered_request_on_a_token_file_ends_nothing(keys: Keys) -> None:
     assert _held(keys, "operator:max-01") == [("blocked", None, None)]
 
 
+def test_a_refusal_of_an_own_subscription_is_judged_by_the_record_version_its_gateway_held(keys: Keys) -> None:
+    """ADR-818 amendment 2026-12-16 (`limits._own_replaced`): a `401`/`403` of the owner's own subscription that names
+    another version than the owner's primary record holds now blocks nothing - also a late refusal of a token a
+    rotation replaced, long after the time guard; the current version blocks; without a primary record the refusal is
+    judged by the time guard as before."""
+    meter, writer = keys.bill.meter, keys.bill.scene.writer
+    meter.subscribe(writer)
+    own = limits.own_key(writer.id)
+    session, order = _placed(keys)
+    assert order == Order("subscription", "own")
+    [(version,)] = keys.rows("SELECT version FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    _wait(keys, 200)  # beyond `REACH` of the record's write
+    # a version the hub does not hold: nothing
+    assert _observe(keys, session, "401", record_version=version + 1) == ("ok", None)
+    assert (_effects(keys, session), _held(keys, own)) == (["none"], [])
+    # the current version: blocked
+    assert _observe(keys, session, "403", record_version=version) == ("ok", None)
+    assert _effects(keys, session)[-1] == "blocked"
+    assert _held(keys, own) == [("blocked", None, None)]
+    # a rotation stores the next version and ends the block; a late refusal of the former token, long after the time
+    # guard of `GRACE`, blocks nothing
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", _now(keys), own)
+    keys.execute(
+        "UPDATE hub.credential SET version = %s, updated_at = %s WHERE owner_id = %s AND is_primary",
+        version + 1,
+        _now(keys),
+        writer.id,
+    )
+    _wait(keys, 400)
+    assert _observe(keys, session, "401", record_version=version) == ("ok", None)
+    assert _effects(keys, session)[-1] == "none"
+    assert [row for row in _held(keys, own) if row[2] is None] == []
+    # the current version within `REACH` of its write: nothing; later: blocked
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND is_primary", _now(keys), writer.id)
+    _wait(keys, 60)
+    assert _observe(keys, session, "401", record_version=version + 1) == ("ok", None)
+    assert _effects(keys, session)[-1] == "none"
+    _wait(keys, 200)
+    assert _observe(keys, session, "401", record_version=version + 1) == ("ok", None)
+    assert _effects(keys, session)[-1] == "blocked"
+    # the owner holds no primary record any more: the version names nothing, the time guard judges
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", _now(keys), own)
+    keys.execute("UPDATE hub.credential SET is_primary = false WHERE owner_id = %s AND is_primary", writer.id)
+    _wait(keys, 200)
+    assert _observe(keys, session, "401", record_version=version) == ("ok", None)
+    assert _effects(keys, session)[-1] == "blocked"
+
+
 def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by_an_answer(keys: Keys) -> None:
     """The block of an owner's own subscription counts for every session of the owner since the amendment of
     2026-12-16 of ADR-818, so one wrong `401` must not keep the owner away until the next renewal: a readable reading

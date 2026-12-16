@@ -478,7 +478,8 @@ def test_the_wait_of_an_adopted_session_reaches_the_browsers(keys: Keys) -> None
 
 
 def test_a_new_order_for_the_same_subscription_is_no_new_placement(keys: Keys) -> None:
-    """ADR-818 section 4: the 10 points count the sessions placed on a subscription since its reading. A session that
+    """ADR-818 section 4: the count of the sessions placed on a subscription since its reading (a tie breaker since the
+    amendment of 2026-12-16). A session that
     gets a new order for the subscription it is on (a wait that ended, a change of the wait) was placed there before:
     its place in the count stays its first placement."""
     writer = keys.bill.scene.writer.id

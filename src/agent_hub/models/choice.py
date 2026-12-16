@@ -280,9 +280,9 @@ def _own_refused(connection: Connection, user: UUID, now: datetime) -> bool:
 
 
 def _own(connection: Connection, user: UUID, model: str, now: datetime, held: bool) -> dict[str, Any]:
-    # as a new start sees it (`access.own_step`, `access.own_refusal`): a record whose current version its provider
-    # refused or that needs a login offers nothing - a task on the model gets no access by it
-    if not held or _own_refused(connection, user, now):
+    # `held` is False as well for a record whose current version its provider refused or that needs a login
+    # (`org_models`, `_own_refused`, as a new start sees it: `access.own_step`): it offers nothing
+    if not held:
         return _entry("subscription", available=False, reason=NO_ACCESS)
     # the windows "My subscriptions" shows: the newest measuring device's, never a stale row of another device
     reading = reading_of(connection, user, user, primary=True)

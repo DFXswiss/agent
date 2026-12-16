@@ -1,7 +1,8 @@
 """U-HUB-models (KONZEPT E-73, ADR-818 sections 1 to 4 and 8): the hub decides the model access of a session - the
-kind by the order and the crossing rules that moved from the runner, and within the organization's subscriptions the
-one with the most free quota, less 10 points for each session placed on it since its reading, on any device - keeps
-the order per session and logs every decision with all candidates. Nothing is deleted."""
+kind by the order and the crossing rules that moved from the runner, and among the subscriptions the one with the
+highest product of its 5-hour and week share (ADR-818 amendment 2026-12-16; the sessions placed on it since its
+reading, on any device, only break a tie) - keeps the order per session and logs every decision with all candidates.
+Nothing is deleted."""
 
 from __future__ import annotations
 
@@ -285,6 +286,34 @@ def test_the_choice_among_candidates() -> None:
     assert access.choose([candidate("u", None, 2), candidate("v", None, 1)]) == candidate("v", None, 1)
     assert access.choose([candidate("v", None, 1), candidate("u", None, 1)]) == candidate("u", None, 1)
     assert access.order_key(36.0, 9, "z") < access.order_key(32.0, 0, "a") < access.order_key(None, 0, "a")
+
+
+def test_the_own_subscription_competes_with_the_pool_only_where_the_pool_may_serve() -> None:
+    """`_higher_pool`: the own free subscription gives way to a higher figure of the organization's subscriptions only
+    when the preference walks them, their catalog serves the session and the crossing rules allow them."""
+    own = Step(FREE, rank=32.0)
+    pool = Step(FREE, SHARED, "record", offered=True, rank=36.0)
+    steps = {**STEPS, "subscription": own, OPERATOR: pool}
+    assert _walk(steps, own_to_dfx=True).found == (OPERATOR, pool)
+    # the pool's catalog does not serve the session: the own one stays, the pool is not even read
+    asked: list[str] = []
+    found = _walk(steps, own_to_dfx=True, allowed=frozenset({"subscription"}), asked=asked)
+    assert (found.found, asked) == (("subscription", own), ["subscription"])
+    # the crossing rule bars the pool: the own one stays
+    assert _walk(steps).found == ("subscription", own)
+    # the preference does not walk the pool
+    assert access.plan("subscription", "openrouter") == ("platform",)
+    # an equal or unmeasured pool does not beat it; a measured one beats an unmeasured own one
+    assert _walk({**steps, OPERATOR: Step(FREE, SHARED, "record", rank=32.0)}, own_to_dfx=True).found == (
+        "subscription",
+        own,
+    )
+    assert _walk({**steps, OPERATOR: Step(FREE, SHARED, "record")}, own_to_dfx=True).found == ("subscription", own)
+    unmeasured = {**steps, "subscription": Step(FREE)}
+    assert _walk(unmeasured, own_to_dfx=True).found == (OPERATOR, pool)
+    # a used-up pool does not beat it
+    used = Step(USED_UP, SHARED, "record", LATER, rank=99.0)
+    assert _walk({**steps, OPERATOR: used}, own_to_dfx=True).found == ("subscription", own)
 
 
 def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() -> None:
