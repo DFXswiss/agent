@@ -284,8 +284,12 @@ def test_a_timer_of_the_page_stops_after_the_operation_and_at_off_in_the_real_ch
     home: Home, user_home: Path, real_chrome: str
 ) -> None:
     """Review 1 pass 2 of #1044 at eb18f64, defect A: a `setInterval` started by `evaluate` stops with the operation
-    (the frozen tab) and the tab is gone at `host off` (`close_all`)."""
+    and the tab is gone at `host off` (`close_all`). The operation ends in one of the two ways `close_tab` knows: the
+    tab is frozen and kept, or - when one of the timer's `fetch` calls (every 50 ms) is still on its way as the bridge
+    lets go - it is closed at once and forgotten (`_settle`; Review 2 of #1044 at a349734, defect 3). Either way nothing
+    runs on and no tab of the bridge is left after `host off`."""
     operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    target = str(json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"])
     Pages.ticks.clear()
     # the expression settles only after two of the timer's requests were answered: the timer ran before the freeze
     ticking = (
@@ -295,8 +299,15 @@ def test_a_timer_of_the_page_stops_after_the_operation_and_at_off_in_the_real_ch
     assert operate(home, user_home, "host.browser.evaluate", {"expression": ticking, "snapshot": False})["ok"] is True
     assert len(Pages.ticks) >= 2, "the timer never ran"
     assert _stopped_ticking()
-    target = str(json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"])
-    assert hostchrome.close_all(home, {}, user_home) is True  # host off
+    kept = (home.path / hostchrome.TAB_FILE).is_file()
+    if kept:
+        # frozen and kept: the same tab, still open until `host off` closes it
+        assert str(json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"]) == target
+        assert target in _pages(user_home)
+    else:
+        # closed with a `fetch` on its way: already gone, so `host off` has no tab to close
+        assert target not in _pages(user_home)
+    assert hostchrome.close_all(home, {}, user_home) is kept  # host off
     assert target not in _pages(user_home)
     assert _stopped_ticking()
 

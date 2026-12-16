@@ -58,7 +58,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "vm_upgrade_version": 2,
     "agent_profiles": {"api": 1, "sessions": {}, "workgroups": {}},  # KOR-51
     "task_modes": {"api": 1, "tasks": {}},  # KOR-75
-    "monitor": {"api": 1, "runs": [], "wakes": [], "notices": [], "turns": []},  # ADR-940 (notices, turns: P3)
+    # ADR-940 (turns: P3; the notices moved to `GET /v1/device/notices`, ADR-1316 P4)
+    "monitor": {"api": 1, "runs": [], "wakes": [], "turns": []},
     "restore_reports": True,  # agent_hub.contexts.start_failures
     "mac_bookings": [],  # ADR-1106: the switch `mac_booking` (`src/agent_hub/features.json`)
     # ADR-111 addendum "a refused checkpoint stores nothing": the object limits; `size` of a chunk is accepted

@@ -29,6 +29,7 @@ the names in code; renaming requires an ADR.
    Decided by the owner on 2026-12-15 ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents, migration `20261215135002_event_contents_cleanup`), run only by `storage-cleanup --apply --class event-contents-2026-12`:
    a row of kind `session.tool`, `operation.result`, `workvm.run` or `session.file` stored before 2026-12-14 with more than 8192 sealed bytes, through `hub.prune_event_contents`, which writes its placeholder into `event_removed` in the same statement.
    With the owner's decisions there are three such exceptions for `hub.event` (terminal, browser pictures, event contents), each only through its own owner's function and each accounted for in `event_pruned`.
+   The row trigger of `audit` runs its own guard `hub.refuse_audit_change()` (ADR-063 §6, migration `20261215135608_audit_anchor`): the legacy read rows of §2.9 may go until the audit has its anchor.
    Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
    refused.
 3. **Projections** (derived from the membership log, platform log and events) are updated in the same
@@ -1331,6 +1332,11 @@ the column, so the migration writes no history row) keep every overwritten value
   - Notes: the pending renewals of further subscriptions that runner devices handed to a central executor (ADR-538 §6, step P2; 03-api.md §4.16a, 04-crypto.md §4.15c):
     one row per sender, record, replaced version, executor and certification of the executor with the two sealed records sealed to that executor's device key (ciphertext only) and the sender's signature, so an executor certified again under the same device ID gets a new copy;
     the executor that wrote the renewal confirms every open row of the same sender, record and version once, a refusal closes only the refusing executor's copy; nothing is deleted (E-66); hub-wide, every org export carries it completely
+- Table: `minted_handover`
+  - Columns: `id` PK, `device_id` (the sender), `executor_id`, `executor_seq` bigint ≥ 0 (as in `renewal_handover`), `owner_id`, `ref` text (64 lower-case hex digits, 04-crypto.md §4.15h), `sealed` bytea (48 to 4096 bytes), `sig` bytea (64 bytes), `created_at`, `confirmed_at` NULL, `confirmed_by` NULL, `outcome` NULL (`kept`, `refused`; the three set together);
+    UNIQUE (`device_id`, `owner_id`, `ref`, `executor_id`, `executor_seq`); index (`executor_id`, `executor_seq`, `created_at`) WHERE `confirmed_at` IS NULL; writer grants SELECT, INSERT, UPDATE (hub migration `20261215193222_minted_handover`)
+  - Notes: the hashes of the GitHub tokens runner devices minted and handed to a central executor (ADR-538 §6 and §7 item 5, step P4; 03-api.md §4.16a): one row per sender, owner, reference, executor and certification of the executor with the hash sealed to that executor's device key (ciphertext only) and the sender's signature.
+    Each executor confirms only its own copy once; nothing is deleted (E-66); hub-wide, every org export carries it completely.
 - Table: `dfx_key`
   - Columns: `request_id` PK, `org_id`, `device_id`, `requested_at`, `issuer_device_id` NULL, `key_ref` NULL UNIQUE, `envelope` NULL (ciphertext to the org device), `issued_at` NULL, `booked_micro_usd` bigint ≥ 0, `booked_at` NULL, `revoked_at` NULL, `closed_at` NULL
   - Notes: one live key per org device and organization; the highest cumulative provider spend booked (`12-billing.md` §3)
@@ -1374,14 +1380,23 @@ may only read and insert; 08-monitoring.md section 4.1).
     Migration `20261214164819_routing_indexes` built it as `audit_pr_outcome`, and migration `20261215201500_audit_link_outcome` builds it again as `audit_link_outcome` and drops the old one, because no name of the hub names a pull request (KOR-33).
     The partial index `audit_task_action` (`task_id`, `action`, `seq`) holds the rows `task.placement`, of which the newest names who stored a task's device (`agent_hub.scheduler.load.task_pin`), and `task.queue_wait`, read once per task and outcome (`agent_hub.capacity.stuck.record`).
     All three are built concurrently (migration `20261214164819_routing_indexes`).
+    `seq` is gapless as written; after `agent-hub audit prune-reads --apply` (ADR-063 §6) the rows up to the anchor of `audit_anchor` have gaps where the legacy read rows went, and from the anchor on `seq` is gapless again.
 - Table: `audit_checkpoint` [AO]
   - Columns: (`hub_key_id`,`seq`) PK, `hash`, `published_at`, `signature`
   - Notes: hourly, text `agent-audit-head-v1\n<key>\n<seq>\n<hash>\n<time>` signed with the hub key (format of `record/checkpoint.py`)
+- Table: `audit_anchor` [AO] (ADR-063 §6, owner decision of 2026-12-15; migration `20261215135608_audit_anchor`)
+  - Columns: `seq` bigint PK (the head when the legacy read rows went; that row stays), `hash`, `kept`, `kept_digest`, `removed`, `removed_first`, `removed_last`, `session_reads_before`, `device_reads_before`, `hub_key_id`, `published_at`, `signature`; at most one row (`audit_anchor_one`); the writer may only read it, the owner writes it (`agent-hub audit prune-reads --apply`)
+  - Notes: text `agent-audit-anchor-v1\n<key>\n<seq>\n<hash>\n<kept>\n<kept_digest>\n<removed>\n<removed_first>\n<removed_last>\n<session_reads_before>\n<device_reads_before>\n<published_at>` signed with the hub key; `kept_digest = sha256_hex("agent-audit-kept-v1\n" ‖ "<seq> <hash>\n" of every kept row up to `seq`)`.
+    `hub.refuse_audit_change()` (the row trigger of `audit`) lets a DELETE of an `audit` row through only while the transaction-local setting `hub.prune` is `audit.legacy_reads`,
+    only for a row of `read.session.get_operation` or `read.session.get_subagent_result` before 2026-12-14T07:04:42Z or of `read.device.pull` before 2026-12-14T23:32:57Z, and only while `audit_anchor` holds no row; every other change of `audit` or `audit_anchor` is refused.
+    `hub.prune_audit_reads(seqs)` (owner rights, granted to nobody) sets the setting for its own DELETE and refuses to run once the anchor exists; the writer has no DELETE right on `audit`.
+    From the anchor on the chain is gapless as above; before it the kept rows are those the anchor sealed (`agent_hub.audit.anchor`).
 - Table: `audit_verify`
   - Columns: `id` smallint PK (= 1), `seq` bigint, `hash` NULL, `broken_seq` NULL, `checked_at`, `sweep_started_at` NULL, `sweep_seq` bigint, `sweep_hash` NULL, `sweep_broken_seq` NULL, `swept_started_at` NULL, `swept_seq` NULL
   - Notes: the stored verification of the chain that `GET /v1/orgs/{org}/audit/verify` answers (ADR-1191 §4, `agent_hub.audit.verification`, migration `20261215151724_audit_verify`).
     The job `audit.verify` moves it in steps of at most 500 rows: the tail (`seq`, `hash`) up to the head, the first row that does not verify in `broken_seq`, and a sweep from `seq` 1 up to the tail at most once a day (`sweep_*`; `swept_*` the newest complete one).
-    Derived from `audit`, written by the job's first step (no row: nothing verified yet), class `cursor` (§2.10), hub-wide and not exported, so a restored hub verifies its chain again
+    Derived from `audit`, written by the job's first step (no row: nothing verified yet), class `cursor` (§2.10), hub-wide and not exported, so a restored hub verifies its chain again.
+    With an anchor (`audit_anchor`) both cursors start at the anchor's `seq` and hash, and a cursor that stood before a new anchor starts again there with its finding cleared, so the job verifies from the anchor on and never reaches the removed rows (ADR-063 §6).
 
 `action` values (closed list, `contracts/enums/audit-actions.json`; the subset runners may send via the outbox is `contracts/enums/outbox-audit-actions.json`, `03-api.md` §6.1): authentication (`auth.register`, `auth.login`,
 `auth.recovery` (detail `step`: `begin`, `finish`, `rotate`, `rotate_begin`, `passkey_add` – the passkey proof that opened the addition of a further passkey, target the confirming passkey), `auth.passkey_add`, `auth.passkey_remove`, `auth.session_end`, `auth.session_renew` (rule E-40, ADR-102), `auth.refused`), invitations,
@@ -1592,7 +1607,8 @@ turns a delete of the previous hub code into nothing.
     the longer hold and the lower remaining win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
-  - Tables: `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `renewal_handover` (the confirmation is set once, `20261211140635_renewal_handover`), `support_access`,
+  - Tables: `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `renewal_handover` (the confirmation is set once, `20261211140635_renewal_handover`),
+    `minted_handover` (the confirmation is set once, `20261215193222_minted_handover`), `support_access`,
     `task_pin` (an unpin sets `unpinned_at`, pinning again adds a row; not append-only, `0096_task_pins`), `task_watcher` (ending a watch sets `ended_at` and `ended_by` once, watching again adds a row; every opened and ended watch is audited as `task.watch` / `task.unwatch`; `20261211180947_work_watchers`), `task_mention` (the writer may only insert; a repeated mention changes nothing;
     `20261211180947_work_watchers`), `work_log` (a void sets `voided_at` and `voided_by` once, an edit adds the log that replaces it, the trigger `work_log_kept` refuses every other change and every delete; every log and void is audited as `task.worklog` / `task.worklog_void`; `20261214072516_work_logs`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`;
     every change of state, claim, device or counters is audited as `telegram.status` with the values it replaced; `0099_telegram_bot`), `github_hook` (`retired_at` is set by a retire or a rotation, both audited; `0100_github_webhooks`), `github_delivery` (the writer may only insert;

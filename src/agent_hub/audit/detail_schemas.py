@@ -1457,6 +1457,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["link", "task_id", "session_id"],
     },
+    "minted_handover.confirm": {
+        "properties": {
+            "owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "sender": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "outcome": [{"type": "string", "enum": ["kept", "refused"]}],
+        },
+        "required": ["owner", "sender", "outcome"],
+    },
+    "minted_handover.put": {
+        "properties": {
+            "owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "executors": [{"type": "integer", "minimum": 1, "maximum": 8}],
+        },
+        "required": ["owner", "executors"],
+    },
     "model.provider_outside_allowlist": {
         "properties": {
             "provider": [{"type": "string", "pattern": "^[ -~]+$", "minLength": 1, "maxLength": 64}],
@@ -2746,6 +2767,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
+    "read.device.notices": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},

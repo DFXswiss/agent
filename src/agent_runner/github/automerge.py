@@ -214,6 +214,16 @@ longer awaits it ("Settled"). The wipe of a closed task keeps the task's rows un
 (`agent_runner.taskwipe.wipe`, gate `auto_merge`), unless the device recorded the task `gone`: the hub never ends an
 attempt of a task the device may no longer read, so those rows go with the wipe.
 
+**Consumer** (incident of 2026-12-15): the round's facts reads are the type of work `KIND` (`quota.CALLER`, set by
+`watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: nobody waits for them at the moment, so they wait below the
+background floor like the keeper's, and the meter counts them as their own consumer
+(`agent_runner_github_requests_total{type="auto_merge"}`). Before, the watch called them after the link's round had
+reset its type of work, so they ran as `other` in the lane of the reads a person waits for.
+An attempt (`carry_out`) is `ATTEMPT_KIND` without a session, in the read lane: it reads under `github.merge`'s lock of
+the base, and a read held at the background floor would keep every merge onto that base waiting until the reset. As
+one of `quota.UNFRESH_KINDS` each of its reads asks GitHub, never a fresh answer of the response cache, as
+`github.merge`'s gates do.
+
 Nothing is logged with a repository, branch or path.
 """
 
@@ -273,6 +283,12 @@ DEFAULT_BASES = ("develop",)
 MIGRATIONS = "agent/migrations"
 MERGE_TYPE = merge_release.TYPE
 """The scope of the merge call's client (`app.WANTED`: `contents: write`): the type of `github.merge`."""
+KIND = "auto_merge"
+"""The type of work of the round's facts reads (module docstring, "Consumer"; one of `quota.BACKGROUND_KINDS`)."""
+ATTEMPT_KIND = "auto_merge_attempt"
+"""The type of work of an attempt (`carry_out`): its reads under `github.merge`'s lock and the merge call, in the read
+lane (not in `quota.BACKGROUND_KINDS`), so a held read never keeps the base's lock until the reset, and one of
+`quota.UNFRESH_KINDS`, so each of its reads asks GitHub like `github.merge`'s gates."""
 ORDERED_METHODS = ("merge", "squash")
 """The merge methods an attempt may name (the hub's choice, `auto_merge_order.merge_method`)."""
 DISPATCH_TYPE = "github.ci_dispatch"
@@ -1876,17 +1892,24 @@ async def carry_out(
         return None
     reader = read or (lambda: facts_of(env, target, order))
     seen: list[Read] = []
+    # the attempt holds `github.merge`'s lock of the base while it reads: in the read lane, never the background
+    # lane of the round's reads (`KIND`), so it never waits at the background floor while every merge onto the base
+    # waits for the lock; no session, so no session's fair share holds it either (also its read of a lost answer)
+    caller = quota.CALLER.set((ATTEMPT_KIND, None))
     try:
-        outcome, code = await _carried(env, target, order, attempt, reader, seen=seen)
-    except ops.NotConnected:
-        outcome, code = REFUSED, "github_not_connected"
-    except Exception:
-        # before the merge call (`merge_call` answers every failure of its own): the lock's bounded wait for another
-        # merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), or the base or the checks did not read -
-        # nothing was called and nothing about the head is refused, the hub decides again
-        outcome, code = OUTDATED, None
-    lost = outcome == REFUSED and code == "upstream_error" and seen
-    merged = await merged_now(env, target, order, attempt.head_key) if lost else False
+        try:
+            outcome, code = await _carried(env, target, order, attempt, reader, seen=seen)
+        except ops.NotConnected:
+            outcome, code = REFUSED, "github_not_connected"
+        except Exception:
+            # before the merge call (`merge_call` answers every failure of its own): the lock's bounded wait for
+            # another merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), or the base or the checks did
+            # not read - nothing was called and nothing about the head is refused, the hub decides again
+            outcome, code = OUTDATED, None
+        lost = outcome == REFUSED and code == "upstream_error" and seen
+        merged = await merged_now(env, target, order, attempt.head_key) if lost else False
+    finally:
+        quota.CALLER.reset(caller)
     if lost and not merged:
         # the merge call was made and its answer was lost or out of form, and GitHub does not report the pull request
         # merged at the ordered head - or cannot be read - right now: GitHub may still complete the merge moments

@@ -529,6 +529,8 @@ RULES: tuple[TableRule, ...] = (
     # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
     # row is kept, its confirmation is set once (E-66).
     TableRule("renewal_handover", ALL_ROWS),
+    # the minted GitHub tokens runner devices handed to a central executor (ADR-538 section 6, step P4), alike
+    TableRule("minted_handover", ALL_ROWS),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),
@@ -564,6 +566,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),
     TableRule("audit_checkpoint", ALL_ROWS, append_only=True),
+    # the signed anchor after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15), at most one
+    TableRule("audit_anchor", ALL_ROWS, append_only=True),
 )
 
 EXCLUDED: Mapping[str, str] = {

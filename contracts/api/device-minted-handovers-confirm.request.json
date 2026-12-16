@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-minted-handovers-confirm.request.json",
+  "title": "POST /v1/device/minted-handovers/confirm request",
+  "description": "The central executor a hand-over is addressed to confirms its copy (03-api.md section 4.16a, ADR-538 section 6, step P4): kept - it keeps the hash and revokes the token at GitHub on a disconnect; refused - the hand-over does not verify or open on the executor.",
+  "type": "object",
+  "properties": {
+    "handover_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "kept",
+        "refused"
+      ]
+    }
+  },
+  "required": [
+    "handover_id",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

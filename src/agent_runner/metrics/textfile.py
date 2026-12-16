@@ -78,9 +78,10 @@ The lanes of the hub client (c92f3ca0, `sync.http`; `lane` = `control`, `bulk`; 
 `agent_runner_hub_deadlines_total{lane}` and `agent_runner_hub_client_rebuilds_total{lane}`.
 
 GitHub's quota (HOT-52, `github.quota`, once the daemon made a GitHub request):
-`agent_runner_github_requests_total{type,endpoint,outcome}` (`type`: the operation type, `keeper`, `outcomes` or
-`other`; `endpoint`: method and path with names, numbers and SHAs replaced; `outcome`: `counted`, `not_modified`,
-`cached`, since ADR-798 `fresh` and `coalesced`, since ADR-809 `batched`),
+`agent_runner_github_requests_total{type,endpoint,outcome}` (`type`: the operation type, `keeper`, `outcomes`,
+`auto_merge`, `auto_merge_attempt` (an auto-merge attempt: its reads under `github.merge`'s lock and the
+merge call, read lane) or `other`; `endpoint`: method and path with names, numbers and SHAs replaced; `outcome`:
+`counted`, `not_modified`, `cached`, since ADR-798 `fresh` and `coalesced`, since ADR-809 `batched`),
 `agent_runner_github_session_requests_total{session}` (counted requests) and, per `account` (`account:<GitHub account
 ID>`) and `resource` (`core`, `graphql`, ...), `agent_runner_github_rate_limit`, `agent_runner_github_rate_remaining`
 and `agent_runner_github_rate_reset_timestamp_seconds`; since ADR-798 A1
