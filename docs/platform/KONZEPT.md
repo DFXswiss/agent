@@ -3470,7 +3470,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Nachtrag 2026-12-16 (Auftraggeber, Ausnahme zu Punkt 8):**
   Neue Runner-Geräte der Plattform kommen jetzt dazu, vor P6 von [ADR-538](adr/538-a-runner-is-only-hardware.md).
   Der Auftraggeber hat genau das freigegeben, mit den Worten „do it! jetzt umsetzen!“.
-  Bedingungen: keine Datei und keine Einstellung eines Geheimnisses des Betreibers, gleich welcher Art, und `LOGIN_AUTOMATION=off`; alles Übrige wie bei jedem Runner-Gerät ([runner-installation.md](runbooks/runner-installation.md)).
+  Bedingungen: kein Geheimnis des Betreibers als Datei oder Einstellung („no operator secret file or setting“) und `LOGIN_AUTOMATION=off`; alles Übrige wie bei jedem Runner-Gerät ([runner-installation.md](runbooks/runner-installation.md)).
   P6 entfernt bei ihnen dasselbe wie bei jedem anderen Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6 und §7).
   Weiter reicht die Ausnahme nicht.
 

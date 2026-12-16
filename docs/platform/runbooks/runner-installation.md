@@ -28,11 +28,12 @@ already in service running.
 **No further device gets them** (rule E-78), also not one that replaces another, except a new runner device of the platform under the owner's exception below (a device of an organization: only what KONZEPT A25 point 3 names).
 The platform profile still installs them today.
 Exception of the owner of 2026-12-16 to rule E-78, approved with the words "do it! jetzt umsetzen!": new runner devices of the platform are added now, before step P6.
-Such a device has no operator secret file or setting of any kind (for example no `AGENT_RUNNER_OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR` or `AGENT_RUNNER_OPERATOR_GITHUB_TOKEN_FILE`) and runs with `LOGIN_AUTOMATION=off`.
+Such a device has no operator secret file or setting (for example no `AGENT_RUNNER_OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR` or `AGENT_RUNNER_OPERATOR_GITHUB_TOKEN_FILE`) and runs with `LOGIN_AUTOMATION=off`.
 Everything else is as for every runner device of this runbook.
+This record does not decide whether the platform-key sync of ADR-470 and the scope keys of the scopes `platform` and `cred` belong to "everything else"; until the owner decides, they stay as today's platform profile installs them.
 Step P6 strips it like every other runner device (§7).
 The exception covers nothing else.
-They end with the strip (§7),
+The legacy-path functions end with the strip (§7),
 and a platform device installed from the release of step P6 on gets none of them: no subscription, token, key file,
 mailbox or login program, and no `AGENT_RUNNER_*` setting that names a credential file (devices of an organization:
 the recorded exception of ADR-538 §6 until D-538-1).
@@ -147,7 +148,7 @@ Home: `~/.local/share/agent-runner` (0700).
    ```
 
    Only for a platform device already in service (rule E-78, above).
-   A new runner device under the owner's exception of 2026-12-16 (above) is installed the same way, with `AGENT_RUNNER_LOGIN_AUTOMATION=off` among the settings (an explicit value wins over the profile) and no operator secret setting.
+   A new runner device under the owner's exception of 2026-12-16 (above) is installed the same way, with `AGENT_RUNNER_LOGIN_AUTOMATION=off` among the settings (an explicit value wins over the profile) and no operator secret file or setting.
 
    (`--profile org` on an org device).
    The command writes `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with

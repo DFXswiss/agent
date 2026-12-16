@@ -37,7 +37,7 @@ The same amendment narrows "sealed to the central executor" of section 1 for the
 Amended 2026-12-15 (pull request #1320): D-538-6 is decided - large archives travel directly between the session's runner and the central executor (section 4b point 3, section 9); the GitHub reads of Q2, the CI controller's loop (Q3), `rules.set` of the level `personal` (Q4) and the Telegram bridge (Q5, variant A) are part of P4 (section 2, section 7 step 5).
 These decisions, variant A of Q5 among them, were taken by the orchestrator on 2026-12-15 (22:15 CET) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone), not by the owner, and the owner may reverse them.
 Amended 2026-12-15 (pull request #1320, rule E-88): the outcome reads and the branch keeper leave the central executor's part of P4 for the hub of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (section 4b points 6 and 7).
-Amended 2026-12-16 (exception of the owner to rule [E-78](../KONZEPT.md#e-78), approved with the words "do it! jetzt umsetzen!"): new runner devices of the platform are added before P6, without any operator secret and with `LOGIN_AUTOMATION=off`, and P6 strips them like every other runner device (sections 6 and 7).
+Amended 2026-12-16 (exception of the owner to rule [E-78](../KONZEPT.md#e-78), approved with the words "do it! jetzt umsetzen!"): new runner devices of the platform are added before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`, and P6 strips them like every other runner device (sections 6 and 7).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -1043,7 +1043,8 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
   controller (named in the controller's own configuration, not in a runner setting): the strip procedure checks those
   by hand.
 - **New runner devices before P6** (exception of the owner of 2026-12-16 to rule [E-78](../KONZEPT.md#e-78), approved with the words "do it! jetzt umsetzen!"): new runner devices of the platform are added now, before P6.
-  Each has no operator secret file or setting of any kind and runs with `LOGIN_AUTOMATION=off`; everything else is as for every runner device ([runner-installation.md](../runbooks/runner-installation.md)).
+  Each has no operator secret file or setting and runs with `LOGIN_AUTOMATION=off`; everything else is as for every runner device ([runner-installation.md](../runbooks/runner-installation.md)).
+  This record does not decide whether the platform-key sync of ADR-470 and the scope keys of the scopes `platform` and `cred` belong to "everything else"; until the owner decides, they stay as today's platform profile installs them.
   P6 strips them like every other runner device (section 7).
   The exception covers nothing else.
 
@@ -1580,6 +1581,6 @@ path is removed only after every running session moved over by itself.
   availability become a limit of the platform (more than one central executor, section 1).
 - New platform devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps
   stay for the devices that still run the old path.
-  New runner devices added before P6 take these steps under the owner's exception of 2026-12-16 (section 6), without any operator secret and with `LOGIN_AUTOMATION=off`.
+  New runner devices added before P6 take these steps under the owner's exception of 2026-12-16 (section 6), with no operator secret file or setting and with `LOGIN_AUTOMATION=off`.
   Devices of an organization keep their install steps until
   D-538-1.
