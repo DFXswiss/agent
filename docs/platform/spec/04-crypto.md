@@ -1332,7 +1332,7 @@ The formats of this section are built in `agent_runner.central.handover` (seal, 
   Body JSON (§1) `{"result", "type"}`: the operation's type and its whole result as the guest answers the session (03-api.md §9), with every field the stored form leaves out (03-api.md §10).
   A result with a large archive names it as `{"archive": {"bytes", "parts", "sha256"}}` in place of the content and sends the archive in the chunked form below.
   A sealed result above 256 KiB, the bound of the transfer relay, that carries no archive (for example `github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies) is sent whole in the chunked form below with `kind` `result`; a result is at most 64 MiB.
-  The relay's bound of 256 KiB is measured on the value as it travels, the b64u text of its seal, never on the raw content: a result or git metadata answer whose encoded seal would exceed it takes the chunked form, and an item of §4.15g whose encoded content would exceed it is refused (`size_exceeded`).
+  The relay's bound of 256 KiB is measured on the value as it travels, the b64u text of its seal, never on the raw content: a result or git metadata answer whose encoded seal would exceed it takes the chunked form, while a pre-check answer and a `params` item of §4.15g have no chunked path yet (the pre-check pull request decides) and are refused above it (`size_exceeded`).
   Its descriptor travels inside this seal to the boot key, as an archive is named: the body is `{"result": {"large": {"bytes", "parts", "sha256"}}, "type"}`, and next to the seal the relay holds only the key item of `K` (ciphertext as well).
   So nothing the relay or the hub holds names the size or the `sha256` of the plaintext, and the hub cannot confirm a guess of the content.
 - **The boot key, signed by the session's runner.**
@@ -1406,7 +1406,7 @@ The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`,
   The descriptor of an upward transfer travels inside the item, never in clear: a `params` item whose operation sends a `commit_snapshot`, `workspace_listing` or `keeper_export`, and a large `gitstate` item, carry `transfer = {"bytes", "key", "kind", "parts", "sha256"}`, the transfer's descriptor with its kind next to `key`, the key item of its `K` sealed to the named executor (§4.15f).
 - **Sealing: the content once, the key to the recipient.**
   The sender draws a data key `K` of 32 random bytes for one item and never uses it for another.
-  `content = nonce(12) ‖ AES-256-GCM(K, nonce, body, AAD = P‖"central-item\0"‖canonical(fields))`, at most 256 KiB.
+  `content = nonce(12) ‖ AES-256-GCM(K, nonce, body, AAD = P‖"central-item\0"‖canonical(fields))`, at most 256 KiB measured on its encoded text (the rule of §4.15f).
   `keys = [{device, seq, sealed}]` with exactly one entry before P5, the named executor: the single-shot HPKE seal of §1 of `K` to its device `kem` of certification `seq`, `enc(32) ‖ ct`, empty AAD, `info = P‖"central-item-key\0"‖canonical(fields + {"executor": device})`.
   An item is `{fields, content, keys}`; the items of one request together stay within the hub's default body limit of 1 MiB (03-api.md §4.16a, ADR-1191 §5), and the hub refuses an item whose key entry names another device or certification than the route (`params_invalid`).
 - **At the executor.**

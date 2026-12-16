@@ -611,8 +611,9 @@ def seal_item(
 
 
 def check_item(value: object, *, operation_id: str, session_id: str, executor: str, seq: int) -> dict[str, object]:
-    """The form of an item (`header_invalid`), then that it is one for this operation, session and executor of
-    certification `seq` (`ItemRefused`): what the hub checks of the key entry and the executor of the fields."""
+    """The form of an item (`header_invalid`; `size_exceeded` when the b64u text of its content is above `RELAY_BYTES`,
+    checked before it is decoded), then that it is one for this operation, session and executor of certification
+    `seq` (`ItemRefused`): what the hub checks of the key entry and the executor of the fields."""
     item = require_keys(value, ITEM_KEYS)
     checked = check_item_fields(item["fields"])
     entries = item["keys"]
