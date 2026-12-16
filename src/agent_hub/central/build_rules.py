@@ -8,10 +8,10 @@ platform root signs every version, so the hub cannot name what is built or where
   (`params_invalid` otherwise). A version below the newest stored version of the same rule is `stale`; the same item
   again changes nothing (`kept`); another item for a stored version is `conflict`. A rule the content check refuses
   (`buildrule.rule_refusal`) or that conflicts with another rule in force (`buildrule.conflict`, one image and tag
-  once, one image from one repository only), or a label another rule in force holds (`label_taken`), is `refused` with
-  its `reason`. Rows are appended and never changed or deleted (E-66); the newest version of a rule counts, and a
-  version with `rule` null removes it. One store at a time takes the hub's lock of the build rules (`LOCK`), so two
-  operators' writes cannot both pass the check across the rules.
+  once, one image from one repository only, one branch of a repository once), or a label another rule in force
+  holds (`label_taken`), is `refused` with its `reason`. Rows are appended and never changed or deleted (E-66); the
+  newest version of a rule counts, and a version with `rule` null removes it. One store at a time takes the hub's lock
+  of the build rules (`LOCK`), so two operators' writes cannot both pass the check across the rules.
 - **Listing** (`listing`, `GET /v1/platform/build-rules`, root): the newest version of every rule, removed ones
   included, as the signed items, so the operator CLI renews a rule under its ID and checks across the rules before it
   signs, and anyone can check the root's signature.

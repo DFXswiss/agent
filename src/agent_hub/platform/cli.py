@@ -769,7 +769,8 @@ def put_build_rule(operator: Operator, args: argparse.Namespace, out: TextIO) ->
     point 1, `agent_hub.central.buildrule`); `--remove` ends it. A rule on a production branch or a name that may
     resolve to one, with the channel tag `latest` or one of the form of a commit SHA, with cores that are no size of
     the package catalogue, or that conflicts with another rule in force (one image and tag once, one image from one
-    repository only) is refused before it is signed; the hub checks the same again."""
+    repository only, one branch of a repository once) is refused before it is signed; the hub checks the same
+    again."""
     if buildrule.LABEL_RE.fullmatch(args.label) is None:
         raise Refused("name_invalid")
     rule = rule_of(args)

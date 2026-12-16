@@ -1466,7 +1466,7 @@ A build rule of the image builds of branch heads, signed by the platform root an
   - cores that are no size of the package catalogue (`vm_size_invalid`);
   - any other field out of form, a `timeout_seconds` outside 60 to 21600 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
 - **Across the rules.**
-  The operator CLI and the hub refuse a rule whose image and tag another rule in force names, or whose image another rule in force builds from another repository (`build_rule_conflict`, `buildrule.conflict`); the hub also refuses a label another rule in force holds (`label_taken`).
+  The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`); the hub also refuses a label another rule in force holds (`label_taken`).
 - **Defaults.**
   The operator CLI writes `timeout_seconds` 3600 and `max_bytes` 8 GiB when the operator names none.
 - **Vectors.**

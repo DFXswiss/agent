@@ -2880,7 +2880,7 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
    - a rule on `main`, `master`, `HEAD` or a name that may resolve to another branch (first segment `refs`, `heads`, `tags` or `remotes`, or a symbolic ref; any case) with `build_branch_production`;
    - a channel tag `latest` or of the form of a commit SHA with `build_tag_reserved`;
    - cores that are no size of the package catalogue with `vm_size_invalid`.
-   The operator's command and the hub also refuse a rule whose image and tag, or whose image from another repository, another rule in force names (`build_rule_conflict`).
+   The operator's command and the hub also refuse a rule whose image and tag, whose image from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`).
    The central executor holds the opened secrets in memory only (`agent_runner.relay.secrets.CentralSecrets`: `registry_token`, `github_app`).
 2. **The CI controller on the pool device builds nothing** (ADR-538 section 4c point 7): `agent-ci install` refuses `build=` and `build_cpus=` of `--repository`, and `agent-ci registry set` is refused, both with `build_rule_central`.
    A configuration that still names build rules or registries (`builds`, `build_cpus`, `build_size`, `build_max_bytes`, `build_timeout_seconds` of an entry, `registries`) is read without them and starts with the warning `ci.build_rules_ignored`, so a device keeps running.

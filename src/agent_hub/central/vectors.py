@@ -154,6 +154,7 @@ def build_rules() -> dict[str, Any]:
             {"rule": other, "others": [RULE], "code": None},
             {"rule": {**other, "tag": "beta"}, "others": [RULE], "code": CONFLICT},
             {"rule": {**other, "repo": "example-org/other"}, "others": [RULE], "code": CONFLICT},
+            {"rule": {**other, "branch": "develop", "image": "example-org/web"}, "others": [RULE], "code": CONFLICT},
         ],
     }
 

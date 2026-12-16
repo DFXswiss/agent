@@ -116,7 +116,10 @@ def test_the_conflicts_across_the_rules() -> None:
     assert buildrule.conflict({**staging, "tag": "beta"}, [RULE]) == buildrule.CONFLICT  # image and tag once
     assert buildrule.conflict({**staging, "repo": "example-org/other"}, [RULE]) == buildrule.CONFLICT
     assert buildrule.conflict({**staging, "repo": "Example-Org/Example-Api"}, [RULE]) is None  # GitHub's case
-    assert buildrule.conflict({**RULE, "image": "example-org/web"}, [RULE]) is None
+    assert buildrule.conflict({**RULE, "image": "example-org/web"}, [RULE]) == buildrule.CONFLICT  # the branch once
+    web = {**RULE, "image": "example-org/web", "branch": "web"}
+    assert buildrule.conflict(web, [RULE]) is None
+    assert buildrule.conflict({**RULE, "repo": "example-org/web", "image": "example-org/web"}, [RULE]) is None
     assert buildrule.conflict(RULE, []) is None
 
 
@@ -166,6 +169,7 @@ def test_the_hub_stores_rules_and_refuses_what_does_not_fit(desk: Desk) -> None:
     for rule, label, reason in (
         ({**RULE, "branch": "staging"}, "api-stg", buildrule.CONFLICT),  # the same image and tag
         ({**other, "repo": "example-org/other"}, "api-stg", buildrule.CONFLICT),  # the image of another repository
+        ({**other, "branch": "develop", "image": "example-org/web"}, "api-stg", buildrule.CONFLICT),  # branch once
         (other, "api-beta", build_rules.LABEL_TAKEN),  # the label of a rule in force
         ({**other, "branch": "main"}, "api-stg", buildrule.BRANCH_PRODUCTION),
         ({**other, "tag": "latest"}, "api-stg", buildrule.TAG_RESERVED),

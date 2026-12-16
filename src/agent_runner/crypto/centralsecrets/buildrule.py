@@ -18,7 +18,8 @@ stores, and the central executor (the copy of this module) before it carries out
 refuses a rule on a production branch or a name that may resolve to one (`BRANCH_PRODUCTION`), a channel tag `latest` or
 of the form of a commit SHA (`TAG_RESERVED`), cores that are no size of the package catalogue (`SIZE_INVALID`; the
 caller passes the sizes, `vm_size.ALL_SIZES` of its side) and every other field out of form (`RULE_INVALID`).
-`conflict` is the check across the rules: one image and tag once, and one image built from one repository only.
+`conflict` is the check across the rules: one image and tag once, one image built from one repository only, and one
+branch of a repository named once.
 """
 
 from __future__ import annotations
@@ -136,11 +137,14 @@ def rule_refusal(rule: object, sizes: Collection[int]) -> str | None:
 
 
 def conflict(rule: Mapping[str, Any], others: Iterable[Mapping[str, Any]]) -> str | None:
-    """`CONFLICT` when one of the other rules in force names the same image and tag, or the same image from another
-    repository (module docstring); None otherwise."""
+    """`CONFLICT` when one of the other rules in force names the same image and tag, the same image from another
+    repository, or the same branch of the same repository (module docstring); None otherwise."""
     for other in others:
+        same_repo = other["repo"].casefold() == rule["repo"].casefold()
         same_image = other["image"] == rule["image"]
-        if same_image and (other["tag"] == rule["tag"] or other["repo"].casefold() != rule["repo"].casefold()):
+        if (same_image and (other["tag"] == rule["tag"] or not same_repo)) or (
+            same_repo and other["branch"] == rule["branch"]
+        ):
             return CONFLICT
     return None
 

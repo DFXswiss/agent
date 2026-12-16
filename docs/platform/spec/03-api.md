@@ -3720,7 +3720,7 @@ of a stored version and recipient `conflict`; `GET /v1/platform/central-secrets`
 The kinds are `platform_model_key`, `platform_management_key`, `operator_subscription` and, for the image builds of ADR-538 §4c (step P4), `registry_token` and `github_app` (hub migration `20261216102453_central_build_records`); the hub stores and lists them alike and opens none.
 **The build rules** (ADR-538 §4c point 1, step P4): `POST /v1/platform/build-rules` (root) stores one version `{item: {id, version, label, rule, created_at, sig}}` of a build rule signed by the platform root (04-crypto.md §4.15i), in clear in `hub.build_rule`, appended and never changed (E-66).
 It answers `{id, version, result}`: `stored`, `kept` (the same item again), `stale` (below the newest version) or `conflict` (another item of a stored version).
-A rule it does not take is `refused` with `reason`: the content check (`build_branch_production`, `build_tag_reserved`, `vm_size_invalid`, `build_rule_invalid`), `build_rule_conflict` (the image and tag, or the image from another repository, of another rule in force) or `label_taken`.
+A rule it does not take is `refused` with `reason`: the content check (`build_branch_production`, `build_tag_reserved`, `vm_size_invalid`, `build_rule_invalid`), `build_rule_conflict` (the image and tag, the image from another repository, or the branch of the same repository of another rule in force) or `label_taken`.
 An item the root did not sign is `params_invalid`.
 `GET /v1/platform/build-rules` (root, read `platform.build_rules`) lists the newest version of every rule as its signed item, removed rules (`rule` null) included, by label.
 The hub names `secrets` only

@@ -80,6 +80,33 @@
         "tag": "stg",
         "timeout_seconds": 3600
       }
+    },
+    {
+      "code": "build_rule_conflict",
+      "others": [
+        {
+          "app": "agent-ci",
+          "branch": "develop",
+          "cpus": 4,
+          "image": "example-org/example-api",
+          "max_bytes": 8589934592,
+          "registry": "registry-1.docker.io",
+          "repo": "example-org/example-api",
+          "tag": "beta",
+          "timeout_seconds": 3600
+        }
+      ],
+      "rule": {
+        "app": "agent-ci",
+        "branch": "develop",
+        "cpus": 4,
+        "image": "example-org/web",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "stg",
+        "timeout_seconds": 3600
+      }
     }
   ],
   "description": "04-crypto.md section 4.15i, ADR-538 section 4c point 1: a build rule and its removal signed by the root, and the rules the operator's command, the hub and the central executor refuse",

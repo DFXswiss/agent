@@ -64,7 +64,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/centralsecrets/buildrule.py",
-      "sha256": "eff536d205a67eca1841ff26b47bfa3d8f4b6a2cd85d73d95765230ddc15e7c3",
+      "sha256": "68cb10b532b115f4d42d0f37d1041b33933aa6b175e35a03438544ba0f05a188",
       "source": "src/agent_hub/central/buildrule.py"
     },
     {
@@ -76,7 +76,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/centralsecrets/vectors.py",
-      "sha256": "02ec1f938754f7ada8c781545cddeda1f7d6821f0ee324f57ec45d0c4ad455b4",
+      "sha256": "bf3654d2c139b4f5b7e550c586d89a3f6d771fff1e3ec4e3ad7e2d8593924421",
       "source": "src/agent_hub/central/vectors.py"
     },
     {

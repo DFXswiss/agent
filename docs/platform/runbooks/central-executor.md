@@ -283,7 +283,7 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
   - `build_tag_reserved`: `latest`, or a tag of the form of a commit SHA;
   - `vm_size_invalid`: `--cpus` is no size of `contracts/vm/packages.json`;
   - `build_rule_invalid`: a field out of form;
-  - `build_rule_conflict`: another rule in force names the image and tag, or the image from another repository;
+  - `build_rule_conflict`: another rule in force names the image and tag, the image from another repository, or the same branch of the same repository;
   - `label_taken` (the hub only): another rule in force holds the label.
 - Defaults: `--timeout-seconds` 3600, `--max-bytes` 8 GiB.
 - Check: the command prints `build-rule <label> version <n>: stored`; a refusal prints `refused (<code>)` and ends with exit status 1.
