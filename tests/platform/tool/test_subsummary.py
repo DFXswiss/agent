@@ -49,6 +49,7 @@ NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 
 @pytest.fixture(autouse=True)
 def fixed_clock(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
+    assert subsummary.now_ms() > 1_700_000_000_000
     monkeypatch.setattr(subsummary, "now_ms", lambda: int(NOW.timestamp() * 1000))
     state_of(hub).announce = True
 

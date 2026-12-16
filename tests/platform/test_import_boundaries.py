@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
 import sys
 import tomllib
 from collections.abc import Iterable, Iterator
@@ -234,6 +235,18 @@ def test_the_guests_cryptography_is_imported_only_when_a_boot_key_is_made() -> N
     assert importers_of("agent_guest.handover") == {"agent_guest.control_routes.handover"}
     assert importers_of("agent_guest.control_routes.credential") == set()
     assert importers_of("agent_guest.control_routes.handover") == set()
+
+
+@pytest.mark.parametrize("module", ["agent_platform.inbox", "agent_platform.orgskills"])
+def test_the_agent_tool_imports_inbox_first_without_a_cycle(module: str) -> None:
+    """A fresh interpreter whose first import is `inbox` (or `orgskills`, which imports it first) loads without an
+    ImportError: `subsummary` once took `now_ms` from `inbox` and closed the cycle `inbox` -> `optimize` -> `tasks` ->
+    `urgencyhold` -> `subsummary` -> `inbox`, which the test process hid because another module imported `tasks`
+    first."""
+    done = subprocess.run(
+        [sys.executable, "-c", f"import {module}"], capture_output=True, text=True, check=False, cwd=REPO_ROOT
+    )
+    assert done.returncode == 0, done.stderr
 
 
 def test_hub_image_needs_only_its_packages_and_the_hub_extra() -> None:
