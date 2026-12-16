@@ -206,5 +206,32 @@ def test_the_shares_count_the_moves_in_flight(moves: Moves) -> None:
     assert moves.run() == 1
     with transaction(moves.desk.hub.pool) as connection:
         moving = balance.inflight(connection, sorted(devices))
+        # a mark counts only on the devices asked for: its source alone, or its target alone
+        assert balance.inflight(connection, [moves.short.id]) == {moves.short.id: -1}
+        assert balance.inflight(connection, [moves.room.id]) == {moves.room.id: 1}
     assert (moving[moves.short.id], moving[moves.room.id]) == (-1, 1)
     del found
+
+
+def test_an_improving_target_without_room_beside_its_bookings_takes_nothing(moves: Moves) -> None:
+    """`B` would improve the distribution, but a move booked there takes its room (`room.booked_mib`): nothing is
+    asked."""
+    found = tasks(moves, 4)
+    calm(moves)
+    moves.desk.execute(
+        "UPDATE hub.session SET release_requested_at = %s, release_target = %s, release_cut = false,"
+        " release_need_mib = 1000000 WHERE id = %s",
+        moves.now() - timedelta(seconds=60),
+        moves.room.id,
+        found[0][1],
+    )
+    assert moves.run() == 0
+    assert marked(moves, found[1:]) == []
+
+
+def test_fewer_than_two_devices_balance_nothing(moves: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    tasks(moves, 3)
+    calm(moves)
+    only = room.devices
+    monkeypatch.setattr(room, "devices", lambda *args: dict(list(only(*args).items())[:1]))
+    assert balance.run(moves.context) == 0
