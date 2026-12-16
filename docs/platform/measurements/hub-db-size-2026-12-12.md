@@ -182,6 +182,7 @@ Parts:
    Since the owner's decision of 2026-12-12 ("agent hub soll keine code kopieren speichern, das macht git") stored operations carry no file contents ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-12).
    `operation.params` and `operation.result` hold a stored form with contents by size and SHA-256 (`src/agent_runner/operations/pipeline.py:91-93`), and `workvm.run` and `test.run` carry no output, only its size.
    Only the events stored before 2026-12-12 still hold such contents; they are sealed and kept under E-66, and their share is part of `--measure`.
+   By the owner's decision of 2026-12-15 the class `event-contents-2026-12` removes, by hand, the `operation.result` and `workvm.run` events (with `session.tool` and `session.file`) stored before 2026-12-14 above 8192 sealed bytes, each leaving a placeholder ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents); `test.run` events stay.
 4. **Index candidates (owner decision g).**
    `event_received (received_at)` (`0001_hub.sql:311`): no query filters or sorts `hub.event` by `received_at` alone; decision g drops it if `idx_scan` is 0.
    `event_kind_ref (kind, ref)` (`0001_hub.sql:310`): every query passes a non-empty `ref`, while most rows are session events with an empty `ref`; making it partial (`WHERE ref <> ''`) is a later proposal, not part of the decisions.

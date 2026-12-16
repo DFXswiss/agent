@@ -1050,7 +1050,6 @@
   "runner/modes/test_sentence.py": 1.7,
   "runner/modes/test_state.py": 14.0,
   "runner/monitor/test_executors.py": 3.4,
-  "runner/monitor/test_notices.py": 0.0,
   "runner/monitor/test_runs.py": 5.2,
   "runner/monitor/test_seal.py": 1.1,
   "runner/monitor/test_turns.py": 2.4,

@@ -543,6 +543,11 @@ New audit actions: `auth.method_add`,
   - Request → Response: `?after=&limit=&kinds=a,b&task=&session=&ref=` (`kinds`: at most 64, ADR-1049) → `{events:[{scope_seq,received_at,event}],next_after,head}`; newest first with `before=<scope_seq>` instead of `after` (both: `400 request_invalid`;
     KOR-44): the `limit` matching events below it in descending order plus `next_before` (the smallest returned `scope_seq` while older ones exist, else null); the watched kinds `session.terminal` and `browser.action` only when listed in `kinds`; the newest page: `before` above `head`, e.g. 9999999999999999; every filter applies; both directions are read in index order (ADR-086 §2);
     a page holds at most `limit` events and at most 4 MiB of stored event bytes (header, `ct`, `sig`), always at least one event, so the answer stays below the 8 MiB a signed client accepts; `next_after`/`next_before` point behind the last event served (HOT-29)
+- Endpoint: `GET /v1/scopes/{scope_id}/removed-events`
+  - Right: org:member (org scope) / wg:read (wg scope)
+  - Request → Response: `?task=&before=&limit=` (`task` required, else `400 request_invalid`; `limit` at most 1000) → `{removed:[{scope_seq,kind,ts,task,session,author,received_at,removed_at,reason}],next_before}`:
+    the placeholders of the task's events the cleanup class `event-contents-2026-12` removed (owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents), newest first below `before`; `next_before` is the smallest returned `scope_seq` while older ones exist, else null;
+    a placeholder is the hub's statement of where an event stood - the header facts the hub stored beside the content, no content and no signature; `reason` is `cleanup-2026-12`; read log `read.scope.removed_events`
 
 ### 4.5 Workgroups and devices
 
@@ -603,7 +608,7 @@ New audit actions: `auth.method_add`,
     a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report:
     the link of an open task - its own or one that works on the link of a closed task - whose current conflict no session of that task was told of, or that no report read, for longer than the bound of 15 minutes (`watch.BOUND_S`), with the time it counts from (the time the conflict became untold - its first report, or the first key after one a session of the task was told of,
     the last report that read the link, or the link's creation without any report) and the hub's reason - `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended` from its own rows first, then the device's reported reason, else `unreported`, `untold` or `unread`), `auto_merge` the link's auto-merge as the hub decides it (ADR-695 §10 point 7,
-    `api/objects.json#/$defs/pr_link_auto_merge`): `{setting,conditions,effective,state,reason,refusals,updated_at}` - the setting (`on`, `off`, `inherit`:
+    `api/objects.json#/$defs/pr_link_auto_merge`): `{setting,conditions,effective,state,reason,refusals,updated_at}` and, only while `reason` is `not_eligible` (ADR-1276), `class_reason` (`no_class`, `unread` or `not_asked`) - the setting (`on`, `off`, `inherit`:
     a candidate by default since the owner decision of 2026-12-14, ADR-695 "merge by default"; `off` is the opt-out) with its extra conditions `{github_approvals,checks,quiet_minutes}`,
     `effective` whether the link is a candidate (the setting is not `off`, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not ended it), `state` (null for a link nothing wants,
     for a link of a closed task and for a link whose pull request ended without the hub's merge - only the hub's own `merged` stays shown, and `merging` while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken -;
@@ -2958,12 +2963,15 @@ row a reader does not see.
 - Endpoint: `GET /v1/orgs/{org}/audit/verify`
   - Right: org:admin
   - Request → Response: → `{ok,state,head:{seq,hash},checkpoint,verified:{seq,hash,at},unverified,broken_seq,swept}`
+  - Also in the response since ADR-063 §6: `proof` and `anchor` (see the notes below).
   - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so it holds 100 ms at any length of the chain.
     The job verifies the rows after the last verified one in steps of at most 500 rows (`verified`: the last verified row and the time of the job's newest step, `{seq: 0, hash: "0" * 64, at: null}` before its first step), and again every row from `seq` 1 at most once a day (`swept`: `{started_at,seq}` of the newest complete sweep, or null).
     `unverified` is the number of rows of `head` after `verified`; `broken_seq` the first row the job found that does not verify, or null.
     `ok` is true when no such row was found and the newest checkpoint holds (its signature and the stored hash at its `seq`), or none exists yet.
     `state` is the hub's one statement about the chain, which a client shows as it comes: `broken_row` when a row was found that does not verify (`broken_seq`), `broken` when the checkpoint does not hold, `pending` while `unverified` is above 0, `intact` otherwise.
-    The operator's `agent-hub audit verify` recomputes the whole chain itself (`agent_hub.audit.query.verify`)
+    The operator's `agent-hub audit verify` recomputes the whole chain itself (`agent_hub.audit.query.verify`).
+    `proof` is `full`, or `from_anchor` with the signed `anchor` of ADR-063 §6 (`hub.audit_anchor`, null without one): the job verifies the chain from the anchor on without a gap, and before it the chain is provable only up to the anchor (the operator's command checks the rows the anchor sealed).
+    With an anchor, `ok` also needs the anchor's signature under the hub key; an anchor whose signature does not verify makes `state` `broken`, and a newest checkpoint whose row the anchor's removal took holds by its signature alone.
 - Endpoint: `POST /v1/telemetry/ui`
   - Right: anon
   - Request → Response: `{version,views:{<view type>:{count,blocked_ms,max_bucket}}}` (≤ 64 views, body ≤ 8 KiB; view types `contracts/enums/ui-views.json`, an unknown one counts as `other`; values clamped) → `{}`; anonymous UI health report, stored only as daily counters per version and view type (`08-monitoring.md` §6.1, ADR-086 §5)
@@ -4330,13 +4338,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     For a found item the hub decides in the same transaction (`agent_hub.automerge.store.decide`, after the merge state was kept; the report takes the audit lock before any row of such an item) and answers `auto_merge` `{state, reason, attempt}`:
     first the outcome of the open attempt (another attempt's outcome changes nothing) - `merged` ends auto-merge of the link (`merged`), `refused` counts against the head (after three refusals of one head `stopped`, else `waiting`/`refused`, and only new facts are ordered again), `outdated` drops the attempt and the same report's facts are decided again;
     after a person's setting restarted the link while the attempt was open (`restarted`, §4.6), a `refused` or `outdated` of that attempt does not count against the head: it is audited and the link starts afresh as the setting asks (`waiting`, refusals 0, no stored facts), and the same report's facts are decided with a new attempt ID;
-    then, for a candidate without an open attempt, no facts `waiting`/`unread`, the first missing condition of `enums/auto-merge-reasons.json` (`agent_hub.automerge.conditions`, fail closed) `waiting` with it, or - none missing and facts other than those of the last ordered attempt - a new `attempt` `{id, head_key, facts_key}` (`merging`),
-    which the device carries out only when it reads the same head and facts right before the merge call (else it reports it `outdated`).
+    then, for a candidate without an open attempt, no facts `waiting`/`unread`, the first missing condition of `enums/auto-merge-reasons.json` (`agent_hub.automerge.conditions`, fail closed) `waiting` with it, or - none missing and facts other than those of the last ordered attempt - a new `attempt` `{id, head_key, facts_key}` (`merging`);
+    `not_eligible` comes right after the reasons without facts for a head in no class (ADR-1276), with its `class_reason` kept on the state;
+    the device carries out an `attempt` only when it reads the same head and facts right before the merge call (else it reports it `outdated`).
     While an attempt is open, a report without its outcome changes nothing.
     A link that is no candidate any more takes the pending outcome of its attempt as above (`merged` audited and counted also when the outcome route or the task's completion came first) but gets no new order;
     it answers its shown reason, with `state` `waiting` where the shown state is null because that field of the answer is never null (`reason` `workgroup_off` or `no_merge_account` when the switch holds it, null when nothing wants it or its pull request ended without the hub's merge) and orders nothing.
     Audited `pr.auto_merge {epoch, event (ordered, merged, refused, outdated, stopped, waiting), attempt, reason, code, …facts}` (actor the device, target the link; the facts as flat flags and states, never a key or a time) and counted after the commit as `agent_auto_merge_total{result}` (the log line `metric agent_auto_merge_total result=<event>`).
-    The event `waiting` is audited when a candidate's head or first missing condition is new, or its facts became unread; its `attempt` is null.
+    The event `waiting` is audited when a candidate's head or first missing condition is new, the `class_reason` of a head waiting `not_eligible` changed, or its facts became unread; its `attempt` is null, and a row with `not_eligible` carries `class_reason` in place of `change_class`.
     **ADR-608 amendment of 2026-12-12:** an item with `checking` or `conflict` may carry `reason` - why the device did not read the link (`pending`, `unopened`, `owner_gone`, `no_owner`, `identity`, `not_connected`, `repo_not_allowed`, `quota`, `github`, `failed`) or did not tell its conflict (`handed`, `waiting`, `in_turn`, `keeper`);
     with another state it is `400 request_invalid` at `/items/<i>/reason`.
     The hub keeps it with the state (`pr_link_watch.reason`; `checking` renews it with `polled_at`, a settled state clears it) and keeps `conflict_at`, the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it.

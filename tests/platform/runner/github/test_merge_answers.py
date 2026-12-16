@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_hub import compat
 from agent_hub.operations import releases
 from agent_runner.github import access, merge, merge_release, push
 from agent_runner.github.client import GitHubOptions
@@ -211,13 +212,19 @@ def test_a_pull_request_that_is_no_release_is_merged(store_dsn: str, tmp_path: P
 
 
 def test_a_hub_that_names_no_release_branches_gets_no_facts(store_dsn: str, tmp_path: Path) -> None:
-    """An older hub (`limits.api` 2) takes no `merge_release`; a hub of this change refuses a merge without it."""
+    """An older hub (`limits.api` 2) takes no `merge_release`; a hub of this change refuses a merge without it with
+    `runner_outdated` (#1308, `agent_hub.operations.releases`), which this runner knows (`code.runner_outdated`); only a
+    device that does not know that code reads `rights_denied` (`agent_hub.compat`)."""
+    from agent_runner.sync.ws import FEATURES  # noqa: PLC0415 - the announcement of the live channel
 
     async def body(r: R10) -> None:
         r.ok.pipeline.env.desired = {"limits": {"api": 2}}
         op = await r.run(await r.session(), "github.merge", MERGE)
         assert "merge_release" not in r.ok.hub.requests[0]
-        assert refused(op) == "rights_denied"
+        assert refused(op) == "runner_outdated"
+
+    assert "code.runner_outdated" in FEATURES
+    assert compat.device_code(releases.OUTDATED_CODE, knows=False, op_type="github.merge") == "rights_denied"
 
     released(store_dsn, tmp_path, {"merge": MERGED}, body)
 

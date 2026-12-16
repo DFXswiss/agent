@@ -63,6 +63,11 @@ The classes, in the order a run takes them:
   Before 2026-12-12 an entry carried a JPEG of the page; the hub cannot tell the sealed entries apart, so the class
   removes the text-only entries after that day too.
 - `terminal`: every stored `session.terminal` event, through `hub.prune_terminal` (rule E-46).
+- `event-contents-2026-12`: the stored `session.tool`, `operation.result`, `workvm.run` and `session.file` events of
+  before 2026-12-14 above 8192 sealed bytes (the reading of today's cap), of every task, through
+  `hub.prune_event_contents`, each with its placeholder in `hub.event_removed` (the owner's decision of 2026-12-15,
+  `agent_hub.storage.contents`). Its dry run adds the rows and the sealed bytes per kind (`kinds`), the bytes its apply
+  reports.
 
 **The classes of the stored legacy follow the owner's decision of 2026-12-15** („mach es selbst“, an exception to E-66
 for what the hub stored before its bounds; ADR-111, second addendum 2026-12-15). They remove what readers still load
@@ -81,7 +86,9 @@ from the live table `hub.context_object` and what its archive keeps of it, never
 - `log-stored`: a live log (`kind = 'log'`) of a task that no session works on (closed, failed or idle), taken
   (`created_at`) before `LOG_CREATED_BEFORE`, 2026-12-13T00:00Z. The hub takes no log since 2026-12-12 (ADR-080
   addendum), so every stored one is from before and the cutoff is only a safety net; the full output of a test run or
-  a work VM job is then no longer readable, its event (`test.run`, `workvm.run`) stays.
+  a work VM job is then no longer readable, its event (`test.run`, `workvm.run`) stays. A `workvm.run` event stored
+  before 2026-12-14 above 8192 sealed bytes goes with the class `event-contents-2026-12`, which leaves its placeholder
+  in `hub.event_removed`; a `test.run` event stays.
 - `checkpoint-oversized-archive` and `log-archive`: the archived chunks (`context_chunk_removed`) of such a checkpoint
   (archived complete context object larger than `OVERSIZED`, sealed before the same cutoff) or of a log (taken before
   the same cutoff); the object's row in `context_object_removed` stays. The live classes move what they remove into
@@ -121,7 +128,7 @@ from agent_hub.capacity.room import _readable_time
 from agent_hub.config import DEFAULT_CONTEXT_MAX_OBJECT_BYTES
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, LATE_COMMIT_SECONDS, ran
 from agent_hub.outbox.handlers_metrics import SINCE_JITTER
-from agent_hub.storage import terminal
+from agent_hub.storage import contents, terminal
 from agent_hub.storage.counts import Pruned
 
 Connection = psycopg.Connection[Any]
@@ -268,6 +275,11 @@ class Class(ABC):
 
     def blocked(self, connection: Connection) -> str | None:
         """Why the class cannot run on this schema (it then finds and removes nothing), None when it can."""
+        return None
+
+    def by_kind(self, connection: Connection) -> dict[str, Pruned] | None:
+        """What the class would remove now per event kind, for a class that names several (the dry run's `kinds`);
+        None for the others."""
         return None
 
     @abstractmethod
@@ -627,6 +639,43 @@ def unrolled_expired(rollups: tuple[str, ...]) -> str:
     return f"t.ts < %(now)s - make_interval(days => {days}) AND NOT COALESCE({folded(rollups)}, false)"
 
 
+# --- the event contents of before 2026-12-14 (the owner's decision of 2026-12-15, `agent_hub.storage.contents`) ---
+
+
+@dataclass(frozen=True)
+class ContentClass(Class):
+    """The stored events of `contents.KINDS` of before `contents.CUTOFF` above `contents.CAP_BYTES`, removed through
+    `hub.prune_event_contents` with a placeholder each; rows and sealed bytes, in the dry run per kind too."""
+
+    def by_kind(self, connection: Connection) -> dict[str, Pruned]:
+        return contents.by_kind(connection)
+
+    def found(self, connection: Connection, now: datetime) -> Pruned:
+        """Rows and stored bytes of every column (`size_of`, as the other event classes); `by_kind` gives the sealed
+        bytes the apply accounts."""
+        query = sql.SQL("SELECT count(*), COALESCE(sum({}), 0) ").format(size_of(connection, "event", "e")) + sql.SQL(
+            contents.FROM + contents.RULE
+        )
+        row = connection.execute(query, contents.params()).fetchone()
+        assert row is not None  # an aggregate returns one row
+        return Pruned(int(row[0]), int(row[1]))
+
+    def remove(self, pool: Pool, now: datetime, batches: Batches) -> Pruned:
+        return contents.prune_all(pool, now, batches.batch, pause=batches.pause)
+
+
+CONTENT_CLASSES: tuple[Class, ...] = (
+    ContentClass(
+        contents.NAME,
+        "event",
+        "the stored tool, operation result, run and file events (session.tool, operation.result, workvm.run,"
+        " session.file) of before 2026-12-14 whose sealed content is above 8192 bytes (the reading of today's cap), of"
+        " every task; each leaves a placeholder in event_removed, accounted in event_pruned (owner's decision of"
+        " 2026-12-15)",
+    ),
+)
+
+
 LIVE_ROLLUPS = ("metric_rollup",)
 ALL_ROLLUPS = ("metric_rollup", "metric_rollup_removed")
 
@@ -698,6 +747,7 @@ CLASSES: tuple[Class, ...] = (
         "terminal recordings (session.terminal), refused since rule E-46, accounted in event_pruned",
         kind=terminal.KIND,
     ),
+    *CONTENT_CLASSES,
     LiveObjectClass(
         "checkpoint-oversized",
         "context_object",
@@ -716,7 +766,9 @@ CLASSES: tuple[Class, ...] = (
         "log-stored",
         "context_object",
         "a stored log of a test run or work VM job, taken before 2026-12-13 (the hub takes none since 2026-12-12), of a"
-        " task no session works on; the run's event stays; its chunks move to the archive (log-archive)",
+        " task no session works on; the run's event stays; its chunks move to the archive (log-archive). A workvm.run"
+        " event of before 2026-12-14 above 8192 sealed bytes goes with event-contents-2026-12, which leaves a"
+        " placeholder",
         _LIVE_LOG + _TASK_IN.format(states="'closed', 'failed', 'idle'"),
     ),
     ArchiveClass(

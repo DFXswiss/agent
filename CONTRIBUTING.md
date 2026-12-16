@@ -245,6 +245,14 @@ The review does not change files.
   The platform then instructs that task: run the missing reviews at the merged head, post them on the merged pull request, and fix every defect in a follow-up pull request of the task into the base branch.
   The obligation is met only when those review comments exist and, after a Review 2 defect, the fix pull request is merged.
   Until then the task is not done, and the link is shown as "merged, review pending" or "merged, fix pending": on the web page "Pull requests" of the workgroup, whose sub-page "Merged, reviews or fixes pending" lists every such link, in `agent-platform pr list --obligations` and in `pr show` of the pull request.
+- **Auto-merge only for changes that alter nothing in production** (owner's rule of 2026-12-15, [ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)), in the owner's words: „Auto-Merge ist nur für Tests, Funktionen hinter einem deaktivierten PRD-Schalter oder Bugfixes.“
+  The platform merges a pull request automatically only when its head is in a class of the trusted `.github/auto-merge.json`, whatever the pull request's setting, the task's mode or the workgroup switch say; `off` on the pull request always wins.
+  It holds in every workgroup of the organization, and it narrows **Auto-merge** below: a finished pull request in no class is not merged by the hub, and a person merges it.
+  - The class the hub merges is `tests`: every changed file is a test file of the class (the acceptance and measurement records of the class `markdown` count as tests); the paths alone decide.
+  - A feature behind a switch that is off for `prd` and a bug fix are classes of the rule that the hub does not decide on its own facts (ADR-1276 section 3, rule E-88): a person merges such a pull request.
+  - Everything else - a feature that is on in production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person as well, also with auto-merge switched on.
+  - The pull request then shows "Auto-merge: waiting - not_eligible: no_class" on the platform; the task's session is not told of it (ADR-1276 section 4).
+  - The class is read only for a pull request left "as the task" while the task's mode is off; one set `on` or of a task with the mode waits `not_eligible: not_asked` (ADR-1276 section 3).
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   the owner's words: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"
   Where this file says "a human merges", the hub merges instead, by default and without any setting, every finished pull request into an allowed base (`develop`) - never a session or a model, only with the organization's separate merge account.
@@ -252,11 +260,11 @@ The review does not change files.
   Every check run and status of the head and of GitHub's merge commit must have run and concluded success: a skipped, neutral or cancelled check fails.
   Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
   A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
-  The hub merges with the method the base's rulesets and settings allow (a merge commit, else a squash; here a squash), and when a finished head has no run of its light checks it has the CI gate of ADR-902 started once for that head.
-  It tells the task's session when it merged, when GitHub refused the merge, and why a finished head cannot be merged.
-  A finished pull request that a person has to merge by hand is a bug of the hub.
-  The class of a pull request (`.github/auto-merge.json`, Markdown-only or tests-only) no longer decides whether the hub merges it: the hub records the class of each head in the audit, and after it merged a head in a class the merge account posts one comment that names the class and the head.
-  A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that neither the audit nor that comment calls such a change tests-only.
+  The hub merges with the method the base's rulesets and settings allow (a merge commit, else a squash; here a squash), and when a finished head in a class has no run of its light checks it has the CI gate of ADR-902 started once for that head (a head in no class waits `not_eligible` first, so the hub neither marks it ready nor starts its light checks).
+  It tells the task's session when it merged, when GitHub refused the merge, and why a finished head cannot be merged, except a head in no class, which it shows and audits only (ADR-1276 section 4).
+  A finished pull request in a class (**Auto-merge only for changes that alter nothing in production** above) that a person has to merge by hand is a bug of the hub.
+  The hub records the class of each head in the audit, and after it merged a head in a class the merge account posts one comment that names the class and the head.
+  A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that such a change is never tests-only.
   A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
   A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never merges and never switches auto-merge on, and it may switch it off.
 - **A test or a review you started yourself runs to the end.**

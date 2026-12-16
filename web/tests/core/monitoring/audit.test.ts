@@ -133,6 +133,8 @@ describe('rows and pages', () => {
       head,
       checkpoint: { hub_key_id: 'hub-1', seq: 8, hash: 'b'.repeat(64), published_at: iso(T0) },
       stored: null,
+      proof: null,
+      anchor: null,
     });
     expect(parseVerify({ ok: false, head, checkpoint: null })).toEqual({
       ok: false,
@@ -140,6 +142,8 @@ describe('rows and pages', () => {
       head,
       checkpoint: null,
       stored: null,
+      proof: null,
+      anchor: null,
     });
     const stored = {
       verified: { seq: 7, hash: 'c'.repeat(64), at: iso(T0) },
@@ -197,6 +201,57 @@ describe('rows and pages', () => {
     expect(() =>
       parseVerify({ ok: false, state: 'broken_row', head, checkpoint: null, ...stored, broken_seq: null }),
     ).toThrow(HubError);
+  });
+
+  it('takes the proof and the signed anchor as the hub sends them', () => {
+    const head = { seq: 9, hash: 'a'.repeat(64) };
+    const base = { ok: true, state: 'intact', head, checkpoint: null };
+    const anchor = {
+      hub_key_id: 'hub-1',
+      seq: 5,
+      hash: 'b'.repeat(64),
+      kept: 3,
+      kept_digest: 'c'.repeat(64),
+      removed: 2,
+      removed_first: 2,
+      removed_last: 3,
+      session_reads_before: iso(T0),
+      device_reads_before: iso(T0),
+      published_at: iso(T0),
+      signature: 'sig',
+    };
+    expect(parseVerify({ ...base, proof: 'from_anchor', anchor })).toMatchObject({
+      proof: 'from_anchor',
+      anchor: {
+        hub_key_id: 'hub-1',
+        seq: 5,
+        hash: 'b'.repeat(64),
+        published_at: iso(T0),
+        removed: 2,
+        removed_first: 2,
+        removed_last: 3,
+      },
+    });
+    expect(parseVerify({ ...base, proof: 'full', anchor: null })).toMatchObject({ proof: 'full', anchor: null });
+    // a hub before the anchor sends neither, or a null anchor alone
+    expect(parseVerify({ ...base, anchor: null })).toMatchObject({ proof: null, anchor: null });
+    for (const bad of [
+      { proof: 'partial', anchor: null },
+      { proof: 'full', anchor },
+      { proof: 'full' },
+      { anchor },
+      { proof: 'from_anchor', anchor: null },
+      { proof: 'from_anchor' },
+      { proof: 'from_anchor', anchor: { ...anchor, hash: 1 } },
+      { proof: 'from_anchor', anchor: { ...anchor, seq: -1 } },
+      { proof: 'from_anchor', anchor: { ...anchor, hub_key_id: null } },
+      { proof: 'from_anchor', anchor: { ...anchor, published_at: 5 } },
+      { proof: 'from_anchor', anchor: { ...anchor, removed: -1 } },
+      { proof: 'from_anchor', anchor: { ...anchor, removed_first: 'x' } },
+      { proof: 'from_anchor', anchor: { ...anchor, removed_last: 1.5 } },
+    ]) {
+      expect(() => parseVerify({ ...base, ...bad })).toThrow(HubError);
+    }
   });
 
   it('links the referenced event to its session or task', () => {

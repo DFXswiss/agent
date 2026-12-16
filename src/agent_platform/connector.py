@@ -103,8 +103,11 @@ TOOLS: list[dict[str, Any]] = [
             " The mode auto_merge (also task create --auto-merge; one pull request: pr auto-merge) lets the platform, "
             "never a session, merge the task's pull requests once every condition holds; since the owner decision of "
             "2026-12-14 the hub merges every finished pull request into develop by default, also without the mode, "
-            "unless a person set the pull request's auto-merge off or stopped the workgroup's auto-merge; it never "
-            "merges into staging or main, and a change of a protected path stays with a person."
+            "unless a person set the pull request's auto-merge off or stopped the workgroup's auto-merge; since the "
+            "owner's rule of 2026-12-15 (ADR-1276) only a pull request that changes nothing in production (today tests "
+            "only) and is left as the task while the mode is off: with the mode on, or a pull request set on, no class "
+            "is read and a person merges it. It never merges into staging or main, and a change of a protected path "
+            "stays with a person."
         ),
         "inputSchema": {
             "type": "object",

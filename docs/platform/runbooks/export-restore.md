@@ -21,6 +21,7 @@ org's own rows, **every export holds the hub-wide data complete**: the platform 
 invitations and platform devices, the request nonces, the rollup cursor and the whole audit chain with its
 checkpoints – including the audit rows and platform-log entries of every other organization (both are single hash chains; a part could neither be
 verified nor continued, DR-01 decision 1).
+Since the owner's decision of 2026-12-15 ([ADR-063](../adr/063-audit-completeness-and-volume.md) §6) it also holds the signed anchor of the audit (`audit_anchor`, at most one row) after `agent-hub audit prune-reads --apply` ([hub-storage.md](hub-storage.md) §9).
 An org export is therefore an operator backup, not a data takeout: never
 hand it to an organization's members.
 The file is sensitive (metadata of all orgs, member IDs): store it encrypted
@@ -105,6 +106,8 @@ Only into an **empty, migrated** database:
 3. `AGENT_HUB_OWNER_DATABASE=<owner DSN> agent-hub restore --in <file> [--in <file> …]` with the hub configuration.
    The restore checks the chains, hashes and the audit chain before inserting; append-only tables are written with
    the owner role only during the restore.
+   With an anchor in the files the restore verifies the audit chain from the signed anchor on without a gap and the rows before it as the anchor sealed them ([ADR-063](../adr/063-audit-completeness-and-volume.md) §6).
+   It refuses an anchor whose signature does not verify under the hub key, and a second anchor (`failed verify:audit_anchor`); a checkpoint whose row the anchor's removal took it checks by its signature alone.
    Output `restored <rows>` or `failed <step>`; a non-empty target database
    is refused.
    The files must name the target's applied migrations (`failed schema` otherwise).

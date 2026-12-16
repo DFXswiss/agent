@@ -8,6 +8,7 @@ import de from '../../src/core/i18n/lazy/pulls.de.json';
 import en from '../../src/core/i18n/lazy/pulls.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
 import {
+  AUTO_MERGE_CLASS_REASONS,
   AUTO_MERGE_REASONS,
   AUTO_MERGE_SETTINGS,
   AUTO_MERGE_STATES,
@@ -170,6 +171,21 @@ describe('the auto-merge of a linked pull request', () => {
     expect(screen.queryByTestId('pulls.auto-merge.settings')).toBeNull();
   });
 
+  it('says why a head is in no class (ADR-1276), and the rule itself when the hub names no reason', async () => {
+    const t = await taskWorld();
+    const why = await sealedRow(t, { task: TASK, ref: REF });
+    const bare = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
+    await tab(t, [
+      { ...why, auto_merge: { ...MERGE, reason: 'not_eligible', class_reason: 'no_class' } },
+      { ...bare, auto_merge: { ...MERGE, reason: 'not_eligible' } },
+    ]);
+    const [first, second] = screen.getAllByTestId('pulls.auto-merge');
+    expect(first).toHaveTextContent('Auto-merge: waiting – not eligible: the change is not tests only');
+    expect(first).toHaveAttribute('data-class-reason', 'no_class');
+    expect(second).toHaveTextContent('not eligible: auto-merge is only for changes that alter nothing in production');
+    expect(second).toHaveAttribute('data-class-reason', '');
+  });
+
   it('names why the hub has no facts of the head, with what it knows (ADR-1316 P5)', async () => {
     const t = await taskWorld();
     const throttled = await sealedRow(t, { task: TASK, ref: REF });
@@ -223,6 +239,7 @@ describe('the auto-merge of a linked pull request', () => {
   it('has a text for every reason, state and setting in both languages', () => {
     const catalogs = [en, de] as Record<string, string>[];
     for (const catalog of catalogs) {
+      for (const why of AUTO_MERGE_CLASS_REASONS) expect(catalog[`auto-merge.class-reason.${why}`], why).toBeTruthy();
       for (const reason of AUTO_MERGE_REASONS) expect(catalog[`auto-merge.reason.${reason}`], reason).toBeTruthy();
       for (const code of [...READ_DETAIL_CODES, 'other']) {
         expect(catalog[`auto-merge.detail.code.${code}`], code).toBeTruthy();

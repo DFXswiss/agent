@@ -158,7 +158,8 @@ def test_the_cleanup_command(store: Store, migrated_db: HubDatabase, capsys: pyt
         (["storage-cleanup", "--phase", "samples"], "invalid choice"),
         (["storage-cleanup", "--closed-days", "5"], "unrecognized arguments"),
         (["storage-reclaim", "--lock-timeout-ms", "600001"], "from 1 to 600000"),
-        (["storage-reclaim", "--table", "audit"], "invalid choice"),
+        # `audit` is a choice since the owner's decision of 2026-12-15 (ADR-063 addendum); its checkpoints never shrink
+        (["storage-reclaim", "--table", "audit_checkpoint"], "invalid choice"),
     ],
 )
 def test_arguments_are_checked(argv: list[str], message: str, capsys: pytest.CaptureFixture[str]) -> None:

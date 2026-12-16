@@ -50,13 +50,14 @@ CATALOG: tuple[Mapping[str, Any], ...] = (
             "title": {"de": "Auto-Merge", "en": "Auto-merge"},
             "summary": {
                 "de": (
-                    "Die Plattform merged die Pull Requests der Aufgabe in eine erlaubte Basis wie develop, sobald"
-                    " jede Bedingung auf dem aktuellen Head erfüllt ist. Release-Branches und geschützte Pfade merged"
-                    " ein Mensch."
+                    "Seit ADR-1276 merged die Plattform nur einen Head in einer Klasse ohne Wirkung in Produktion"
+                    " (heute Tests) und liest die Klasse nur bei ausgeschaltetem Modus; mit dem Modus merged ein"
+                    " Mensch. Release-Branches und geschützte Pfade merged ein Mensch."
                 ),
                 "en": (
-                    "The platform merges the task's pull requests into an allowed base such as develop once every"
-                    " condition holds on the current head. A person merges release branches and protected paths."
+                    "Since ADR-1276 the platform merges only a head in a class that changes nothing in production"
+                    " (today tests), and reads the class only while this mode is off; with the mode on, a person"
+                    " merges. A person merges release branches and protected paths."
                 ),
             },
             "brief": "Working mode: auto_merge",
