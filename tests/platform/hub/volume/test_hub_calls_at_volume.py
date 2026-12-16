@@ -81,7 +81,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import open_pool
-from agent_hub.http import timing
+from agent_hub.http import limits, timing
 from tests.platform.hub.conftest import HubDatabase, SignedClient
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -119,6 +119,12 @@ BASELINE_TRIVIAL = "SELECT 1"
 BASELINE_READ = "SELECT id, state FROM hub.task WHERE id = %s"
 """The small indexed read of the baseline: one task by its primary key (the template task)."""
 BASELINE_SETTINGS = ("shared_buffers", "fsync", "synchronous_commit")
+SESSION_REQUESTS = 1_000_000
+"""The rate limit of a browser session key in this test (`agent_hub.http.limits.PER_MINUTE["session"]`, 600 in the
+hub). The limiter's token bucket refills with the hub's clock, and the clock of this test stands still (it moves only
+where the test moves it), so the bucket never refills: the writer's requests of six listed calls of `LISTED_WARM`
+each exceed 600 in one test, and a request beyond answers 429 (run 4 on bc562fb: `POST /v1/tasks` refused). A
+client in production spreads its requests over time. The limit is a lookup per request, no work the test measures."""
 
 
 @dataclass
@@ -402,6 +408,7 @@ def world(hub: Any) -> World:
 def test_every_call_holds_100_ms_at_production_volume(
     world: World, migrated_db: HubDatabase, hub_pool: ConnectionPool[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     desk = Desk(org_device_scene(world))
     fleet = Fleet(world)
     outbox = Outbox(desk, fleet)
