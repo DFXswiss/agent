@@ -1,34 +1,43 @@
 """U-HUB-monitoring-timing (08-monitoring.md section 6.3): the free device capacity of an organization with 50 devices
 - above the device lines, so the database hands over the cores and the device-free values per step (`device_frees`)
-and the hub takes their core-weighted average - stays below 100 ms in its slowest single read of every range, in the
-hub's process on a real PostgreSQL: raw samples of 7 hours (`1h`, `5h`), 5-minute rollups of 91 days with the
-two-hour rollups and the device steps back-filled (`24h` to `90d`)."""
+and the hub takes their core-weighted average - answers `GET /v1/monitoring/capacity` within 100 ms in its slowest
+single request of every range, on a real PostgreSQL: raw samples of 7 hours (`1h`, `5h`), 5-minute rollups of 91 days
+with the two-hour rollups and the device steps back-filled (`24h` to `90d`).
+
+Each request is measured as ADR-1191 section 2 says, by the timer around the hub app's whole ASGI stack of the
+auto-fix timing test (`Timer`): from the hand-over of the request to the app to the hand-over of the answer's last
+byte, so the signature and rights check, the worker thread, the read log, every statement and the encoding are inside;
+the test client's own work is not. One warm request per range and a collection of the seed's garbage come first."""
 
 from __future__ import annotations
 
-import time
+import gc
+import statistics
 from datetime import timedelta
-from uuid import UUID
 
 import pytest
 
 from agent_hub.monitoring import capacity
+from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_capacity import (
+    PATHS,
+    answer,
     back_fill,
     back_fill_steps,
     cpus,
     fill_history,
     org_devices,
     rolled_to,
-    window,
 )
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 DEVICES, CALLS = 50, 20
 BOUND_SECONDS = 0.100
+"""ADR-1191 section 1, for every single request."""
+PATH = PATHS[0]
 RAW = (
     "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes, mem_limit_bytes,"
     " reachable, state) SELECT 'device', d, %(now)s - g * interval '15 seconds', d::uuid, ((g * 0.37) %% 7.9)::real,"
@@ -39,7 +48,7 @@ RAW = (
 
 @pytest.mark.timing
 def test_the_free_capacity_of_50_devices_stays_below_100_ms_in_every_range(
-    watch: Watch, migrated_db: HubDatabase
+    watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     devices = org_devices(watch, migrated_db, DEVICES)
     for index, device in enumerate(devices):
@@ -52,20 +61,27 @@ def test_the_free_capacity_of_50_devices_stays_below_100_ms_in_every_range(
     with watch.hub.pool.connection() as connection, connection.transaction():
         connection.execute(RAW, {"now": watch.now(), "ids": [device.id for device in devices]})
     quiet(migrated_db, "hub.metric_sample", "hub.metric_rollup", "hub.metric_rollup_2h", "hub.device_capacity_step")
+    for range_id in capacity.RANGES:
+        # a warm request per range, which also builds the app's stack before the timer wraps it
+        body = answer(watch.admin, PATH, watch.mine.id, range_id)
+        assert body["device_points"] is False
+        assert len(body["devices"]) == DEVICES
+        assert sum(1 for _, value in body["points"] if value is not None) > 0, range_id
+    gc.collect()
+    timer = Timer(watch.hub.app.middleware_stack)
+    monkeypatch.setattr(watch.hub.app, "middleware_stack", timer)
     slowest: dict[str, float] = {}
-    with watch.hub.pool.connection() as connection:
-        for range_id in capacity.RANGES:
-            found = window(watch, range_id)
-            body = capacity.capacity(connection, UUID(watch.mine.id), UUID(watch.admin.id), found)
-            assert body["device_points"] is False
-            assert len(body["devices"]) == DEVICES
-            assert sum(1 for _, value in body["points"] if value is not None) > 0, range_id
-            durations = []
-            for _ in range(CALLS):
-                started = time.perf_counter()
-                capacity.capacity(connection, UUID(watch.mine.id), UUID(watch.admin.id), found)
-                durations.append(time.perf_counter() - started)
-            slowest[range_id] = max(durations)
+    for range_id in capacity.RANGES:
+        timer.seen.clear()
+        for _ in range(CALLS):
+            answer(watch.admin, PATH, watch.mine.id, range_id)
+        assert len(timer.seen) == CALLS
+        slowest[range_id] = max(timer.seen)
+        # an aid for reports (ADR-1191 section 2): the median and which request was the slowest
+        print(
+            f"{range_id}: median {statistics.median(timer.seen) * 1000:.1f} ms,"
+            f" slowest request {timer.seen.index(slowest[range_id]) + 1} of {CALLS}"
+        )
     shown = ", ".join(f"{range_id} {seconds * 1000:.1f}" for range_id, seconds in slowest.items())
     print("per range, the slowest of", CALLS, "reads in ms:", shown)
     job_summary(f"`monitoring/test_capacity_timing.py` (free capacity, {DEVICES} devices), slowest in ms: {shown}")
