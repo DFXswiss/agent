@@ -1,5 +1,5 @@
 {
-  "description": "Guest control protocol (03-api.md section 7.1): HTTP/1.1 over the forwarded unix socket, bearer control token. request_kind: body (JSON), query (text parameters), query+tar (query parameters, application/x-tar body); response_kind: json, tar (the response schema describes the manifest member). Errors: guest/error.response.json.",
+  "description": "Guest control protocol (03-api.md section 7.1): HTTP/1.1 over the forwarded unix socket, bearer control token. request_kind: body (JSON), query (text parameters), query+tar (query parameters, application/x-tar body), query+parts (query parameters with an application/octet-stream body of framed sealed parts); response_kind: json, tar (the response schema describes the manifest member), parts (an answer of framed sealed parts, application/octet-stream, whose response schema describes the headers). Errors: guest/error.response.json.",
   "error_response": "guest/error.response.json",
   "reserved_headers": [
     "authorization",
@@ -348,6 +348,76 @@
       "request": "guest/session-monitor-run.request.json",
       "response_kind": "json",
       "response": "guest/session-monitor-run.response.json"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/sessions/{id}/handover/{operation_id}",
+      "name": "session-handover",
+      "section": "7.1",
+      "path_params": {
+        "id": "uuid",
+        "operation_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "guest/session-handover.request.json",
+      "response_kind": "json",
+      "response": "guest/session-handover.response.json"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/{id}/handover/{operation_id}/export",
+      "name": "session-handover-export",
+      "section": "7.1",
+      "path_params": {
+        "id": "uuid",
+        "operation_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "guest/session-handover-export.request.json",
+      "response_kind": "parts",
+      "response": "guest/session-handover-export.response.json"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/{id}/handover/{operation_id}/params",
+      "name": "session-handover-params",
+      "section": "7.1",
+      "path_params": {
+        "id": "uuid",
+        "operation_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "guest/session-handover-params.request.json",
+      "response_kind": "json",
+      "response": "guest/session-handover-params.response.json"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/{id}/handover/{operation_id}/result",
+      "name": "session-handover-result",
+      "section": "7.1",
+      "path_params": {
+        "id": "uuid",
+        "operation_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "guest/session-handover-result.request.json",
+      "response_kind": "json",
+      "response": "guest/session-handover-result.response.json"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/{id}/handover/{operation_id}/transfer",
+      "name": "session-handover-transfer",
+      "section": "7.1",
+      "path_params": {
+        "id": "uuid",
+        "operation_id": "uuid"
+      },
+      "request_kind": "query+parts",
+      "request": "guest/session-handover-transfer.request.json",
+      "response_kind": "json",
+      "response": "guest/session-handover-transfer.response.json"
     }
   ]
 }

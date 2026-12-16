@@ -4608,6 +4608,8 @@ covers that.
   - Items: GU-22
 - Module: `src/agent_guest/control_routes/files.py`
   - Items: none - carries out import/export
+- Module: `src/agent_guest/control_routes/handover.py`
+  - Items: none - carries out the runner's hand-over of an operation: keeps the named executor, seals, opens, imports and exports (ADR-538 section 4b); nothing is chosen
 - Module: `src/agent_guest/control_routes/health.py`
   - Items: none - reports state
 - Module: `src/agent_guest/control_routes/hook_summary.py`
@@ -4660,6 +4662,8 @@ covers that.
   - Items: GU-09, GU-10, GU-11, GU-12, GU-13, GU-14
 - Module: `src/agent_guest/gateway_credentials.py`
   - Items: GU-10, GU-12
+- Module: `src/agent_guest/handover.py`
+  - Items: none - the sealed formats of a handed-over operation on the guest's side (crypto, ADR-538 section 4b)
 - Module: `src/agent_guest/harness.py`
   - Items: GU-01, GU-03, GU-24
 - Module: `src/agent_guest/hook_addons/__init__.py`

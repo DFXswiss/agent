@@ -1,0 +1,16 @@
+{
+  "summary": "The guest takes the central executor the hub named for a handed-over operation, seals the operation's params item and its export (commit snapshot or workspace listing) to it, opens the result, key items and parts sealed to its boot key and imports a sealed archive into the workspace (ADR-538 section 4b).",
+  "parts": [
+    "contracts/guest/INDEX.json",
+    "contracts/guest/session-handover-export.request.json",
+    "contracts/guest/session-handover-export.response.json",
+    "contracts/guest/session-handover-params.request.json",
+    "contracts/guest/session-handover-params.response.json",
+    "contracts/guest/session-handover-result.request.json",
+    "contracts/guest/session-handover-result.response.json",
+    "contracts/guest/session-handover-transfer.request.json",
+    "contracts/guest/session-handover-transfer.response.json",
+    "contracts/guest/session-handover.request.json",
+    "contracts/guest/session-handover.response.json"
+  ]
+}

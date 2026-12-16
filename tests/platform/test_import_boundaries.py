@@ -220,14 +220,20 @@ def test_the_guests_cryptography_is_imported_only_when_a_boot_key_is_made() -> N
     # the control process as well (ADR-538 section 3a): `relay_grant` names the key's type and calls its method, and
     # only the control route that provisions a session imports `relay_grant` - a module of `control_routes`, which
     # only the control process discovers (`registry.control_routes`) and no other module imports
+    # the guest's part of a handed-over operation (ADR-538 section 4b) seals to the named executor and opens with the
+    # boot key in the control process too: `handover` calls the key's method and the module's primitives, and only the
+    # control route of the hand-over imports `handover` - a module of `control_routes` as well
     assert importers_of("agent_guest.bootkey", "agent_guest.bootkey.create") == {
         "agent_guest.control",
         "agent_guest.relay_grant",
+        "agent_guest.handover",
     }
     assert importers_of("agent_guest.relay_grant", "agent_guest.relay_grant.open_grant") == {
         "agent_guest.control_routes.credential"
     }
+    assert importers_of("agent_guest.handover") == {"agent_guest.control_routes.handover"}
     assert importers_of("agent_guest.control_routes.credential") == set()
+    assert importers_of("agent_guest.control_routes.handover") == set()
 
 
 def test_hub_image_needs_only_its_packages_and_the_hub_extra() -> None:
