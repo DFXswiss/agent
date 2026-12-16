@@ -357,6 +357,42 @@ def test_auto_merge_builds_the_facts_of_the_coordinator_s_pull_request(ops: Ops)
     assert (repo, NUMBER) not in due
 
 
+def test_the_hub_s_state_stays_at_the_hub(ops: Ops) -> None:
+    """A mode the hub runs itself keeps its state at the hub (ADR-1417, rule E-76): the device state names the mode
+    without its state (and stays valid against its contract), and a device's driver report for it is refused."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    before = _state(ops, task)
+    device = ops.fleet.client(ops.device)
+    answer = device.get("/v1/device/state")
+    assert answer.status_code == 200, answer.text
+    [mode] = answer.json()["task_modes"]["tasks"][task]
+    assert (mode["mode"], mode["driver"]) == ("coordinator", None)
+    report = {"step": "woken", "counters": {"runs": 1}, "next_at": None, "at": "2099-01-01T00:00:00.000Z"}
+    refused = device.put(f"/v1/device/tasks/{task}/modes/coordinator/driver", json={"driver": report})
+    assert refused.status_code == 404
+    assert _state(ops, task) == before
+
+
+def test_one_task_s_failure_never_stops_the_sweep(ops: Ops) -> None:
+    """A task whose stored state cannot be read is logged and left; the pass decides the other tasks."""
+    now = _now(ops)
+    broken, _one = _on(ops)
+    good, session = _on(ops)
+    _pull(ops, good)
+    _session(ops, session, "idle")
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = '{\"step\": \"woken\"}' WHERE task_id = %s AND mode = 'coordinator'",
+        broken,
+    )
+    jobs._after[0] = store.FIRST
+    assert _sweep(ops, now) == 1  # the good task got its job
+    assert _state(ops, good).step == "review_1"
+
+
 def test_the_sweep_takes_every_task_in_turn(ops: Ops) -> None:
     """More tasks than one pass takes: each pass goes on after the last task of the pass before and round to the first
     ones, whether a task's state changed or not, so none starves."""

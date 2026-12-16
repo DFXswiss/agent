@@ -54,6 +54,8 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 - It keeps its state in `hub.task_mode.driver_state` of the task's mode row: the step, the pull request, the head, the round counter, the tries of a review run, the time the step began, whether the head got its closing comment, and the current job.
   The hub deletes nothing (E-66): the history of the row keeps every earlier state.
 - A new step is audited `task.mode_driver {mode, step}` by the hub.
+- The state stays at the hub: a mode without a device driver (`drivers: []`, `agent_hub.modes.catalog.driven`) gets no driver state in the device state (`driver` null) and takes no driver report of a device (`404`), so no device reads or overwrites what the hub decided.
+- A task whose decision fails is logged with its ID and left; the pass goes on with the other tasks.
 - The device decides nothing (E-76) and coordinates nothing (E-88): it fetches the job like every other notice and hands the hub's text unchanged to the session (section 5).
 - The task's pull request is the highest number among the pull requests it opened (link role `created`) or names in its title, among those the hub's reader keeps.
 

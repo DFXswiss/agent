@@ -32,6 +32,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.modes import catalog
 from agent_hub.modes.catalog import Mode
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit
 
@@ -197,7 +198,11 @@ def store_driver(
 ) -> bool:
     """Keep the driver state a device reported while the mode is on; whether the mode is on. A report older than the
     stored one changes nothing; a new step name is audited (`task.mode_driver`), a report within the same step only
-    stored (the drivers' operations carry their own audit, ADR-098 section 4)."""
+    stored (the drivers' operations carry their own audit, ADR-098 section 4). A mode without a device driver
+    (`catalog.driven`; a mode the hub runs itself, ADR-1417) takes no report: `404 not_found`, nothing changes, so no
+    device ever overwrites what the hub decided (rule E-76)."""
+    if not catalog.driven(name):
+        raise HubError("not_found")
     row = connection.execute(
         "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'on' FOR UPDATE",
         (task.id, name),

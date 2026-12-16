@@ -185,6 +185,13 @@ def needs_all(name: str) -> list[str]:
     return found
 
 
+def driven(name: str) -> bool:
+    """Whether the catalogue lists a device driver for the mode: only then does a device report its driver state and
+    get it back (`modes.store.store_driver`, `modes.device_state`); a mode the hub runs itself (`drivers: []`, for
+    example `coordinator`, ADR-1417) keeps its state at the hub only."""
+    return any(entry["name"] == name and entry["drivers"] for entry in CATALOG)
+
+
 def find(name: str, test: bool) -> Mode | None:
     """The offered entry of that name, None when this hub offers none."""
     for entry in CATALOG:
