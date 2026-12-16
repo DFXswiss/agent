@@ -25,42 +25,62 @@ of this scene with its entry of the inventory (`docs/platform/hub-call-inventory
 decides the verdict: it is measured every run with `LISTED_WARM` warm requests and reported at the end of the output
 (section "known violations", one line each: over in this run, k of n, worst request and that request's statement
 profile; or held in this run, 0 of n) and as one JSON line (`volume-report-json:`, also written to the file named by
-`AGENT_HUB_VOLUME_REPORT` when set). Why: V1 and V7 break the bound in single stalls of one statement; on the same
-head ae7052b one run saw V1 hold (0 of 370) and the next saw it over (6 of 370), so a verdict that depended on a
-listed call would depend on chance and prove nothing. What the test proves: no unlisted measured call breaks the
-bound at this volume on the machine that ran it, and every listed call is measured and reported every run. A call is
-listed when the inventory names it a violation and a run of this test, on the path the call's row measures, showed it
-over; some of them went over only on a machine that was slow overall (run 1), and the inventory says for each what is
-not known (the code or the machine). Which calls are listed, and so which ones the strict verdict judges, is in
-`KNOWN_OVER` and the inventory, not here. A failure of the hub's measurement itself (`Timings.failures`) fails the test
-in every cell and in the baseline (`measured_whole`).
+`AGENT_HUB_VOLUME_REPORT` when set). Why: a listed call breaks the bound in rare single requests (each row's evidence
+names how rare); on the same head ae7052b one run saw V1 hold (0 of 370) and the next saw it over (6 of 370), so a
+verdict that depended on a listed call would depend on chance and prove nothing. What the test proves: no unlisted
+measured call breaks the bound at this volume on the machine that ran it, and every listed call is measured and
+reported every run. A call is listed when the inventory names it a violation and a run of this test, on the path the
+call's row measures, showed it over; the inventory says for each what is not known (the code or the machine). Which
+calls are listed, and so which ones the strict verdict judges, is in `KNOWN_OVER` and the inventory, not here. A
+failure of the hub's measurement itself (`Timings.failures`) fails the test in every cell and in the baseline
+(`measured_whole`).
 
-**The scene of a call.** What each call writes and what each call reads (the objects; "all" = every call):
+**The scene of a call.** What each call writes, what it reads and at which scope (from the statement list of one
+request each, `agent_hub.http.timing`, probed on 2026-12-16), in the order the calls are measured ("all" = every call):
 
 | Call | Writes (its own objects) | Reads | Declared state, asserted before each request |
 |---|---|---|---|
-| V1 | - | the measured device's batch (its sessions, transitions, prompts) | `assert_batch`: unchanged |
-| V2 | transitions of `Own.v2_session` (copy `V2_COPY`, on `other_device`) | that session | - |
+| V1 | - | the measured device's batch | `assert_batch`: unchanged |
+| V2 | transitions of `Own.v2_session` (copy `V2_COPY`, `other_device`) | that session | - |
 | V3 | - | the template task's queue | `assert_template_queue`: no new prompt |
 | V4 | - | `live` (a copy on the measured device) | `assert_live`: no new transition |
-| V6 | prompts of `Own.v6_task` (a template of its own, on `other_device`) | that task | - |
-| V7 | tasks and sessions in `Own.wg2` on `Own.device3` | that workgroup and device | - |
-| V8 | prompts of `Own.v8_task` (a template of its own, on `other_device`), withdrawn | that task's queue | - |
-| V12 | - | as `reader` (who does not read `wg2`): `wg`'s tasks by newest activity | `restore_activity`, page |
+| V6 | prompts of `Own.v6_task` (a template, `other_device`) | that task | - |
+| V8 | prompts of `Own.v8_task` (a template, `other_device`), withdrawn | that task's queue | - |
+| V12 | - | as `reader`: `wg`'s tasks by newest activity | `restore_activity`, page |
 | M7 | - | `wg`'s newest tasks (`WG_PAGE`) | `assert_created_page`: copies with histories |
 | M8 | - | the writer's host bridge | - |
+| V7 | tasks and sessions in `wg` (`LAST`) | `wg` and its devices | - |
 | all | the presence of every device (`online`) | - | `assert_online` |
 
-No call writes an object another call reads, with one exception: the tasks of V2, V6 and V8 are tasks of `wg`, and
-their writes move their tasks' activity, which orders V12's page; `restore_activity` puts their activity back before
-each V12 request and asserts the page's tasks. Shared without being an object a call reads: `other_device` carries the
-sessions of V2, V6 and V8 (no call reads its batch), and every writing call appends to the global tables (the audit
-chain, the events of its scope), which no call reads as a page. So what the assertions enforce is this: before each
-measured request every device is online, V1's batch, V3's queue and V4's session are as built, V12's and M7's pages
-are the built pages (M7's of copies with the template's history), whatever calls ran before. Until #1382's sixth
-round this did not hold: V7 created its tasks in `wg` on the measured device, so M7's page was V7's new tasks and V12's
-page led with them; V2's transitions went to `live`, which V4 then read; V6's follow-ups went to the template task,
-whose queue V8 then used.
+The scope of what each call reads beyond its own objects (its statements):
+
+- V1: the measured device - its sessions, their transitions and the prompts of their tasks.
+- V2: its session and task; the device only by point lookups (its row, its stream position, the receipt of the
+  pushed `origin_seq`) and its work VMs; `wg` for the task's attention.
+- V6: its task and sessions; the device only by point lookups (its row, its presence) and its VM start queue; `wg`
+  for the writer's rights and the pull request links.
+- V8: its task's queue and sessions; `wg` for the writer's rights.
+- V3, V4, M8: their objects only; V12 and M7: `wg`'s tasks (their pages).
+- V7: `wg` - every device of it with its sessions, its failed starts and the workgroup's VMs (the scheduler,
+  `agent_hub.scheduler.load.decide`), the writer's rights.
+
+No call writes an object an earlier or a later call reads, with two exceptions. The tasks of V2, V6 and V8 are tasks
+of `wg`, and their writes move their tasks' activity, which orders V12's page: `restore_activity` puts it back before
+each V12 request and asserts the page's tasks. V7 writes into `wg` itself, as a new task in production does - its
+scheduler reads and rights checks need the production-like workgroup (a workgroup of V7's own tasks would be a small
+database, no proof: ADR-1191 section 6) - and its tasks enter V1's batch (when placed on the measured device), V12's
+and M7's pages: **the order** - V7 is the last row of `CALLS` (`LAST`), and `measured_in_order` asserts that it is and
+that nothing is measured after its cells; its own later requests see its earlier tasks, as in production. Small
+without being a proof's object: `other_device` carries only the sessions of V2, V6 and V8, and their statements read
+it by point lookups alone (above), so its size is no part of their figures; `hub.vm` and `hub.device_vm_queue` have no
+rows for any device of the scene (`scene.py`, "The copy and how it differs"). Every writing call appends to the global
+tables (the audit chain, the events of its scope), which no call reads as a page. So what the assertions enforce is
+this: before each measured request every device is online, V1's batch, V3's queue and V4's session are as built,
+V12's and M7's pages are the built pages (M7's of copies with the template's history), and V7 runs last. Until #1382's
+sixth round V7 created its tasks in `wg` before V8, V12 and M7 were measured, so M7's page was V7's new tasks and
+V12's page led with them; V2's transitions went to `live`, which V4 then read; V6's follow-ups went to the template
+task, whose queue V8 then used. In the sixth round V7 created its tasks in a second workgroup of its own, whose
+scheduler reads saw one device without sessions: no proof (#1382's seventh round).
 The hub's clock moves where the test moves it (each outbox push by 0.3 s), so `online` also keeps every device inside
 the presence window (run 5 on 2633a82 measured V6 with the device offline). A follow-up to an offline device is no row
 of `CALLS`: it is a path of its own that needs a scene of its own (a recipient's notifications as production has them).
@@ -120,7 +140,7 @@ from agent_hub.stream import presence
 from tests.platform import test_volume_known_over as known_check
 from tests.platform.hub.conftest import HubDatabase, SignedClient
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.volume import scene
@@ -157,7 +177,7 @@ OWNED_TEMPLATES = 2
 STARTS_TASKS = starts.TASKS_MAX
 """The tasks V12's page lists (`agent_hub.sessions.starts.TASKS_MAX`)."""
 WG_PAGE = 50
-"""The tasks V13 asks for (`limit`)."""
+"""The tasks M7 asks for (`limit`)."""
 BASELINE_N = 200
 """Statements of each kind of the machine baseline (module docstring, "The machine baseline")."""
 BASELINE_TRIVIAL = "SELECT 1"
@@ -183,10 +203,6 @@ class Own:
     (a copy of another device lost its waiting prompt to the tail: `scene.py`, module docstring)."""
     v8_task: str
     """V8's task: another template of its own on `other_device`, its live session with one waiting prompt."""
-    wg2: str
-    """V7's workgroup: a second workgroup, written by the writer, read by no other call's caller."""
-    device3: Actor
-    """V7's device: the only device of `wg2`."""
     origin_seq: int
     """The outbox position of `other_device`."""
 
@@ -203,36 +219,21 @@ class Declared:
     activity_page: list[str]
     created_page: list[str]
     task_transitions: int
-    """The template task's transitions: the history every task of V13's page has."""
-
-
-def second_workgroup(desk: Desk, world: World) -> tuple[str, Actor]:
-    """V7's workgroup and its only device, made when the scene's org is made (an invite expires with the hub's clock,
-    which the templates move by days): written by the writer, read by no other call's caller."""
-    draft, admin, writer = desk.scene.draft, desk.scene.admin, desk.scene.writer
-    wg2 = new_id()
-    draft.add("wg_create", admin, wg=wg2, epoch=1)
-    draft.add("grant", admin, subject=writer.id, wg=wg2, access="write")
-    response = draft.post(admin, draft.wraps(admin, "wg", wg2, 1, [admin, writer]))
-    assert response.status_code == 200, response.text
-    device3 = world.device()
-    world.join(draft, device3, wgs={wg2: "device"})
-    return wg2, device3
+    """The template task's transitions: the history every task of M7's page has."""
 
 
 def isolate(
     desk: Desk,
     template: scene.Template,
     owned: tuple[scene.Template, scene.Template],
-    second: tuple[str, Actor],
     *,
     outbox: Outbox,
     database: HubDatabase,
 ) -> Own:
     """Give every call that writes objects of its own (module docstring, the table), unmeasured, before the calls.
-    V6 and V8 get the templates `owned` built for them on `other_device`, V7 the `second` workgroup and its device;
-    V2 gets copy `V2_COPY`, which moves to `other_device` as part of the scene's history, like the copy itself (the
-    database's superuser, `session_replication_role = replica`)."""
+    V6 and V8 get the templates `owned` built for them on `other_device`; V2 gets copy `V2_COPY`, which moves to
+    `other_device` as part of the scene's history, like the copy itself (the database's superuser,
+    `session_replication_role = replica`). V7 writes into `wg` and is measured last (`LAST`)."""
     number = desk.rows("SELECT number FROM hub.task WHERE id = %s", template.task)[0][0]
     copy = str(desk.rows("SELECT id FROM hub.task WHERE number = %s", number + 100000 + V2_COPY)[0][0])
     other = desk.scene.other_device.id
@@ -255,8 +256,6 @@ def isolate(
         v2_session=str(session),
         v6_task=owned[0].task,
         v8_task=owned[1].task,
-        wg2=second[0],
-        device3=second[1],
         origin_seq=outbox.position(desk.scene.other_device),
     )
 
@@ -309,7 +308,7 @@ class Bench:
         return self.desk.scene.writer.browser
 
     def devices(self) -> tuple[Actor, ...]:
-        return (self.desk.scene.device, self.desk.scene.other_device, self.own.device3)
+        return (self.desk.scene.device, self.desk.scene.other_device)
 
     def online(self) -> None:
         """The state every call's row assumes (module docstring, "The scene of a call"): every device of the scene
@@ -395,16 +394,16 @@ class Bench:
         ]
 
     def assert_created_page(self) -> None:
-        """V13's declared state: its page is the newest copied tasks, each with the template's task history."""
+        """M7's declared state: its page is the newest copied tasks, each with the template's task history."""
         page = self.created_page()
-        assert page == self.expect.created_page, "V13's page differs from the built scene's"
+        assert page == self.expect.created_page, "M7's page differs from the built scene's"
         short = self.one(
             "SELECT count(*) FROM (SELECT t.id FROM hub.task t LEFT JOIN hub.task_transition x ON x.task_id = t.id"
             " WHERE t.id = ANY(%s::uuid[]) GROUP BY t.id HAVING count(x.task_id) < %s) s",
             page,
             self.expect.task_transitions,
         )
-        assert short == 0, f"{short} tasks of V13's page lack the template's history"
+        assert short == 0, f"{short} tasks of M7's page lack the template's history"
 
     # --- the calls ---
 
@@ -428,7 +427,9 @@ class Bench:
         return self.desk.prompt(self.desk.scene.writer, self.own.v6_task)
 
     def new_task(self, _prepared: Any) -> httpx.Response:
-        return self.desk.create(self.desk.scene.writer, wg=self.own.wg2)
+        """A task of `wg`, the production-like workgroup: its scheduler and rights reads cover the scene's 1,627 tasks
+        and their live sessions. Its tasks enter V1's batch, V12's and M7's pages, so V7 is measured last (`LAST`)."""
+        return self.desk.create(self.desk.scene.writer)
 
     def waiting_prompt(self) -> str:
         """A prompt that waits in V8's own task's queue (its live session has one waiting, as the template's has)."""
@@ -475,12 +476,16 @@ CALLS = (
     Call("V3", "GET", "/v1/tasks/{task}/queue", Bench.queue, ready=Bench.assert_template_queue),
     Call("V4", "GET", "/v1/sessions/{session}", Bench.session, ready=Bench.assert_live),
     Call("V6", "POST", "/v1/tasks/{task}/prompts", Bench.follow_up),
-    Call("V7", "POST", "/v1/tasks", Bench.new_task),
     Call("V8", "POST", "/v1/tasks/{task}/prompts/{event}/withdraw", Bench.withdraw, Bench.waiting_prompt),
     Call("V12", "GET", "/v1/orgs/{org}/session-starts", Bench.session_starts, ready=Bench.restore_activity),
     Call("M7", "GET", "/v1/workgroups/{wg}/tasks", Bench.workgroup_tasks, ready=Bench.assert_created_page),
     Call("M8", "GET", "/v1/me/host", Bench.host),
+    Call("V7", "POST", "/v1/tasks", Bench.new_task),
 )
+"""The calls in the order they are measured (`measured_in_order`); V7 is the last row (`LAST`)."""
+LAST = "V7"
+"""The call measured last: its tasks enter `wg`, so they enter V1's batch, V12's and M7's pages and the scheduler's
+reads of every later call (module docstring, "The order"); nothing is measured after it (asserted)."""
 
 
 @dataclass(frozen=True)
@@ -504,6 +509,11 @@ KNOWN_OVER: dict[str, Known] = {
         "V3",
         "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 100.3 ms); run 2 on the same head"
         " held, 0 of 20",
+    ),
+    "POST /v1/tasks": Known(
+        "V7",
+        "2026-12-16, 55c30f5, 1 of 370 warm (run 6, tasks in the scene's workgroup, worst 112.8 ms); run 7 on the same"
+        " head 1 of 370 (worst 101.5 ms, one statement 63.1 ms)",
     ),
     "GET /v1/orgs/{org}/session-starts": Known(
         "V12",
@@ -615,6 +625,22 @@ def measure(bench: Bench, call: Call, cold: bool, pool: ConnectionPool[Any], mon
     return cell
 
 
+def measured_in_order(bench: Bench, pool: ConnectionPool[Any], monkeypatch: Any) -> dict[tuple[str, bool], Cell]:
+    """Every call of `CALLS` in its order, its warm cell then its fresh one (module docstring, "The order"): `LAST` is
+    the last row, and no request is measured after its cells (asserted)."""
+    assert [call.entry for call in CALLS].count(LAST) == 1, f"{LAST} is not one row of CALLS"
+    assert CALLS[-1].entry == LAST, f"{LAST} writes into `wg` and must be measured last, not {CALLS[-1].entry}"
+    cells: dict[tuple[str, bool], Cell] = {}
+    order: list[str] = []
+    for call in CALLS:
+        for cold in (False, True):
+            cells[(call.name, cold)] = measure(bench, call, cold, pool, monkeypatch)
+            order.append(call.entry)
+    assert order[-2:] == [LAST, LAST], f"a call was measured after {LAST}: {order}"
+    assert order.count(LAST) == 2, f"{LAST} was measured in other cells than its own two: {order}"
+    return cells
+
+
 def machine() -> str:
     """The machine the figures were taken on: they are judged against the bound as they are (module docstring)."""
     memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
@@ -685,7 +711,6 @@ def test_every_call_holds_100_ms_at_production_volume(
     desk = Desk(org_device_scene(world))
     fleet = Fleet(world)
     outbox = Outbox(desk, fleet)
-    second = second_workgroup(desk, world)
     # V6's and V8's own tasks first, so they are older than the measured template and every copy (module docstring)
     owned = (
         scene.build_template(desk, desk.scene.other_device),
@@ -713,9 +738,9 @@ def test_every_call_holds_100_ms_at_production_volume(
     assert live is not None, "the copies left no live main session on the measured device"
     # the copies' times reach `TASKS` seconds past the template: the measurement runs a day later, the device online
     clock.advance(timedelta(days=1).total_seconds())
-    own = isolate(desk, template, owned, second, outbox=outbox, database=migrated_db)
+    own = isolate(desk, template, owned, outbox=outbox, database=migrated_db)
     # a runner of this release announces the withdrawal of a waiting prompt on its live channel (`device.features`)
-    for device in (desk.scene.device, desk.scene.other_device, own.device3):
+    for device in (desk.scene.device, desk.scene.other_device):
         desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw"], device.id)
     bench = Bench(desk, outbox, template, str(live), own)
     bench.online()
@@ -723,9 +748,7 @@ def test_every_call_holds_100_ms_at_production_volume(
     monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
     measured_baseline = baseline(hub_pool, template.task)
     measured_whole(timing.TIMINGS.snapshot(), "the machine baseline")
-    cells = {
-        (call.name, cold): measure(bench, call, cold, hub_pool, monkeypatch) for call in CALLS for cold in (False, True)
-    }
+    cells = measured_in_order(bench, hub_pool, monkeypatch)
     broken = {call.name for call in CALLS if cells[(call.name, False)].broken or cells[(call.name, True)].broken}
     report = [
         baseline_line(measured_baseline),

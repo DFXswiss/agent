@@ -25,7 +25,10 @@ tasks on 2026-12-16):
   notification at all, so the copies have none either: production's notifications per user are unknown here, and no
   call's figure rests on a notification count.
 - Every task belongs to one owner, the writer, and one workgroup: production spreads tasks over many people and
-  workgroups, so the reads per user or workgroup (V12, V13) see all 1,625 tasks at once.
+  workgroups, so the reads per user or workgroup (V7's scheduler, V12, M7) see all 1,625 tasks at once.
+- The scene has no work VMs (`hub.vm`), no VM start queues (`hub.device_vm_queue`), no operations and no pull
+  request links for any device or workgroup: the calls read those tables (V2 and V7 the VMs, V6 the queue and the
+  links) on no rows.
 - The copies' audit rows, the padding (`PAD`) and the tail (`TAIL_SQL`) carry placeholder hashes (`md5` of their
   sequence numbers), not the chain of `agent_hub.audit.chain`: the audit chain of the scene does not verify.
 - The copies from the `DEVICE_TASKS`-th on run on `OTHER_DEVICES` device IDs (`pg_temp.v7('device:' || k)`) that
