@@ -431,14 +431,15 @@ def test_wg_merge_orders_refusals(tool: Tool, hub: HubFake, account: User) -> No
     hub.hooks[("POST", path)] = lambda body, request: (403, {"error": "mode_needs_instruction"})
     refused = tool.run("wg", "merge-orders", "--wg", wg, "--person", person, "--repo", "octo/repo")[1]
     assert (refused["error"], refused["hub_error"]) == ("hub_refused", "mode_needs_instruction")
-    for answer in (
+    answers: tuple[Any, ...] = (
         [],
         {"orders": "x"},
         {"orders": [], "more": 1},
         {"orders": [{"id": "x"}]},
         {"orders": [_order(repo=1)]},
         {"orders": [_order(until=1)]},
-    ):
+    )
+    for answer in answers:
 
         def served(body: Any, request: Any, answer: Any = answer) -> tuple[int, Any]:
             return 200, answer
