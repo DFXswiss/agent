@@ -1,0 +1,6 @@
+# Supplemental anchor for isolated rehearsal hosts only. No pass rules.
+# Load separately after the slot anchor so its watcher cannot replace this
+# fallback. No interface exemption, including during tunnel transitions.
+# A socket without an owner cannot establish a TCP flow or send UDP.
+block drop out quick proto tcp all user unknown flags S/SA
+block drop out quick proto udp all user unknown

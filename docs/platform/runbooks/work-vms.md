@@ -22,6 +22,25 @@ disconnected - the internet with the site's address.
 The operator decided on 2026-11-24 to run work VMs on this
 filter all the same; a boundary by interface is left to a later package.
 
+### Rehearsal of a fallback for missing socket owners
+
+Run `sh images/workvm/check-unattributed.sh` on macOS to check the candidate with the native parser.
+The check does not install rules. The separate [fallback](../../../images/workvm/unattributed.pf) covers new TCP
+connections and UDP without an owner on every interface, including while the tunnel changes.
+It can also block unrelated forwarded traffic, DNS or DHCP on the host.
+Keep it off production hosts pending a controlled rehearsal with console recovery available.
+
+On an isolated rehearsal machine keep the existing slot anchor first and use a separate child named
+`com.apple/000.agent.workvm.unattributed` for the fallback. Never reload the parent.
+Compare counters and delivery to controlled TCP and UDP receivers with and without the fallback.
+Include loopback, site and tunnel paths, both address families, tunnel transitions and a reboot.
+Verify the pinned control path, name resolution, address renewal and approved egress throughout.
+Remove only the rehearsal child rules afterwards and verify the original anchors and connectivity.
+
+A zero counter cannot establish coverage of missing owners. A different attributed owner, existing state
+or disabled filter can still bypass the fallback. There is no startup enforcement for this separate child.
+Keep affected devices paused until an independent boundary holds across those cases.
+
 ## 1. Preconditions
 - Runner at a version with work VMs.
   Without the installation of §3 nothing changes: the device offers work VMs once
