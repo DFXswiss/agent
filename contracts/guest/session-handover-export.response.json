@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-handover-export.response.json",
+  "title": "guest POST /v1/sessions/{id}/handover/{operation_id}/export response",
+  "description": "The headers of the answer (X-Export-Files, X-Export-Bytes as decimal text): the exported files and their bytes, for the runner's checks that need no credential. The body is application/octet-stream: the sealed parts of 04-crypto.md section 4.15f in order, each as its length (4 bytes, big-endian) and its bytes; their descriptor and key item travel only inside the params item.",
+  "type": "object",
+  "properties": {
+    "files": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "bytes": {
+      "$ref": "../common.json#/$defs/count"
+    }
+  },
+  "required": [
+    "files",
+    "bytes"
+  ],
+  "additionalProperties": false
+}
