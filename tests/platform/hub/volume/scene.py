@@ -26,9 +26,43 @@ tasks on 2026-12-16):
   call's figure rests on a notification count.
 - Every task belongs to one owner, the writer, and one workgroup: production spreads tasks over many people and
   workgroups, so the reads per user or workgroup (V7's scheduler, V12, M7) see all 1,625 tasks at once.
-- The scene has no work VMs (`hub.vm`), no VM start queues (`hub.device_vm_queue`), no operations and no pull
-  request links for any device or workgroup: the calls read those tables (V2 and V7 the VMs, V6 the queue and the
-  links) on no rows.
+- Tables the scene leaves empty: every call except V3 reads some, on no rows, where production has rows whose number
+  is not known here (no production figures, `docs/platform/hub-call-inventory.md`). Found mechanically on 2026-12-16:
+  the full statements of one warm request of every call from the hub's recording, every `hub` table they name after
+  FROM, JOIN, UPDATE or DELETE, and the row count of each in a scene of 400 tasks. Per call, the empty tables and the
+  kind of read (by the statement's predicate and the table's indexes in the migrations):
+  - V1 (29 tables): per task or session (`operation`, `child_jobs`, `child_prompt`, `context_object`, `log_query`,
+    `task_mode`, the placement's `vm`, `hosted_orchestrator_task`), per device (`vm` to switch, `mac_booking`,
+    `dfx_key`, `credential_notice`, `device_request`, `monitor_run`, `session_ping` of its sessions), per scope
+    (`agent_profile`, `github_default`, `github_enablement`, `wg_vm_policy`, `user_settings`), per workgroup with a
+    range (`monitor_wake`, `monitor`), and whole-table reads that grow with all their rows (`central_certificate`,
+    `subscription_use` with `subscription_account` and `credential`, `hosted_orchestrator`, `dfx_issuer`,
+    `price_list`, the newest `platform_entry`).
+  - V2 (9): per task or session (`operation`, `pr_link`, `task_key`, `task_mode`, `monitor`, `work_log`,
+    `urgency_hold`), per organization (`org_device`), and a range over the device's VMs (`vm`, for a session
+    without a VM).
+  - V3: none.
+  - V4 (4): per session (`usage_counter`, `subscription_usage` with `credential`), the newest `platform_entry`.
+  - V6 (13): per task or session (`operation`, `pr_link`, `task_key`, `task_mode`, `monitor`, `work_log`,
+    `urgency_hold`), per device in a time window (`device_vm_queue`), per organization (`org_device`), the newest
+    `platform_entry`, and a range over the workgroup's open pull request links (`pr_link` with `pr_link_watch`,
+    `pr_involvement`, `auto_merge_state`).
+  - V8 (1): a point lookup (`agent`).
+  - V12 (8): per task of its 200 (`pr_link` three times, `task_key`, `task_mode`, `monitor`, `work_log`, the
+    reader's `task_pin`), point lookups (`operation` by the task's request, `agent`).
+  - M7 (5): per task of its 50 and of their child tasks (`pr_link` three times, `task_key`, `task_mode`, `monitor`,
+    `work_log`).
+  - M8 (2): per user (`host_bridge`, `host_release`).
+  - V7 (20): per task (its new task's `pr_link`, `operation`, `task_key`, `task_mode`, `monitor`, `work_log`,
+    `urgency_hold`, `usage_counter`), per user (`credential`, `user_settings`), per organization (`dfx_key`,
+    `org_task_handling`, `org_device`), per workgroup (`wg_agent_default`, `mac_booking`, a range over its `vm`), per
+    device (failed starts in `operation`, `central_certificate`) and whole-table reads (`subscription_use` with
+    `credential`, `price_list`, the newest `platform_entry`).
+  A per-task, per-session or point read probes an index by its key (`pr_link_task`, `operation_task`,
+  `operation_session`, `task_key_open`, `work_log_live`, `urgency_hold_open`, primary keys), so its cost grows with
+  the rows of one key, not of the table; a range or whole-table read grows with the rows it covers, which no figure
+  of this test shows. No table a call reads is non-empty but far below the template's proportion: of those that name
+  tasks or sessions, none has fewer rows than a quarter of the template's rows times the scene's tasks.
 - The copies' audit rows, the padding (`PAD`) and the tail (`TAIL_SQL`) carry placeholder hashes (`md5` of their
   sequence numbers), not the chain of `agent_hub.audit.chain`: the audit chain of the scene does not verify.
 - The copies from the `DEVICE_TASKS`-th on run on `OTHER_DEVICES` device IDs (`pg_temp.v7('device:' || k)`) that

@@ -28,12 +28,12 @@ profile; or held in this run, 0 of n) and as one JSON line (`volume-report-json:
 `AGENT_HUB_VOLUME_REPORT` when set). Why: a listed call breaks the bound in rare single requests (each row's evidence
 names how rare); on the same head ae7052b one run saw V1 hold (0 of 370) and the next saw it over (6 of 370), so a
 verdict that depended on a listed call would depend on chance and prove nothing. What the test proves: no unlisted
-measured call breaks the bound at this volume on the machine that ran it, and every listed call is measured and
-reported every run. A call is listed when the inventory names it a violation and a run of this test, on the path the
-call's row measures, showed it over; the inventory says for each what is not known (the code or the machine). Which
-calls are listed, and so which ones the strict verdict judges, is in `KNOWN_OVER` and the inventory, not here. A
-failure of the hub's measurement itself (`Timings.failures`) fails the test in every cell and in the baseline
-(`measured_whole`).
+measured call breaks the bound at this volume on the machine that ran it, with the tables the scene leaves empty read
+on no rows ("The scene of a call"), and every listed call is measured and reported every run. A call is listed when
+the inventory names it a violation and a run of this test, on the path the call's row measures, showed it over; the
+inventory says for each what is not known (the code or the machine). Which calls are listed, and so which ones the
+strict verdict judges, is in `KNOWN_OVER` and the inventory, not here. A failure of the hub's measurement itself
+(`Timings.failures`) fails the test in every cell and in the baseline (`measured_whole`).
 
 **The scene of a call.** What each call writes, what it reads and at which scope (from the statement list of one
 request each, `agent_hub.http.timing`, probed on 2026-12-16), in the order the calls are measured ("all" = every call):
@@ -52,17 +52,32 @@ request each, `agent_hub.http.timing`, probed on 2026-12-16), in the order the c
 | V7 | tasks and sessions in `wg` (`LAST`) | `wg` and its devices | - |
 | all | the presence of every device (`online`) | - | `assert_online` |
 
-The scope of what each call reads beyond its own objects (its statements):
+The scope of what each call reads beyond its own objects (its statements), and what it reads on no rows: tables the
+scene leaves empty, where production has rows whose number is not known here (per call with each table and the kind
+of read in `scene.py`, "The copy and how it differs"):
 
-- V1: the measured device - its sessions, their transitions and the prompts of their tasks.
+- V1: the measured device - its sessions, their transitions and the prompts of their tasks; on no rows 29 tables, per
+  task or session, per device, per workgroup and whole tables (`central_certificate`, `subscription_use`, ...).
 - V2: its session and task; the device only by point lookups (its row, its stream position, the receipt of the
-  pushed `origin_seq`) and its work VMs; `wg` for the task's attention.
-- V6: its task and sessions; the device only by point lookups (its row, its presence) and its VM start queue; `wg`
-  for the writer's rights and the pull request links.
-- V8: its task's queue and sessions; `wg` for the writer's rights.
-- V3, V4, M8: their objects only; V12 and M7: `wg`'s tasks (their pages).
+  pushed `origin_seq`); `wg` for the task's attention; on no rows per-task probes of 7 tables, `org_device` per
+  organization and a range over the device's VMs (`vm`).
+- V3: its objects only; no table it reads is empty.
+- V4: its session; on no rows `usage_counter` and `subscription_usage` per session, the newest `platform_entry`.
+- V6: its task and sessions; the device only by point lookups (its row, its presence); `wg` for the writer's
+  rights; on no rows per-task probes of 7 tables, the device's VM start queue in a time window and a range over the
+  workgroup's open pull request links (`pr_link` with `pr_link_watch`, `pr_involvement`, `auto_merge_state`).
+- V8: its task's queue and sessions; `wg` for the writer's rights; on no rows one point lookup (`agent`).
+- V12 and M7: `wg`'s tasks (their pages); on no rows per-task probes for each listed task (`pr_link`, `task_key`,
+  `task_mode`, `monitor`, `work_log`; V12 also `task_pin`, and point lookups of `operation` and `agent`).
+- M8: its user; on no rows `host_bridge` and `host_release` per user.
 - V7: `wg` - every device of it with its sessions, its failed starts and the workgroup's VMs (the scheduler,
-  `agent_hub.scheduler.load.decide`), the writer's rights.
+  `agent_hub.scheduler.load.decide`), the writer's rights; on no rows 20 tables, among them ranges over the
+  workgroup's VMs and the devices' failed starts and a whole-table read of `subscription_use`.
+
+So the scene is production-like for the tables the copy fills (`scene.CLONED`, the padded audit) and for the
+workgroup, the devices and the pages above; the empty tables are a limit of every figure here: a per-task probe or
+point lookup on them costs about what it costs on few rows, a range or whole-table read on them is not measured at
+all (V1, V2, V6, V7; `scene.py`).
 
 No call writes an object an earlier or a later call reads, with two exceptions. The tasks of V2, V6 and V8 are tasks
 of `wg`, and their writes move their tasks' activity, which orders V12's page: `restore_activity` puts it back before
@@ -72,15 +87,15 @@ database, no proof: ADR-1191 section 6) - and its tasks enter V1's batch (when p
 and M7's pages: **the order** - V7 is the last row of `CALLS` (`LAST`), and `measured_in_order` asserts that it is and
 that nothing is measured after its cells; its own later requests see its earlier tasks, as in production. Small
 without being a proof's object: `other_device` carries only the sessions of V2, V6 and V8, and their statements read
-it by point lookups alone (above), so its size is no part of their figures; `hub.vm` and `hub.device_vm_queue` have no
-rows for any device of the scene (`scene.py`, "The copy and how it differs"). Every writing call appends to the global
-tables (the audit chain, the events of its scope), which no call reads as a page. So what the assertions enforce is
-this: before each measured request every device is online, V1's batch, V3's queue and V4's session are as built,
-V12's and M7's pages are the built pages (M7's of copies with the template's history), and V7 runs last. Until #1382's
-sixth round V7 created its tasks in `wg` before V8, V12 and M7 were measured, so M7's page was V7's new tasks and
-V12's page led with them; V2's transitions went to `live`, which V4 then read; V6's follow-ups went to the template
-task, whose queue V8 then used. In the sixth round V7 created its tasks in a second workgroup of its own, whose
-scheduler reads saw one device without sessions: no proof (#1382's seventh round).
+it by point lookups alone (above), so its size is no part of their figures; the device's tables they read on no rows
+(V2 its VMs, V6 its VM start queue) are empty for every device of the scene (above). Every writing call appends to
+the global tables (the audit chain, the events of its scope), which no call reads as a page. So what the assertions
+enforce is this: before each measured request every device is online, V1's batch, V3's queue and V4's session are as
+built, V12's and M7's pages are the built pages (M7's of copies with the template's history), and V7 runs last.
+Until #1382's sixth round V7 created its tasks in `wg` before V8, V12 and M7 were measured, so M7's page was V7's new
+tasks and V12's page led with them; V2's transitions went to `live`, which V4 then read; V6's follow-ups went to the
+template task, whose queue V8 then used. In the sixth round V7 created its tasks in a second workgroup of its own,
+whose scheduler reads saw one device without sessions: no proof (#1382's seventh round).
 The hub's clock moves where the test moves it (each outbox push by 0.3 s), so `online` also keeps every device inside
 the presence window (run 5 on 2633a82 measured V6 with the device offline). A follow-up to an offline device is no row
 of `CALLS`: it is a path of its own that needs a scene of its own (a recipient's notifications as production has them).
