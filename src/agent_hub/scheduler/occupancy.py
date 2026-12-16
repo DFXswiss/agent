@@ -77,7 +77,10 @@ HANDED_STATES = ("booked", "running")
 COUNTS = (
     "SELECT d.id::text,"
     " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.state = ANY(%(occupying)s))"
-    " + (SELECT count(*) FROM hub.central_build b WHERE b.device_id = d.id AND b.state = ANY(%(builds)s)"
+    # the states as literals, the predicate of the partial index `central_build_device`, so a generic plan of the
+    # prepared statement uses it as well (a parameter would not match the predicate)
+    " + (SELECT count(*) FROM hub.central_build b WHERE b.device_id = d.id"
+    f" AND b.state IN ({', '.join(repr(state) for state in BUILD_STATES)})"
     " AND NOT EXISTS (SELECT 1 FROM hub.central_build n WHERE n.id = b.id AND n.seq > b.seq))"
     " + (SELECT count(*) FROM hub.ci_handover h WHERE h.target_id = d.id AND h.state = ANY(%(handed)s))"
     " FROM unnest(%(devices)s::uuid[]) AS d(id)"
@@ -105,7 +108,6 @@ def counts(connection: Connection, device_ids: Sequence[str], *, locked: bool = 
         COUNTS,
         {
             "occupying": list(OCCUPYING),
-            "builds": list(BUILD_STATES),
             "handed": list(HANDED_STATES),
             "devices": list(device_ids),
         },
