@@ -575,12 +575,19 @@ class QuotaBody(Strict):
     """The account behind the measured token (HOT-39, ADR-081 section 8); only with windows."""
     need: QuotaNeed | None = None
     """What the subscription needs (2026-12-01); absent: nothing, or an older runner."""
+    family: Literal["openai"] | None = None
+    """The owner's own subscription login of the second agent program (owner decision of 2026-12-14, only towards
+    `subscriptions.api >= 8`); absent: the first program's records."""
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
-        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref", "need"))
+        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref", "need", "family"))
         if self.account_ref is not None and self.unavailable is not None:
             raise ValueError("an unavailable quota names no account")
+        if self.family is not None and any(
+            value is not None for value in (self.subscription_id, self.account_ref, self.limited, self.need)
+        ):
+            raise ValueError("a reading of a family's own login names no further subscription, account, limit or need")
         # exactly one of the two forms of the contract: windows (at least one), or the marker without `windows`
         if ("unavailable" in self.model_fields_set) == ("windows" in self.model_fields_set) or (
             self.unavailable is None and not self.windows

@@ -331,6 +331,7 @@
       "REPORT_S": "bound"
     },
     "agent_runner.quota.parsers": {
+      "MAX_EPOCH_S": "format",
       "MAX_PERCENT": "format",
       "MAX_WINDOWS": "bound"
     },

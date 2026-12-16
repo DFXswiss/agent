@@ -14,6 +14,9 @@ bound to the two documents the runner polls and returns the shapes the runner ne
   nearest minute (the endpoint reports about a second of jitter; legacy rule) in the contract time form, `severity`
   of the entry when it is a short lower-case word. A window without a value is left out, never shown as 0 %; the
   list keeps at most 16 windows (contract maximum).
+- `program_windows(document)`: the usage document of the second agent program's subscription login (`GET
+  <chatgpt base>/wham/usage`, `quota.program_quota`) -> the same `windows`, `five_hour` and `seven_day` by the length
+  of each window (its docstring).
 - `spend_snapshot(document)`: the OpenRouter key document (`GET <openrouter>/api/v1/key`, `{"data": {...}}`) -> the
   spend of the platform key in USD: `total`, `daily`, `weekly`, `monthly` (required finite numbers) and `limit`,
   `limit_remaining` (null when the key has no limit; an absent field reads as null), `limit_reset` (any scalar).
@@ -161,6 +164,64 @@ def windows_snapshot(document: Any) -> list[dict[str, Any]]:
         if entry is not None:
             found.append({"window": label, **entry})
     return found[:MAX_WINDOWS]
+
+
+PROGRAM_WINDOWS = {5 * 3600: "five_hour", 7 * 24 * 3600: "seven_day"}
+"""`limit_window_seconds` of a window of the second program's usage document -> the window of the contract."""
+PROGRAM_SLOTS = ("primary_window", "secondary_window")
+MAX_EPOCH_S = 253402300799
+"""The last second of the year 9999: a later reset is no time the contract can carry."""
+
+
+def _epoch_reset(value: Any, field: str) -> str | None:
+    """A reset in Unix seconds (`reset_at`) in the form of `_window_reset`, or None; a non-positive value is unknown."""
+    if value is None:
+        return None
+    seconds = _finite(field, value)
+    if seconds <= 0:
+        return None
+    if seconds > MAX_EPOCH_S:
+        raise UsageInvalid(field)
+    when = datetime.fromtimestamp(seconds, UTC)
+    return _window_reset(when.strftime("%Y-%m-%dT%H:%M:%S.000Z"), field)
+
+
+def program_windows(document: Any) -> list[dict[str, Any]]:
+    """The quota windows of the second program's usage document (`GET <chatgpt base>/wham/usage`, the fields its
+    pinned client reads, tag `rust-v0.166.0`: `rate_limit.primary_window` and `.secondary_window`, each
+    `{used_percent, limit_window_seconds, reset_after_seconds, reset_at}`, `codex-rs/codex-backend-openapi-models/src/
+    models/rate_limit_status_payload.rs` lines 20-25, `rate_limit_status_details.rs` lines 21-34,
+    `rate_limit_window_snapshot.rs` lines 14-23; read in `codex-rs/backend-client/src/client.rs` lines 693-697 and
+    770-783). A window is named by its length (`PROGRAM_WINDOWS`: 5 hours -> `five_hour`, a week -> `seven_day`); one of
+    another length has no window of the contract and is left out, and so is an absent one (never shown as 0 %).
+    `used_percent` as given, `resets_at` from `reset_at` (Unix seconds) rounded to the minute, no `severity`. A missing
+    `rate_limit` is a document without windows; a field of the wrong type raises `UsageInvalid`."""
+    if not isinstance(document, dict):
+        raise UsageInvalid("document")
+    limit = document.get("rate_limit")
+    if limit is None:
+        return []
+    if not isinstance(limit, dict):
+        raise UsageInvalid("rate_limit")
+    found: dict[str, dict[str, Any]] = {}
+    for slot in PROGRAM_SLOTS:
+        raw = limit.get(slot)
+        if raw is None:
+            continue
+        field = f"rate_limit.{slot}"
+        if not isinstance(raw, dict):
+            raise UsageInvalid(field)
+        length = _finite(f"{field}.limit_window_seconds", raw.get("limit_window_seconds"))
+        name = PROGRAM_WINDOWS.get(int(length)) if length.is_integer() else None
+        if name is None or name in found or raw.get("used_percent") is None:
+            continue
+        found[name] = {
+            "window": name,
+            "used_percent": _percent(f"{field}.used_percent", raw.get("used_percent")),
+            "resets_at": _epoch_reset(raw.get("reset_at"), f"{field}.reset_at"),
+            "severity": None,
+        }
+    return [found[name] for name in ("five_hour", "seven_day") if name in found]
 
 
 def _resolve(root: Any, field: str) -> Any:

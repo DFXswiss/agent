@@ -655,6 +655,8 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    Their
    check, login and renewal take the first program's paths (`credential.check`, the subscription login as `claude.login`
    runs it, the renewal of the subscription token), never a path of their own.
+   The quota of the subscription login is read like the first program's subscription, by the device that measures the owner (`quota.program_quota`, 05-runner.md §10.6).
+   The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.program_step`).
    The access takes the first program's
    dual path:
    - **relay** while a central executor that announced `central.relay` is online (the hub names `relay` in
