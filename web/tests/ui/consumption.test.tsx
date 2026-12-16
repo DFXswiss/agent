@@ -171,6 +171,37 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.test-run')).not.toHaveTextContent('cores');
   });
 
+  it('names the packages of a test run that names its cores and memory, without a size name', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
+    const t = await consumptionTab(() => consumptionBody(TASK));
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    const run = {
+      run_id: 'tr-000000000004',
+      operation_id: '0190f000-0000-7000-8000-000000000004',
+      kind: 'unit',
+      command: 'npm test',
+      cwd: '/workspace',
+      cpus: 2,
+      memory_mib: 4096,
+      disk_gib: 30,
+      state: 'passed',
+      exit_code: 0,
+      started_at: '2026-11-21T11:30:00.000Z',
+      ended_at: '2026-11-21T11:31:00.000Z',
+      duration_ms: 60_000,
+      ready_ms: 1000,
+      summary: null,
+      log: null,
+      tail: '',
+      reason: null,
+    };
+    act(() => putEvents(t.store, t.wg, [verified(t, 'test.run', run, { seq: 1 })]));
+    await waitFor(() =>
+      expect(screen.getByTestId('consumption.test-run')).toHaveTextContent('passed · 2 × package (2 cores, 4.0 GiB)'),
+    );
+  });
+
   it('shows the waiting and run time of test runs and jobs and the capacity reserved, never as use', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));

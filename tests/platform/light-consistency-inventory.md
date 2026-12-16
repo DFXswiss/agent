@@ -33,6 +33,7 @@ A consistency test that needs the test PostgreSQL (for example `tests/platform/h
 - `tests/platform/guest/test_contract_version.py` - git-history, 1.6 s: the contracts of a guest version need `git merge-base origin/develop HEAD`.
 - `tests/platform/test_legacy_untouched.py` - git-history, 15.1 s: the platform work changes no legacy file, judged against `origin/develop`.
 - `tests/platform/test_runner_decisions.py` - git-history, 5.8 s: a device decides nothing the hub can decide, judged against `origin/develop`.
+- `tests/platform/test_runner_coordination_ceiling.py` - git-history, not measured: the work packages' allow-lists of coordination on the device only shrink, judged against `origin/develop` (its scan is the light `test_runner_coordination.py`).
 - `tests/platform/test_install_block.py` - network, 6.5 s: the installation block of the guide runs as written and downloads its tools from the internet.
 - `tests/platform/contracts/test_github_app_form.py` - fails-here, 0.2 s: the App form of the credential body `github` needs `npm ci --prefix contracts`.
 - `tests/platform/contracts/test_ts_harness.py` - fails-here, 0.0 s: the TypeScript harness of the contracts needs `npm ci --prefix contracts`.

@@ -1249,7 +1249,8 @@ def test_request_refusals(world: World) -> None:
         found.append((caught.value.code, caught.value.retryable))
         return found
 
-    # a RAM that is not twice the cores, and neither cores nor a declaration: `vm_size_invalid`; 12 cores on a device
+    # a RAM that is not twice the cores, and neither cores nor a declaration while the hub names no default
+    # (`default_cpus`, KONZEPT E-84 point 2): `vm_size_invalid`; 12 cores on a device
     # of at most 8: `limit_exceeded`; a VM in the middle of its start: retryable
     assert world.run(body) == [
         ("vm_size_invalid", False),

@@ -17,8 +17,9 @@ from psycopg_pool import ConnectionPool
 
 import agent_hub
 from agent_hub.app import create_app
+from agent_hub.autofix.notification_kinds import KINDS as FIX_KINDS
 from agent_hub.config import HubConfig
-from agent_hub.features import WORK_MANAGEMENT
+from agent_hub.features import AUTO_FIX_CONFLICTS, WORK_MANAGEMENT
 from agent_hub.me import routes as me_routes
 from agent_hub.notifications import kinds, preferences, view, work
 from agent_hub.notifications.kinds import NotificationKind
@@ -35,7 +36,10 @@ from tests.platform.hub.whiteboards.support import Board
 BY = "01930011-0000-7000-8000-000000000011"
 EVENT = "01930021-0000-7000-8000-000000000021"
 SETTINGS: dict[str, Any] = {"model_access": "auto", "model_id": None, "locale": "en"}
-ALL_ON = {"assigned": True, "changed": True, "mentioned": True, "status": True}
+ALL_ON = {"assigned": True, "changed": True, "conflict_fixes": True, "mentioned": True, "status": True}
+"""Every key of the test hub, where work management and auto-fix (ADR-1088, `pr.conflict_unfixable`) are on."""
+REGISTERED = {**KINDS, **FIX_KINDS}
+"""The kinds the app discovers: the watchers' and auto-fix's (ADR-1088)."""
 
 
 def _due(ref: str | None) -> dict[str, Any] | None:
@@ -49,15 +53,16 @@ def test_the_four_kinds_of_the_watchers_are_registered(
     """The app discovers the kinds when it is built, and a registration out of form stops the build."""
     kinds._state.clear()
     with contextlib.contextmanager(start_hub)(hub_config, hub_pool, clock):
-        assert kinds._state["kinds"] == KINDS
+        assert kinds._state["kinds"] == REGISTERED
     assert {name: (entry.preference, entry.collapse, entry.feature) for name, entry in kinds.registered().items()} == {
         "task.assigned": ("assigned", False, WORK_MANAGEMENT),
         "task.status": ("status", True, WORK_MANAGEMENT),
         "task.changed": ("changed", True, WORK_MANAGEMENT),
         "task.mentioned": ("mentioned", False, WORK_MANAGEMENT),
+        "pr.conflict_unfixable": ("conflict_fixes", False, AUTO_FIX_CONFLICTS),
     }
     kinds._state.clear()
-    assert kinds.registered() == KINDS
+    assert kinds.registered() == REGISTERED
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(kinds, "merge_mappings", lambda _point: {"Task Due": KINDS["task.status"]})
         with pytest.raises(RegistryError, match=r"notification_kinds\.py KINDS"):
@@ -77,7 +82,7 @@ def test_the_four_kinds_of_the_watchers_are_registered(
 def test_a_kind_out_of_form_is_refused(found: Any) -> None:
     with pytest.raises(RegistryError, match=r"notification_kinds\.py KINDS"):
         kinds.configure(found)
-    assert kinds.registered() == KINDS
+    assert kinds.registered() == REGISTERED
 
 
 @pytest.mark.parametrize(

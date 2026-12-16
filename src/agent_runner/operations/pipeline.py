@@ -140,11 +140,11 @@ from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
-from agent_runner.github import identity, label_ci, ops, quota, reach, review_once
+from agent_runner.github import dispatch_facts, identity, label_ci, merge_release, ops, quota, reach, review_once
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import orders, policy
-from agent_runner.operations import checks, contentfree, drain, records, register, results, rules
+from agent_runner.operations import checks, contentfree, drain, failures, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     NEEDS_PRECHECK,
@@ -158,10 +158,9 @@ from agent_runner.operations.extensions import (
     PrecheckResult,
     finished_notifier,
     known_code,
-    message_text,
     prechecks,
 )
-from agent_runner.operations.failures import hub_reason
+from agent_runner.operations.failures import conforming_message, hub_reason
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import check as profile_check
@@ -205,6 +204,21 @@ def _connection_of(op: Operation) -> dict[str, str]:
     if user is None or acting.needs(op.type) is None:
         return {}
     return {"connection_of": user}
+
+
+def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
+    """What of an accepted answer the pipeline keeps with the checks for the executor: the hub's answer of a
+    `milestone.*` (ADR-1049 section 8, the executor returns it), its booking order of a dedicated Mac (ADR-1106) and the
+    tag of the task's pull request it matched for a `github.workflow_dispatch` (ADR-1259 section 3); the executor
+    carries each out."""
+    kept: dict[str, Any] = {}
+    if decision.milestone is not None:
+        kept[register.MILESTONE_ANSWER] = decision.milestone
+    if decision.mac_booking is not None and op.type in register.MAC_TYPES:
+        kept[register.MAC_BOOKING] = decision.mac_booking
+    if decision.dispatch_pull is not None and op.type == dispatch_facts.TYPE:
+        kept[dispatch_facts.DATA] = decision.dispatch_pull
+    return kept
 
 
 ATTRIBUTE = "operation_pipeline"
@@ -351,14 +365,14 @@ def precheck_message(exc: BaseException) -> str:
     )
 
 
-def clean_error(error: Mapping[str, Any]) -> dict[str, Any]:
-    """The members of an operation error object that the contract allows (`ops/objects.json#/$defs/error`)."""
-    out: dict[str, Any] = {"code": known_code(error.get("code"))}
-    message, pointers, retryable = message_text(error.get("message")), error.get("pointers"), error.get("retryable")
-    if message is not None:
-        out["message"] = message
-    if isinstance(pointers, list) and pointers and all(isinstance(p, str) for p in pointers):
-        out["pointers"] = pointers[:32]
+def clean_error(error: Mapping[str, Any], *, refused: bool = True) -> dict[str, Any]:
+    """The members of an operation error object that the contract allows (`ops/objects.json#/$defs/error`), always with
+    a message: one outside the contract is made conforming, a missing one names the code (`conforming_message`;
+    `refused` false for the error of an operation that failed)."""
+    code = known_code(error.get("code"))
+    out: dict[str, Any] = {"code": code, "message": conforming_message(error.get("message"), code, refused=refused)}
+    pointers, retryable = error.get("pointers"), error.get("retryable")
+    out.update(failures.contract_pointers(pointers))
     if isinstance(retryable, bool):
         out["retryable"] = retryable
     return out
@@ -955,7 +969,9 @@ class Pipeline:
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
                         review_facts=review_once.hub_takes_facts(self.env.desired),
                         mac_facts=register.hub_books_macs(self.env.desired),
+                        release_names=merge_release.release_names(self.env.desired),
                         github_api_url=self._github_api_url(),
+                        dispatch_facts=dispatch_facts.hub_takes_facts(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1087,13 +1103,9 @@ class Pipeline:
         if decision.state == "accepted":
             async with self.env.transaction() as conn:
                 await records.update(conn, op.id, state="accepted", child_session_id=decision.child_session_id)
-                if decision.milestone is not None:  # ADR-1049 section 8: the hub's answer, the executor returns it
-                    answered = {**(op.checked or {}), register.MILESTONE_ANSWER: decision.milestone}
-                    await records.update(conn, op.id, checked=answered)
-                if decision.mac_booking is not None and op.type in register.MAC_TYPES:
-                    # ADR-1106: the hub's booking order, which the executor carries out
-                    ordered = {**(op.checked or {}), register.MAC_BOOKING: decision.mac_booking}
-                    await records.update(conn, op.id, checked=ordered)
+                kept = _answered(op, decision)
+                if kept:
+                    await records.update(conn, op.id, checked={**(op.checked or {}), **kept})
                 if decision.child_session_id is not None and decision.child_profile_named:
                     await profile_state.remember_child(conn, decision.child_session_id, decision.child_profile)
                 if decision.child_session_id is not None and decision.child_elsewhere:
@@ -1140,6 +1152,9 @@ class Pipeline:
             text = review_once.message(data.get(review_once.DATA), repo, number)
         elif code == label_ci.CODE:
             text = label_ci.message(op.type, data.get(label_ci.DATA), data.get(label_ci.DETAIL), repo, number)
+        elif (decision.state, code, op.type) == ("rejected", "rights_denied", dispatch_facts.TYPE):
+            # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
+            text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))
         else:
             text = hub_reason(op.type, decision.state, code)
         return {"code": code, "message": text}
@@ -1153,7 +1168,8 @@ class Pipeline:
         if decision.state == "duplicate":
             return await self._final(op, "rejected", answer, error_code=error["code"], retryable=None)
         transition = {"operation_id": op.id, "state": "failed", "error_code": error["code"], "retryable": False}
-        failed = {"code": error["code"], "retryable": False}
+        # the result event keeps the refusal's message and pointers: `task operations` shows the reason from it
+        failed = {**error, "retryable": False}
         result = {**answer, "status": "failed", "error": failed}
         op = await self._final(op, "failed", result, error_code=error["code"], retryable=False, transition=transition)
         key = await records.task_key(op.task_id)
@@ -1315,10 +1331,11 @@ class Pipeline:
             fields: dict[str, object] = {"state": "succeeded", "result": result}
         else:
             code = known_code(failure.code)
-            error: dict[str, Any] = {"code": code, "retryable": failure.retryable}
-            message = message_text(failure.message)
-            if message is not None:
-                error["message"] = message
+            error: dict[str, Any] = {
+                "code": code,
+                "retryable": failure.retryable,
+                "message": conforming_message(failure.message, code, refused=False),
+            }
             body = {"operation_id": op.id, "status": "failed", **connection, "error": error}
             draft = self._result_draft(op, event_id, body, at)
             answer = {"operation_id": op.id, "status": "failed", "error": error}
@@ -1414,7 +1431,7 @@ class Pipeline:
                 "result": contentfree.answer(op.type, outcome.result or {}),
             }
         assert outcome.error is not None
-        return {"operation_id": op.id, "status": "failed", "error": clean_error(outcome.error)}
+        return {"operation_id": op.id, "status": "failed", "error": clean_error(outcome.error, refused=False)}
 
     # -- answer --------------------------------------------------------------------------------------------------
 

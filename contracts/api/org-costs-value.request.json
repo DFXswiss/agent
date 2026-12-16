@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-costs-value.request.json",
+  "title": "GET /v1/orgs/{org}/costs/value request",
+  "description": "query parameters of the AI value overview (ADR-1164 section 5): the period parameters of GET /v1/orgs/{org}/costs (03-api.md section 4.11b) and the orders of its lists",
+  "type": "object",
+  "properties": {
+    "period": {
+      "type": "string",
+      "enum": [
+        "today",
+        "7d",
+        "30d",
+        "range"
+      ],
+      "description": "today (default): from the start of the caller's day in tz to now; 7d / 30d: now minus 7 / 30 days to now; range: from to to"
+    },
+    "from": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "only with period range (400 request_invalid /from otherwise)"
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "only with period range (400 request_invalid /to otherwise); default now; at most 92 days after from (/to)"
+    },
+    "bucket": {
+      "type": "string",
+      "enum": [
+        "hour",
+        "day"
+      ],
+      "description": "default hour for today, else day; hour only for a span of at most 7 days (/bucket)"
+    },
+    "tz": {
+      "type": "string",
+      "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$",
+      "description": "the caller's time zone for today and the day buckets, as GET /v1/orgs/{org}/costs; default UTC"
+    },
+    "people": {
+      "type": "string",
+      "const": "all",
+      "description": "every person (at most 10000)"
+    },
+    "tasks": {
+      "type": "string",
+      "const": "all",
+      "description": "up to 1000 tasks"
+    },
+    "tasks_sort": {
+      "type": "string",
+      "enum": [
+        "api_desc",
+        "api_asc",
+        "subscription_desc",
+        "subscription_asc",
+        "tokens_desc",
+        "tokens_asc",
+        "number_desc",
+        "number_asc"
+      ],
+      "description": "the order of tasks: the API value, the subscription value, the tokens or the task's number; default api_desc; ties by the tokens and the API value (descending), then the ID"
+    },
+    "people_sort": {
+      "type": "string",
+      "enum": [
+        "api_desc",
+        "api_asc",
+        "subscription_desc",
+        "subscription_asc",
+        "tokens_desc",
+        "tokens_asc",
+        "tasks_desc",
+        "tasks_asc"
+      ],
+      "description": "the order of people: the API value, the subscription value, the tokens or the number of tasks; default api_desc; ties as tasks_sort"
+    },
+    "models_sort": {
+      "type": "string",
+      "enum": [
+        "api_desc",
+        "api_asc",
+        "subscription_desc",
+        "subscription_asc",
+        "tokens_desc",
+        "tokens_asc"
+      ],
+      "description": "the order of models: the API value, the subscription value or the tokens; default api_desc; the tokens of no known model (model_id null) always last; ties as tasks_sort, then the model ID"
+    }
+  },
+  "additionalProperties": false
+}

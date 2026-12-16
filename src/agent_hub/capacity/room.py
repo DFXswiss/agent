@@ -32,7 +32,7 @@ process counts the same room twice.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -41,6 +41,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.device.features import CAPACITY_MOVE, announced, outdated_devices
 from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS
 from agent_hub.monitoring.vm_queue import queues
 from agent_hub.scheduler import load
@@ -305,6 +306,28 @@ def plan(connection: Connection, task: Any, source: Device, now: datetime, onlin
         tuple(Placement(item.device_id, item.estimate_ms(fit)) for item, fit in ordered),
         tuple(item for item, _fit in ordered),
         model,
+    )
+
+
+def for_moves(connection: Connection, chosen: Plan) -> Plan:
+    """The plan of a move of ADR-631 or an early move of ADR-1284 between devices that announced `capacity.move`
+    (`agent_hub.device.features.CAPACITY_MOVE`, ADR-1284 decision 6): no candidate while the source has not (its
+    runner would not answer the release request or claim a start elsewhere), and only candidates that have. The queue
+    moves of ADR-953 after 600 s do not pass through here (unchanged)."""
+    if not announced(connection, chosen.source, CAPACITY_MOVE):
+        return replace(chosen, candidates=(), judged=())
+    outdated = set(outdated_devices(connection, [item.device_id for item in chosen.candidates], CAPACITY_MOVE))
+    if not outdated:
+        return chosen
+    kept = [
+        (placement, item)
+        for placement, item in zip(chosen.candidates, chosen.judged, strict=True)
+        if placement.device_id not in outdated
+    ]
+    return replace(
+        chosen,
+        candidates=tuple(placement for placement, _item in kept),
+        judged=tuple(item for _placement, item in kept),
     )
 
 

@@ -7,7 +7,6 @@ from collections.abc import Iterator
 import pytest
 
 from agent_hub.orgs import logs
-from agent_hub.platform import log as platform_log
 from tests.platform.hub.backup.support import Estate, fresh_database
 from tests.platform.hub.conftest import HubDatabase, HubHarness, copy_template, migrated_template
 
@@ -15,10 +14,10 @@ from tests.platform.hub.conftest import HubDatabase, HubHarness, copy_template, 
 @pytest.fixture(autouse=True)
 def fresh_caches() -> Iterator[None]:
     """Every test starts without cached logs (they are keyed by head, not by database)."""
-    for cache in (platform_log.CACHE, logs.ORG_LOGS, logs.PLATFORM_LOGS):
+    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS):
         cache.clear()
     yield
-    for cache in (platform_log.CACHE, logs.ORG_LOGS, logs.PLATFORM_LOGS):
+    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS):
         cache.clear()
 
 

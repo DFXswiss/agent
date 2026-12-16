@@ -24,8 +24,9 @@ GitHub CI.
 Repositories that do not adopt A38 retain their existing written
 rules; A38 also retains independent
 GitHub-only checks, technical merge restrictions, review gates, and human merge
-(or, while a person switched it on, the platform's auto-merge of
-[ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), which merges
+(or the platform's auto-merge of
+[ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), by default since the owner decision of
+2026-12-14 unless a person set the pull request `off`, which merges
 only into an allowed base once every condition of its §3 holds on the head).
 
 The wire verifier's `private: false` result remains `not_applicable` as specified

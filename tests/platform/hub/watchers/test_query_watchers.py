@@ -15,7 +15,6 @@ from uuid import UUID
 import pytest
 
 from agent_hub.orgs import logs
-from agent_hub.platform import log as platform_log
 from agent_hub.tasks import query
 from agent_hub.tasks.query import Reader
 from tests.platform.hub.agents.support import agent_client
@@ -140,7 +139,7 @@ def test_watched_by_tells_nothing_a_watcher_list_does_not(board: Board) -> None:
 def test_a_support_person_learns_what_the_watcher_lists_tell(board: Board) -> None:
     """A support person reads a released workgroup without being a member: no watcher, and over the released tasks
     `watchedBy` answers what the watcher list of each of them answers that person."""
-    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS, platform_log.CACHE):
+    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS):
         cache.clear()
     scene = board.scene
     person = scene.world.user()

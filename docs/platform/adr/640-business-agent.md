@@ -9,6 +9,7 @@ carries content of the user's own conversation to the Telegram accounts the user
 [E-57](../KONZEPT.md#e-57) (the daily mail as the only written exception to content-free messages to persons outside
 the platform) is open for the owner ([Offene Abweichungen](../KONZEPT.md#d-offen)): the channel is built pending the
 owner's E-57 decision.
+Amended by the owner decision of 2026-12-14 in [ADR-695](695-auto-merge-per-task-and-pull-request.md) ("merge by default"): the hub merges every finished pull request into `develop` by itself, also one of a task this concept proposes; where this ADR says "the owner merges", that now holds for releases only.
 Target of [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): where this concept lets "the device" or "the runner" open the mailbox record and send the mail (the mailboxes row of the context, §4.1, the consequences), the central executor opens the record and sends it, never a runner device of the platform (§4, P4); the hub still never sees the text.
 
 - [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57), [E-14](../KONZEPT.md#e-14), [E-15](../KONZEPT.md#e-15), [E-32](../KONZEPT.md#e-32), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [E-56](../KONZEPT.md#e-56), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [§10 Punkt 3](../KONZEPT.md#k-10-b3),

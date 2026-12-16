@@ -49,6 +49,11 @@
     "body": "Der Eintrag stammt von jemandem ohne (oder nicht mehr mit) Schreibrecht und wird weder angezeigt noch verwendet.",
     "action": "Hat ihn ein früherer, inzwischen ersetzter Agent von dir geschrieben, signiert agent-platform credentials rotate --force ihn neu. Sonst ist keine Aktion nötig."
   },
+  "backup_unhealthy": {
+    "title": "Sicherung nicht in Ordnung",
+    "body": "Die tägliche Sicherung der Hub-Datenbank ist gescheitert, zu alt oder ihr Zustand ist unbekannt.",
+    "action": "Melde es dem Betreiber des Hubs."
+  },
   "branch_exists": {
     "title": "Branch existiert",
     "body": "Ein Branch mit diesem Namen existiert bereits.",
@@ -175,8 +180,8 @@
     "action": "Sende den Prompt noch einmal."
   },
   "device_failed": {
-    "title": "Wegen Geräteausfall abgebrochen",
-    "body": "Das Gerät, auf dem dies lief, ist ausgefallen. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter, sobald das Gerät zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
+    "title": "Abgebrochen, weil das Gerät ausgefallen ist oder mit einem Runner unter der Mindestversion läuft",
+    "body": "Das Gerät, auf dem dies lief, ist ausgefallen oder läuft mit einem Runner unter der Mindestversion. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter, sobald das Gerät zurück oder aktualisiert ist oder ein anderes passendes Gerät sie übernehmen kann.",
     "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
   },
   "device_not_assigned": {
@@ -453,6 +458,11 @@
     "title": "Merge nicht gepusht",
     "body": "Ein Merge ist nicht gepusht.",
     "action": "Die KI pusht ihn."
+  },
+  "merge_release_base": {
+    "title": "Releases merget eine Person",
+    "body": "Die Plattform merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
+    "action": "Eine Person merget das Release bei GitHub."
   },
   "merge_unsupported": {
     "title": "Nicht möglich",

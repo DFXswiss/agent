@@ -76,7 +76,8 @@ def test_the_migration_spreads_the_existing_totals_over_each_sessions_hours(
 ) -> None:
     previous = tmp_path / "previous"
     previous.mkdir()
-    own = next(path.name for path in MIGRATIONS.glob("*.sql") if path.name.endswith(NAME))
+    # exactly `<stamp>_cost_hour.sql`: `endswith` also matched `..._unheld_cost_hour.sql`, and a glob has no order
+    (own,) = [path.name for path in MIGRATIONS.glob("*.sql") if path.name.split("_", 1)[1] == NAME.lstrip("_")]
     files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.name < own]
     for path in files:
         shutil.copy(path, previous / path.name)

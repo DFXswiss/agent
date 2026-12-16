@@ -251,6 +251,8 @@ SCOPES = {
     # runs, jobs and job logs `actions`; the re-run `actions: write` and the task's pull requests (`GET /pulls/{n}`)
     "github.get_job_logs": {**META, "actions": "read"},
     "github.rerun": {**META, "actions": "write", "pull_requests": "read"},
+    # ADR-1259: the task's pull requests, the workflow file on the head and the dispatch
+    "github.workflow_dispatch": {**META, "actions": "write", "contents": "read", "pull_requests": "read"},
     "github.checkout": {**META, "contents": "read"},
     "github.bundle": {**META, "contents": "read"},
     "github.list_repositories": META,

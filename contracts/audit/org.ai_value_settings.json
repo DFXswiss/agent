@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/org.ai_value_settings.json",
+  "title": "audit detail org.ai_value_settings",
+  "description": "detail of audit rows with action org.ai_value_settings: an organization admin changed the monthly prices per subscription tier or the tiers of subscriptions of the AI value overview (target the organization; ADR-1164 section 4); the number of rows written and the tiers whose price changed, no amount and no subscription ID. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "prices": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "price rows written"
+    },
+    "assignments": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "assignment rows written"
+    },
+    "tiers": {
+      "type": "string",
+      "pattern": "^(pro|max_5x|max_20x|team_standard|team_premium|enterprise)(,(pro|max_5x|max_20x|team_standard|team_premium|enterprise)){0,5}$",
+      "description": "the tiers whose price changed, comma-separated in the order of the tier list; absent when no price changed"
+    }
+  },
+  "required": [
+    "prices",
+    "assignments"
+  ],
+  "additionalProperties": false
+}

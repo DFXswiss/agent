@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by the device capacity on the start page (ADR-1291, 08-monitoring.md section 6.3a, 03-api.md section 4.11): the used device capacity of an organization per hour, per person and per kind; only while the feature start_device_capacity is on.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/monitoring/runner-hours",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.11"
+    }
+  ]
+}

@@ -30,6 +30,7 @@ import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
 import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { PullsObligationsScreen } from '../../src/ui/screens/pulls/PullsObligationsScreen';
+import { PullsPeopleScreen } from '../../src/ui/screens/pulls/PullsPeopleScreen';
 import { PullsScreen } from '../../src/ui/screens/pulls/PullsScreen';
 import { routes } from '../../src/ui/screens/pulls/routes';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -114,6 +115,8 @@ const SCREEN = [
   { path: '/o/:org/w/:wg/pulls', element: <PullsScreen /> },
   { path: '/o/:org/pulls/all', element: <PullsAllScreen /> },
   { path: '/o/:org/w/:wg/pulls/all', element: <PullsAllScreen /> },
+  { path: '/o/:org/pulls/people', element: <PullsPeopleScreen /> },
+  { path: '/o/:org/w/:wg/pulls/people', element: <PullsPeopleScreen /> },
   { path: '/o/:org/pulls/obligations', element: <PullsObligationsScreen /> },
   { path: '/o/:org/w/:wg/pulls/obligations', element: <PullsObligationsScreen /> },
   { path: '/o/:org/t/:task', element: <p data-testid="task-page">task</p> },
@@ -166,6 +169,8 @@ describe('registration', () => {
       '/o/:org/w/:wg/pulls',
       '/o/:org/pulls/all',
       '/o/:org/w/:wg/pulls/all',
+      '/o/:org/pulls/people',
+      '/o/:org/w/:wg/pulls/people',
       '/o/:org/pulls/obligations',
       '/o/:org/w/:wg/pulls/obligations',
     ]);
@@ -180,6 +185,8 @@ describe('registration', () => {
           '/o/:org/w/:wg/pulls',
           '/o/:org/pulls/all',
           '/o/:org/w/:wg/pulls/all',
+          '/o/:org/pulls/people',
+          '/o/:org/w/:wg/pulls/people',
           '/o/:org/pulls/obligations',
           '/o/:org/w/:wg/pulls/obligations',
         ],
@@ -2063,6 +2070,180 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(asked.at(-1)).toContain('limit=1');
   });
 
+  it('names who is responsible for the pull requests older than 24 h, each a way to exactly their rows', async () => {
+    // PR-STALE-BY-PERSON: the hub's numbers per person in its order, adding up to the figure; the rows carry the
+    // hub's person of each link, so the filtered full list holds exactly the counted ones
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, assignee_id: t.me.id }) as TaskRow]);
+    const items = (await twelve(t)).map((row, index) => ({
+      ...row,
+      person_id: index < 6 ? SOMEONE : t.me.id,
+      stale: index < 3 || index === 6,
+    }));
+    const counts = { open: 12, conflict: 1, untold: 1, waiting: 1, stale: 4 };
+    const twoPeople = [
+      { person_id: SOMEONE, count: 3 },
+      { person_id: t.me.id, count: 1 },
+    ];
+    let answer: Record<string, unknown> | Error = { items, next_cursor: null, counts, stale_people: twoPeople };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const block = await screen.findByTestId('pulls.stale.people');
+    // closed until asked for (C6); the address opens it, so a link leads to it
+    expect(block).toHaveAttribute('data-open', 'false');
+    expect(block).toHaveTextContent('By responsible person');
+    expect(within(block).queryByTestId('pulls.stale.people.table')).toBeNull();
+    fireEvent.click(within(block).getByTestId('pulls.stale.people.toggle'));
+    expect(router.state.location.search).toBe('?people=1');
+    const rows = within(block).getAllByTestId('pulls.stale.people.table.row');
+    expect(rows.map((row) => within(row).getByTestId('pulls.stale.people.link').dataset.person)).toEqual([
+      SOMEONE,
+      t.me.id,
+    ]);
+    expect(rows.map((row) => row.querySelector('[data-column="count"]')!.textContent)).toEqual(['3', '1']);
+    // named as the rows name them, never by the ID (C9)
+    expect(block).not.toHaveTextContent(SOMEONE);
+    const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
+    const link = within(rows[0]!).getByTestId('pulls.stale.people.link');
+    expect(link).toHaveAttribute('href', `${all}?age=stale&person=${SOMEONE}`);
+    // the calm overview block (`Overview`) holds the table; "Show all {n}" only beyond ten
+    expect(within(block).getByTestId('pulls.stale.people.overview')).toContainElement(rows[0]!);
+    expect(within(block).queryByTestId('pulls.stale.people.overview.show-all')).toBeNull();
+    fireEvent.click(link);
+    expect(await screen.findByTestId('pulls.all')).toBeInTheDocument();
+    expect(router.state.location.search).toBe(`?age=stale&person=${SOMEONE}`);
+    await waitFor(() => expect(shown().sort()).toEqual(['o/r#1', 'o/r#2', 'o/r#3']));
+    await act(() => router.navigate(`${all}?age=stale&person=${t.me.id}`));
+    await waitFor(() => expect(shown()).toEqual(['o/r#7']));
+    // more than ten persons: the first ten and "Show all 23" to the sub-page of every person (C3, C4)
+    const many = Array.from({ length: 23 }, (_, index) => ({
+      person_id: index === 22 ? t.me.id : `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`,
+      count: 30 - index,
+    }));
+    answer = { items, next_cursor: null, counts: { ...counts, open: 1000, stale: 465 }, stale_people: many };
+    await act(() => router.navigate(`/o/${t.org}/pulls?people=1`));
+    const tableRows = () =>
+      within(screen.getByTestId('pulls.stale.people')).getAllByTestId('pulls.stale.people.table.row');
+    await waitFor(() => expect(tableRows()).toHaveLength(10));
+    const every = screen.getByTestId('pulls.stale.people.overview.show-all');
+    expect(every).toHaveTextContent('23');
+    expect(every).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls/people`);
+    fireEvent.click(every);
+    // the sub-page: every person of the hub's answer in its order, with its number, each a way to their rows
+    expect(await screen.findByTestId('pulls.people.title')).toHaveTextContent('older than 24 h by responsible person');
+    const people = () => screen.getAllByTestId('pulls.people.row');
+    await waitFor(() => expect(people()).toHaveLength(23));
+    expect(people().map((row) => row.dataset.person)).toEqual(many.map((entry) => entry.person_id));
+    expect(within(people()[0]!).getByTestId('pulls.people.number')).toHaveTextContent('30');
+    expect(within(people()[22]!).getByTestId('pulls.people.link')).toHaveAttribute(
+      'href',
+      `${all}?age=stale&person=${t.me.id}`,
+    );
+    expect(screen.getByTestId('pulls.people.count')).toHaveAttribute('data-count', '23');
+    expect(screen.getByTestId('pulls.people.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
+    // "By name" orders by the names the rows show: the named member, last in the hub's order, before the 22 persons
+    // whose name is not known
+    act(() => names(t as never, { [t.me.id]: 'Aaron' }, {}));
+    fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'name' } });
+    expect(router.state.location.search).toBe('?sort=name');
+    await waitFor(() => expect(people()[0]!.dataset.person).toBe(t.me.id));
+    expect(within(people()[0]!).getByTestId('pulls.people.link')).toHaveTextContent('Aaron');
+    // the search matches the names
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'Aaron' } });
+    await waitFor(() => expect(people().map((row) => row.dataset.person)).toEqual([t.me.id]));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'nobody by this name' } });
+    expect(await screen.findByTestId('pulls.people.none')).toBeInTheDocument();
+    // no pull request older than 24 hours (an empty breakdown): no person has one
+    answer = { items, next_cursor: null, counts: { ...counts, stale: 0 }, stale_people: [] };
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/pulls/people`));
+    expect(await screen.findByTestId('pulls.people.empty')).toHaveTextContent('No person has an open pull request');
+    expect(screen.queryByTestId('pulls.people.unavailable')).toBeNull();
+    // a hub with the feature off (or an older one) sends no breakdown although 4 are old: the page says it has none
+    // and leads back - it never claims that no person has one
+    answer = { items, next_cursor: null, counts };
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/pulls/people`));
+    const unavailable = await screen.findByTestId('pulls.people.unavailable');
+    expect(unavailable).toHaveTextContent('The breakdown by responsible person is not available here.');
+    expect(screen.queryByTestId('pulls.people.empty')).toBeNull();
+    expect(within(unavailable).getByTestId('pulls.people.unavailable.back')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/w/${t.wg}/pulls`,
+    );
+    // a failed read is said with "Try again", never as "no person"
+    answer = new HubError('unavailable', 503);
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/pulls/people`));
+    expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('pulls.people.empty')).toBeNull();
+    expect(screen.queryByTestId('pulls.people.unavailable')).toBeNull();
+    // none older than 24 hours, or a hub with the feature off: no table, the page as before
+    const reopen = async (next: Record<string, unknown>) => {
+      answer = next;
+      await act(() => router.navigate(`${all}`));
+      await act(() => router.navigate(`/o/${t.org}/pulls`));
+    };
+    for (const next of [
+      { items, next_cursor: null, counts: { ...counts, stale: 0 }, stale_people: [] },
+      { items, next_cursor: null, counts },
+    ]) {
+      await reopen({ items, next_cursor: null, counts, stale_people: twoPeople });
+      expect(await screen.findByTestId('pulls.stale.people')).toBeInTheDocument();
+      await reopen(next);
+      await waitFor(() => expect(screen.queryByTestId('pulls.stale.people')).toBeNull());
+      expect(screen.getAllByTestId('pulls.item')).toHaveLength(10);
+    }
+    // a malformed breakdown refuses the answer
+    await reopen({ items, next_cursor: null, counts, stale_people: [{ person_id: SOMEONE, count: 0 }] });
+    expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it('offers no "nobody" while the hub names the person of every row (PR-STALE-BY-PERSON)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = (await twelve(t)).map((row) => ({ ...row, person_id: t.me.id }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    const feature = (on: boolean) =>
+      act(() =>
+        t.store.update('config', (config) => ({
+          ...config,
+          config: { ...config.config, features: { pulls_stale_by_person: on } } as never,
+        })),
+      );
+    const select = () => screen.queryAllByTestId('calm.filter.select').find((node) => node.dataset.key === 'person');
+    const choices = () => [...select()!.querySelectorAll('option')].map((option) => option.value);
+    feature(true);
+    mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    if (select() === undefined) fireEvent.click(screen.getByTestId('calm.filter.more'));
+    expect(choices()).toContain('mine');
+    expect(choices()).not.toContain('nobody');
+    feature(false);
+    await waitFor(() => expect(choices()).toContain('nobody'));
+  });
+
+  it('takes an older address with "nobody" as no filter while the hub names the person of every row', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = (await twelve(t)).map((row) => ({ ...row, person_id: t.me.id }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    act(() =>
+      t.store.update('config', (config) => ({
+        ...config,
+        config: { ...config.config, features: { pulls_stale_by_person: true } } as never,
+      })),
+    );
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/all?person=nobody&sort=newest`);
+    // the value leaves the address, the other keys stay; every row shows and no chip stands without a choice
+    await waitFor(() => expect(router.state.location.search).toBe('?sort=newest'));
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    expect(screen.queryAllByTestId('calm.filter.chip')).toHaveLength(0);
+  });
+
   it('refuses a list answer with malformed figures', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
@@ -2257,6 +2438,13 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(screen.getByTestId('unlocking')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.all.count')).toBeNull();
     expect(screen.queryByTestId('pulls.item')).toBeNull();
+    // and so does the sub-page of every person of the old ones (PR-STALE-BY-PERSON)
+    act(() => void router.navigate(`/o/${t.org}/pulls/people`));
+    expect(await screen.findByTestId('pulls.people.title')).toBeInTheDocument();
+    expect(screen.getByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.people.count')).toBeNull();
+    act(() => void router.navigate(`/o/${t.org}/pulls/all`));
+    expect(await screen.findByTestId('pulls.all.title')).toBeInTheDocument();
     // nothing is read without the key: no body could be opened (Review 2, defect 1)
     expect(reads()).toBe(0);
     // with the key the list is read, its rows open, and the control comes

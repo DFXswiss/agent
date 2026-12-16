@@ -713,3 +713,19 @@ def test_monitor_endpoints_send_the_documented_requests() -> None:
         ("POST", f"/v1/sessions/{SESSION}/monitor/run", {"run_id": "r"}),
     ]
     assert seen[1].extensions["timeout"]["read"] == 60 + client_module.MONITOR_MARGIN_S
+
+
+def test_a_prompt_registered_first_names_it_and_no_other_does() -> None:
+    """ADR-1088 section 6: the hub's priority-1 order goes to the guest with `first`; every other prompt without it, so
+    an older guest refuses only the order (`400 request_invalid`), never a prompt of a person."""
+    seen, client = recorder()
+
+    async def body() -> None:
+        async with client:
+            await client.register_prompt(SESSION, "p1", "fix", "agent.dfx.swiss instruction from: x", first=True)
+            await client.register_prompt(SESSION, "p2", "plain", first=False)
+
+    run(body())
+    speaker = "agent.dfx.swiss instruction from: x"
+    assert json.loads(seen[0].content) == {"prompt_id": "p1", "text": "fix", "speaker": speaker, "first": True}
+    assert json.loads(seen[1].content) == {"prompt_id": "p2", "text": "plain"}

@@ -60,12 +60,34 @@ def guest_details(step: str, error: GuestError, *, restore: str | None = None) -
     return details
 
 
+CAPACITY_TEXT = {
+    "disk": "disk space for its VM",
+    "memory": "memory for its VM",
+    "turn": "room for its VM while requests of another kind go first",
+}
+
+
+def vm_details(code: str, name: str | None) -> dict[str, object] | None:
+    """The `details` of a start refused at the step `vm` for lack of capacity (`capacity_exhausted` with the refused
+    resource `name`, `vm.lifecycle.VmManager._refuse`; 2026-12-15: a subagent refused for the disk ended as a bare
+    `failed`): `step` `vm`, `capacity` the resource and `cause`, one English sentence of both. None for any other
+    failure; where the session goes next is the hub's decision, not the device's: a main session gets its next attempt
+    (`agent_hub.sessions.retry`), a child session ends with this failure (a next attempt for it is the follow-up pull
+    request 1310)."""
+    if code != "capacity_exhausted":
+        return None
+    resource = _text(name) if name else "unknown"
+    text = CAPACITY_TEXT.get(resource, f"capacity for its VM ({resource})")
+    cause = f"The device had no {text} (capacity_exhausted, {resource})."
+    return {"step": "vm", "capacity": resource, "cause": _text(cause)}
+
+
 def log_text(details: Mapping[str, object] | None) -> str:
     """The details as fields of a fact line (empty without details); values without spaces."""
     if not details:
         return ""
     parts = []
-    for key in ("step", "guest_error", "guest_status", "fields", "restored_from"):
+    for key in ("step", "capacity", "guest_error", "guest_status", "fields", "restored_from"):
         value = details.get(key)
         if value is not None:
             parts.append(f"{key}={str(value).replace(' ', ',')}")

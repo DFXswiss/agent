@@ -74,12 +74,22 @@ and with the reason for both runs in one comment when it names both runs (`repor
 in a sentence is no review result. A pull request text and its title never carry a review or a local CI report
 (`pull_shape`: no marker, no review record's title, no report marker): the guard reads both only from a comment of
 their own. Every other text follows the visible rule; the word "review" alone changes nothing.
+
+**Linear time.** The runner judges a text on its single event loop, and a session or a pull request author writes the
+text, so every rule here runs in time linear in the length of the text, with the verdicts of the plain patterns: no
+pattern tries a run of characters again from every start inside it (`_PLACEHOLDER`, `_AUTOLINK`, `_SENTENCE_END`,
+`_EMPHASIS`, `_ALSO`, `_CLOSING_HASHES`); where a pattern would scan the rest of the text again from many starts, it is
+searched only up to the last character its matches end with (`_upto`, `_sub_tags`, `_uncommented`); and two patterns
+are replaced by a scan of their own (`_inline_code` for inline code, `_reported` for `_REPORTED` with its asides);
+`visible` counts the closed `<details>` around a tag instead of reading them all again at every tag; and a required
+line's answer is read in its first list item alone (`_answers`), whose continuation is built once, never again for each
+further or nested item that holds the line.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -120,31 +130,42 @@ NUMBERS = {
 }
 _COMMENT = re.compile(r"(?<!\\)<!--(?:-?>|.*?-->)", re.DOTALL)
 """An HTML comment as GitHub reads it: `<!-->` and `<!--->` end at once and hide nothing; an escaped `\\<!--` is
-text (so is every escaped tag below)."""
+text (so is every escaped tag below). Every match ends with `-->`: searched only up to the last one (`_uncommented`)."""
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _INDENTED = re.compile(r"^(?: {4}|\t)")
-_INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
+_TICKS = re.compile(r"`+")
+"""A run of backticks: where an inline code span opens or closes (`_inline_code`)."""
+_SINGLE_TICKS = re.compile(r"`[^`]*`")
+"""An inline code span of a line whose every run of backticks is one backtick (`_inline_code`): from one to the next."""
 _HEADING = re.compile(r"^#{1,6}[ \t]+")
-_EMPHASIS = re.compile(r"\*+|(?<!\w)__+|__+(?!\w)")
+_EMPHASIS = re.compile(r"\*+|(?<!\w)__+|(?<!_)__+(?!\w)")
+"""Emphasis marks; the last branch starts only at the first `_` of a run (`(?<!_)`): from inside the run it finds
+nothing the run's first `_` does not, and trying it there again from every `_` took quadratic time."""
 _TAG = re.compile(r"(?<!\\)<(/?)(details|summary)\b([^>]*)>", re.IGNORECASE)
+"""A `<details>` or `<summary>` tag; searched only up to the last `>` of a text (`_upto`)."""
 _OPEN = re.compile(r"(?:^|\s)open(?:[\s=]|$)", re.IGNORECASE)
 _BREAK = re.compile(r"(?<!\\)(?:<br\s*/?>|</?p\b[^>]*>)", re.IGNORECASE)
+"""A tag that breaks the line; searched only up to the last `>` of a text (`_upto`)."""
 LABEL_LIMIT = 60
 """The longest `<summary>` text that is a label, not a sentence: it is always visible, but a short label without the
 end of a sentence (`Details`) is no part of the summary."""
 _CLOSERS = re.escape("*_)]\"'" + chr(0x2019) + chr(0x201D))
 """What may close around the end of a sentence: emphasis, a bracket, a quote (also the typographic ones)."""
 _SENTENCE_END = re.compile(
-    r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)(?<!\bz\.B)(?<!\bbzw)(?<!\busw)"
+    r"(?<![.!?][.!?])(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)(?<!\bz\.B)(?<!\bbzw)(?<!\busw)"
     rf"[.!?]+[{_CLOSERS}]*(?=\s|$|<)(?!(?<=\bn[or]\.)\s*\d)",
     re.IGNORECASE,
 )
 """The end of a sentence: `.`, `!` or `?`, maybe closed by emphasis, a bracket or a quote, before a space, a tag or the
-line end - not after `e.g.`, `i.e.`, `etc.`, `vs.`, `z.B.`, `bzw.`, `usw.`, nor `no.` / `nr.` before a number."""
+line end - not after `e.g.`, `i.e.`, `etc.`, `vs.`, `z.B.`, `bzw.`, `usw.`, nor `no.` / `nr.` before a number. It
+starts at the first or second mark of a run (`(?<![.!?][.!?])`): every start in a run ends where the run does, the
+abbreviations end in a letter, so from the third mark on it finds nothing the second does not, and trying it there
+again from every mark took quadratic time."""
 _LIST_MARK = re.compile(r"^\s*\d{1,9}[.)]\s+")
 """The marker of an ordered list item (`1.`, `2)`): no end of a sentence."""
 _ANY_TAG = re.compile(r"<[^>]*>")
+"""Any tag; searched only up to the last `>` of a text (`_upto`)."""
 _LABELED = re.compile(r"^(EN|DE):")
 SECTION_LIMIT = 6
 """The most sentences or lines one section of a pull request text may show (ADR-702): the longest section of the
@@ -177,8 +198,9 @@ below it is no setext underline, and no later line continues it lazily; an inden
 still belongs to such a list item (`_carried`), not to such a quote."""
 _CLOSED = (_CLOSED_ITEM, _CLOSED_QUOTE)
 _QUOTE = "\x00quote\x00"
-_CLOSING_HASHES = re.compile(r"[ \t]+#+[ \t]*$")
-"""The optional closing sequence of a `#` heading (`## Depends on ##`), which GitHub does not show."""
+_CLOSING_HASHES = re.compile(r"(?<![ \t])[ \t]+#+[ \t]*$")
+"""The optional closing sequence of a `#` heading (`## Depends on ##`), which GitHub does not show. It never starts
+behind a space or tab: the first of the run finds the same sequence, and trying it from each took quadratic time."""
 _UNDERSCORE = re.compile(r"^_(\S(?:.*\S)?)_$")
 """Single-underscore emphasis around a whole line (`_Depends on_`), which `plain` keeps."""
 _UNDERLINE = re.compile(r"^(?:=+|-+)$")
@@ -211,7 +233,9 @@ _ONE_RUN = rf"\b(?:{_FIRST_RUN}|{_SECOND_RUN})\b(?:\s*\([^)]*\))?"
 _JOIN = r"\s*(?:,|and|und|/|&|\+)\s*"
 _NUMBER_ONLY = r"[12]\b(?:\s*\([^)]*\))?"
 """A further run named by its number alone after a numbered one: `Review 1 and 2`, `Reviews 1/2`, `Review 1 & 2`."""
-_ALSO = re.compile(rf"{_JOIN}([12])\b")
+_ALSO = re.compile(rf"(?<!\s){_JOIN}([12])\b")
+"""A further run's number after a join. It never starts behind a space (the look-behind): the first space of that run
+of spaces finds the same join and number, and trying it again from every space took quadratic time."""
 _RESULT = (
     r"(?:no\s+(?:defects?|findings?)|keine\s+(?:mängel|befunde)|\d+\s+(?:defects?|findings?|mängel|befunde)"
     r"|(?:defects?|findings?|mängel)\s*[:=]\s*\d+|approved|passed|bestanden)\b"
@@ -224,7 +248,22 @@ _LINK = (
 )
 _REPORTED = re.compile(rf"{_ONE_RUN}(?:{_JOIN}(?:{_ONE_RUN}|{_NUMBER_ONLY}))*{_LINK}{_RESULT}", re.IGNORECASE)
 """A result that belongs to the run(s) named right before it: `Review 1: no defects`, `Review 1 (Model A) found 3
-findings`, `Review 1 and Review 2 found no defects`, `Reviews 1 and 2: no defects`, `First review approved`."""
+findings`, `Review 1 and Review 2 found no defects`, `Reviews 1 and 2: no defects`, `First review approved`. Found
+with `_reported`, never with a plain `finditer`."""
+_RUN_AT = re.compile(rf"\b(?=({_FIRST_RUN}|{_SECOND_RUN})\b)", re.IGNORECASE)
+"""Where `_REPORTED` can start: before a run's name, which group 1 captures (its end is where the aside may follow)."""
+_RUN_NAME = re.compile(rf"\b(?:{_FIRST_RUN}|{_SECOND_RUN})\b", re.IGNORECASE)
+"""A run's name in a chain of `_REPORTED`, without its aside."""
+_NUMBER = re.compile(r"[12]\b")
+"""A further run's number alone in a chain of `_REPORTED`, without its aside."""
+_OPENS = re.compile(r"\s*\(")
+"""The start of the aside after a run's name or number, which ends at the next `)`."""
+_JOINED = re.compile(_JOIN, re.IGNORECASE)
+_TAIL = re.compile(rf"{_LINK}{_RESULT}", re.IGNORECASE)
+"""What ends a match of `_REPORTED` after its chain of runs: the link and the result."""
+_PARENS = re.compile(r"[()]")
+_REVIEW_WORD = re.compile("review", re.IGNORECASE)
+"""What every run's name holds (`_FIRST_RUN`, `_SECOND_RUN`), in their case rules: a line without it reports no run."""
 _ASIDE = re.compile(r"\([^)]*\)")
 NAMED_REPORT = (
     "The text names DFX-LOCAL-CI, and the A38 guard reads every comment that does as a local CI report (KONZEPT E-80);"
@@ -372,8 +411,78 @@ code. No regex of this module reads it as the start of a tag or comment, so a ta
 break a line; unlike `\\<`, `_text` does not strip what follows it, so a tag in code stays an answer."""
 
 
-def _escaped(span: re.Match[str]) -> str:
-    return span.group(0).replace("<", CODE_LT)
+def _upto(text: str, close: str) -> int:
+    """Where `text` ends for a pattern whose every match ends with `close`: after its last `close`, 0 without one.
+    Searched only up to there, the pattern finds the same matches, and it no longer scans the rest of the text again
+    from every start that has no `close` after it (quadratic time)."""
+    at = text.rfind(close)
+    return at + len(close) if at >= 0 else 0
+
+
+def _uncommented(text: str) -> str:
+    """`text` without its HTML comments (`_COMMENT`), in linear time: every comment ends with `-->` (`<!-->` and
+    `<!--->` too), so it is searched only up to the last `-->` (`_upto`)."""
+    cut = _upto(text, "-->")
+    return _COMMENT.sub("", text[:cut]) + text[cut:]
+
+
+def _sub_tags(pattern: re.Pattern[str], replace: str, text: str) -> str:
+    """`pattern.sub(replace, text)` for a pattern whose every match ends with `>` (`_ANY_TAG`, `_BREAK`), searched up to
+    the last `>` of `text` (`_upto`). Every match also starts with `<`, so a text without one is returned at once."""
+    if "<" not in text:
+        return text
+    cut = _upto(text, ">")
+    return pattern.sub(replace, text[:cut]) + text[cut:]
+
+
+def _escaped(span: str) -> str:
+    return span.replace("<", CODE_LT)
+
+
+def _code(span: str) -> str:
+    return "code"
+
+
+def _inline_code(line: str, replace: Callable[[str], str]) -> str:
+    """`line` (no line break) with every inline code span replaced by `replace(span)`: the spans the pattern
+    ``(`+)[^\\n]*?\\1`` replaces from left to right, found in linear time - the pattern itself tried every length of
+    the opening run against the whole rest of the line (cubic time). A span starts at the first backtick from where
+    the last one ended and opens with the longest part `k` of its run of `own` backticks that `k` later backticks
+    close: inside the run itself when `2k <= own`, else the first later run of at least `k`, whose first `k` backticks
+    end the span; a single backtick without any later one opens nothing. Most lines take a shortcut with the same
+    spans: a line without a backtick has none, and in a line whose every run is one backtick each span is one backtick
+    to the next (`_SINGLE_TICKS`)."""
+    if "`" not in line:
+        return line
+    if "``" not in line:
+        if replace is _code:  # the same word for every span
+            return _SINGLE_TICKS.sub("code", line)
+        return _SINGLE_TICKS.sub(lambda span: replace(span.group()), line)
+    runs = [(found.start(), found.end()) for found in _TICKS.finditer(line)]
+    longest = [0] * (len(runs) + 1)  # longest[r]: the longest run from runs[r] on
+    for at in range(len(runs) - 1, -1, -1):
+        longest[at] = max(longest[at + 1], runs[at][1] - runs[at][0])
+    out: list[str] = []
+    pos = at = 0
+    while at < len(runs):
+        start = max(runs[at][0], pos)
+        own = runs[at][1] - start
+        width = min(own, max(own // 2, longest[at + 1]))
+        if not width:
+            break
+        if 2 * width <= own:
+            end = start + 2 * width
+        else:
+            at += 1
+            while runs[at][1] - runs[at][0] < width:
+                at += 1
+            end = runs[at][0] + width
+        out.append(line[pos:start] + replace(line[start:end]))
+        pos = end
+        if pos == runs[at][1]:
+            at += 1
+    out.append(line[pos:])
+    return "".join(out)
 
 
 def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> str:
@@ -409,16 +518,19 @@ def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> st
         if indented:
             out.append("code")
         elif inline:
-            out.append(_INLINE_CODE.sub("code", line))
+            out.append(_inline_code(line, _code))
         else:
-            out.append(_INLINE_CODE.sub(_escaped, line) if escaped else line)
+            out.append(_inline_code(line, _escaped) if escaped else line)
     return "\n".join(out)
 
 
 def plain(line: str) -> str:
     """A line as it reads without Markdown emphasis (`**`, `*`, `__`) and without a heading's `#` marks: what a person
-    sees, so emphasis does not hide a review title or result."""
+    sees, so emphasis does not hide a review title or result. Every emphasis mark holds `*` or `__`: a line without
+    either has none to remove."""
     text = _HEADING.sub("", line.strip())
+    if "*" not in text and "__" not in text:
+        return text.strip()
     return _EMPHASIS.sub("", text).strip()
 
 
@@ -429,31 +541,34 @@ def visible(body: str, *, hidden: str | None = None, inline: bool = True) -> str
     text (`without_code`), so a tag inside it is no tag. `hidden`: a line put where a closed `<details>` outside any
     other starts. `inline` false keeps the text of inline code with its tags escaped (`without_code`, `CODE_LT`), so the
     lines are those of the first reading (`required`: an answer that is only inline code)."""
-    text = _BREAK.sub("\n", _COMMENT.sub("", without_code(body, inline=inline, escaped=not inline)))
+    text = _sub_tags(_BREAK, "\n", _uncommented(without_code(body, inline=inline, escaped=not inline)))
     kept: list[str] = []
     shown: list[bool] = []  # per enclosing <details>: True when it is open
+    closed = 0  # how many of `shown` are False, so no tag scans the list again (module docstring "Linear time")
     start = 0
     label: int | None = None
-    for match in _TAG.finditer(text):
+    for match in _TAG.finditer(text, 0, _upto(text, ">")):
         closing, tag = bool(match.group(1)), match.group(2).lower()
-        summary = tag == "summary" and bool(shown) and all(shown[:-1])  # the summary of a shown <details>
+        # the summary of a shown <details>: every <details> around the innermost one is open
+        summary = tag == "summary" and bool(shown) and closed == (0 if shown[-1] else 1)
         # a summary ends at </summary>, or - as an HTML parser closes it - at the next <details> or </details>
         ends_label = label is not None and (tag == "details" or (summary and closing))
         if ends_label:
             kept.append(_label(text[label : match.start()]))
             label = None
-        elif all(shown):
+        elif not closed:
             kept.append(text[start : match.start()] + "\n")  # a block tag ends the line before it
         if tag == "details":
             if closing and not shown:
                 return None
             if closing:
-                shown.pop()
+                closed -= not shown.pop()
             else:
                 opened = _OPEN.search(match.group(3)) is not None
                 if hidden is not None and not opened and not shown:
                     kept.append(hidden + "\n")
                 shown.append(opened)
+                closed += not opened
         elif summary and not closing:
             label = match.end()
         start = match.end()
@@ -476,7 +591,7 @@ def sentences(lines: list[str]) -> int:
     count = 0
     for line in lines:
         parts = _SENTENCE_END.split(_LIST_MARK.sub("", line))
-        count += max(1, len([part for part in parts if _ANY_TAG.sub("", part).strip()]))
+        count += max(1, len([part for part in parts if _sub_tags(_ANY_TAG, "", part).strip()]))
     return count
 
 
@@ -694,7 +809,7 @@ def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[s
 def _text(line: str) -> str:
     """A line as a person reads it: without heading marks (also a closing `##`), emphasis and tags (`<h2>Notes</h2>`:
     `Notes`)."""
-    text = _ANY_TAG.sub("", plain(line)).strip()
+    text = _sub_tags(_ANY_TAG, "", plain(line)).strip()
     if _HEADING.match(line):
         text = _CLOSING_HASHES.sub("", text)
     return _UNDERSCORE.sub(r"\1", text).strip()
@@ -848,14 +963,98 @@ def pull_shape(body: str) -> list[Broken]:
     return _unmarked(body)
 
 
+def _asides(line: str) -> dict[int, int]:
+    """Where the aside `\\([^)]*\\)` that starts at each `(` of `line` ends: after the next `)`; a `(` without a later
+    `)` opens none. One pass from the end of the line."""
+    ends: dict[int, int] = {}
+    close = -1
+    for paren in reversed([found.start() for found in _PARENS.finditer(line)]):
+        if line[paren] == ")":
+            close = paren + 1
+        elif close >= 0:
+            ends[paren] = close
+    return ends
+
+
+def _ways(line: str, end: int, asides: dict[int, int]) -> list[int]:
+    """Where a run of a chain of `_REPORTED` may end when its name or number ends at `end`, in the order the pattern
+    tries them: after its aside (`(?:\\s*\\([^)]*\\))?`) when one follows, else, or then, at `end`."""
+    opened = _OPENS.match(line, end)
+    if opened is not None and opened.end() - 1 in asides:
+        return [asides[opened.end() - 1], end]
+    return [end]
+
+
+def _steps(line: str, at: int, asides: dict[int, int]) -> list[int]:
+    """Where one more run of a chain of `_REPORTED` (a join, then a run's name or a number alone) may end from
+    `at`, in the order the pattern tries them. A join's spaces are taken whole: a name or a number never starts with a
+    space, so a shorter join leaves no run behind it."""
+    joined = _JOINED.match(line, at)
+    if joined is None:
+        return []
+    run = _RUN_NAME.match(line, joined.end()) or _NUMBER.match(line, joined.end())
+    return [] if run is None else _ways(line, run.end(), asides)
+
+
+def _rest(line: str, at: int, asides: dict[int, int], ends: dict[int, int | None]) -> int | None:
+    """Where the rest of `_REPORTED` after its first run - further joined runs, then the link and the result - ends
+    when it starts at `at`, as the pattern decides it: one more run first, in the order of `_steps`, else the link and
+    the result at `at` (`_TAIL`); None when nothing matches. Each start is decided once (`ends`), without recursion."""
+    stack = [at]
+    while stack:
+        here = stack[-1]
+        if here in ends:
+            stack.pop()
+            continue
+        nexts = _steps(line, here, asides)
+        undecided = [step for step in nexts if step not in ends]
+        if undecided:
+            stack.extend(undecided)
+            continue
+        end = next((ends[step] for step in nexts if ends[step] is not None), None)
+        if end is None:
+            tail = _TAIL.match(line, here)
+            end = None if tail is None else tail.end()
+        ends[here] = end
+        stack.pop()
+    return ends[at]
+
+
+def _reported(line: str) -> Iterator[tuple[int, int]]:
+    """The spans of the matches of `_REPORTED` in `line`, exactly those its `finditer` yields, in linear time. The
+    pattern itself scanned to the next `)` again from every aside (`review 1 (` repeated) and walked the rest of a chain
+    of joined runs again from every run of it (quadratic time); here every aside's end is found in one pass
+    (`_asides`) and the rest of the pattern is decided once per position (`_rest`), in the order the pattern tries its
+    ways, so the first way that matches is the pattern's. The asides are found only in a line that names a run."""
+    asides: dict[int, int] | None = None
+    ends: dict[int, int | None] = {}
+    end = 0
+    for start in _RUN_AT.finditer(line):
+        at = start.start()
+        if at < end:
+            continue
+        if asides is None:
+            asides = _asides(line)
+        for way in _ways(line, start.end(1), asides):
+            found = _rest(line, way, asides, ends)
+            if found is not None:
+                end = found
+                yield at, found
+                break
+
+
 def reports_review(body: str) -> set[str]:
     """The review runs (`first`, `second`) that lines of `body` report a result of (module docstring)."""
     runs: set[str] = set()
     for line in without_code(body).splitlines():
-        for reported in _REPORTED.finditer(plain(line)):
-            named = _RUN.finditer(reported.group(0))
+        read = plain(line)
+        if _REVIEW_WORD.search(read) is None:
+            continue
+        for start, end in _reported(read):
+            reported = read[start:end]
+            named = _RUN.finditer(reported)
             runs |= {name for match in named for name, text in match.groupdict().items() if text}
-            numbers = _ALSO.finditer(_ASIDE.sub("", reported.group(0)))
+            numbers = _ALSO.finditer(_ASIDE.sub("", reported))
             runs |= {"first" if match.group(1) == "1" else "second" for match in numbers}
     return runs
 
@@ -957,9 +1156,10 @@ def required(body: str, rule: Rule, *, markdown_only: bool, many: bool = False) 
 
 _BULLET = re.compile(r"^[-*+][ \t]+")
 """The marker of a list item that may hold a required line (module docstring "Required lines")."""
-_PLACEHOLDER = re.compile(r"^(?:[\W_]*|todo|tbd|tba|n/?a)[\W_]*$", re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"^(?:todo|tbd|tba|n/?a)?[\W_]*$", re.IGNORECASE)
 """An answer that is no answer: nothing (also what is left of an HTML comment, the template's placeholder), only
-punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`."""
+punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`. One run of punctuation, never two in a row, which split
+a long run in every way before they failed (quadratic time)."""
 _NONE = re.compile(
     r"^[\W_]*(?:none|nope|nothing|nobody|no|nein|keiner|keine?|nichts|not\s+applicable|not\s+needed)(?![^\W_])",
     re.IGNORECASE,
@@ -969,8 +1169,10 @@ needs its reason (`NONE_REASON`); it ends before any character that is no letter
 _WORD = re.compile(r"[^\W_]+")
 NONE_REASON = 3
 """The fewest words of the reason after an answer's bare negative (`none - no process reads the table`)."""
-_AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)>")
-"""An autolink (`<https://github.com/o/r/pull/12>`, `<a@b.c>`): a link GitHub shows, no tag, so an answer keeps it."""
+_AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*|[^\s<>@]+@(?=[^\s<>@]*?[^\s<>@]\.[^\s<>@])[^\s<>@]+)>")
+"""An autolink (`<https://github.com/o/r/pull/12>`, `<a@b.c>`): a link GitHub shows, no tag, so an answer keeps it. The
+domain of a mail address is one run with a `.` neither first nor last, checked ahead (`(?=...)`) rather than split at
+every `.` of the run before it fails (quadratic time)."""
 _CODE_ONLY = re.compile(r"^code(?:\W+code)*\W*$")
 """An answer that `without_code` made only the word `code`: it is judged on its raw text (`_answers`)."""
 
@@ -1012,44 +1214,54 @@ def _continuation(lines: list[str], at: int) -> str:
     at the same level or above (the answer of a required line whose colon has nothing after it)."""
     level = _indent(lines[at])
     found: list[str] = []
-    for raw in lines[at + 1 :]:
+    for index in range(at + 1, len(lines)):  # by index: a slice of the rest would copy it for every item
+        raw = lines[index]
         if _LIST_ITEM.match(raw.strip()) and _indent(raw) <= level:
             break
         found.append(_item_text(raw))
     return " ".join(part for part in found if part)
 
 
+def _bulleted(raw: str) -> str | None:
+    """The text of the list item `raw` after its marker (`_BULLET`) as `_name_pattern` reads it; None for any other
+    line."""
+    bullet = _BULLET.match(raw.strip())
+    return _answer_text(raw.strip()[bullet.end() :]) if bullet else None
+
+
 def _answer_at(lines: list[str], at: int, pattern: re.Pattern[str]) -> str | None:
     """The answer of the list item `lines[at]` when it is the line `pattern` names: the text after its colon, else
     the item's continuation (`_continuation`); None for any other line."""
-    raw = lines[at]
-    bullet = _BULLET.match(raw.strip())
-    matched = pattern.match(_answer_text(raw.strip()[bullet.end() :])) if bullet else None
+    text = _bulleted(lines[at])
+    matched = pattern.match(text) if text is not None else None
     if matched is None:
         return None
     answer = matched.group(1).strip()
     return answer if answer else _continuation(lines, at)
 
 
-def _answers(
-    texts: Mapping[str, list[str]], section: str, name: str, raw: Mapping[str, list[str]] | None = None
-) -> list[str]:
-    """The answers of the shown line `name` of `section`, once per list item that holds it (`_answer_at`). The name may
-    be in bold or in `_..._`. An answer that is only inline code (`without_code` made it the word `code`) is read from
-    the same line of `raw`, the sections read with their inline code kept, without its backticks."""
+def _answers(lines: list[str], items: list[str | None], name: str, kept: list[str]) -> tuple[str | None, bool]:
+    """The answer of the shown line `name` in the first list item of a section's `lines` that holds it (`_answer_at`;
+    `items`: `_bulleted` of each line), None when no item holds it, and whether a further item holds it too. The name
+    may be in bold or in `_..._`. An answer that is only inline code (`without_code` made it the word `code`) is read
+    from the same line of `kept`, the section read with its inline code kept, without its backticks. `unanswered`
+    judges the first answer alone and refuses a line shown more than once, so only the first item's answer is read and
+    its continuation built: a further item is only matched, and many required items with nothing after their colon,
+    nested or not, cost linear time."""
     pattern = _name_pattern(name)
-    lines = texts.get(section, [])
-    kept = (raw or {}).get(section, [])
-    found: list[str] = []
-    for at in range(len(lines)):
-        answer = _answer_at(lines, at, pattern)
-        if answer is None:
+    found: str | None = None
+    for at, text in enumerate(items):
+        matched = pattern.match(text) if text is not None else None
+        if matched is None:
             continue
+        if found is not None:
+            return found, True
+        answer = matched.group(1).strip() or _continuation(lines, at)  # as `_answer_at`
         if _CODE_ONLY.match(answer) and len(kept) == len(lines):
             # the raw line holds the same item; a raw line read otherwise (no answer there) keeps `code`
             answer = (_answer_at(kept, at, pattern) or answer).replace("`", "").strip()
-        found.append(answer)
-    return found
+        found = answer
+    return found, False
 
 
 def _bare_negative(answer: str) -> bool:
@@ -1066,15 +1278,18 @@ def unanswered(texts: Mapping[str, list[str]], rule: Rule, raw: Mapping[str, lis
     for section, names in rule.lines:
         if section not in texts:
             continue  # a missing or empty section is `section_missing` alone
+        lines = texts[section]
+        items = [_bulleted(line) for line in lines]  # read once for every name of the section
+        kept = (raw or {}).get(section, [])
         for name in names:
-            answers = _answers(texts, section, name, raw)
-            if not answers:
+            answer, repeated = _answers(lines, items, name, kept)
+            if answer is None:
                 code = "section_line_missing"
-            elif len(answers) > 1:
+            elif repeated:
                 code = "section_line_repeated"
-            elif _PLACEHOLDER.match(answers[0]):
+            elif _PLACEHOLDER.match(answer):
                 code = "section_line_empty"
-            elif _bare_negative(answers[0]):
+            elif _bare_negative(answer):
                 code = "section_line_none_reason"
             else:
                 continue

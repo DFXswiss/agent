@@ -1,12 +1,13 @@
 """Prompt registration on the control socket and the prompt-origin op of ``api.sock`` (05-runner.md section 5.4).
 
-* ``POST /v1/sessions/{id}/prompts {prompt_id, text, speaker?}`` -> ``{"state": "registered"}``: the only way a
-  prompt hash enters ``prompt_registry`` (05 section 4.6 no. 7), with the sender line of its verified author
-  (ADR-083 section 1). Unknown session ``404 not_found``; stopped or failed session,
-  or a ``prompt_id`` that was already accepted, ``409 state_conflict``; the same ``prompt_id`` with another text
-  ``409 id_conflict``. The registered prompt is then queued for the explicitly selected Codex lifecycle or for
-  delivery into the Claude TUI (``delivery.py``, GST-06); the result arrives through the journal
-  (``session.state`` ``prompt_accepted`` / ``prompt_refused``).
+* ``POST /v1/sessions/{id}/prompts {prompt_id, text, speaker?, first?}`` -> ``{"state": "registered"}``: the only way
+  a prompt hash enters ``prompt_registry`` (05 section 4.6 no. 7), with the sender line of its verified author
+  (ADR-083 section 1). ``first`` true queues it behind the prompt in delivery, ahead of the other waiting ones (the
+  hub's priority-1 order, ADR-1088 section 6, ``delivery.Delivery.submit``); a guest without it refuses the field.
+  Unknown session ``404 not_found``; stopped or failed session, or a ``prompt_id`` that was already accepted,
+  ``409 state_conflict``; the same ``prompt_id`` with another text ``409 id_conflict``. The registered prompt is then
+  queued for the explicitly selected Codex lifecycle or for delivery into the Claude TUI (``delivery.py``, GST-06);
+  the result arrives through the journal (``session.state`` ``prompt_accepted`` / ``prompt_refused``).
 * op ``prompt.check {session_id, prompt: string | null} -> {accepted, speaker}`` - the UserPromptSubmit decision of
   the API process (``prompts.PromptRegistry.decide``) with the sender line of exactly the row it accepted, read in
   the same transaction (``null``: refused, or a row without one); ``prompt`` ``null`` stands for a hook body that
@@ -48,7 +49,9 @@ def register(context: ControlContext, request: Request) -> Response:
     except sessions.SessionError as error:
         raise HttpError(error.code) from None
     if not codex:
-        delivery.manager(context).submit(request.params["id"], request.data["prompt_id"], request.data["text"])
+        delivery.manager(context).submit(
+            request.params["id"], request.data["prompt_id"], request.data["text"], request.data.get("first") is True
+        )
     return json_response({"state": "registered"})
 
 

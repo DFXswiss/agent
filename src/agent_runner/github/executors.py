@@ -7,7 +7,7 @@ list (KOR-47) in `listing`; the merge of a pull request's base into the workspac
 checks and the merge of a pull request (KOR-51) in `merge`; the change of a pull request's title, text, draft state and
 labels (HOT-30) in `pull_update`; the commits of a repository as a Git bundle (HOT-58) in `bundle`; the commits of a
 pull request with GitHub's verification (FIX-03) in `push`; the logs of failed GitHub Actions jobs and the re-run of a
-run (ADR-552) in `actions`."""
+run (ADR-552) in `actions`; the start of an allowed workflow (ADR-1259) in `dispatch`."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from agent_runner.github import (
     comments,
     commit,
     connection,
+    dispatch,
     issues,
     listing,
     merge,
@@ -61,4 +62,5 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "github.list_commits": push.execute_list_commits,
     "github.get_job_logs": actions.execute_get_job_logs,
     "github.rerun": actions.execute_rerun,
+    "github.workflow_dispatch": dispatch.execute,
 }

@@ -1,0 +1,6 @@
+{
+  "summary": "A prompt registered with first (the hub's priority-1 order fix merge conflicts) is queued behind the prompt in delivery and ahead of the other waiting ones; an older guest refuses the field and the runner reports the order refused (ADR-1088).",
+  "parts": [
+    "contracts/guest/session-prompts.request.json"
+  ]
+}

@@ -5,6 +5,7 @@ Status: Proposed (2026-12-07); amended by [ADR-818](818-the-hub-chooses-the-subs
 stay with Anthropic" lives in the hub's decision (`agent_hub.models.access`: `walk` with `logs`, `LOGS_READ`) and in
 the runner's own check of an ordered start or resume outside Anthropic (`agent_runner.model.ordered.outside`, which
 refuses the order with `access_refused` `logs_read` and makes the claim); the runner's walk named below is gone
+Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the gate `AGENT_HUB_CAPACITY_MOVE` is removed, so §3's `outside_claims` is sent whenever the hub holds a login at the log store.
 
 - [KONZEPT](../KONZEPT.md): [§5 Punkt 2](../KONZEPT.md#k-5-b2) and [§5 Punkt 4](../KONZEPT.md#k-5-b4) (the one exception, [A24](../KONZEPT.md#a-24): the hub sees the query and relays its result), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-31](../KONZEPT.md#e-31), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no

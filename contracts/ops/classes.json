@@ -41,6 +41,7 @@
     "github.rerun": "write",
     "github.update_issue": "write",
     "github.update_pull_request": "write",
+    "github.workflow_dispatch": "write",
     "host.exec": "run",
     "host.file": "run",
     "host.applescript": "run",

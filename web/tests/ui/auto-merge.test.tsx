@@ -277,7 +277,10 @@ describe('the workgroup’s auto-merge switch', () => {
       set_at: null,
     }));
     settingsPage(t);
-    expect(await screen.findByTestId('wg-settings.auto-merge.state')).toHaveTextContent('Auto-merge is on since');
+    // without a row the hub answers on with no time: on by default, never "on since ."
+    const state = await screen.findByTestId('wg-settings.auto-merge.state');
+    expect(state).toHaveTextContent('Auto-merge is on by default.');
+    expect(state).not.toHaveTextContent('since');
     expect(screen.getByTestId('wg-settings.auto-merge.account.view')).toHaveTextContent('not offered');
     expect(screen.queryByTestId('wg-settings.auto-merge.toggle')).toBeNull();
     expect(screen.queryByTestId('wg-settings.auto-merge.account')).toBeNull();

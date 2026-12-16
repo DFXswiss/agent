@@ -1,0 +1,14 @@
+{
+  "description": "Closed list of the reasons why the hub could not order or deliver the fix of a conflict (ADR-1088 section 8, contracts/changes/PR-AUTO-FIX.md): a fork without the platform's App, the refusal of the session's own github.merge_base or github.push, no open responsible task, a wake that failed and an order the guest refused. The clients translate them; they compute none.",
+  "reasons": [
+    "fork_unwritable",
+    "branch_protected",
+    "repo_not_allowed",
+    "identity",
+    "not_connected",
+    "merge_unsupported",
+    "no_task",
+    "wake_failed",
+    "undelivered"
+  ]
+}

@@ -101,8 +101,10 @@ TOOLS: list[dict[str, Any]] = [
             '"task mode on|off --task <task_id> --mode <name>" does, with the same JSON result. The modes are listed '
             'by run with args ["modes", "list"]. Only when your user asks for it: nothing switches a mode on by itself.'
             " The mode auto_merge (also task create --auto-merge; one pull request: pr auto-merge) lets the platform, "
-            "never a session, merge the task's pull requests once every condition holds; it is never on by default, "
-            "never merges into staging or main, and a change of a protected path stays with a person."
+            "never a session, merge the task's pull requests once every condition holds; since the owner decision of "
+            "2026-12-14 the hub merges every finished pull request into develop by default, also without the mode, "
+            "unless a person set the pull request's auto-merge off or stopped the workgroup's auto-merge; it never "
+            "merges into staging or main, and a change of a protected path stays with a person."
         ),
         "inputSchema": {
             "type": "object",

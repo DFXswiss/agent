@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pull-auto-fix-put.request.json",
+  "title": "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix request",
+  "description": "Body of PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix (03-api.md section 4.6, ADR-1088 section 7, contracts/changes/PR-AUTO-FIX.md): a person with wg:write on the workgroup of the pull request's newest task link, or an admin of the organization (org:admin) while no task is linked to it, switches auto-fix of one pull request of the central state on or off; a session's request is refused (403 forbidden); while another request holds the pull request longer than 50 ms the hub answers 503 unavailable with Retry-After: 1. Exists only while the feature auto_fix_conflicts is on.",
+  "type": "object",
+  "properties": {
+    "setting": {
+      "type": "string",
+      "enum": [
+        "on",
+        "off"
+      ]
+    }
+  },
+  "required": [
+    "setting"
+  ],
+  "additionalProperties": false
+}

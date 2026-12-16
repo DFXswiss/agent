@@ -13,7 +13,6 @@ from agent_hub import signals
 from agent_hub.device import signals as device_signals
 from agent_hub.device import state
 from agent_hub.orgs import logs
-from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import signals as scheduler_signals
 from tests.platform.hub.conftest import HubDatabase, hub_db, migrated_db
 
@@ -24,7 +23,7 @@ __all__ = ["fresh_state", "hub_db", "migrated_db", "real"]
 
 @pytest.fixture(autouse=True)
 def fresh_state() -> Iterator[None]:
-    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS, platform_log.CACHE):
+    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS):
         cache.clear()
     scheduler_signals._context.clear()
     device_signals._context.clear()

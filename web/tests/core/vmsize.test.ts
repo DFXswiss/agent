@@ -122,6 +122,14 @@ describe('VM packages', () => {
     });
   });
 
+  it('names a refused value without JSON as text and cuts a long one to 40 characters', () => {
+    // JSON.stringify has no text for a symbol: the reason names it as String() does
+    expect(checkVmSize(Symbol('cores'))).toMatchObject({ ok: false, reason: 'cores not offered: Symbol(cores)' });
+    const long = 'x'.repeat(41);
+    expect(checkVmSize(long)).toMatchObject({ ok: false, reason: `cores not offered: ${'x'.repeat(37)}...` });
+    expect(checkVmSize('x'.repeat(40))).toMatchObject({ reason: `cores not offered: ${'x'.repeat(40)}` });
+  });
+
   it.each([
     [LOW, GIB * LOW + 1],
     [HIGH, `${GIB * HIGH - 1}GiB`],

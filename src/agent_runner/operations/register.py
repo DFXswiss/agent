@@ -45,10 +45,22 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   and for a `web.request` whether its body carries the review marker (`review_once.web_facts`), in plaintext, only
   towards a hub with `limits.api` 3 or more (`review_facts`, `review_once.hub_takes_facts`): the hub refuses on these
   facts (`review_duplicate`), and it refuses such a type without them;
+- `merge_release` (ADR-695 addendum of 2026-12-14): for a `github.merge` that passed the local checks, whether its base
+  or head is a release branch, measured from the branches its pre-check read (`github.merge_release.BRANCHES`) against
+  the names the hub sends (`release_names`, `github.merge_release.release_facts`), in plaintext, only towards a hub
+  that sends them (`limits.api` 5): the hub refuses on these facts (`merge_release_base`) and refuses a merge without
+  them.
 - `mac_booking` (ADR-1106): for a `mac.request` that passed the local checks, its duration in plaintext
   (`{duration_minutes}`), only towards a hub that decides bookings (`mac_facts`, `hub_books_macs`: its desired state
   carries `mac_bookings`). The hub's answer then names the booking order (`mac_booking`, `Decision.mac_booking`) of a
   `mac.request` or `mac.release`, which the pipeline keeps with the checks (`MAC_BOOKING`) for the executor.
+- `dispatch_pull` (ADR-1259 section 3, rule E-76): for a `github.workflow_dispatch` that passed the local checks, the
+  workgroup's current epoch, the link tags of the open pull requests of its branch and the fact `workflow` (the file
+  on the head against the default branch: `same`, `changed`, `new`) that its pre-check read
+  (`github.dispatch_facts.registration`), only towards a hub with `limits.api` 4 or more (`dispatch_facts`,
+  `dispatch_facts.hub_takes_facts`). The hub decides from its own links of the task whether the branch belongs to one
+  of them and whether the workflow may run, and answers the tag it matched (`dispatch_pull`, `Decision.dispatch_pull`),
+  which the pipeline keeps with the checks for the executor, or the reason of its refusal (`Decision.dispatch_refused`).
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
@@ -79,7 +91,8 @@ from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, label_ci, review_once
+from agent_runner.github import dispatch_facts as dispatch_pull
+from agent_runner.github import identity, label_ci, merge_release, review_once
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import contentfree, records
@@ -167,6 +180,12 @@ class Decision:
     """`milestone.*` (ADR-1049 section 8): the hub's answer, the result the executor returns (or its error)."""
     mac_booking: dict[str, Any] | None = None
     """`mac.request` / `mac.release` (ADR-1106): the hub's booking order, which the executor carries out."""
+    dispatch_pull: str | None = None
+    """`github.workflow_dispatch` (ADR-1259 section 3): the link tag of the task's pull request the hub matched, which
+    the executor carries out (`github.dispatch_facts.carried_out`)."""
+    dispatch_refused: str | None = None
+    """A refusal of `github.workflow_dispatch` by check H4c: the hub's reason (`dispatch_pull: {refused}`), whose
+    sentence the session reads (`github.dispatch_facts.sentence`)."""
 
 
 async def attribution(context: Any, session: Any, operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -237,13 +256,17 @@ async def build(
     label_facts: bool = False,
     review_facts: bool = False,
     mac_facts: bool = False,
+    release_names: tuple[frozenset[str], frozenset[str]] | None = None,
     github_api_url: str | None = None,
+    dispatch_facts: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
     (`github.review_once.hub_takes_facts`); `mac_facts`: the hub decides bookings of dedicated Macs
-    (`hub_books_macs`); `github_api_url`: the runner's configured GitHub API, whose host the review facts of a
-    `web.request` count as GitHub's (`review_once.github_hosts`)."""
+    (`hub_books_macs`); `release_names`: the release branches the hub sends (`github.merge_release.release_names`),
+    with which a `github.merge` names `merge_release`; `github_api_url`: the runner's configured GitHub API, whose host
+    the review facts of a `web.request` count as GitHub's (`review_once.github_hosts`); `dispatch_facts`: the hub takes
+    `dispatch_pull` (`github.dispatch_facts.hub_takes_facts`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -307,17 +330,37 @@ async def build(
             body["params_event"] = sealed
             return Built(body=body, size_exceeded=False, key_conflict=True)
         body.update({"local_check": "passed", "dedupe": slot})
-        facts = label_ci.web_facts(params).registration() if op.type == label_ci.WEB else noted.get(label_ci.DATA)
-        if label_facts and isinstance(facts, Mapping) and op.type in label_ci.HUB_TYPES:
-            body[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
+        body.update(hub_facts(op.type, params, noted, label_facts=label_facts, release_names=release_names))
         reviews = review_field(op.type, params, noted, workgroup_key=key, epoch=epoch, github_api_url=github_api_url)
         body.update(reviews if review_facts else {})
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
         body.update(mac_field(op.type, params) if mac_facts else {})
-        body.update(milestone_fields(op.type, params, workgroup_key=key, epoch=epoch))
+        body.update(
+            milestone_fields(op.type, params, workgroup_key=key, epoch=epoch)
+            | dispatch_fields(op.type, params, noted, workgroup_key=key, epoch=epoch, enabled=dispatch_facts)
+        )
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
+
+
+def hub_facts(
+    op_type: str,
+    params: Mapping[str, Any],
+    noted: Mapping[str, Any],
+    *,
+    label_facts: bool,
+    release_names: tuple[frozenset[str], frozenset[str]] | None,
+) -> dict[str, Any]:
+    """The facts a checked registration names in plaintext for the hub's refusals (module docstring): `label_ci` of a
+    type that sets labels (`label_facts`) and `merge_release` of a `github.merge` (`release_names`)."""
+    found: dict[str, Any] = {}
+    facts = label_ci.web_facts(params).registration() if op_type == label_ci.WEB else noted.get(label_ci.DATA)
+    if label_facts and isinstance(facts, Mapping) and op_type in label_ci.HUB_TYPES:
+        found[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
+    if release_names is not None and op_type == merge_release.TYPE:
+        found[merge_release.FACTS] = merge_release.release_facts(noted.get(merge_release.BRANCHES), release_names)
+    return found
 
 
 def review_field(
@@ -413,6 +456,32 @@ def milestone_fields(op_type: str, params: Mapping[str, Any], *, workgroup_key: 
     return {}
 
 
+def dispatch_fields(
+    op_type: str,
+    params: Mapping[str, Any],
+    noted: Mapping[str, Any],
+    *,
+    workgroup_key: bytes,
+    epoch: int,
+    enabled: bool,
+) -> dict[str, Any]:
+    """`dispatch_pull` of a checked `github.workflow_dispatch` towards a hub that takes it (`enabled`; ADR-1259 section
+    3; empty otherwise and for every other type): the link tags of the pull requests its pre-check read (`noted`, the
+    pre-check data) under the workgroup's current key."""
+    pulls = noted.get(dispatch_pull.DATA)
+    if not enabled or op_type != dispatch_pull.TYPE or not isinstance(pulls, list):
+        return {}
+    workflow = noted.get(dispatch_pull.WORKFLOW)
+    facts = dispatch_pull.registration(
+        str(params["repo"]),
+        pulls,
+        workgroup_key=workgroup_key,
+        epoch=epoch,
+        workflow=workflow if isinstance(workflow, str) else None,
+    )
+    return {dispatch_pull.DATA: facts}
+
+
 def _uuid(value: object) -> str:
     if not isinstance(value, str) or not UUID_RE.fullmatch(value):
         raise ValueError("uuid")
@@ -435,6 +504,7 @@ DECISION_FIELDS = frozenset(
         "child_vm_cpus",
         "milestone",
         MAC_BOOKING,
+        dispatch_pull.DATA,
     }
 )
 ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original"}
@@ -503,6 +573,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_vm_cpus=cpus,
             milestone=None if milestone is None else dict(milestone),
             mac_booking=booked,
+            dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),
         )
     if state == "duplicate":
         original = data.get("original")
@@ -518,9 +589,11 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             original_result_event_id=None if event_id is None else _uuid(event_id),
         )
     code = data.get("error_code")
-    if set(data) - {"state", "replayed", "error_code"} or not isinstance(code, str) or not CODE_RE.fullmatch(code):
+    fields = {"state", "replayed", "error_code", dispatch_pull.DATA}
+    if set(data) - fields or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
-    return Decision(str(state), error_code=known_code(code))
+    refused = dispatch_pull.parse_refused(data.get(dispatch_pull.DATA))
+    return Decision(str(state), error_code=known_code(code), dispatch_refused=refused)
 
 
 class Registrar:

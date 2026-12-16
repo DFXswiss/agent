@@ -124,11 +124,13 @@ def connection(ops: Ops) -> Any:
 
 def clone(ops: Ops, task: str, prefix: str) -> str:
     """A copy of `task` under an ID that starts with `prefix` (8 hex digits) and the next number, without sessions: the
-    tasks a test makes share the prefix of their creation time (UUIDv7, 65.536 s per prefix)."""
+    tasks a test makes share the prefix of their creation time (UUIDv7, 65.536 s per prefix). The copy takes a rank of
+    its own (the trigger `task_rank_assign`): a copied rank breaks `task_rank_unique` of migration
+    `20261214072649_boards`."""
     copy = f"{prefix}-0000-7000-8000-{new_id()[-12:]}"
     ops.desk.execute(
         "INSERT INTO hub.task SELECT (jsonb_populate_record(NULL::hub.task, to_jsonb(t)"
-        " || jsonb_build_object('id', %s::text, 'number', NULL))).* FROM hub.task t WHERE t.id = %s",
+        " || jsonb_build_object('id', %s::text, 'number', NULL, 'rank', NULL))).* FROM hub.task t WHERE t.id = %s",
         copy,
         task,
     )
@@ -314,6 +316,34 @@ def answer_of(ops: Ops, repo_id: str, number: int = 1) -> dict[str, Any]:
         found = tasks.responsible(conn, ops.scene.org, [pull])[pull]
     assert found is not None
     return found
+
+
+def _reads(plan: Any, table: str) -> int:
+    """The nodes of an `EXPLAIN (FORMAT JSON)` plan that read `table`."""
+    if isinstance(plan, list):
+        return sum(_reads(item, table) for item in plan)
+    if isinstance(plan, dict):
+        own = 1 if plan.get("Relation Name") == table else 0
+        return own + sum(_reads(value, table) for value in plan.values() if isinstance(value, (dict, list)))
+    return 0
+
+
+def test_the_rules_read_the_rows_of_a_pull_request_once(ops: Ops) -> None:
+    """ADR-1191 section 6: the statement of the responsible task reads the rows of a pull request in one node for all
+    three rules (`created`, `working`, `title`), not once per rule - a page of 1,000 pull requests read them three times
+    each since #1167 and took 123-158 ms. The answer stays the rule's."""
+    first, _ = ops.session()
+    second = clone(ops, first, "0bbbbbbb")
+    repo_id = repo(ops, REPO.lower())
+    link(ops, repo_id, 1, first, role="pushed", at=0)
+    link(ops, repo_id, 1, second, role=None, at=1)
+    params = {"org": ops.scene.org, "repos": [UUID(repo_id)], "numbers": [1]}
+    with connection(ops) as conn:
+        row = conn.execute("EXPLAIN (FORMAT JSON) " + tasks.RESPONSIBLE, params).fetchone()
+    assert row is not None
+    assert _reads(row[0], "core_pull_task") == 1
+    found = answer_of(ops, repo_id)
+    assert (found["task_id"], found["via"], found["role"]) == (first, "working", "pushed")
 
 
 def test_a_newer_read_only_row_does_not_win_over_the_pusher(ops: Ops) -> None:

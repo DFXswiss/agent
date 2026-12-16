@@ -1,0 +1,14 @@
+{
+  "prices": [
+    {
+      "tier": "team_standard",
+      "monthly_price_micro_usd": 30000000
+    }
+  ],
+  "assignments": [
+    {
+      "subscription_id": "01a26000-0000-7000-8000-00000000000a",
+      "tier": "team_standard"
+    }
+  ]
+}

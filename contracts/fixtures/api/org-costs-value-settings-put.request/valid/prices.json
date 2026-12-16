@@ -1,0 +1,12 @@
+{
+  "prices": [
+    {
+      "tier": "max_20x",
+      "monthly_price_micro_usd": 200000000
+    },
+    {
+      "tier": "pro",
+      "monthly_price_micro_usd": null
+    }
+  ]
+}

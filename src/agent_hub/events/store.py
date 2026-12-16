@@ -45,7 +45,7 @@ are created if missing and locked in sorted order (no deadlock between two calls
 repeated under that lock (a concurrent identical submission that committed meanwhile is a replay, not a unique
 violation), every new event gets `scope_seq = seq + 1` by `UPDATE ... RETURNING` (gapless per scope: a rollback undoes
 the increment), the extracted columns of 02-data-model.md section 2.3, the audit row `event.append` (metadata only;
-not for the session's own output kinds, which the audit job summarises: `agent_hub.audit.eventbatch`)
+not for the kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`, which the audit job summarises)
 and a `pg_notify` on `agent_hub.events.notify.CHANNEL` (delivered by PostgreSQL only at commit). Last, the registered
 post-processors run in the same transaction (`agent_hub.events.hooks`). After the commit the caller passes the result
 to `agent_hub.events.notify.announce` (live frames, device hints and the internal signal `event.appended`).
@@ -451,7 +451,7 @@ def _store(connection: Connection, item: _Checked, *, now: datetime, origin_seq:
             now,
         ),
     )
-    if kind in BATCHED_KINDS:  # the session's own output is summarised by the audit job (ADR-063 section 4)
+    if kind in BATCHED_KINDS:  # summarised by the audit job (ADR-063 section 4)
         deferred()
     else:
         append_audit(

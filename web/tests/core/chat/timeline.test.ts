@@ -14,7 +14,9 @@ import {
   sessionMeta,
   sessionTree,
 } from '../../../src/core/sessions/tree';
+import type { PlatformConfig } from '../../../src/core/config/check';
 import { createStore } from '../../../src/core/store';
+import { setConfig } from '../../../src/core/store/slices/config';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { setPage } from '../../../src/core/store/slices/pages';
 import { pagesKey } from '../../../src/core/tasks/pages';
@@ -408,6 +410,24 @@ describe('timeline boundary', () => {
     // the session chat has a boundary of its own
     setPage(store, pagesKey(chatList(ORG, WG, TASK, MAIN)), { status: 'ready', before: 100 });
     expect(selectTimeline(WG, TASK, MAIN)(store.getState())).toEqual([]);
+  });
+
+  it('follows the boundary of the list that names the kinds of a feature the hub has on (ADR-1088)', () => {
+    const store = createStore();
+    putTasks(store, [task()]);
+    putEvents(store, WG, [event(1, 'prompt'), event(5, 'prompt')]);
+    const on = { features: { auto_fix_conflicts: true } } as unknown as PlatformConfig;
+    setConfig(store, on);
+    const select = selectTimeline(WG, TASK);
+    const keys = () =>
+      select(store.getState())
+        .filter((item) => item.source === 'event')
+        .map((item) => item.key);
+    // the list without the feature's kind is not the one the chat reads on this hub
+    setPage(store, pagesKey(chatList(ORG, WG, TASK)), { status: 'ready', before: 3 });
+    expect(keys()).toEqual(['e1', 'e5']);
+    setPage(store, pagesKey(chatList(ORG, WG, TASK, undefined, on)), { status: 'ready', before: 3 });
+    expect(keys()).toEqual(['e5']);
   });
 });
 

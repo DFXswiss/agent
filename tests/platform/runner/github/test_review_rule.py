@@ -25,10 +25,15 @@ FABLE = "claude-fable-5-2"
 SHIPPED = json.loads(approval_policy.PATH.read_text("utf-8"))
 
 
-def second(defects: int = 0, model: str = FABLE, schema: str = "a38-review/v2") -> dict[str, Any]:
-    """A second-run comment whose machine block carries `defects` and the pass lanes of `model`."""
+def second(
+    defects: Any = 0, model: str = FABLE, schema: str = "a38-review/v2", head: str | None = HEAD
+) -> dict[str, Any]:
+    """A second-run comment whose machine block carries `defects`, the pass lanes of `model` and `head` (none: None)."""
     lanes = [{"id": lane, "result": "pass", "model_number": model} for lane in ("conformity-b", "logic-b")]
-    block = json.dumps({"schema": schema, "defects": defects, "lanes": lanes})
+    found: dict[str, Any] = {"schema": schema, "defects": defects, "lanes": lanes}
+    if head is not None:
+        found["head"] = head
+    block = json.dumps(found)
     return {"body": f"<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n<!-- /A38-REVIEW:v1 -->"}
 
 
@@ -58,7 +63,7 @@ def test_an_unreadable_ancestry_refuses_as_unreadable_and_reports_unread(second:
     unavailable = [review_rule.ANCESTRY_UNAVAILABLE]
     reviews = review_rule.Reviews(review_rule.review1_of(None, unavailable), "clean")
     if second == review_rule.ANCESTRY_UNAVAILABLE:
-        reviews = review_rule.Reviews("ok", review_rule.review2_of(second, None, FABLE))
+        reviews = review_rule.Reviews("ok", review_rule.review2_of(second, None, FABLE, head=HEAD))
     assert review_rule.code(reviews) == "review_unreadable"
     assert review_rule.refusal_text("review_unreadable").startswith("review_rule=review_unreadable: ")
     assert "unread" in review_rule.report(reviews).values()
@@ -79,12 +84,19 @@ def test_an_unreadable_ancestry_refuses_as_unreadable_and_reports_unread(second:
         ("absent", None, FABLE, "missing"),
         (STALE, None, FABLE, "stale"),
         ("review ancestry unavailable", None, FABLE, "unread"),
+        # the one rule of github.merge and auto-merge: exactly the head, the integer defects 0
+        ("clear", second(head=OLD), FABLE, "stale"),  # an older head the guard lets cover the head
+        ("clear", second(head=HEAD.upper()), FABLE, "clean"),
+        ("clear", second(head=None), FABLE, "missing"),
+        ("clear", second(False), FABLE, "missing"),  # `false == 0` in Python: no result
+        ("clear", second(0.0), FABLE, "missing"),
+        ("clear", second(2, head=OLD), FABLE, "defects"),  # defects stay defects, whichever head
     ],
 )
 def test_review_2_is_the_guards_newest_second_run_judged_strictly(
     status: str, comment: Any, model: str | None, expected: str
 ) -> None:
-    assert review_rule.review2_of(status, comment, model) == expected
+    assert review_rule.review2_of(status, comment, model, head=HEAD) == expected
 
 
 @pytest.mark.parametrize(
@@ -300,15 +312,15 @@ def na_second() -> dict[str, Any]:
     `evidence` only, no model number (docs/a38.md, `agent_cli.a38_review._NA_KEYS`)."""
     evidence = f"markdown-only rebase, previously approved at {OLD}"
     lanes = [{"id": lane, "result": "n_a", "evidence": evidence} for lane in ("conformity-b", "logic-b")]
-    block = json.dumps({"schema": "a38-review/v2", "defects": 0, "lanes": lanes})
+    block = json.dumps({"schema": "a38-review/v2", "defects": 0, "head": HEAD, "lanes": lanes})
     return {"body": f"<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n<!-- /A38-REVIEW:v1 -->"}
 
 
 def test_an_n_a_review_2_names_no_model_and_is_refused_with_a_sentence_that_says_so() -> None:
     """A valid `n_a` Review 2 has no pass lane and its lanes carry no model number: where the base names a model it does
     not count (fail closed), and the refusal asks for pass lanes of that model; a base without a model takes it."""
-    assert review_rule.review2_of("clear", na_second(), FABLE) == "model"
-    assert review_rule.review2_of("clear", na_second(), None) == "clean"
+    assert review_rule.review2_of("clear", na_second(), FABLE, head=HEAD) == "model"
+    assert review_rule.review2_of("clear", na_second(), None, head=HEAD) == "clean"
     text = review_rule.refusal_text("review2_model", FABLE)
     assert "n_a review" in text
     assert "with pass lanes" in text

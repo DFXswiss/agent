@@ -260,7 +260,7 @@ def test_the_rule_table_covers_every_type_with_the_contract_keys() -> None:
     assert set(checks.TYPES) == {entry["type"] for entry in INDEX["types"]}
     for op_type, rule in checks.TYPES.items():
         schema = OBJECTS["params_" + op_type.replace(".", "_")]
-        if "$ref" in schema:  # the empty object (`github.request_connection`)
+        if "$ref" in schema and "properties" not in schema:  # the empty object (`github.request_connection`)
             assert rule.fields == {}
             assert rule.required == ()
             continue
@@ -496,6 +496,22 @@ def test_without_settings_no_branch_is_protected(op_type: str) -> None:
     assert checked["branch"] == "main"
 
 
+@pytest.mark.parametrize(
+    ("op_type", "branch"),
+    [
+        (op_type, branch)
+        for op_type in ("github.create_branch", "github.commit", "github.push", "github.rebase")
+        for branch in ("staging", "main", "refs/heads/staging")
+    ],
+)
+def test_the_release_branches_are_refused_to_every_write_once_protected(op_type: str, branch: str) -> None:
+    """ADR-695 addendum of 2026-12-14, point 5: a workgroup that protects `staging` and `main` gets every write onto
+    them refused (`branch_protected`) - a branch, a commit, a push and a rebase of the branch; without the setting only
+    GitHub's own protection stops them (`test_without_settings_no_branch_is_protected`)."""
+    settings = replace(SETTINGS, protected_branches=("staging", "main"))
+    assert refused(op_type, with_(op_type, branch=branch), settings=settings).code == "branch_protected"
+
+
 def test_a_protected_base_or_a_nested_release_branch_is_fine() -> None:
     checks.check(request("github.create_pull_request", with_("github.create_pull_request", base="main")))
     checks.check(request("github.create_branch", with_("github.create_branch", branch="release/1/hotfix")))
@@ -702,8 +718,16 @@ def test_check_order_gives_the_first_failing_code() -> None:
 
 
 def test_check_failures_build_the_error_object() -> None:
-    assert CheckFailed("x").error() == {"code": "upstream_error"}  # nothing outside the closed list
-    assert CheckFailed("timeout", message="non-ASCII ü").error() == {"code": "timeout"}
+    assert CheckFailed("x").error() == {  # nothing outside the closed list, and always a message
+        "code": "upstream_error",
+        "message": "The operation was refused with the code upstream_error; nothing was done.",
+    }
+    # a message outside the contract keeps its words (ADR-1145 addendum of 2026-12-15)
+    assert CheckFailed("timeout", message="non-ASCII ü").error() == {"code": "timeout", "message": "non-ASCII ?"}
+    assert CheckFailed("params_invalid", message="Ungültige Parameter").error() == {
+        "code": "params_invalid",
+        "message": "Ung?ltige Parameter",
+    }
     failed = CheckFailed("params_invalid", pointers=[f"/p/{n}" for n in range(40)], message="M.")
     assert failed.error() == {"code": "params_invalid", "message": "M.", "pointers": [f"/p/{n}" for n in range(32)]}
 

@@ -175,6 +175,10 @@
           "type": "boolean",
           "description": "the cost monitoring of ADR-1010 (contracts/changes/COST-MON.md); absent from a hub before it, which a client reads as off"
         },
+        "ai_value": {
+          "type": "boolean",
+          "description": "the AI value overview of ADR-1164 (contracts/changes/AI-VALUE.md); absent from a hub before it, which a client reads as off"
+        },
         "multi_agent": {
           "type": "boolean",
           "description": "ADR-1027: the agent programs, provider families and access kinds of a task; absent from a hub before that feature, which has only the first agent program"
@@ -186,6 +190,10 @@
         "direct_messages": {
           "type": "boolean",
           "description": "ADR-1050 (contracts/changes/DIRECT-MESSAGES.md): the routes /v1/direct-messages... exist; absent from a hub older than the feature, which a client reads as off"
+        },
+        "auto_fix_conflicts": {
+          "type": "boolean",
+          "description": "ADR-1088 (contracts/changes/PR-AUTO-FIX.md): the hub orders the fix of a merge conflict as priority 1; the routes /v1/orgs/{org}/pulls/auto-fix, /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix and /v1/device/fix-orders and every auto_fix field exist; absent from a hub older than the feature, which a client reads as off"
         },
         "milestones": {
           "type": "boolean",
@@ -214,6 +222,14 @@
         "device_capacity_charts": {
           "type": "boolean",
           "description": "08-monitoring.md section 6.3 (contracts/changes/DEVICE-CAPACITY.md): the routes GET /v1/monitoring/capacity and GET /v1/monitoring/runner-usage exist and the monitoring page shows their two charts; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pulls_stale_by_person": {
+          "type": "boolean",
+          "description": "contracts/changes/PR-STALE-BY-PERSON.md: the rows of a workgroup's pull-request links carry the hub's responsible person (person_id) and the first page of its open list stale_people, the open pull requests older than 24 hours per responsible person; absent from a hub older than the feature, which a client reads as off"
+        },
+        "start_device_capacity": {
+          "type": "boolean",
+          "description": "ADR-1291 (contracts/changes/START-DEVICE-CAPACITY.md): the route GET /v1/monitoring/runner-hours exists, the start page shows the chart Net free over time of the devices below the one of the subscriptions and the hourly charts of the used device capacity, which the monitoring page shows too; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

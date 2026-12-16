@@ -66,6 +66,7 @@ FORBIDDEN_GROUPS = {
         "github.update_issue",
         "github.update_pull_request",
         "github.rerun",
+        "github.workflow_dispatch",
         "github.create_branch",
     ],
     "workspace writes": ["github.commit", "github.push", "github.rebase", "github.merge_base"],

@@ -170,6 +170,19 @@
               "additionalProperties": false
             }
           ]
+        },
+        "dispatch_pull": {
+          "type": "object",
+          "description": "github.workflow_dispatch (ADR-1259 section 3, rule E-76), only to a registration that named dispatch_pull: the tag of the registration that the hub matched with one of its own links of the task (hub.pr_link, under the registration's epoch); the device carries out only a dispatch whose answer names one of the tags it reported, and fails it upstream_error (decision_missing) otherwise. Absent while no tag matches any more (a repetition after the link was removed)",
+          "properties": {
+            "tag": {
+              "$ref": "../common.json#/$defs/b64u_32"
+            }
+          },
+          "required": [
+            "tag"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -228,6 +241,24 @@
         },
         "replayed": {
           "type": "boolean"
+        },
+        "dispatch_pull": {
+          "type": "object",
+          "description": "github.workflow_dispatch rejected rights_denied by check H4c (ADR-1259 section 3, rule E-76), also on a repetition: the reason, so the session reads its sentence - not_own (no tag of the registration is a link of the task under its epoch), workflow_changed or workflow_new (the registration's fact workflow); the hub checks the fact before the tags",
+          "properties": {
+            "refused": {
+              "type": "string",
+              "enum": [
+                "not_own",
+                "workflow_changed",
+                "workflow_new"
+              ]
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

@@ -204,6 +204,68 @@ describe('workgroup screen', () => {
     expect(await screen.findByTestId('workgroups.placement.vm_per_task')).toBeChecked();
   });
 
+  it("lets an admin change the size of the workgroup's session VM and sends it only when changed (ADR-1085 D5)", async () => {
+    const { w, one } = await wgWorld();
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({ devices: [], placement: null, session_vm_cpus: 4 }));
+    w.client.on(`PUT /v1/workgroups/${one}/placement`, (body) => ({ placement: null, ...(body as object) }));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    await waitFor(() => expect(within(row()).getByTestId('workgroups.item.placement')).toBeVisible());
+    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
+    const select = await screen.findByTestId<HTMLSelectElement>('workgroups.placement.session-vm-cpus');
+    expect(select.value).toBe('4');
+    // chosen and chosen back: the size the hub has, so nothing of it is sent
+    fireEvent.change(select, { target: { value: '8' } });
+    fireEvent.change(select, { target: { value: '4' } });
+    fireEvent.click(screen.getByTestId('workgroups.placement.save'));
+    await waitFor(() => expect(screen.queryByTestId('workgroups.placement')).toBeNull());
+    expect(w.client.of(`PUT /v1/workgroups/${one}/placement`).at(-1)!.body).toEqual({
+      device_id: null,
+      vm_id: null,
+      vm_per_task: false,
+    });
+    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
+    const again = await screen.findByTestId<HTMLSelectElement>('workgroups.placement.session-vm-cpus');
+    fireEvent.change(again, { target: { value: '8' } });
+    expect(again.value).toBe('8');
+    fireEvent.click(screen.getByTestId('workgroups.placement.save'));
+    await waitFor(() => expect(screen.queryByTestId('workgroups.placement')).toBeNull());
+    expect(w.client.of(`PUT /v1/workgroups/${one}/placement`).at(-1)!.body).toEqual({
+      device_id: null,
+      vm_id: null,
+      vm_per_task: false,
+      session_vm_cpus: 8,
+    });
+  });
+
+  it("shows a member the size of the workgroup's session VM without a choice", async () => {
+    const { w } = await wgWorld({ as: 'bob' });
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({
+      devices: [],
+      placement: null,
+      session_vm_cpus: 2,
+    }));
+    mount(w, at, `/o/${w.org}/workgroups`);
+    fireEvent.click(screen.getByTestId('workgroups.placement.open'));
+    expect(await screen.findByTestId('workgroups.placement.session-vm-cpus.shown')).toHaveTextContent(/2/);
+    expect(screen.queryByTestId('workgroups.placement.session-vm-cpus')).toBeNull();
+  });
+
+  it('offers an admin no size while the hub names none (an older hub)', async () => {
+    const { w, one } = await wgWorld();
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({ devices: [], placement: null }));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
+    await screen.findByTestId('workgroups.placement.vm_per_task');
+    expect(screen.queryByTestId('workgroups.placement.session-vm-cpus')).toBeNull();
+    expect(screen.queryByTestId('workgroups.placement.session-vm-cpus.shown')).toBeNull();
+  });
+
   it('says why an outdated VM waits and requests its switch by hand (ADR-093)', async () => {
     const { w, one } = await wgWorld();
     const { dev1 } = w.others;

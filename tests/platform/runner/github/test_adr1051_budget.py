@@ -77,6 +77,7 @@ def test_every_request_of_a_type_that_writes_is_in_the_write_lane() -> None:
         "github.rerun",
         "github.update_issue",
         "github.update_pull_request",
+        "github.workflow_dispatch",
     } == quota.WRITE_KINDS
 
 

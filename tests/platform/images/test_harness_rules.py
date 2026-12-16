@@ -83,6 +83,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-552
     "github.get_job_logs": ({"repo", "number"}, set()),
     "github.rerun": ({"repo", "run_id"}, set()),
+    # ADR-1259
+    "github.workflow_dispatch": ({"repo", "workflow", "ref"}, {"inputs"}),
     # CFP-01 (ADR-524)
     "cloudflare.pages_deploy": (
         {"project", "branch", "commit_hash", "commit_message", "dir"},
@@ -182,9 +184,11 @@ MANDATORY = [
     "so a VM of 12 cores has 24 GiB RAM.",
     "The sizes depend on the class of the device the VM runs on",
     "a refused size names the device's class and its sizes.",
-    "as is any other number of cores (3, for example)",
+    "Any other number of cores (3, for example)",
     "`agent-resources: cpus=8`",
-    "A start of a VM with neither is refused with `vm_size_invalid`",
+    # KONZEPT E-84 point 2, owner decision of 2026-12-15: no size and no declaration is 1 core, never a refusal
+    "Without a size and without a declaration you get 1 core (2 GiB RAM, 15 GiB disk)",
+    "is refused at once with `vm_size_invalid`.",
     "type `workvm.request` only with `scope` `session` when you are",
     "a subagent that needs its own VM",
     "The work VM is temporary",
@@ -362,6 +366,10 @@ MANDATORY = [
     "Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure),"
     " and re-run a run of your pull request with `github.rerun`",
     "the logs and the re-run need a sign-in at GitHub, so never ask a person for them.",
+    # ADR-1259: an artefact only a workflow produces comes from an allowed workflow on the pull request's branch
+    "started with `github.workflow_dispatch` on your pull request's branch, never from a work VM",
+    "never one whose name holds deploy, release, prd, prod, production or publish, and never a dispatch on develop,"
+    " staging, main or master, a `refs/`, `heads/`, `tags/` or `remotes/` name or a SHA",
     # ADR-692: the repository re-runs a run held for Review 1 itself, a limited number of times
     "Never re-run a run held for Review 1: the repository re-runs it itself once the Review 1 comment of its head"
     " exists",

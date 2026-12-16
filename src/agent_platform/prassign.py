@@ -1,14 +1,18 @@
-"""`pr assign`: the responsible person of a task's pull request, set by hand (contracts/changes/PR-AGE-RESPONSIBLE.md).
+"""`pr assign`: the responsible person of a task's pull request, set by hand (contracts/changes/PR-AGE-RESPONSIBLE.md;
+the web client's `setAssignee` in `web/src/core/pulls/links.ts` and "Responsible" in the details of a row of the pulls
+screen).
 
     pr assign --task <task> --pr <owner/name#n | address | n> --assignee <user id | me>
     pr assign --task <task> --pr <owner/name#n | address | n> --as-task
 
 The link is found as `pr auto-merge` finds it (`automerge.task_link`: its tag under every epoch the user holds of the
-task's workgroup, a bare number among the task's own links). The tool sends `PUT /v1/workgroups/{wg}/pr-links/{epoch}/
-{tag}/assignee` `{assignee_id}` (`task:write`): a user ID - `me` is the user's own - or, with `--as-task`, null, so the
-link follows the responsible person of its task again. The hub checks that the person is an active user member of the
-organization (`400 request_invalid` otherwise) and answers `{assignee_id}`, the person the link holds now; the tool
-checks that answer and decides nothing itself.
+task's workgroup, a bare number among the task's own links). The person is a user member of the task's organization -
+`me` is the user's own - checked against the organization's log before anything is sent (`invalid_argument` with
+`reason: assignee_unknown` otherwise, as the web client offers only the members; `tickets.assignee_id`). The tool sends
+`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` `{assignee_id}` (`task:write`): that user ID or, with
+`--as-task`, null, so the link follows the responsible person of its task again. The hub checks the person once more
+(`400 request_invalid`) and answers `{assignee_id}`, the person the link holds now; the tool checks that answer (null or
+a user ID, nothing else) and decides nothing itself.
 """
 
 from __future__ import annotations
@@ -16,27 +20,24 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from agent_platform import automerge, pulls, weblinks
+from agent_platform import automerge, pulls, tickets, weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
+from agent_platform.orgs import find_org
 from agent_runner.crypto.ids import is_uuid7
 
 
-def person_of(account: Account, value: str | None) -> str | None:
-    """`--assignee`: a user ID, or `me`; None for `--as-task`."""
-    if value is None:
-        return None
-    return account.user_id if value == "me" else uuid_argument(value)
-
-
 def pr_assign(account: Account, task: str, ref: str, assignee: str | None) -> dict[str, Any]:
-    """Set the responsible person of the task's link to the pull request (module docstring)."""
+    """Set the responsible person of the task's link to the pull request (module docstring; `assignee` None: as the
+    task again)."""
     task = uuid_argument(task)
     link = automerge.task_link(account, task, ref)
+    org = str(link.get("org_id") or find_org(account, str(link["wg_id"])))
+    person = tickets.assignee_id(account, org, assignee)
     target = f"/v1/workgroups/{segment(link['wg_id'])}/pr-links/{link['epoch']}/{segment(link['tag'])}/assignee"
-    answer = account.call("PUT", target, {"assignee_id": assignee})
+    answer = account.call("PUT", target, {"assignee_id": person})
     if not isinstance(answer, dict) or set(answer) != {"assignee_id"}:
         raise unverified("response_invalid")
     held = answer["assignee_id"]
@@ -44,7 +45,7 @@ def pr_assign(account: Account, task: str, ref: str, assignee: str | None) -> di
         raise unverified("response_invalid")
     return {
         "task_id": task,
-        "url": weblinks.task_url(account, link.get("org_id"), task),
+        "url": weblinks.task_url(account, org, task),
         "wg_id": link["wg_id"],
         "repo": link["repo"],
         "number": link["number"],
@@ -56,7 +57,7 @@ def pr_assign(account: Account, task: str, ref: str, assignee: str | None) -> di
 
 
 def _assign(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return pr_assign(account, args.task, args.pr, person_of(account, args.assignee))
+    return pr_assign(account, args.task, args.pr, args.assignee)
 
 
 def register(tree: Tree) -> None:
@@ -69,7 +70,7 @@ def register(tree: Tree) -> None:
         " (the task's responsible person)",
         writes=True,
         example="agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>",
-        words="zuständig verantwortlich person zuweisen pullrequest responsible assign assignee owner as task",
+        words="zuständig verantwortlich person zuweisen pullrequest responsible assign assignee owner as task member",
         then="agent-platform pr list --task <task_id>",
     )
     sub.add_argument("--task", required=True, help="the task the pull request is linked to")

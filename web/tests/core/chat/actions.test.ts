@@ -11,6 +11,9 @@ import {
   openChat,
   sendPrompt,
 } from '../../../src/core/chat/actions';
+import type { PlatformConfig } from '../../../src/core/config/check';
+import { PR_FIX_INSTRUCTION } from '../../../src/core/chat/fixInstruction';
+import { setConfig } from '../../../src/core/store/slices/config';
 import { NEWEST } from '../../../src/core/net/pages';
 import { isShown, noteSkipped, refreshShown } from '../../../src/core/store/focus';
 import { selectPages } from '../../../src/core/tasks/pages';
@@ -43,6 +46,22 @@ describe('loadChat', () => {
     noteSkipped(t.store, TASK, null);
     await loadChat(t.context, TASK);
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(2);
+  });
+
+  it('names the chat kind of a feature only to a hub that has it on (ADR-1088)', async () => {
+    const t = await taskWorld();
+    const on = { features: { auto_fix_conflicts: true } } as unknown as PlatformConfig;
+    setConfig(t.store, on);
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+    await loadChat(t.context, TASK);
+    const pull = new URL(t.client.of(`GET /v1/scopes/${t.wg}/events`)[0]!.target, 'https://h');
+    expect(pull.searchParams.get('kinds')).toBe([...CHAT_KINDS, PR_FIX_INSTRUCTION].join(','));
+    expect(chatList(t.org, t.wg, TASK, SESSION, on).query).toEqual({
+      kinds: [...CHAT_KINDS, PR_FIX_INSTRUCTION],
+      task: TASK,
+      session: SESSION,
+    });
   });
 
   it('records the code of a failed newest page', async () => {

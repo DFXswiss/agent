@@ -905,9 +905,8 @@ The final pre-transition read uses the same wait when it is unknown.
 This feature changes readiness only; it creates no
 review approvals and never bypasses review requirements, branch protection or
 human merge.
-Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it
-merges only what a person switched it on for, only on a head whose guard status
-is `success`, and never a release pull request or a protected path.
+Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it merges by default (owner decision of 2026-12-14) every linked pull request no person set `off` (the opt-out), only on a head whose Review 1 and Review 2 are clean and whose A38 verdict is `success`, and never a release pull request or a protected path.
+In a repository whose guard is removed (`a38.guard_removed`) the A38 verdict is the gate's check run `agent/approval`: one that is posted must be `success`, and a missing one holds nothing there, because the hub checks Review 1 and Review 2 itself.
 
 The first successful approve of a current-head or merge-commit run in a guard invocation POSTs a new visible
 EN/DE comment (`PR-GUARD:CI-AUTH:v1`).
@@ -1274,7 +1273,7 @@ Policy-migration approval is bound to the current head only; a base-only move do
 
 After exercising missing, valid, failed, edited, deleted and stale reports, configure branch protection to require the enforced context for each target branch.
 The JSON verdict remains false for an invalid report even in advisory mode.
-This gate does not remove other required checks or human merge rules (where a person switched on the auto-merge of agent.dfx.swiss, ADR-695, the platform's merge under its §3 conditions takes the place of the human merge; release pull requests and protected paths stay with a person).
+This gate does not remove other required checks or human merge rules (where agent.dfx.swiss merges by default, ADR-695 with the owner decision of 2026-12-14 - a linked pull request no person set `off` -, the platform's merge under its §3 conditions takes the place of the human merge; release pull requests and protected paths stay with a person).
 
 The local-code-gate equivalence is a private-only opt-in: the target must actually be private and its trusted base must contain a valid A38 manifest.
 Public adopters and repositories without that private opt-in keep their existing cumulative GitHub CI expectations.
@@ -1288,7 +1287,7 @@ Repeat after changes to head, base, title, body, the latest author comment, or a
 
 In base `enforce` mode, the actual stable `A38 / report (<target-branch>)` context must be successful on the current head.
 The observe context is advisory, but the live-valid author report still supplies private code-gate equivalence.
-Neither mode removes independent review, human merge, required GitHub-only checks, or platform merge controls; under the auto-merge of agent.dfx.swiss (ADR-695) the human merge of an allowed base is the platform's merge, which requires the guard's status `success` on the current head.
+Neither mode removes independent review, human merge, required GitHub-only checks, or platform merge controls; under the auto-merge of agent.dfx.swiss (ADR-695, by default since 2026-12-14, `off` the opt-out) the human merge of an allowed base is the platform's merge, which requires the guard's status `success` on the current head.
 
 Supported events:
 

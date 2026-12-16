@@ -754,6 +754,19 @@
         "ref": "set"
       },
       "note": "only for a run this device wrote first, under the same task (hub)"
+    },
+    {
+      "kind": "pr.fix_instruction",
+      "scope": "wg",
+      "authors": [
+        "device"
+      ],
+      "right": "device_assigned_wg_session",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set"
+      }
     }
   ]
 }

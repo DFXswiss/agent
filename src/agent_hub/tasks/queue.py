@@ -48,6 +48,7 @@ The queue lists at most `QUEUE_MAX` prompts, the oldest; a longer one adds `trun
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -91,11 +92,12 @@ def live_mains(connection: Connection, task_id: UUID | str) -> dict[str, UUID | 
 
 
 def queued(
-    connection: Connection, task_id: UUID | str
+    connection: Connection, task_id: UUID | str, routed: Mapping[str, prompts.Routed] | None = None
 ) -> tuple[dict[str, tuple[prompts.Prompt, prompts.Routed]], list[tuple[prompts.Prompt, str, UUID | None]]]:
     """Every pending prompt of the task with its holder (`agent_hub.sessions.prompts.holders`) and the queue: the
-    prompts held by a live main session with that session and its device, in event order."""
-    held = prompts.holders(prompts.routing(connection, [task_id]))
+    prompts held by a live main session with that session and its device, in event order. `routed` is the task's
+    routing when the caller read it already in the same transaction (`withdraw`), so it is not read twice."""
+    held = prompts.holders(prompts.routing(connection, [task_id]) if routed is None else routed)
     live = live_mains(connection, task_id)
     queue = [
         (prompt, item.session_id, live[item.session_id]) for prompt, item in held.values() if item.session_id in live
@@ -243,9 +245,10 @@ def withdraw(context: HubContext, user: UUID, task_id: UUID, event_id: UUID) -> 
         ).fetchone()
         if before is not None:
             return Outcome(body={"state": _repeat(connection, task_id, event, before[0])})
-        _held, queue = queued(connection, task_id)
+        routed = prompts.routing(connection, [task_id])
+        _held, queue = queued(connection, task_id, routed)
         holder = next(((session, device) for prompt, session, device in queue if prompt.event_id == event), None)
-        if holder is None or prompts.was_delivered(prompts.routing(connection, [task_id]), event):
+        if holder is None or prompts.was_delivered(routed, event):
             # a prompt delivered again after a device failure (ADR-087) was delivered once: it stays
             raise HubError(CONFLICT)
         session_id, device = holder

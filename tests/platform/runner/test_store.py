@@ -304,6 +304,8 @@ TABLES = {
         "created_at",
         "done_at",
         "reported_at",
+        # 20261215135430_auto_merge_attempt_unclear: the head key of the head the hub ordered the attempt for
+        "head_key",
     ],
     # 0010 (KOR-08, ADR-047): scope queues of the outbox
     "outbox_held": [
@@ -352,6 +354,10 @@ TABLES = {
         "accepted_at",
         "actor_typed",
         "ended_at",  # 20261212065927_monitor_turn_end
+        # 20261214083159_conflict_fix_priority (ADR-1088): the hub's priority-1 order and its hand-over
+        "priority",
+        "handed_at",
+        "hold_until",
     ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [

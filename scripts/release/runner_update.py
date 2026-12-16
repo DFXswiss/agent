@@ -53,10 +53,12 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   command, each only when the plan builds it, then recorded in `BUILT`; only once `current` is the release (its switch
   ended; a switch left unfinished is refused) or when the release keeps the runner (`not_switched`). The daemon serves
   with the ready golden meanwhile; a failed build keeps it and records nothing, so the next release builds it again
-  (exit 4). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command calls
-  `images` only on those): `workvm install` as root with the
-  daemon's settings when the device has work VMs and the installation's own code (`workvm_host`) changed since the
-  release it last ran with, and Claude Code
+  (exit 4), and prints the last lines of the build's own output, one `release.images.<name>.output <line>` each
+  (`output_tail`). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command
+  calls `images` only on those): `workvm install` as root with the daemon's settings when the device has work VMs
+  (`WORKVM_QUOTA` set, or the volume of the slot homes mounted at `WORKVM_HOME`) and the installation's own code
+  (`workvm_host`) changed since the release it last ran with - red
+  `workvm_quota_missing` (exit 4, after the other host parts) when the settings lack the quota -, and Claude Code
   on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin or, on a
   device of the legacy path (its login browser exists), when it is missing; a stripped host without it gets none (rule
   E-62, a device stripped per ADR-538 has none); and the login program of the second agent program (`program_login`,
@@ -116,11 +118,21 @@ PLIST = "/Library/LaunchDaemons/swiss.dfx.agent-runner.plist"
 LABEL = "swiss.dfx.agent-runner"
 REPO_URL = "https://github.com/DFXswiss/agent.git"
 IMAGE_COMMANDS = {"golden": ("image", "build"), "workvm": ("workvm", "image", "build")}
+OUTPUT_LINES = 40
+OUTPUT_WIDTH = 400
+"""A failed image build prints the last `OUTPUT_LINES` lines of its own output, each cut to `OUTPUT_WIDTH` characters
+(`images`, `output_tail`): a build refused before its first Lima step writes no `image.log`, so its error would be
+lost."""
 TEMPLATES = {"GOLDEN_TEMPLATE": "golden.yaml", "WORKVM_TEMPLATE": "workvm.yaml"}
 """The runner settings (`AGENT_RUNNER_<key>`) that name the templates an image is built from; `images` sets them to the
 release's own `images/`, so a build is the one `BUILT` records."""
 WORKVM_QUOTA = "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"
-"""Set in the daemon's settings on a device with work VMs (work-vms.md §3 step 4): `host` runs `workvm install`."""
+"""Set in the daemon's settings on a device with work VMs (work-vms.md §3 step 4): `host` runs `workvm install` with
+it."""
+WORKVM_HOME = Path("/var/agent-workvm")
+"""Where the volume of the slot homes hangs (`workvm.accounts.HOME_ROOT`): a device where it is mounted has work VMs
+also when its daemon's settings lack `WORKVM_QUOTA` (the daemon serves them without a quota), so its work image is
+built and its installation kept current; without the quota `workvm install` is red `workvm_quota_missing`."""
 WORKVM_SOURCES = ("images/workvm.yaml", "images/workvm", "images/no-auto-updates-check.sh", "images/versions.json")
 """The runner's tree files (`components.py` `RUNNER_TREE_FILES` and `RUNNER_PINS_FILE`), read by its work VM service
 alone: on a device without work VMs a change of them alone is no runner change (`plan`)."""
@@ -314,6 +326,17 @@ def detach() -> None:
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
 
+def mounted(path: Path) -> bool:
+    """Whether a file system is mounted at `path` (its device differs from its parent's); a missing path is none, one
+    that cannot be read is red `workvm_volume_unreadable` (never taken for absent)."""
+    try:
+        return path.stat().st_dev != path.parent.stat().st_dev
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise Red("workvm_volume_unreadable") from None
+
+
 @dataclass
 class System:
     """What the script does to the device; tests replace every member."""
@@ -335,6 +358,8 @@ class System:
     system_name: Callable[[], str] = platform.system
     """The device's architecture and system: which pinned build of the second program it gets (`program_build`)."""
     host_tools: Path = HOST_TOOLS
+    mounted: Callable[[Path], bool] = mounted
+    """Whether the volume of the slot homes hangs at `WORKVM_HOME` (`Device.workvms`)."""
 
 
 @dataclass
@@ -415,9 +440,17 @@ class Device:
     plans: dict[str, Plan] = field(default_factory=dict)
 
     @property
+    def quota(self) -> str | None:
+        """`WORKVM_QUOTA` of the daemon's settings (work-vms.md §3 step 4); None when it is not set or 0."""
+        found = self.env.get(WORKVM_QUOTA, "")
+        return None if found in ("", "0") else found
+
+    @property
     def workvms(self) -> bool:
-        """The device has work VMs (`WORKVM_QUOTA` in the daemon's settings, work-vms.md §3 step 4)."""
-        return self.env.get(WORKVM_QUOTA, "") not in ("", "0")
+        """The device has work VMs: their quota in the daemon's settings, or their installation - the volume of the slot
+        homes mounted at `WORKVM_HOME` (a device installed without the setting, whose daemon serves them all the
+        same)."""
+        return self.quota is not None or self.system.mounted(WORKVM_HOME)
 
     @property
     def images(self) -> list[str]:
@@ -1116,6 +1149,14 @@ def restore_clone(device: Device, clone: Path) -> None:
     device.system.run(device.as_user(["/bin/rm", "-rf", str(aside)]))
 
 
+def output_tail(done: Done) -> list[str]:
+    """The last `OUTPUT_LINES` non-empty lines of a command's output (stdout, then stderr), each as one line of
+    printable ASCII (any other character `?`) of at most `OUTPUT_WIDTH` characters."""
+    lines = [line for text in (done.stdout, done.stderr) for line in text.splitlines() if line.strip()]
+    shown = ("".join(char if " " <= char <= "~" else "?" for char in line) for line in lines[-OUTPUT_LINES:])
+    return [line[:OUTPUT_WIDTH] for line in shown]
+
+
 def images(device: Device, sha: str) -> None:
     """Build each configured image whose bundle the release changes against the commit it was last built from
     (`plan`, `BUILT`), with the release's own runner command, and record it; an image the release does not change is
@@ -1142,6 +1183,8 @@ def images(device: Device, sha: str) -> None:
         done = device.runner(device.release(sha), list(IMAGE_COMMANDS[name]), templates)
         device.say(f"images.{name}", step, state="ready" if done.returncode == 0 else "failed")
         if done.returncode != 0:
+            for line in output_tail(done):
+                device.system.out(f"release.images.{name}.output {line}")
             raise Red(f"image_{name}_failed", EXIT_IMAGES)
         record_built(device, name, sha)
     device.say("images", started, commit=sha[:12], state="built")
@@ -1150,23 +1193,30 @@ def images(device: Device, sha: str) -> None:
 def images_and_host(device: Device, sha: str, *, planned: bool) -> None:
     """`images`, then `host` - also after a failed image build (exit 4): the host parts do not depend on the images,
     so a failed golden never leaves the work VM installation or Claude Code behind the switched runner. The build's
-    failure is reported after them."""
+    failure is reported after them. A host part red with exit 4 as well is named on its own line (`release.host
+    state=red reason=<reason>`) and the build's failure stays the red line; a host red with another exit code wins."""
     try:
         images(device, sha)
     except Red as failed:
         if failed.code != EXIT_IMAGES:
             raise
-        host(device, sha, planned=planned)
+        try:
+            host(device, sha, planned=planned)
+        except Red as part:
+            if part.code != EXIT_IMAGES:
+                raise  # a host red of another exit code wins over the build's exit 4
+            device.system.out(f"release.host state=red reason={part.reason}")
         raise
     host(device, sha, planned=planned)
 
 
 def host(device: Device, sha: str, *, planned: bool = False) -> None:
     """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
-    the work VM installation (`workvm install`, work-vms.md §3) on a device with work VMs (`WORKVM_QUOTA`) when its
+    the work VM installation (`workvm install`, work-vms.md §3) on a device with work VMs (`Device.workvms`) when its
     own code changed since the release it last ran with (`Plan.workvm_host`, `WORKVM_INSTALLED`), with the command of
-    `current`, and Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the
-    release or, on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
+    `current` and the quota of `WORKVM_QUOTA` - without it red `workvm_quota_missing` after the other parts -, and
+    Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the release or,
+    on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
     gets none (`claude_code`); and the second agent program's login program by the same rule when it is not the
     release's pin of the device's build (`program_login`). A failure is exit 4: the runner runs."""
     started = device.system.clock()
@@ -1181,13 +1231,16 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     if wanted.runner and active(device) != sha:
         raise Red("not_switched")  # the host follows the runner the release switches to
     running = active(device)
+    quota = device.quota
     if not device.workvms:
         workvm = "not_installed"
     elif not wanted.workvm_host:
         workvm = "current"
+    elif quota is None:
+        workvm = "quota_missing"  # installed without the setting: no quota is guessed (work-vms.md §3 step 4)
     else:
         argv = [str(device.release(running) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
-        argv += ["--runner-account", device.user, "--quota-gib", device.env[WORKVM_QUOTA]]
+        argv += ["--runner-account", device.user, "--quota-gib", quota]
         assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
         device.must(["/usr/bin/env", "-i", *assignments, *argv], "workvm_install", EXIT_IMAGES)  # as root
         record(device, WORKVM_INSTALLED, running)
@@ -1195,6 +1248,8 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     claude = claude_code(device, sha)
     program = program_login(device, sha)
     device.say("host", started, workvm=workvm, claude=claude, program=program)
+    if workvm == "quota_missing":
+        raise Red("workvm_quota_missing", EXIT_IMAGES)
 
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:

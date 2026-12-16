@@ -273,6 +273,12 @@
       "dedupe": true
     },
     {
+      "type": "github.workflow_dispatch",
+      "params": "ops/github.workflow_dispatch.params.json",
+      "result": "ops/github.workflow_dispatch.result.json",
+      "dedupe": true
+    },
+    {
       "type": "cloudflare.pages_deploy",
       "params": "ops/cloudflare.pages_deploy.params.json",
       "result": "ops/cloudflare.pages_deploy.result.json",

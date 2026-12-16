@@ -50,7 +50,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.errors import HubError
+from agent_hub.errors import HubError, busy
 from agent_hub.orgs import rights
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.workflows import conditions, store
@@ -65,10 +65,6 @@ _TASK_COLUMNS = "id, org_id, wg_id, owner_id, state, state_reason"
 
 def _invalid(pointer: str) -> HubError:
     return HubError("request_invalid", detail={"pointers": [pointer]})
-
-
-def _busy() -> HubError:
-    return HubError("unavailable", headers={"Retry-After": "1"})
 
 
 @dataclass(frozen=True)
@@ -112,9 +108,9 @@ def place(connection: Connection, topic: UUID | None, *, hold: bool = False) -> 
         try:
             connection.execute("SELECT 1 FROM hub.workflow WHERE id = %s FOR SHARE NOWAIT", (workflow,))
         except psycopg.errors.LockNotAvailable:
-            raise _busy() from None
+            raise busy() from None
         if store.topic_workflow(connection, topic) != workflow:
-            raise _busy()
+            raise busy()
     return Place(workflow, store.live_statuses(connection, workflow))
 
 

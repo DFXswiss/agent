@@ -97,7 +97,8 @@ describe('the subscriptions of every session', () => {
     );
     await waitFor(() =>
       expect(line(MAIN)).toHaveTextContent(
-        'Team (in use now): 4,000 tokens (61.5%; input 4,000, output 0, cache read 0, cache write 0), requests: 3,',
+        // an own record with the address of its account
+        'Team (claude@example.com) (in use now): 4,000 tokens (61.5%; input 4,000, output 0, cache read 0, cache write 0), requests: 3,',
       ),
     );
     expect(line(MAIN)).not.toHaveTextContent(SUB);
@@ -143,7 +144,7 @@ describe('the subscriptions of every session', () => {
     expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
     own = true;
     fireEvent.click(screen.getByTestId('consumption.reload'));
-    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Team: 10 tokens'));
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Team (claude@example.com): 10 tokens'));
     expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(1);
   });
 

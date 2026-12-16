@@ -172,22 +172,32 @@ export function PeriodBar({
   );
 }
 
-/** The texts and test IDs of a cost read in the shared `ReadState` of `ui/calm/ReadState.tsx`. */
-const COST_READ = { failed: 'costs.failed', loading: 'costs.loading', testId: 'costs' } as const;
+/** The texts and test IDs of a read of `area` in the shared `ReadState` of `ui/calm/ReadState.tsx`: `costs` for a cost
+ *  read, the AI value overview's own areas for its reads (ADR-1164). */
+const readTexts = (area: string) => ({ failed: `${area}.failed`, loading: `${area}.loading`, testId: area }) as const;
 
 /** The shared state of a read (`ui/calm/ReadState.tsx`), and nothing while the chosen span is no span or for a refusal
- *  of a field of the period (the period switch says both at their place). */
-export function ReadState({ read, asked }: { readonly read: CostRead<unknown>; readonly asked: boolean }) {
+ *  of a field of the period (the period switch says both at their place). `area`: the text area whose `failed` and
+ *  `loading` the line says and names its test IDs after. */
+export function ReadState({
+  read,
+  asked,
+  area = 'costs',
+}: {
+  readonly read: CostRead<unknown>;
+  readonly asked: boolean;
+  readonly area?: string;
+}) {
   if (!asked || read.refused !== null) return null;
-  return <SharedReadState read={read} {...COST_READ} />;
+  return <SharedReadState read={read} {...readTexts(area)} />;
 }
 
 /** The shared failed re-read beside the kept answer (`ui/calm/ReadState.tsx`: an automatic re-read on the interval,
  *  when the page is visible again or after a reconnect, or a further page), and nothing for a refusal of a field of the
  *  period. */
-export function StaleFailure({ read }: { readonly read: CostRead<unknown> }) {
+export function StaleFailure({ read, area = 'costs' }: { readonly read: CostRead<unknown>; readonly area?: string }) {
   if (read.refused !== null) return null;
-  return <SharedStaleFailure read={read} {...COST_READ} />;
+  return <SharedStaleFailure read={read} {...readTexts(area)} />;
 }
 
 /** The (i) of a figure: the button and, opened, the sheet with how it is computed. */
@@ -628,8 +638,11 @@ export function PersonLink({ name, id, to }: { readonly name: string; readonly i
   );
 }
 
+/** What `TaskName` needs of a task: the cost monitoring's row and the AI value overview's (ADR-1164) both carry it. */
+type NamedTask = Pick<TaskCosts, 'taskId' | 'number' | 'readable'>;
+
 /** The title of a task the caller reads, read once it is shown. */
-function ReadableTitle({ task }: { readonly task: TaskCosts }) {
+function ReadableTitle({ task }: { readonly task: NamedTask }) {
   const { t } = useI18n();
   const title = useTaskTitle(task.taskId);
   // work management on: a task with a key is named by its key before its title (ADR-906 section 2; WM-06)
@@ -641,7 +654,7 @@ function ReadableTitle({ task }: { readonly task: TaskCosts }) {
 
 /** A task by its number and, where the caller reads it, its title, linking to its tab "Consumption"; a task of a
  *  workgroup the caller does not read is its number alone, without a link (ADR-1010 section 5). */
-export function TaskName({ task, org }: { readonly task: TaskCosts; readonly org: string }) {
+export function TaskName({ task, org }: { readonly task: NamedTask; readonly org: string }) {
   const { t } = useI18n();
   if (!task.readable)
     return (

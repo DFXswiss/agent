@@ -193,7 +193,11 @@ def test_a_pull_request_linked_by_its_title_unless_two_tasks_share_the_prefix(op
             " ORDER BY ordinal_position"
         )
     ]
-    copied = ", ".join("%s" if c == "id" else "number + 100000" if c == "number" else c for c in columns)
+    # the copy takes a rank of its own (the trigger `task_rank_assign`): a copied rank breaks `task_rank_unique` of
+    # migration `20261214072649_boards`
+    copied = ", ".join(
+        "%s" if c == "id" else "number + 100000" if c == "number" else "NULL" if c == "rank" else c for c in columns
+    )
     ops.desk.execute(
         f"INSERT INTO hub.task ({', '.join(columns)}) SELECT {copied} FROM hub.task WHERE id = %s", twin, task
     )

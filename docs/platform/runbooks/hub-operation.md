@@ -35,6 +35,7 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   Exception: since the hub answers an org invitation lookup only with the proof of the code (`lookup_sig`, 03-api.md
   §4.1, `contracts/changes/LOOKUP-PROOF.md`), runners and `agent-platform` tools from before that change must be
   updated before they enroll in or join an org; their platform invitations are answered as before.
+  Exception: a release that raises the runner version releases its runners first, then its hub ([KONZEPT E-89](../KONZEPT.md#e-89), [platform-release.md §1.2](platform-release.md#12-a-release-that-raises-the-runner-version)).
 
 ## 2. Configuration (`AGENT_HUB_*`, fail-closed)
 
@@ -196,6 +197,10 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 - `agent-hub audit verify` checks the global audit chain and the newest checkpoint of the hub key (exit 0 ok, 1 broken,
   2 configuration error, 3 database unavailable).
   Run it daily and after every incident or restore.
+- The verification an org admin sees (`GET /v1/orgs/{org}/audit/verify`, the web's "Verify chain") is the result the hub's job `audit.verify` stored (ADR-1191): it names the last verified row, the rows not verified yet and the first row that did not verify.
+  After a release with migration `20261215151724_audit_verify`, and after a restore, the job first verifies the whole chain in the background, at about 2,500 rows per second (about 80 minutes for 12 million rows, then as long again for its first sweep).
+  Until then `unverified` is large, which is no fault.
+  A `broken_seq` is an incident like a failed `agent-hub audit verify`.
 - **Operator commands run in a container of their own, never in the hub.**
   `agent-hub audit verify` and
   `agent-hub export` read the whole audit chain or a whole organization.
@@ -220,3 +225,31 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | devices offline in the UI while running | WebSocket blocked, clock skew, `DEVICE_ONLINE_SECONDS` too low | `agent-runner doctor` on the device (hub, clock) |
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
+| a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
+
+## 7. Durations of requests and statements (the 100 ms rule)
+
+Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
+The hub writes its lines on the logger `agent_hub.timing`, on its standard error.
+
+- One line per request (INFO):
+  `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=4 db_ms=3.1`.
+- One line per statement over 100 ms (WARNING):
+  `hub.statement owner="GET /v1/tasks/{task}" ms=131.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
+- `budget` is `over` when `ms` is above 100 and `ok` otherwise.
+- A statement's `sql` carries no values: its quoted and numeric constants are `?`, its parameters are not part of it.
+- In pipeline mode psycopg gives no duration per statement: a statement queued in a pipeline counts its send under its own shape, and the server's time counts under `sql="PIPELINE WAIT"` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
+
+**List the routes over 100 ms.**
+
+- From the log: `grep 'hub.request ' | grep 'budget=over'`, then count by `route` and `kind`.
+- From Prometheus, the routes with answers over 100 ms in the last hour: `sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total[1h])) > 0`.
+- Their 99th percentile: `histogram_quantile(0.99, sum by (route, le) (rate(agent_hub_request_duration_seconds_bucket[1h])))`; the median with `0.5`.
+- Their maximum: `max_over_time(agent_hub_request_duration_seconds_max[1h])`.
+
+**List the statements over 100 ms.**
+
+- From the log: `grep 'hub.statement '`.
+- From Prometheus: `sum by (owner, statement) (increase(agent_hub_statements_over_budget_total[1h])) > 0`, joined with `agent_hub_statement_info` on `statement` for the text.
+
+The fields, statuses, owners and what is and is not timed are defined in `agent_hub.http.timing` (module docstring) and pinned by `tests/platform/hub/core/test_timing.py`.

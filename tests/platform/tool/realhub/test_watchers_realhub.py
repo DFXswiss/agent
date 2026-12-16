@@ -19,7 +19,8 @@ from tests.platform.hub.conftest import HubDatabase
 from .support import Person, RealHub, pair, person, real_hub, run_ok
 
 KINDS = ("task.assigned", "task.status", "task.changed", "task.mentioned")
-ALL_ON = {"assigned": True, "changed": True, "mentioned": True, "status": True}
+ALL_ON = {"assigned": True, "changed": True, "conflict_fixes": True, "mentioned": True, "status": True}
+"""Every preference key of the local hub: work management and auto-fix (ADR-1088, `pr.conflict_unfixable`) are on."""
 
 
 def _setup(real: RealHub) -> tuple[Person, Person, str, str]:

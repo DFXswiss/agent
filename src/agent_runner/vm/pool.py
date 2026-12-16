@@ -75,7 +75,15 @@ from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.vm import records
-from agent_runner.vm.capacity import NO_USAGE, Capacity, Usage, compute, disk_room_gib, vm_footprint_mib
+from agent_runner.vm.capacity import (
+    NO_USAGE,
+    SLOT_STATES,
+    Capacity,
+    Usage,
+    compute,
+    disk_room_gib,
+    vm_footprint_mib,
+)
 from agent_runner.vm.lima import Instance, Lima, LimaError, memory_gib
 from agent_runner.vm.lima import blocking as lima_blocking
 from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
@@ -159,6 +167,10 @@ async def _no_usage() -> Usage:
 
 
 def _unknown() -> int | None:
+    return None
+
+
+def _not_measured(_lima_name: str) -> int | None:
     return None
 
 
@@ -298,6 +310,10 @@ class VmEnv:
     disk_total_gib: Callable[[], int | None] = _unknown
     """The size of the VM volume in GiB (`capacity.disk_total_gib`; its APFS container): the bound of the disks the
     device hands out (`Pool.disk_room_gib`); None: unknown, no bound."""
+    allocated_gib: Callable[[str], int | None] = _not_measured
+    """The GiB the instance of a Lima name really allocated on the VM volume (`capacity.allocated_gib`): what a
+    stopped workgroup VM books in `Pool.disk_room_gib` (ADR-1085 D3, addendum of 2026-12-15); None: not measured, its
+    whole disk counts."""
     measured_used_mib: Callable[[], int | None] = _unknown
     """The memory the host really uses now (`capacity.measured_used_mib`, `vm_stat`); None: unknown, the promise counts
     (ADR-364)."""
@@ -469,14 +485,19 @@ class VmEnv:
         return deleted
 
     async def capacity(self, in_flight: int = 0) -> Capacity:
-        """The device's capacity now: the VM rows, the other areas and the memory the host really uses (ADR-364)."""
+        """The device's capacity now: the VM rows, the other areas, the VMs of every kind still settling in the
+        device's admission (`Admission.settling_mib`, ADR-364 addendum of 2026-12-15) and the memory the host really
+        uses (ADR-364)."""
+        other = await self.other_usage()
+        # a settling entry counts while its VM holds memory: the workgroup VMs here, the other areas' by their keys
+        alive = {row.id for row in await records.live(self.db, *SLOT_STATES)} | other.keys
         return compute(
             physical_mib=self.physical_mib(),
             reserve_mib=self.settings.memory_reserve_mib,
             vm_memory_mib=self.settings.memory_mib,
             vms=await records.slot_rows(self.db),
             in_flight=in_flight,
-            other=await self.other_usage(),
+            other=other + Usage(settling_mib=self.admission.settling_mib(alive)),
             measured_used_mib=await self.blocking(self.measured_used_mib),
         )
 
@@ -692,8 +713,15 @@ class Pool:
         # one transaction (`Admission.lock`), so the work VMs never claim the same RAM meanwhile.
         self.slot_lock = env.admission.lock
         self.disk_reserved = 0
-        """GiB of the clones checked under `slot_lock` whose row does not exist yet (`VmManager._slot`): counted in
-        `disk_room_gib` until the row holds the disk."""
+        """GiB checked under `slot_lock` that the store's rows do not show yet (`VmManager._slot`): the disk of a clone
+        until its row holds it, the growth of a restart until it ends. Counted in `disk_room_gib` and, through
+        `Admission.pending_disk`, in the work VMs' disk room (`disk_in_flight`)."""
+
+    def disk_in_flight(self) -> int:
+        """GiB of workgroup VMs in flight that no row shows yet (`disk_reserved` and the pool VMs being filled): the
+        device's `Admission.pending_disk`, which every area's disk room counts (ADR-1085 D3; review 1 of #1306: a
+        restart's growth was invisible to the work VMs)."""
+        return self.disk_reserved + self.filling * self.env.settings.disk_gib
 
     async def disk_room_gib(self) -> int | None:
         """The disk a new workgroup VM may still be promised (`capacity.disk_room_gib`, ADR-1085 D3): the VM volume less
@@ -701,16 +729,21 @@ class Pool:
         other areas' VMs (`Usage.disk_gib`) - and of those in flight without a row (the clones of `disk_reserved`, the
         pool VMs being filled). None: no bound - a device of a class that is not sold (M5: the owner's rule that only
         the sold class never overbooks the disk, so such a device holds as many VMs as before) or a volume of unknown
-        size. Call it under `slot_lock`."""
+        size. A stopped workgroup VM books what it really allocated (`VmEnv.allocated_gib`,
+        `capacity.booked_disk_gib`): it cannot grow until its restart books the rest. Call it under `slot_lock`."""
         if vm_size.overcommit(self.env.settings.vm_class):
             return None
         total = self.env.disk_total_gib()
         if total is None:
             return None
-        rows = await records.disk_promised(self.env.db)
+
+        async def allocated(lima_name: str) -> int | None:
+            # a walk of one instance directory, never in the pool of `limactl` calls: a clone there may take minutes
+            return await asyncio.to_thread(self.env.allocated_gib, lima_name)
+
+        rows = await records.disk_promised(self.env.db, allocated)
         other = (await self.env.other_usage()).disk_gib
-        in_flight = self.disk_reserved + self.filling * self.env.settings.disk_gib
-        return disk_room_gib(total, rows + other + in_flight)
+        return disk_room_gib(total, rows + other + self.disk_in_flight())
 
     async def missing(self, golden: GoldenRef | None) -> int:
         """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots."""
@@ -814,6 +847,8 @@ class Pool:
                 raise
         finally:
             self.filling -= 1
+        # out of `filling` and in the store: it settles from here like a started VM (`Admission.settling_mib`)
+        env.admission.settle(vm_footprint_mib(row.memory_mib), row.id)
         await env.emit(row)
         env.log("vm.pool_filled", {"vm_id": row.id, "lima_name": row.lima_name})
         return row
@@ -853,6 +888,9 @@ class Pool:
                     raise
                 env.log("vm.assign_failed", failure_fields(row.id, exc))
                 continue
+            # its session starts now: the guest begins to touch its memory, so it settles from here
+            # (`Admission.settling_mib`, ADR-364 addendum of 2026-12-15)
+            env.admission.settle(vm_footprint_mib(running.memory_mib), running.id)
             self._changed()
             return running
 

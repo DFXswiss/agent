@@ -66,12 +66,12 @@ def switched_off() -> PlatformError:
     return PlatformError("hub_refused", reason=REASON)
 
 
-def enabled(account: Account) -> bool:
-    """Whether the hub has cost monitoring switched on: `features.cost_monitoring` of its signed `GET /v1/config` is
-    true. Anything else is off; a failure of the request stays what it is (an unreachable hub is not a switched-off
-    one)."""
+def enabled(account: Account, feature: str = FEATURE) -> bool:
+    """Whether the hub has a feature switched on, cost monitoring unless named (the AI value overview names
+    `ai_value`): `features.<feature>` of its signed `GET /v1/config` is true. Anything else is off; a failure of the
+    request stays what it is (an unreachable hub is not a switched-off one)."""
     features = account.call("GET", CONFIG).get("features")
-    return isinstance(features, dict) and features.get(FEATURE) is True
+    return isinstance(features, dict) and features.get(feature) is True
 
 
 def require(account: Account) -> None:

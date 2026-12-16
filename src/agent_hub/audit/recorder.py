@@ -56,8 +56,8 @@ def unchanged() -> None:
 
 
 def deferred() -> None:
-    """The request being processed stored something whose audit row a job writes later (the session's own events,
-    `agent_hub.audit.eventbatch`); nothing outside a request."""
+    """The request being processed stored something whose audit row a job writes later (the events of the
+    kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`); nothing outside a request."""
     found = RECORDER.get()
     if found is not None:
         found.deferred = True

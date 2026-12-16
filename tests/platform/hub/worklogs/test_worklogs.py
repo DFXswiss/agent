@@ -13,7 +13,6 @@ import pytest
 
 from agent_hub.errors import HubError
 from agent_hub.orgs import logs
-from agent_hub.platform import log as platform_log
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks.links import readable_task
 from agent_hub.worklogs import store
@@ -457,7 +456,7 @@ def test_work_of_another_person_is_an_admins(board: Board) -> None:
 def test_a_support_person_logs_no_work(board: Board) -> None:
     """Nothing of work management is released to support (invariant 16): a support person with a write release reads
     the logs and logs none."""
-    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS, platform_log.CACHE):
+    for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS):
         cache.clear()
     scene = board.scene
     person = scene.world.user()

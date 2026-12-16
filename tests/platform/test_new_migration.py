@@ -112,6 +112,26 @@ def test_create_refuses(repo: Path, capsys: pytest.CaptureFixture[str], argv: li
     assert _names(repo, "hub/m") == ["0001_base.sql"]
 
 
+OUTSIDE = "-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n"
+
+
+def test_a_migration_outside_a_transaction_only_in_the_hub_series(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """As `scripts/check_migrations.py`: rule `transaction` refuses such a file in the runner's series, for a new file
+    and for a restamp, and the hub's series takes it."""
+    (repo / "runner" / "m" / f"{ID - 5}_outside.sql").write_text(OUTSIDE, encoding="utf-8")
+    assert _run(repo, ["runner", "x", "--purpose", "p"]) == 1
+    assert capsys.readouterr().err.startswith("new_migration: the series would break the rule transaction")
+    assert _run(repo, ["--restamp", str(repo / "runner" / "m" / f"{ID - 5}_outside.sql")]) == 1
+    assert capsys.readouterr().err.startswith("new_migration: the series would break the rule transaction")
+    (repo / "runner" / "m" / f"{ID - 5}_outside.sql").unlink()
+    (repo / "hub" / "m" / f"{ID - 5}_outside.sql").write_text(OUTSIDE, encoding="utf-8")
+    assert _run(repo, ["hub", "x", "--purpose", "p"]) == 0
+    assert _run(repo, ["--restamp", str(repo / "hub" / "m" / f"{ID - 5}_outside.sql")]) == 0
+    assert frozenset({"hub"}) == TOOL.OUTSIDE_SERIES
+
+
 def test_a_missing_declaration_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert _run(tmp_path, ["hub", "x", "--purpose", "p"]) == 1
     assert capsys.readouterr().err == "new_migration: .agent/migrations.json is missing or malformed\n"

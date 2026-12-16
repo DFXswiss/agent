@@ -24,6 +24,9 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   `state=obligation`, the merged pull requests whose merge obligation is open, ADR-1153), for `--org` in every
   workgroup of the org the user can read, and adds each task's verified title (for `--task` read from that task's
   title events alone). It answers from the hub's stored state alone and never waits for a device unless `--fresh`.
+- `pr list --by-person --wg|--org` prints instead, per workgroup, the open pull requests older than 24 hours per
+  responsible person as the hub counts them (`stale_people` of one request of one row, `pr_by_person`,
+  contracts/changes/PR-STALE-BY-PERSON.md).
 - `pr show`, `pr unlink` and `pr fix-conflicts` find a pull request by looking its tag up under every epoch the user
   holds of every readable workgroup (`--wg`: of that one), `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`. `pr show`
   reads the involvement instead, which carries the link as well - all tags in one read, `GET /v1/me/pr-involvement`
@@ -54,18 +57,27 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   `no_device`) instead of failing - a failed batch names only its own links; `--no-status` skips the read. A link the
   hub knows as merged or closed (`outcome`) is never read, also with `--fresh`: its `merge_state` is that outcome
   (`state_source: platform`) and its `pull` null.
-- `pr fix-conflicts` sends the fixed platform instruction (`instruction`, version `INSTRUCTION_VERSION`; the same
-  text as `web/src/core/pulls/instruction.ts`) as an ordinary prompt to the linked task (`tasks.task_prompt`), so the
+- `pr fix-conflicts` sends the fixed platform instruction (`instruction`, version `INSTRUCTION_VERSION`, v2 of
+  ADR-1088 section 9 from `agent_runner.github.fix_instruction` without its reason line; the same text as
+  `web/src/core/pulls/instruction.ts`) as an ordinary prompt to the linked task (`tasks.task_prompt`), so the
   task's own session resolves the conflicts with a merge commit. It needs a conflict (`pullstate.fixable`;
   `pr_no_conflict` with the `reason` otherwise; for a link the hub knows as merged or closed that outcome, without a
   read) unless `--anyway`, and a linked task (`pr_not_linked`) unless
   `--task` names one; a pull request linked to several tasks needs `--task`.
+- The auto-fix of ADR-1088 (`agent_platform.autofix`, while the hub has `auto_fix_conflicts` on): `pr list` and `pr
+  show` read the `auto_fix` of the pull requests of the opened links by repository and number (`autofix.read`, per
+  organization of the links) and give every opened link its pull request's `auto_fix`, `auto_fix_line` and
+  `auto_fix_step` (null for one the hub does not hold, a locked link and while the feature is off). One the hub answers
+  in another form is null too and counted as `auto_fix_unverified`; a read that fails is `auto_fix_error` and never
+  fails the command. `pr auto-fix <pull> [on|off] [--wg]` shows or sets the setting of the pull request in each
+  organization of its links (`autofix.read`, `autofix.put`).
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import hashlib
 import json
 import re
@@ -74,7 +86,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import involvement, tasks, weblinks
+from agent_platform import autofix, involvement, tasks, tickets, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import PULL_STATUS, Keys, preferred_device, submit, wait
@@ -87,25 +99,14 @@ from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import WG
+from agent_runner.github import fix_instruction
 
 KIND = "github.pull_status"
-INSTRUCTION_VERSION = 1
-INSTRUCTION = "\n".join(
-    (
-        'Platform instruction "fix merge conflicts" (v1) for pull request {repo}#{number}:',
-        '1. Call github.merge_base with {"repo": "{repo}", "number": {number}}.',
-        "2. If the result says up_to_date, say so and stop.",
-        "3. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both"
-        " sides; remove every conflict marker; record a decision for every conflict without markers.",
-        "4. If the repository has tests, run them with test.run on the resolved workspace and fix what the merge broke"
-        " before you commit.",
-        "5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the"
-        " same branch.",
-        "6. Never merge, close or force-push the pull request.",
-        "7. If a resolution needs a decision of a person, ask with human.question and wait for the answer.",
-    )
-)
-"""The platform instruction v1; `{repo}` and `{number}` are replaced (`instruction`)."""
+INSTRUCTION_VERSION = fix_instruction.INSTRUCTION_VERSION
+INSTRUCTION = fix_instruction.INSTRUCTION
+"""The platform instruction v2 (ADR-1088 section 9) as a person sends it, without the reason line that only the hub's
+order carries; held by `agent_runner.github.fix_instruction` and imported here, so the tool, the hub and the web send
+one text."""
 PAGE = 200
 RECHECK_S = 10.0
 WAIT_DEFAULT = 30
@@ -133,13 +134,16 @@ AUTO_MERGE_REASONS = (
     "base_not_allowed",
     "draft_hold",
     "guard",
+    "review1",
     "review2",
     "checks",
     "migrations",
     "not_mergeable",
     "changes_requested",
+    "pr_text",
     "merge_criteria",
     "protected_path",
+    "merge_method",
     "approvals",
     "named_checks",
     "quiet_time",
@@ -159,8 +163,9 @@ Pull = tuple[str, int]
 
 
 def instruction(repo: str, number: int) -> str:
-    """The platform instruction "fix merge conflicts" v1 for `<owner>/<name>#<number>`."""
-    return INSTRUCTION.replace("{repo}", repo).replace("{number}", str(number))
+    """The platform instruction "fix merge conflicts" for `<owner>/<name>#<number>` as a person sends it, without the
+    reason line that only the hub's order carries (`fix_instruction.instruction`)."""
+    return fix_instruction.instruction(repo, number)
 
 
 def parse_ref(text: str) -> Pull:
@@ -346,6 +351,8 @@ def open_row(
         "auto_merge_line": auto_merge_line(merge),
         "obligation": owed,
         "obligation_line": obligation_line(owed),
+        # the pull request's auto-fix, read by repository and number once the link is opened (`_with_auto_fix`)
+        **dict.fromkeys(FIX_FIELDS),
     }
     key = ring.get((WG, wg, epoch))
     if key is None:
@@ -643,6 +650,38 @@ def _with_states(
             item.update(pull=pull, merge_state=merge_state(pull), state_source="device", state_current=True)
 
 
+def _error_code(error: PlatformError) -> str:
+    return str(error.fields.get("hub_error") or error.fields.get("reason") or error.code)
+
+
+def _with_auto_fix(account: Account, links: list[dict[str, Any]]) -> dict[str, Any]:
+    """Give every opened link its pull request's `auto_fix`, `auto_fix_line` and `auto_fix_step` (ADR-1088 section 10),
+    read by repository and number per organization of the links (`autofix.read`) while the hub has the feature on.
+    Answers `auto_fix_unverified` (pull requests the hub answered in another form, left null) and `auto_fix_error`
+    (the code of a read that failed, whose links stay null; the command never fails for it)."""
+    named = [link for link in links if link["repo"] is not None]
+    result: dict[str, Any] = {"auto_fix_unverified": 0, "auto_fix_error": None}
+    if not named:
+        return result
+    try:
+        if not autofix.enabled(account):
+            return result
+    except PlatformError as error:
+        return {**result, "auto_fix_error": _error_code(error)}
+    for org in dict.fromkeys(str(link["org_id"]) for link in named):
+        mine = [link for link in named if link["org_id"] == org]
+        try:
+            found, dropped = autofix.read(account, org, [(str(link["repo"]), int(link["number"])) for link in mine])
+        except PlatformError as error:
+            result["auto_fix_error"] = _error_code(error)
+            continue
+        result["auto_fix_unverified"] += dropped
+        for link in mine:
+            held = found[autofix.named((str(link["repo"]), int(link["number"])))]
+            link.update(cast(dict[str, Any], autofix.fields(held)))
+    return result
+
+
 def _task_row(account: Account, task: str) -> dict[str, Any]:
     """The task row."""
     return cast(dict[str, Any], tasks.task_answer(account, uuid_argument(task))["task"])
@@ -675,13 +714,8 @@ def pr_list(
     if task is not None:
         row = _task_row(account, task)
         groups = [(find_org(account, str(row["wg_id"])), str(row["wg_id"]))]
-    elif wg is not None:
-        groups = [(find_org(account, uuid_argument(wg)), wg)]
     else:
-        org = uuid_argument(str(org))
-        if org not in {str(item.get("org_id")) for item in account.me().get("orgs", []) if isinstance(item, dict)}:
-            raise PlatformError("no_org")
-        groups = [(org, found) for found in _readable(account, org)]
+        groups = _groups(account, wg, org)
     links: list[dict[str, Any]] = []
     skipped = 0
     for place_org, place_wg in groups:
@@ -692,7 +726,71 @@ def pr_list(
             _with_states(account, (place_org, place_wg, task), items, seconds, fresh=fresh, read_stale=False)
         links.extend(items)
         skipped += left_out
-    return {"links": _with_urls(account, links), "unverified": skipped}
+    # the auto-fix fields first: `_with_urls` copies each link
+    fix = _with_auto_fix(account, links)
+    return {"links": _with_urls(account, links), "unverified": skipped, **fix}
+
+
+def _groups(account: Account, wg: str | None, org: str | None) -> list[tuple[str, str]]:
+    """`(org, wg)` of `--wg`, or of every workgroup of `--org` the user reads (`no_org` for an org not theirs)."""
+    if wg is not None:
+        return [(find_org(account, uuid_argument(wg)), wg)]
+    org = uuid_argument(str(org))
+    if org not in {str(item.get("org_id")) for item in account.me().get("orgs", []) if isinstance(item, dict)}:
+        raise PlatformError("no_org")
+    return [(org, found) for found in _readable(account, org)]
+
+
+def _stale_people(value: object) -> list[dict[str, Any]] | None:
+    """`stale_people` of a list answer (contracts/changes/PR-STALE-BY-PERSON.md) when it has the contract's form,
+    else None."""
+    if not isinstance(value, list):
+        return None
+    found: list[dict[str, Any]] = []
+    for item in value:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"person_id", "count"}
+            or not is_uuid7(item["person_id"])
+            or not _count(item["count"], 2**53 - 1)
+            or item["count"] < 1
+        ):
+            return None
+        found.append({"person_id": item["person_id"], "count": item["count"]})
+    # each person once, as the web client's parser asks (`web/src/core/pulls/links.ts` `parseStalePeople`)
+    return found if len({item["person_id"] for item in found}) == len(found) else None
+
+
+def pr_by_person(account: Account, where: tuple[str | None, str | None, str | None]) -> dict[str, Any]:
+    """`pr list --by-person`: per workgroup of `--wg` or `--org` the open pull requests older than 24 hours per
+    responsible person, exactly as the hub counts them (`stale_people` of the first page of the open list, one request
+    of one row per workgroup; contracts/changes/PR-STALE-BY-PERSON.md), each person with the name the member directory
+    shows (`tickets.person_names`; null for a person it does not name). The tool counts nothing itself: a hub whose
+    feature `pulls_stale_by_person` is off, or an older one, sends no `stale_people` and the workgroup has `people`
+    null; a malformed answer is `response_invalid`."""
+    wg, task, org = where
+    if task is not None:
+        raise PlatformError("invalid_argument", reason="by_person")
+    found: list[dict[str, Any]] = []
+    # the member directory of an organization is read once, however many of its workgroups name persons
+    named = functools.cache(lambda place: tickets.person_names(account, place))
+    for place_org, place_wg in _groups(account, wg, org):
+        try:
+            answer = _page(account, place_wg, {"state": "open", "limit": 1})
+        except PlatformError as error:
+            if not _older_hub(error):
+                raise
+            answer = {}
+        counts, sent = answer.get("counts"), answer.get("stale_people")
+        people = None if sent is None else _stale_people(sent)
+        stale = counts.get("stale") if isinstance(counts, dict) else None
+        if sent is not None and (people is None or not _count(stale, 2**53 - 1)):
+            raise unverified("response_invalid")
+        if people is not None:
+            names = named(place_org)
+            people = [{**item, "name": names.get(item["person_id"])} for item in people]
+        found.append({"org_id": place_org, "wg_id": place_wg, "stale": stale, "people": people})
+    return {"workgroups": found}
 
 
 def pr_show(
@@ -715,7 +813,11 @@ def pr_show(
             "entries": _with_urls(account, found["entries"]),
         },
         "unverified": found["unverified"],
+        **_with_auto_fix(account, links),
     }
+    # the pull request's own auto-fix: the one its links carry (all name the same pull request)
+    held = next((link for link in links if link["auto_fix"] is not None), None)
+    result.update({key: None if held is None else held[key] for key in FIX_FIELDS})
     kept = next((link["watch"] for link in links if link.get("watch") is not None), None)
     # a pull request the hub knows as merged or closed (the outcome of its link) is not read through a device
     shown: dict[str, Any] = {
@@ -856,14 +958,65 @@ def fix_conflicts(
     }
 
 
+FIX_FIELDS = ("auto_fix", "auto_fix_line", "auto_fix_step")
+
+
+def _auto_fix_of(account: Account, org: str, pull: autofix.Ref, setting: str | None) -> dict[str, Any] | None:
+    """The pull request's `auto_fix` in organization `org` as the hub holds it (`autofix.read`; None when it does not
+    hold it there, `response_invalid` for one of another form), or after setting it (`autofix.put`; None for `404`)."""
+    if setting is None:
+        found, dropped = autofix.read(account, org, [pull])
+        if dropped:
+            raise unverified("response_invalid")
+        return found[autofix.named(pull)]
+    try:
+        return autofix.put(account, org, pull, setting)
+    except PlatformError as error:
+        if error.fields.get("reason") == autofix.NOT_KEPT:
+            return None
+        raise
+
+
+def pr_auto_fix(account: Account, ref: str, setting: str | None, wg: str | None) -> dict[str, Any]:
+    """The auto-fix of a pull request (ADR-1088 section 7), named to the hub by its repository and number in each
+    organization of its links: with `setting` (`on` or `off`) set (`autofix.put`, a person with `wg:write` on the
+    workgroup of its newest task link, an admin of the organization while no task is linked; a session is refused),
+    without it read (`autofix.read`). The answers are the hub's decision (`effective`, `state`, `reason`, `step`:
+    KONZEPT E-58). `hub_refused` with `auto_fix_conflicts_off` while the hub has the feature off, and with
+    `auto_fix_not_kept` when the hub's central state holds the pull request in no organization of its links (a read
+    with `auto_fix` null, or `404`)."""
+    if setting is not None and setting not in autofix.SETTINGS:
+        raise PlatformError("invalid_argument", reason="setting")
+    repo, number = parse_ref(ref)
+    autofix.require_on(account)
+    links = lookup(account, (repo, number), wg)
+    if not links:
+        raise PlatformError("pr_not_linked")
+    pull = (str(links[0]["repo"] or repo), number)
+    found: list[dict[str, Any]] = []
+    for org in dict.fromkeys(str(link["org_id"]) for link in links):
+        value = _auto_fix_of(account, org, pull, setting)
+        if value is not None:
+            found.append({"org_id": org, "pull": autofix.named(pull), **cast(dict[str, Any], autofix.fields(value))})
+    if not found:
+        raise PlatformError("hub_refused", reason=autofix.NOT_KEPT)
+    places = [{key: link[key] for key in ("wg_id", "epoch", "tag", "task_id")} for link in links]
+    return {"repo": pull[0], "number": number, "set": setting is not None, "pulls": found, "links": places}
+
+
 def _seconds(args: argparse.Namespace) -> int:
-    seconds = int(args.wait)
+    seconds = WAIT_DEFAULT if args.wait is None else int(args.wait)
     if not 0 <= seconds <= 600:
         raise PlatformError("invalid_argument")
     return seconds
 
 
 def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    if args.by_person:
+        # the breakdown reads no link and no state: an option of the list of links is refused, never ignored
+        if args.all or args.obligations or args.fresh or args.no_status or args.wait is not None:
+            raise PlatformError("invalid_argument", reason="by_person")
+        return pr_by_person(account, (args.wg, args.task, args.org))
     return pr_list(
         account,
         (args.wg, args.task, args.org),
@@ -889,6 +1042,10 @@ def _unlink(account: Account, args: argparse.Namespace, context: Context) -> dic
 
 def _fix(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return fix_conflicts(account, args.pull, args.task, args.wg, anyway=args.anyway, seconds=_seconds(args))
+
+
+def _auto_fix(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return pr_auto_fix(account, args.pull, args.setting, args.wg)
 
 
 PULL_HELP = "the pull request: its address (https://github.com/<owner>/<name>/pull/<n>) or <owner>/<name>#<n>"
@@ -926,7 +1083,13 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--no-status", action="store_true", help="without any state")
     sub.add_argument("--fresh", action="store_true", help=LIST_FRESH_HELP)
-    sub.add_argument("--wait", type=int, default=WAIT_DEFAULT, help="with --fresh: " + WAIT_HELP)
+    sub.add_argument("--wait", type=int, default=None, help="with --fresh: " + WAIT_HELP)
+    sub.add_argument(
+        "--by-person",
+        action="store_true",
+        help="instead of the links: the open pull requests older than 24 hours per responsible person, as the hub"
+        " counts them (--wg or --org; not with --task, --all, --obligations, --fresh, --no-status or --wait)",
+    )
     sub = tree.command(
         group,
         "show",
@@ -982,3 +1145,18 @@ def register(tree: Tree) -> None:
     sub.add_argument("--wg", help="look only in this workgroup")
     sub.add_argument("--anyway", action="store_true", help="send it without reading the state (no conflict check)")
     sub.add_argument("--wait", type=int, default=WAIT_DEFAULT, help=WAIT_HELP)
+    sub = tree.command(
+        group,
+        "auto-fix",
+        _auto_fix,
+        "whether the platform orders the task's session to fix a merge conflict of the pull request as priority 1:"
+        " shown, or switched on or off by a person (while the hub has auto_fix_conflicts on)",
+        writes=True,
+        example="agent-platform pr auto-fix <owner>/<name>#<n> off",
+        words="autofix automatisch konflikte beheben priorität abschalten pullrequest auto fix conflicts priority"
+        " opt-out switch",
+        then="agent-platform pr show <owner>/<name>#<n>",
+    )
+    sub.add_argument("pull", help=PULL_HELP)
+    sub.add_argument("setting", nargs="?", choices=list(autofix.SETTINGS), help="on or off; without it: shown")
+    sub.add_argument("--wg", help="only the links in this workgroup")

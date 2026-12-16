@@ -14,6 +14,7 @@ import pytest
 from agent_hub.glance import read
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.pulls.timing_links import job_summary
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 P95_SECONDS = 0.100
@@ -66,7 +67,11 @@ def test_a_glance_stays_below_100_ms_at_the_95th_percentile(ops: Ops) -> None:
             " ORDER BY ordinal_position"
         )
     ]
-    copied = ", ".join("%s" if c == "id" else "number + 100000" if c == "number" else c for c in columns)
+    # the copy takes a rank of its own (the trigger `task_rank_assign`): a copied rank breaks `task_rank_unique` of
+    # migration `20261214072649_boards`
+    copied = ", ".join(
+        "%s" if c == "id" else "number + 100000" if c == "number" else "NULL" if c == "rank" else c for c in columns
+    )
     ops.desk.execute(
         f"INSERT INTO hub.task ({', '.join(columns)}) SELECT {copied} FROM hub.task WHERE id = %s", other, created
     )
@@ -89,4 +94,8 @@ def test_a_glance_stays_below_100_ms_at_the_95th_percentile(ops: Ops) -> None:
             durations.append(time.perf_counter() - started)
     p95 = statistics.quantiles(durations, n=100)[94]
     print("p95 seconds:", round(p95, 4))
+    # the measure of ADR-1191 section 2 is each read: its maximum, also in the job summary of the run
+    slowest = round(max(durations) * 1000, 1)
+    print("per read, the maximum in ms:", slowest)
+    job_summary(f"`glance/test_glance_timing.py` (the task glance), per read the maximum in ms: {slowest}")
     assert p95 < P95_SECONDS

@@ -53,7 +53,9 @@ registry row in the same transaction, so text left in the TUI can never be accep
 accepted the prompt in the meantime nothing is refused. Its text is also refused as typed text for
 ``WITHDRAWN_SECONDS`` (``Delivery.withdrawn``), so a late hook of Claude Code never runs the failed prompt as a turn of
 no platform prompt after the runner was told it failed. Prompts of a session are delivered one at a time in arrival
-order by one worker thread; the same ``prompt_id`` is queued only once.
+order by one worker thread; the same ``prompt_id`` is queued only once. A prompt registered with ``first`` (the hub's
+priority-1 order "fix merge conflicts", ADR-1088 section 6) goes behind the prompt the worker is delivering now and
+behind earlier ``first`` prompts, ahead of every other waiting one; the prompt in delivery is never interrupted.
 
 Ready for a prompt (05 §6.1 step 6; Claude Code 2.1.330 sends no ``SessionStart`` hook, ADR-029): when a session
 reaches ``agent_starting`` (``SESSION_EVENTS`` of ``control_routes/prompts.py``) a watcher polls until the input box
@@ -304,6 +306,8 @@ class Delivery:
     _closed: threading.Event = field(default_factory=threading.Event, init=False)
     _queues: dict[str, collections.deque[tuple[str, str]]] = field(default_factory=dict, init=False)
     _queued: set[tuple[str, str]] = field(default_factory=set, init=False)
+    _firsts: set[tuple[str, str]] = field(default_factory=set, init=False)
+    """``(session_id, prompt_id)`` of the queued prompts registered with ``first`` (``submit``)."""
     _pane_locks: dict[str, threading.Lock] = field(default_factory=dict, init=False)
     _restarts: dict[str, int] = field(default_factory=dict, init=False)
     _interrupted: dict[str, float] = field(default_factory=dict, init=False)
@@ -384,18 +388,29 @@ class Delivery:
 
     # -- queue ----------------------------------------------------------------------------------------------------
 
-    def submit(self, session_id: str, prompt_id: str, text: str) -> None:
-        """Queue a registered prompt; one worker per session delivers in arrival order."""
+    def submit(self, session_id: str, prompt_id: str, text: str, first: bool = False) -> None:
+        """Queue a registered prompt; one worker per session delivers in arrival order - a ``first`` prompt behind the
+        one in delivery and the earlier ``first`` ones, ahead of the others (module docstring)."""
         with self._lock:
             if (session_id, prompt_id) in self._queued:
                 return
             self._queued.add((session_id, prompt_id))
+            if first:
+                self._firsts.add((session_id, prompt_id))
             queue = self._queues.get(session_id)
             if queue is not None:
-                queue.append((prompt_id, text))
+                at = len(queue) if not first else self._behind_firsts(session_id, queue)
+                queue.insert(at, (prompt_id, text))
                 return
             self._queues[session_id] = collections.deque([(prompt_id, text)])
         self._start(lambda: self._work(session_id))
+
+    def _behind_firsts(self, session_id: str, queue: collections.deque[tuple[str, str]]) -> int:
+        """Where a ``first`` prompt goes: behind the head (in delivery) and the ``first`` prompts that follow it."""
+        at = 1
+        while at < len(queue) and (session_id, queue[at][0]) in self._firsts:
+            at += 1
+        return at
 
     def _work(self, session_id: str) -> None:
         while True:
@@ -417,8 +432,9 @@ class Delivery:
                 except Exception:
                     traceback.print_exc(file=sys.stderr)
             with self._lock:
-                queue.popleft()
+                queue.popleft()  # the head stays the head: a `first` prompt goes behind it (`submit`)
                 self._queued.discard((session_id, prompt_id))
+                self._firsts.discard((session_id, prompt_id))
 
     # -- delivery ---------------------------------------------------------------------------------------------
 

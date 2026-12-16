@@ -1,0 +1,45 @@
+# HELP agent_hub_backup_last_run_timestamp_seconds End of the last full run of bin/backup.sh (timer or by hand, not --release).
+# TYPE agent_hub_backup_last_run_timestamp_seconds gauge
+agent_hub_backup_last_run_timestamp_seconds 1795090000
+# HELP agent_hub_backup_last_run_exit_code Exit code of the last full run (0 = complete backup).
+# TYPE agent_hub_backup_last_run_exit_code gauge
+agent_hub_backup_last_run_exit_code 0
+# HELP agent_hub_backup_last_run_success 1 when the last full run wrote a complete backup.
+# TYPE agent_hub_backup_last_run_success gauge
+agent_hub_backup_last_run_success 1
+# HELP agent_hub_backup_last_run_dump_only 1 when the last full run kept only the pg_dump (export or audit verify failed).
+# TYPE agent_hub_backup_last_run_dump_only gauge
+agent_hub_backup_last_run_dump_only 0
+# HELP agent_hub_backup_last_success_timestamp_seconds End of the last run that wrote a complete backup (0: none).
+# TYPE agent_hub_backup_last_success_timestamp_seconds gauge
+agent_hub_backup_last_success_timestamp_seconds 1795090000
+# HELP agent_hub_backup_last_dump_timestamp_seconds End of the last run that kept a valid pg_dump, release dumps included (0: none).
+# TYPE agent_hub_backup_last_dump_timestamp_seconds gauge
+agent_hub_backup_last_dump_timestamp_seconds 1795090000
+# HELP agent_hub_backup_last_release_run_timestamp_seconds End of the last run with --release (pg_dump before a release).
+# TYPE agent_hub_backup_last_release_run_timestamp_seconds gauge
+agent_hub_backup_last_release_run_timestamp_seconds 1795003800
+# HELP agent_hub_backup_last_release_run_exit_code Exit code of the last run with --release (0 = release dump written).
+# TYPE agent_hub_backup_last_release_run_exit_code gauge
+agent_hub_backup_last_release_run_exit_code 0
+# HELP agent_hub_backup_free_bytes Free bytes of the backup file system at the end of the last run (absent: the run ended before its space estimate, or df gave no number).
+# TYPE agent_hub_backup_free_bytes gauge
+agent_hub_backup_free_bytes 107374182400
+# HELP agent_hub_backup_next_full_bytes Space in bytes the last run estimated for a full run from the state at its own start, without the reserve; the next run estimates from the state after it, usually higher by one day of growth, much higher after the first backup or without the database size (absent: the run ended before its space estimate).
+# TYPE agent_hub_backup_next_full_bytes gauge
+agent_hub_backup_next_full_bytes 44032
+# HELP agent_hub_backup_next_dump_bytes Space in bytes the last run estimated for a dump-only run from the state at its own start, without the reserve; the next run estimates from the state after it, usually higher by one day of growth, much higher after the first backup or without the database size (absent: the run ended before its space estimate).
+# TYPE agent_hub_backup_next_dump_bytes gauge
+agent_hub_backup_next_dump_bytes 19456
+# HELP agent_hub_backup_reserve_bytes Bytes the space check of the last run keeps free for the database (RESERVE_GB) (absent: the run ended before its space estimate).
+# TYPE agent_hub_backup_reserve_bytes gauge
+agent_hub_backup_reserve_bytes 10737418240
+# HELP agent_hub_backup_prunable_bytes Bytes the next full run may free for space before it writes (pruning and thinning exports by its rules; a --release run never thins), from the folders at the end of the last run (absent: the run ended before its space estimate, or a folder size was unreadable).
+# TYPE agent_hub_backup_prunable_bytes gauge
+agent_hub_backup_prunable_bytes 16384
+# HELP agent_hub_backup_last_full_bytes Size in bytes of the newest complete backup at the start of the last run (absent: none, or the run ended before its space estimate).
+# TYPE agent_hub_backup_last_full_bytes gauge
+agent_hub_backup_last_full_bytes 16384
+# HELP agent_hub_backup_last_dump_bytes Size in bytes of the newest pg_dump (complete, dump-only or release) at the start of the last run (absent: none, or the run ended before its space estimate).
+# TYPE agent_hub_backup_last_dump_bytes gauge
+agent_hub_backup_last_dump_bytes 16384

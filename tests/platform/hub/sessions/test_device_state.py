@@ -218,6 +218,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
         )
         assert provide(request) == {
             "vm_class": "M6",
+            "default_cpus": 1,
             "sessions": [],
             "pending_prompts": [],
             "delivered_prompt_event_ids": {},

@@ -75,12 +75,24 @@ def test_a_broken_series_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str
         (b"-- caf\xe9\nSELECT 1;\n", "runner: encoding: 0002_b.sql"),
         (b"-- requires: 0001_a, 0001_r\nSELECT 1;\n", "runner: requires: 0002_b.sql"),
         (b"-- requires: 0009_missing\nSELECT 1;\n", "runner: requires: 0002_b"),
+        (b"-- transaction: none\nDO $$ BEGIN PERFORM 1; END $$;\n", "runner: outside: 0002_b.sql"),
+        (b"-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n", "runner: transaction: 0002_b"),
     ],
 )
 def test_the_encoding_and_requirement_rules_fail(tmp_path: Path, content: bytes, line: str) -> None:
     root = _repo(tmp_path, {"hub": ["0001_a.sql"], "runner": ["0001_a.sql"]})
     (root / "m" / "runner" / "0002_b.sql").write_bytes(content)
     assert TOOL.problems(root) == (2, [line])
+
+
+def test_the_hub_series_takes_migrations_outside_a_transaction(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"hub": ["0001_a.sql"], "runner": ["0001_a.sql"]})
+    outside = "-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n"
+    (root / "m" / "hub" / "0002_b.sql").write_text(outside, encoding="utf-8")
+    assert TOOL.problems(root) == (2, [])
+    (root / "m" / "hub" / "0003_c.sql").write_text("-- requires: 0002_b\nSELECT 1;\n", encoding="utf-8")
+    assert TOOL.problems(root) == (2, ["hub: requires_outside: 0003_c"])
+    assert frozenset({"hub"}) == TOOL.OUTSIDE_SERIES
 
 
 def test_every_broken_series_is_named(tmp_path: Path) -> None:

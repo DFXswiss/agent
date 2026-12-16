@@ -21,7 +21,9 @@
   the device state's `failovers` (ADR-087 section 3.4, `queue.route`), and the instruction of a turn cut for a move,
   routed to the next session of an entry with `cut`, on this device or another (ADR-631 section 6 step 4) -; a write
   never reopens a final row (the
-  journal may end a row at any time).
+  journal may end a row at any time). While the hub's priority-1 order "fix merge conflicts" (ADR-1088 section 6,
+  `github.autofix`) is handed to a session's guest and not accepted, no prompt of a person that was not handed yet is
+  handed to that session (`PRIORITY_OPEN`): the fix goes first, the person's prompt follows its turn.
 - **Rounds** (`run_once`, `loop`): every wake-up and every `PERIOD_S` the loop gives each session with an open row a
   delivery task of its own (`running`, at most one per session) and waits for them at most `PERIOD_S`; the idle
   suspension leaves a session whose lock another holder has. A slow session - a resume that starts a VM or restores a
@@ -138,6 +140,15 @@ ATTRIBUTE = "prompt_deliverer"
 PERIOD_S = 5.0
 TYPED_RETRY_S = 150.0
 """Longer than the guest's wait for a ready TUI (120 s) plus its acceptance window (10 s)."""
+PRIORITY_OPEN = (
+    "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE session_id = %s AND priority IS NOT NULL"
+    " AND accepted_at IS NULL AND hold_until > now())"
+)
+"""A priority-1 platform prompt of the session waits for its agent (`Deliverer._behind_fix`): a person's prompt not
+handed yet waits behind it, until the end of the hold the hub set on its order (`hold_until`, from the order's
+`hold_s`, `github.autofix`; the device sets no time of its own, E-76). A prompt the guest did not type by then
+(withdrawn, refused) holds nobody's prompt longer; one the guest holds for a working session keeps its place ahead of
+later prompts in the guest's own queue (`first`)."""
 HOLD_S = 60.0
 """How long a prompt waits for an earlier prompt of its task that is stored but not routed yet (a lost hint; the next
 reconcile, every 30 s, routes it) before it is delivered anyway."""
@@ -586,8 +597,24 @@ class Deliverer:
                     rows = await queue.open_rows(conn, session_id)
                 if session is None or session.depth != 0 or not rows or session.state in ENDED:
                     return
+                if rows[0].state == "pending" and await self._behind_fix(session_id, rows[0].event_id):
+                    return
                 if not await self._head(session, rows[0]):
                     return
+
+    async def _behind_fix(self, session_id: str, event_id: str) -> bool:
+        """A priority-1 platform prompt of the session (the hub's order "fix merge conflicts", ADR-1088 section 6) was
+        handed to its guest and not accepted yet, within the hold the hub set (`PRIORITY_OPEN`): a person's prompt not
+        handed yet waits, so the fix goes first; the session's next state wakes the delivery again (`observe`). Said
+        once per prompt (`_note`)."""
+        async with self.env.transaction() as conn:
+            cur = await conn.execute(PRIORITY_OPEN, (session_id,))
+            found = await cur.fetchone()
+        if not (found and found[0]):
+            return False
+        if self._note("priority", Routing("", session_id, "", 0, event_id)):
+            self.line(f"priority_held session_id={session_id} event_id={event_id}")
+        return True
 
     @contextlib.asynccontextmanager
     async def wanting(self, session_id: str) -> AsyncIterator[None]:

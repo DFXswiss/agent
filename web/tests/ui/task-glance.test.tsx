@@ -99,6 +99,10 @@ interface Options {
   readonly before?: (t: TaskWorld) => void;
   /** The full list of the pull requests (`/o/:org/t/:task/pulls`) instead of the task page. */
   readonly all?: boolean;
+  /** Act as a plain member (not admin) of the organization. */
+  readonly member?: boolean;
+  /** A private organization (the default) or a shared one. */
+  readonly private?: boolean;
   /** The pull requests the task's tab "Pull requests" lists (its links, sealed as a device seals them). */
   readonly linked?: readonly {
     readonly repo: string;
@@ -126,7 +130,7 @@ const base = (_t: TaskWorld, row: TaskRow, overrides: Json = {}): Json => ({
 });
 
 async function glancePage(options: Options = {}) {
-  const t = await taskWorld();
+  const t = await taskWorld({ member: options.member ?? false, private: options.private ?? true });
   const row = taskRow(t, {
     number: 42,
     state: 'working',
@@ -748,6 +752,41 @@ describe('the pull requests', () => {
   });
 });
 
+describe('a task that waits for a computer, for a plain member (not an admin)', () => {
+  /** The glance of a task that waits for a computer of its workgroup (`device_missing`, next step `assign`). */
+  const deviceMissing = (w: TaskWorld, row: TaskRow): Json => ({
+    ...fixture('no-pull'),
+    task: row,
+    attention: {
+      ...asking(w, 'question', 'answer'),
+      reason: 'device_missing',
+      next_action: 'assign',
+      situation: 'decision',
+    },
+    waiting: { ...(fixture('no-pull').waiting as Json), reason: 'device_missing', action: 'assign' },
+  });
+
+  it('lets a member of a private organization, who writes the workgroup, assign a computer', async () => {
+    // every member writes the default workgroup; in a private organization that is enough to assign (TaskScreen)
+    await glancePage({ member: true, glance: deviceMissing });
+    await shown();
+    const card = screen.getByTestId('glance.waiting');
+    expect(card).toHaveAttribute('data-action', 'assign');
+    expect(within(card).getByTestId('attention.assign')).toHaveAttribute('href', expect.stringMatching(/\/devices$/));
+    expect(within(card).queryByTestId('attention.assign.hint')).toBeNull();
+  });
+
+  it('shows a member of a shared organization, who writes but may not assign, the hint to the administrators', async () => {
+    await glancePage({ member: true, private: false, glance: deviceMissing });
+    await shown();
+    const card = screen.getByTestId('glance.waiting');
+    expect(within(card).getByTestId('attention.assign.hint')).toHaveTextContent(
+      'The administrators of the organization have been asked',
+    );
+    expect(within(card).queryByTestId('attention.assign')).toBeNull();
+  });
+});
+
 describe('the full list of the pull requests (/o/:org/t/:task/pulls)', () => {
   /** `count` open pull requests, the newest (highest number) first as the hub orders them. */
   const many = (count: number): Json[] =>
@@ -798,6 +837,22 @@ describe('the full list of the pull requests (/o/:org/t/:task/pulls)', () => {
     fireEvent.change(screen.getByTestId('glance.pulls.page.sort'), { target: { value: 'oldest' } });
     await waitFor(() => expect(router.state.location.search).toBe('?sort=oldest'));
     expect(screen.getAllByTestId('glance.pull')[0]).toHaveAttribute('data-number', '30');
+  });
+
+  it('orders pull requests opened at the same time by their number', async () => {
+    const same = '2026-11-22T10:00:00.000Z';
+    const pulls = [
+      { ...DRAFT, number: 7, created_at: same },
+      { ...DRAFT, number: 9, created_at: same },
+      { ...DRAFT, number: 8, created_at: same },
+    ];
+    await glancePage({ all: true, glance: (w, row) => base(w, row, { pulls, pulls_total: 3 }) });
+    await waitFor(() => expect(screen.getAllByTestId('glance.pull')).toHaveLength(3));
+    expect(screen.getAllByTestId('glance.pull').map((node) => node.dataset.number)).toEqual(['9', '8', '7']);
+    fireEvent.change(screen.getByTestId('glance.pulls.page.sort'), { target: { value: 'oldest' } });
+    await waitFor(() =>
+      expect(screen.getAllByTestId('glance.pull').map((node) => node.dataset.number)).toEqual(['7', '8', '9']),
+    );
   });
 
   it('searches by repository, number, title and branch', async () => {

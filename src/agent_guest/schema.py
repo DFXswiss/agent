@@ -2,7 +2,7 @@
 
 The keyword whitelist is the one of ``contracts/README.md``: ``type properties required additionalProperties enum
 const pattern minLength maxLength minimum maximum items minItems maxItems uniqueItems minProperties maxProperties
-propertyNames $ref $defs oneOf anyOf`` (``uniqueItems`` only ``true``) plus the
+propertyNames $ref $defs oneOf anyOf not`` (``uniqueItems`` only ``true``; ``not`` holds one schema object) plus the
 annotations ``$schema $id title description $comment``. A schema file with any other keyword is refused when it is
 loaded (``SchemaError``), so the guest never silently ignores a rule.
 
@@ -60,6 +60,7 @@ ASSERTIONS = frozenset(
         "$defs",
         "oneOf",
         "anyOf",
+        "not",
     }
 )
 ANNOTATIONS = frozenset({"$schema", "$id", "title", "description", "$comment"})
@@ -171,8 +172,9 @@ def keyword_violations(schema: object, where: str = "") -> Iterator[str]:
                 continue
             for name, child in value.items():
                 yield from keyword_violations(child, f"{where}/{key}/{escape(name)}")
-        elif key in ("items", "additionalProperties", "propertyNames"):
-            if not isinstance(value, bool):
+        elif key in ("items", "additionalProperties", "propertyNames", "not"):
+            # a boolean is allowed for the first three only: `not` holds one schema object
+            if key == "not" or not isinstance(value, bool):
                 yield from keyword_violations(value, f"{where}/{key}")
         elif key in ("oneOf", "anyOf"):
             if not isinstance(value, list) or not value:
@@ -349,3 +351,9 @@ class _Walk:
                 self.out.append(Violation(where, keyword))
             elif keyword == "oneOf" and passed > 1:
                 self.out.append(Violation(where, keyword))
+        if "not" in schema:
+            # the value fails exactly when it passes the schema of `not` (its own violations are not reported)
+            branch = _Walk(self.schemas)
+            branch.validate(base, schema["not"], value, where, depth + 1)
+            if not branch.out:
+                self.out.append(Violation(where, "not"))

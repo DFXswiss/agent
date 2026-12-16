@@ -25,7 +25,7 @@ from agent_guest import contexts, sessions, tmux
 from agent_guest.clock import uuid7
 from agent_guest.sandbox import unit
 from agent_guest.transcript import cwd_key
-from agent_hub.contexts.device_state import EXCLUDE
+from agent_hub.contexts.exclude import EXCLUDE
 from tests.platform.guest.sessions.conftest import request
 from tests.platform.guest_linux import test_sessions_linux as rigs
 from tests.platform.guest_linux.conftest import Guest, ldd_paths

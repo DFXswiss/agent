@@ -8,6 +8,7 @@ score, the smallest device ID among equal scores. §4 (the size of a session VM 
 The text below is kept as the record of the decision of 2026-12-04.
 Was: Accepted (2026-12-04), amending
 ADR-471 §4 and ADR-075 §3 (the order of the devices).
+Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed; a new child goes to the least strained device with room (ADR-631 §7).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [§3](../KONZEPT.md#k-3), [§7 b6](../KONZEPT.md#k-7-b6)
 - Deviates from DESIGN.md: no

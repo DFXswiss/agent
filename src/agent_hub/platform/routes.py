@@ -50,6 +50,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
 from agent_hub.notifications.rules import Notification, publish_rows_async
+from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import enrollments, fleet, invites, pause, retire, vm_class
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
@@ -153,6 +154,8 @@ async def append_log(body: AppendRequest, context: Context) -> dict[str, Any]:
     result = await in_transaction(
         context, lambda connection: platform_log.append(connection, root, body.expected_seq, body.entries, now)
     )
+    # committed: the next reader of this process finds the state at the new head and verifies nothing (ADR-1300)
+    org_logs.PLATFORM_LOGS.put(result.state)
     for device in result.decertified:
         try:  # after commit: a failing fan-out must not turn a stored append into an error (the CLI would retry)
             publish(Audience(kind="device", id=UUID(device)), "decertified", {})
@@ -206,7 +209,7 @@ async def get_enrollments(
     count = (DEFAULT_LOG_LIMIT if limit is None else int(limit)) if paged else paging.CAP_LARGE
 
     def read(connection: Any) -> dict[str, Any]:
-        state = platform_log.state(connection, root)
+        state = org_logs.platform_state(connection, root)
         rows, more = paging.cut(platform_log.stored_entries(connection, start, count + 1), count)
         if more and not paged:
             # an operator CLI older than the paging verifies and extends the whole log: a cut log would give it a wrong

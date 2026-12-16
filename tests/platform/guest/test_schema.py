@@ -155,6 +155,11 @@ def check(lab: tuple[Path, SchemaSet], schema: dict[str, Any], instance: object)
         ({"anyOf": [{"type": "string"}, {"type": "null"}]}, 1, ["type", "anyOf"]),
         ({"oneOf": [{"type": "integer"}, {"minimum": 0}]}, 1, ["oneOf"]),
         ({"oneOf": [{"type": "integer"}, {"type": "string"}]}, "a", []),
+        # `not`: the value fails exactly when it passes the inner schema, whose own violations are not reported
+        ({"not": {"type": "string", "pattern": "^[Mm]ain$"}}, "Main", ["not"]),
+        ({"not": {"type": "string", "pattern": "^[Mm]ain$"}}, "feature", []),
+        ({"not": {"type": "string"}}, 1, []),
+        ({"type": "string", "not": {"const": "x"}, "maxLength": 0}, "x", ["maxLength", "not"]),
     ],
 )
 def test_keywords(lab: tuple[Path, SchemaSet], schema: dict[str, Any], instance: object, keywords: list[str]) -> None:
@@ -265,7 +270,8 @@ def test_load_refuses_paths_outside_or_not_normal(lab: tuple[Path, SchemaSet], r
         ({"type": "int"}, "/type"),
         ({"properties": []}, "/properties"),
         ({"properties": {"a": {"if": {}}}}, "/properties/a/if"),
-        ({"$defs": {"x/y": {"not": {}}}}, "/$defs/x~1y/not"),
+        ({"$defs": {"x/y": {"not": True}}}, "/$defs/x~1y/not"),
+        ({"not": {"if": {}}}, "/not/if"),
         ({"items": {"contains": {}}}, "/items/contains"),
         ({"additionalProperties": 3}, "/additionalProperties"),
         ({"oneOf": []}, "/oneOf"),

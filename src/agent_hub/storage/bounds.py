@@ -39,7 +39,10 @@ _ARCHIVE_CLASS = {"outbox_receipt": "receipt-archive", "request_nonce": "nonce-a
 _EMPTIED = "once by 20261215011719_empty_six_archives"
 _ARCHIVE_REMOVAL = {
     "context_object": "never removed",
-    "context_chunk": f"removed only by hand by the class checkpoint-superseded (#1127), and {_EMPTIED}",
+    "context_chunk": (
+        "removed only by hand by the class checkpoint-superseded (#1127) and the classes checkpoint-oversized-archive"
+        f" and log-archive (owner decision of 2026-12-15), and {_EMPTIED}"
+    ),
     "attachment_object": "never removed",
     "attachment_chunk": f"removed only {_EMPTIED}; no class removes them",
     "metric_sample": (
@@ -80,8 +83,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
             " (storage.context_retention); uploads without a chunk for 6 h (contexts.expire); no log and no workspace"
-            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66);"
-            " live rows move to context_object_removed",
+            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66) except"
+            " what the classes checkpoint-oversized, checkpoint-oversized-idle and log-stored remove by hand (owner"
+            " decision of 2026-12-15); live rows move to context_object_removed",
         ),
         "context_chunk": (
             "retention",
@@ -155,6 +159,30 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " rollup pass, 20261215032233_runner_usage), kept by decision (E-66); every read is bounded by the caller's"
             " workgroups and a window of at most 90 days",
         ),
+        "runner_usage_hour": (
+            "record",
+            "one row per workgroup, UTC hour, person and kind: the core-seconds of their 5-minute rollups (monitoring"
+            " rollup pass, 20261215132200_runner_usage_hour), kept by decision (E-66); every read is bounded by the"
+            " caller's workgroups and a window of at most 90 days",
+        ),
+        "runner_usage_hour_kind": (
+            "record",
+            "one row per workgroup, UTC hour and kind: the sums of runner_usage_hour over its people (monitoring rollup"
+            " pass, 20261215132200_runner_usage_hour), kept by decision (E-66); every read is bounded by the caller's"
+            " workgroups and a window of at most 90 days",
+        ),
+        "runner_usage_person_day": (
+            "record",
+            "one row per workgroup, UTC day and person: the sums of runner_usage_hour over the day (monitoring rollup"
+            " pass, 20261215132200_runner_usage_hour), kept by decision (E-66); every read is bounded by the caller's"
+            " workgroups and a window of at most 90 days",
+        ),
+        "ci_vm": (
+            "entity",
+            "one row per CI VM and session the runtime items named (20261215132200_runner_usage_hour), kept by"
+            " decision (E-66); read by its key, one work VM and session at a time, and by the rollup pass through the"
+            " index ci_vm_recorded: the rows recorded since its last pass",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -218,6 +246,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row: how far the one-time fill of the membership spans reached, and the orgs it could not fill yet"
             " (at most the orgs of the hub)",
         ),
+        "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
@@ -452,6 +481,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_auto_merge": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "auto_merge_state": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
+        "pr_fix_setting": ("entity", "at most one per pull request of the central state (ADR-1088)"),
+        "pr_fix": (
+            "record",
+            "one per pull request, head and base the hub ordered a fix of, never twice until a clean read, and one per"
+            " head and reason it blocked (ADR-1088)",
+        ),
+        "pr_fix_state": ("entity", "one per pull request the hub decided auto-fix of (ADR-1088)"),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
         "pr_involvement": (
             "entity",
@@ -601,6 +637,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "credit_origin": ("latest", "one row per org: its purchased and other credit and its deficit (ADR-1104)"),
         "charge_cover": ("record", "one per settled charge: the parts its credit covered (append-only, ADR-1104)"),
         "referral_paid": ("record", "one per purchase that paid earning runtime deficit (append-only, ADR-1104)"),
+        "subscription_tier_price": (
+            "record",
+            "one per change of an organization's monthly price of a subscription tier (append-only, ADR-1164)",
+        ),
+        "subscription_tier_assignment": (
+            "record",
+            "one per change of the tier an organization's admin gives a subscription (append-only, ADR-1164)",
+        ),
         "referral_earning": (
             "record",
             "one per referrer, invitation and UTC day: the summed earnings and their booking (ADR-1104); every read is"

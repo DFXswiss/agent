@@ -1,10 +1,11 @@
 """CLI of the audit area (ADR-027 section 4): `agent-hub audit verify`.
 
 The operator's (and the E2E orchestrator's, 07-testing.md section 2.1) check of the global audit chain on the hub
-database: the same verification as `GET /v1/orgs/{org}/audit/verify` (`agent_hub.audit.query.verify`: every hash and
-link from `seq` 1 to the head, plus the newest checkpoint of the hub key), without a browser session. It reads the hub
-configuration from the environment like the hub process, prints the result as one JSON line on stdout and exits with
-0 when the chain and the checkpoint verify, `EXIT_BROKEN` when they do not, 2 on a configuration error (the message
+database: the full verification (`agent_hub.audit.query.verify`: every hash and link from `seq` 1 to the head, plus the
+newest checkpoint of the hub key), without a browser session. `GET /v1/orgs/{org}/audit/verify` answers the result the
+job `audit.verify` stored instead (`agent_hub.audit.verification`, ADR-1191), with the same per-row check. It reads the
+hub configuration from the environment like the hub process, prints the result as one JSON line on stdout and exits
+with 0 when the chain and the checkpoint verify, `EXIT_BROKEN` when they do not, 2 on a configuration error (the message
 names the variable, never its value) and `EXIT_UNAVAILABLE` when the database cannot be reached within
 `CONNECT_TIMEOUT_SECONDS` (so an outage is never mistaken for a broken chain).
 """

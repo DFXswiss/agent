@@ -172,7 +172,9 @@ def _base(person: bool) -> str:
     return _BASE.format(responsible=RESPONSIBLE, person="WHERE resp.user_id = %(user)s" if person else "")
 
 
-def _params(org: UUID, span: Span, user: UUID | None) -> dict[str, Any]:
+def span_params(org: UUID, span: Span, user: UUID | None) -> dict[str, Any]:
+    """The query parameters of a span's statements: the organization, the half-open span, the starts of its buckets
+    (`width_bucket`) and the person (None: everybody)."""
     return {
         "org": org,
         "start": span.start,
@@ -187,8 +189,14 @@ def share(part: int, whole: int) -> float:
     return part / whole if whole else 0.0
 
 
-def _head(connection: Connection, span: Span, now: datetime) -> dict[str, Any]:
+def recorded_since(connection: Connection) -> datetime | None:
+    """The first exact hour of `hub.cost_hour` (the time of `MIGRATION`), None before it ran."""
     since = connection.execute("SELECT applied_at FROM hub.schema_version WHERE version = %s", (MIGRATION,)).fetchone()
+    return None if since is None else since[0]
+
+
+def _head(connection: Connection, span: Span, now: datetime) -> dict[str, Any]:
+    since = recorded_since(connection)
     folded = connection.execute("SELECT max(folded_through) FROM hub.metric_rollup_cursor").fetchone()
     return {
         "currency": "USD",
@@ -198,7 +206,7 @@ def _head(connection: Connection, span: Span, now: datetime) -> dict[str, Any]:
         "to": format_time(span.end),
         "bucket": span.bucket,
         "time_zone": span.zone_name,
-        "recorded_since": None if since is None else format_time(since[0]),
+        "recorded_since": None if since is None else format_time(since),
         "egress_through": None if folded is None or folded[0] is None else format_time(folded[0]),
     }
 
@@ -367,7 +375,7 @@ def overview(
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/costs` (module docstring); `people_sort`, `tasks_sort` and `models_sort` are
     `(key, direction)` of `PEOPLE_SORTS` / `TASK_SORTS` / `MODEL_SORTS` and `DIRECTIONS` (`parse_sort`)."""
-    base, params = _base(False), _params(org, span, None)
+    base, params = _base(False), span_params(org, span, None)
     figures = Figures(connection, base, params)
     totals = figures.totals() | {
         "people": figures.people,
@@ -429,11 +437,14 @@ def overview(
     return body
 
 
-def parse_sort(text: str | None, keys: Mapping[str, str], pointer: str) -> tuple[str, str]:
-    """`(key, direction)` of a sort parameter `<key>_<asc|desc>` (`DEFAULT_SORT` without one); `400 request_invalid`
-    with `pointer` for a key not in `keys` or another form."""
+def parse_sort(
+    text: str | None, keys: Mapping[str, str], pointer: str, default: tuple[str, str] = DEFAULT_SORT
+) -> tuple[str, str]:
+    """`(key, direction)` of a sort parameter `<key>_<asc|desc>` (`default` without one, the cost monitoring's
+    `DEFAULT_SORT` unless named; the AI value overview names its own); `400 request_invalid` with `pointer` for a key
+    not in `keys` or another form."""
     if text is None:
-        return DEFAULT_SORT
+        return default
     key, _sep, direction = text.rpartition("_")
     if key not in keys or direction not in DIRECTIONS:
         raise HubError("request_invalid", detail={"pointers": [pointer]})
@@ -471,7 +482,7 @@ def person(
     """The answer of `GET /v1/orgs/{org}/costs/people/{user}` (module docstring): the person's figures, their models in
     the order `models_sort` and one page of their tasks in the order `sort` (`TASK_SORTS`, default as `top_tasks`),
     after the cursor `after` (`parse_cursor`, which the route applies to `before` before the membership is checked)."""
-    base, params = _base(True), _params(org, span, user)
+    base, params = _base(True), span_params(org, span, user)
     figures = Figures(connection, base, params)
     key, direction = sort
     page_sql = _PAGE.format(

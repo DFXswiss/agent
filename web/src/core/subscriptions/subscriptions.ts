@@ -584,6 +584,12 @@ function listedRow(item: Listed): SubscriptionRow {
 /** A row whose record the load is still opening (`listedRow`). */
 export const opening = (row: SubscriptionRow): boolean => row.opening === true;
 
+/** An own record that opened and names no address of its account (`email`; a setup token, whose account the provider
+ *  never names, or a login without one): the pages say "e-mail unknown". A row still opening, one the browser could not
+ *  load now and one that does not verify say nothing about its address; neither does any other row. */
+export const emailUnknown = (row: SubscriptionRow): boolean =>
+  row.source === 'record' && row.email === null && row.code === null && row.status !== 'unverifiable' && !opening(row);
+
 /** The rows the list names at once (`listedRow` for every own record, `sharedRows`), in the order of the loaded rows:
  *  what the page shows while the records are opened. */
 export function listedRows(list: SubscriptionList): SubscriptionRow[] {

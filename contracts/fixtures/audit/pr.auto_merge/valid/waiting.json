@@ -13,6 +13,7 @@
   "base_default": true,
   "base_excluded": false,
   "base_release_rule": false,
+  "head_release": false,
   "guard": "missing",
   "review2": "waived",
   "checks": "success",

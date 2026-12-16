@@ -1,0 +1,8 @@
+{
+  "run_id": null,
+  "html_url": "https://github.com/example-org/example-repo/actions/workflows/visual-update.yml",
+  "workflow": "visual-update.yml",
+  "ref": "feature/x",
+  "head_sha": "0123456789abcdef0123456789abcdef01234567",
+  "note": "GitHub started the workflow but named no run; find it with github.get_checks on head_sha or on the workflow's page."
+}

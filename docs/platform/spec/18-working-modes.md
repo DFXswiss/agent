@@ -129,9 +129,10 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   -, empty settings, no needs, `passes_on: false` (a subtask does not inherit the merge of its parent's pull requests),
   `test: false` (offered everywhere), brief "Working mode: auto_merge".
   Chosen and switched off like every mode
-  (section 2); never on by default.
-- While it is on, every pull-request link of the task whose own setting is `inherit` (the default) wants auto-merge; a
-  link set `on` wants it without the mode, a link set `off` never (the link wins).
+  (section 2); the mode itself is never on by default, but since the owner decision of 2026-12-14 (ADR-695 "merge by
+  default") the hub merges without it.
+- Every pull-request link whose own setting is `inherit` (the default) wants auto-merge, with or without the mode; a
+  link set `on` wants it as well, a link set `off` never - `off` is the opt-out, and the link wins.
   A link is a **candidate** only when
   the workgroup's switch is on with a merge account, the task is open, the pull request has no outcome, and the hub has
   not ended auto-merge of the link (`merged`, `stopped`): 03-api.md §4.5 (`GET`/`PUT /v1/workgroups/{wg}/auto-merge`),

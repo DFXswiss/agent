@@ -1,0 +1,5 @@
+{
+  "repo": "DFXswiss/app",
+  "workflow": "Deploy-Preview.yml",
+  "ref": "feature/x"
+}

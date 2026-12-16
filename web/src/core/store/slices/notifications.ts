@@ -46,6 +46,8 @@ export const NOTIFICATION_KINDS = [
   'milestone.at_risk',
   'milestone.overdue',
   'milestone.reached',
+  // the hub could not order the fix of a merge conflict, to the task's assignee or owner (ADR-1088 section 8)
+  'pr.conflict_unfixable',
 ] as const;
 
 /** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */

@@ -292,7 +292,7 @@ def test_the_rates_are_ordered_by_the_query_whatever_the_plan(costs: Costs) -> N
     plan that happens to sort."""
     _rates_scene(costs)
     span = periods.span(period="range", start=format_time(START), end=None, bucket=None, tz=None, now=costs.now())
-    base, params = read._base(False), read._params(UUID(costs.org), span, None)
+    base, params = read._base(False), read.span_params(UUID(costs.org), span, None)
     with costs.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL enable_sort = off")
         for statement in (read._BASES, read._VERSIONS):

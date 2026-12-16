@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pulls-auto-fix.request.json",
+  "title": "GET /v1/orgs/{org}/pulls/auto-fix request",
+  "description": "query parameters (ADR-1088 section 13, contracts/changes/PR-AUTO-FIX.md): the pull requests by repository and number as the client holds them in the clear, each <owner>/<name>#<n> (the # percent-encoded); the repository is compared in lower case",
+  "type": "object",
+  "properties": {
+    "pull": {
+      "type": "array",
+      "description": "repeated, 1 to 50 (400 request_invalid /pull otherwise)",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}#[1-9][0-9]{0,9}$"
+      },
+      "minItems": 1,
+      "maxItems": 50
+    }
+  },
+  "required": [
+    "pull"
+  ],
+  "additionalProperties": false
+}

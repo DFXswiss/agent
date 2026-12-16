@@ -1,0 +1,11 @@
+{
+  "order_id": "01a273a5-3b0c-795f-b865-114dd154676f",
+  "repo": "example-org/example-repo",
+  "number": 42,
+  "head_sha": "0123456789ab",
+  "base_ref": "develop",
+  "base_sha": "abcdef012345",
+  "instruction_version": 2,
+  "priority": 1,
+  "session_id": "01a27394-1d71-7c8e-93dd-e9f141fbe6f0"
+}

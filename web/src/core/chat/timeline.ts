@@ -5,7 +5,8 @@
 //   header), the watched kind `browser.action`, and `session.hook` other than `deny` (the full view of the tab "Claude
 //   Code", `full`, keeps every hook decision and the summaries of the routine ones, ADR-105 addendum); the UI
 //   renders the kinds it has a chat-item renderer for (`prompt`, `session.*`, `operation.*`, `workvm.*`, `test.run`,
-//   `browser.state`); of the `workvm.run` items of one job, the `test.run` items of one run and the `browser.state`
+//   `browser.state`, and while the hub has `auto_fix_conflicts` on the hub's order "fix merge conflicts",
+//   `chatKinds`); of the `workvm.run` items of one job, the `test.run` items of one run and the `browser.state`
 //   items of one browser session only the latest is kept
 //   (the final one replaces the running one, `workvm.ts`); a `session.status` with the reason `instruction_accepted` or
 //   `instruction_ended` (the turn marks of a subagent on another device, ADR-631 section 7) is never shown, also not in the full view;
@@ -30,6 +31,8 @@ import { flatten, type SessionNode, sessionTree } from '../sessions/tree';
 import { pagesKey } from '../tasks/pages';
 import { latestRuns } from './workvm';
 import { foldWaiting, type WaitingCard } from '../github/waiting';
+import type { PlatformConfig } from '../config/check';
+import { PR_FIX_INSTRUCTION, servedKinds } from '../work/kinds';
 
 /** The kinds of the chat's pull: everything a chat item may show – the text protocol of the task (KONZEPT E-46). */
 export const CHAT_KINDS = [
@@ -51,9 +54,19 @@ export const CHAT_KINDS = [
   'mac.state',
 ] as const;
 
-/** The query of the paged chat events of a task (with `session`: of one session, the session chat). */
-export const chatQuery = (task: string, session?: string): ListQuery => ({
-  kinds: CHAT_KINDS,
+/** The chat kinds of a feature (`core/work/kinds.ts`): named in the chat's pull only to a hub that has it on. */
+const FEATURE_CHAT_KINDS: readonly string[] = [PR_FIX_INSTRUCTION];
+
+/** The kinds of the chat's pull for a hub with this configuration: `CHAT_KINDS` and the served kinds of a feature. */
+export function chatKinds(config: PlatformConfig | null): readonly string[] {
+  const served = servedKinds(config, FEATURE_CHAT_KINDS);
+  return served.length === 0 ? CHAT_KINDS : [...CHAT_KINDS, ...served];
+}
+
+/** The query of the paged chat events of a task (with `session`: of one session, the session chat), for a hub with
+ *  the configuration `config` (`chatKinds`). */
+export const chatQuery = (task: string, session?: string, config: PlatformConfig | null = null): ListQuery => ({
+  kinds: chatKinds(config),
   task,
   ...(session !== undefined && { session }),
 });
@@ -366,12 +379,13 @@ export function selectTimeline(
 ): (state: StoreState) => TimelineItem[] {
   let last: Built | null = null;
   const empty: TimelineItem[] = [];
-  const key = pagesKey({ org: '', scope: wg, query: chatQuery(task, session) });
   return (state) => {
     const scope = state.events[wg];
     const row = state.tasks.tasks[task];
     if (row === undefined) return empty;
     const sessions = state.tasks.sessions;
+    // the key of the paged list the chat reads, whose kinds follow the hub's configuration (`chatKinds`)
+    const key = pagesKey({ org: '', scope: wg, query: chatQuery(task, session, state.config.config) });
     const floor = boundaryOf(state.pages[key]);
     const same = last !== null && last.row === row && last.sessions === sessions && last.floor === floor;
     if (same && last!.scope === scope) return last!.items;

@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 
@@ -91,41 +92,66 @@ def restoring(write: Write) -> Write:
     return run
 
 
+def settle(worker: Future[Any], workers: ThreadPoolExecutor, cancel: Callable[[], object], timeout: float = 10) -> None:
+    """Wait for the second write: its own error, if any, is raised here. A write still running after `timeout` seconds
+    is cancelled (`cancel`, so its statement ends and its connection goes back to the pool) and the executor is left
+    without waiting for it, so the timeout fails the test instead of hanging it."""
+    try:
+        worker.result(timeout)
+    except TimeoutError:
+        cancel()
+        workers.shutdown(wait=False, cancel_futures=True)
+        raise
+
+
 def race(desk: Desk, first: Write, second: Write) -> bool:
     """Write `first` uncommitted, `second` on another connection until it committed or waits for a lock, then commit
     `first` and wait for `second`; True when `second` waited (the locks serialised the two)."""
     pool = desk.hub.pool
-    failed: list[BaseException] = []
-    with pool.connection() as one, pool.connection() as two, pool.connection() as watch:
-        pid = two.info.backend_pid
-        done = threading.Event()
+    # not a context manager: leaving one waits for a stuck write, and `settle` must be able to give up on it
+    workers = ThreadPoolExecutor(max_workers=1)
+    try:
+        with pool.connection() as one, pool.connection() as two, pool.connection() as watch:
+            pid = two.info.backend_pid
 
-        def run() -> None:
-            try:
+            def run() -> None:
                 with two.transaction():
                     second(two)
-            except BaseException as error:  # reported by the assertion below
-                failed.append(error)
-            finally:
-                done.set()
 
-        with one.transaction():
-            first(one)
-            worker = threading.Thread(target=run)
-            worker.start()
-            waited = False
-            deadline = time.monotonic() + 10
-            while not done.is_set() and time.monotonic() < deadline:
-                row = watch.execute("SELECT wait_event_type FROM pg_stat_activity WHERE pid = %s", (pid,)).fetchone()
-                watch.commit()
-                if row is not None and row[0] == "Lock":
-                    waited = True
-                    break
-                time.sleep(0.01)
-        worker.join(10)
-    assert not failed, failed
-    assert done.is_set()
+            with one.transaction():
+                first(one)
+                worker = workers.submit(run)
+                waited = False
+                deadline = time.monotonic() + 10
+                while not worker.done() and time.monotonic() < deadline:
+                    state = "SELECT wait_event_type FROM pg_stat_activity WHERE pid = %s"
+                    row = watch.execute(state, (pid,)).fetchone()
+                    watch.commit()
+                    if row is not None and row[0] == "Lock":
+                        waited = True
+                        break
+                    time.sleep(0.01)
+            settle(worker, workers, two.cancel)
+    finally:
+        workers.shutdown(wait=False, cancel_futures=True)
     return waited
+
+
+def test_a_write_that_does_not_end_fails_the_race_instead_of_hanging_it() -> None:
+    """`settle` with a write that never ends: the timeout cancels it, raises and leaves the executor at once."""
+    workers = ThreadPoolExecutor(max_workers=1)
+    release = threading.Event()
+    worker = workers.submit(release.wait)
+    cancelled: list[bool] = []
+
+    def cancel() -> None:
+        cancelled.append(True)
+        release.set()
+
+    with pytest.raises(TimeoutError):
+        settle(worker, workers, cancel, timeout=0.05)
+    assert cancelled == [True]
+    assert worker.result(10) is True
 
 
 def claimed(desk: Desk, repo: str, number: int) -> bool:

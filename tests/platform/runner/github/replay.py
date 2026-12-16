@@ -11,7 +11,9 @@ reset.
 **What an operation costs** (`Cost`): the counted `core` requests per operation of a type - `read` the requests of a
 type that only reads, `write` those of a type that writes (`quota.WRITE_KINDS`, all in the write lane) - the
 background requests per hour (the branch keeper, the conflict watch, the outcome reads and the CI controller's polls,
-`CI_SHARE` of them) and the CI controller's status and check-run writes per pushed head (`ci_writes`). `CALIBRATED`
+`CI_SHARE` of them; the controller's polls are sent as reads of its own session since the addendum of 2026-12-15, in
+the lane `quota.lane_of` names) and the CI controller's status and check-run writes per pushed head (`ci_writes`).
+`CALIBRATED`
 is calibrated to the hour, not measured by type: only the operations per type (the journal) and the total are
 measured - GitHub's 6 750 used up 35 minutes into the hour, about 11 550 an hour extrapolated. Its requests per type,
 the background total, `CI_SHARE` and `ci_writes` are estimates from the code paths, chosen so that 1 343 operations at
@@ -37,6 +39,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from agent_hub.github_budgets import view
+from agent_runner.ci.github import CI_KIND, CI_SESSION
 from agent_runner.github import quota
 
 HOUR = 3600
@@ -334,9 +337,10 @@ class _Replay:
                     break
                 item.requests -= 1
 
-    def background(self, device: int, kind: str, session: str | None, now: float) -> None:
-        """One request of background work; a held one is skipped (the keeper or the controller skips its round)."""
-        held = self.send(device, kind, session, "background", now)
+    def background(self, device: int, kind: str, session: str | None, now: float, lane: str = "background") -> None:
+        """One request the keeper or the controller makes in its round; a held one is skipped (it skips its round). The
+        controller's polls are reads of its own session (`ci.github.CI_SESSION`, ADR-1051 addendum of 2026-12-15)."""
+        held = self.send(device, kind, session, lane, now)
         if now >= self.measured:
             self.result.background_skipped += held is not None
             self.result.background_sent += held is None
@@ -359,7 +363,7 @@ class _Replay:
                 count += 1
                 following += self.spacing
             while polled < now + 1:
-                self.background(CI, "ci", None, now)
+                self.background(CI, CI_KIND, CI_SESSION, now, quota.lane_of("GET", CI_KIND))
                 polled += self.polling
             self.operate(now)
         return self.result

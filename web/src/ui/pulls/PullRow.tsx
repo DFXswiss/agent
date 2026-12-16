@@ -16,12 +16,14 @@
 // The second line: the task it is linked to (the workgroup's pages), its responsible person and its age (`Person.tsx`,
 // PR-AGE-RESPONSIBLE: "Older than 24 h" where the hub says so), the migration check in one sentence (HOT-54,
 // ADR-504: "Not mergeable" or the new migrations), the task's newest review verdict with its head (marked when the head
-// has moved on since), the auto-merge line as the hub decided it (ADR-695, `AutoMerge.tsx`), and "Details".
+// has moved on since), the auto-merge line as the hub decided it (ADR-695, `AutoMerge.tsx`), the one-line conflict
+// auto-fix state as the hub decided it (ADR-1088, `AutoFix.tsx`), and "Details".
 //
 // "Details" (C6, closed until asked for): which GitHub account opened it ("Opened by <login>": the task owner's own
 // account or a company account, ADR-113, ADR-636), the migration check in full (what to rename, the new migrations,
 // late IDs, other pull requests taking the same number or ID), the responsible person by hand and the auto-merge
-// settings for writers, and "Who worked on it" (ADR-650, `Involved`).
+// settings for writers, a blocked conflict auto-fix's reason and step and its switch for writers, and "Who worked on
+// it" (ADR-650, `Involved`).
 //
 // What asks for a step stays in sight below the lines: "Conflicts fixed, branch updated" with the merge commit, the
 // sentence for a fork, "Connect GitHub" right in the row for a read the device refused with `github_not_connected`
@@ -52,10 +54,12 @@ import { GithubConnect } from '../settings/sections/github/Connect';
 import { useGlanceLists } from '../screens/task/glance/context';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { AutoFixBlock } from './AutoFix';
 import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
 import { useKeyedText } from '../work/TaskName';
 import { Involved } from './Involved';
+import { LINK } from './look';
 import { MergeObligation } from './Obligation';
 import { AgeLine, PersonChange, PersonLine } from './Person';
 
@@ -76,8 +80,6 @@ const CONFLICT_TONE: Readonly<Record<string, Tone>> = { conflict: 'bad', checkin
 const GLANCE_STATES = new Set(['open', 'draft', 'merged', 'closed']);
 
 type Action = { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent' } | { kind: 'error'; code: string };
-
-const LINK = 'inline-flex min-h-11 min-w-0 items-center break-words text-blue-800 underline';
 
 function TaskLink({ org, task }: { readonly org: string; readonly task: string }) {
   const { t } = useI18n();
@@ -449,6 +451,7 @@ export function PullRow({
           {shownCheck(migrations) && <MigrationSummary check={migrations} />}
           {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
           <AutoMergeBlock link={link} writer={writer} part="line" />
+          <AutoFixBlock org={org} link={link} writer={writer} part="line" />
           <Disclosure inline summary={t('pulls.details')} testId="pulls.details">
             <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
               {display.kind === 'found' && display.openedBy !== null && (
@@ -459,6 +462,7 @@ export function PullRow({
               {shownCheck(migrations) && <MigrationLines check={migrations} />}
               {writer && <PersonChange org={org} link={link} />}
               <AutoMergeBlock link={link} writer={writer} part="settings" />
+              <AutoFixBlock org={org} link={link} writer={writer} part="details" />
               <Involved org={org} link={link} />
             </div>
           </Disclosure>

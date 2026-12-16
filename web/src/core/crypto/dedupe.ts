@@ -15,13 +15,14 @@
 // | `review.verdict` | `repo`, `number`, `head_sha`, `session` (KOR-51: one verdict per session and head) |
 // | `github.merge` | `repo`, `number`, `head_sha` (KOR-51) |
 // | `github.rerun` | `repo`, `run_id`, `run_attempt`, `jobs` = `failed` (`failed_only` true or left out) or `all` (ADR-552) |
+// | `github.workflow_dispatch` | `repo`, `workflow`, `ref`, `head_sha` (pre-check), `inputs` (`inputs()`; ADR-1259) |
 //
 // Repository names and SHAs are lowercased, branch names lose a leading `refs/heads/`; a value that is not printable
 // ASCII is replaced by `sha256:<hex>` of its UTF-8 bytes. With an idempotency key the field set is
 // `{"idempotency_key": key, "task": task_id}`.
 import { b64uEncode } from '../encoding/b64u';
 import { concat, copy, toHex, utf8 } from '../encoding/bytes';
-import { canonical, isPlainObject, isPrintableAscii, isWellFormed } from '../encoding/json';
+import { bodyJson, canonical, isPlainObject, isPrintableAscii, isWellFormed } from '../encoding/json';
 import { fail } from './errors';
 import * as F from './fields';
 import { label, LABEL_DEDUPE } from './labels';
@@ -99,7 +100,23 @@ const BUILDERS: Record<string, (p: Params) => Promise<Fields>> = {
     run_attempt: F.requireInt(p.run_attempt, 1),
     jobs: jobs(p.failed_only),
   }),
+  'github.workflow_dispatch': async (p) => ({
+    repo: await repo(p),
+    workflow: await ascii(F.text(p.workflow)),
+    ref: await branch(p, 'ref'),
+    head_sha: await sha(p, 'head_sha'),
+    inputs: await inputs(p.inputs),
+  }),
 };
+
+/** sha256_hex of the body JSON of `inputs` (sorted keys, `{}` when left out); anything but an object of texts is
+ * `header_invalid` (ADR-1259). */
+async function inputs(value: unknown): Promise<string> {
+  const found = value === undefined ? {} : value;
+  const texts = (item: unknown) => typeof item === 'string' && isWellFormed(item);
+  if (!isPlainObject(found) || !Object.values(found).every(texts)) fail('header_invalid');
+  return toHex(await sha256(bodyJson(found)));
+}
 
 /** `failed` for `failed_only` true or left out, `all` for false (a re-run of the whole run). */
 function jobs(value: unknown): string {

@@ -110,10 +110,10 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
 from agent_runner.ci.definition import PATH, STAMP, version_in
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
-from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, quota
+from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, quota, ready_shapes
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
-from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate, TextRefused
+from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate, ReadyRefused, TextRefused
 from agent_runner.github.review_once import run_of
 
 __all__ = [
@@ -128,8 +128,15 @@ __all__ = [
 ]
 
 CI_KIND = "ci"
-"""The type of work of the controller's requests (`quota.CALLER`): background work (`quota.BACKGROUND_KINDS`), its
-status and check-run writes in the write lane by their method (ADR-1051)."""
+"""The type of work of the controller's requests (`quota.CALLER`): its polls are reads a person waits for - they wait
+below the write reserve or while the fair share of their session holds them (`CI_SESSION`), never below the
+background floor (ADR-1051 addendum of 2026-12-15, not in `quota.BACKGROUND_KINDS`) -, its status and check-run writes
+in the write lane by their method (ADR-1051)."""
+CI_SESSION = "ci"
+"""The session the controller's requests count for (`quota.CALLER`): its polls are one consumer among the sessions, so
+the fair share of `quota.Budget.hold` bounds them like a session's reads once the budget falls behind its window - they
+never take what the sessions' reads need (ADR-1051 addendum of 2026-12-15). It is no session ID, so the report to the
+hub leaves it out (`budgets.collect`): only this controller counts it."""
 APP_PENDING = "app:pending"
 """The gate of the App's JWT while its numeric ID is not known yet (`AppGitHub.gates`)."""
 SHA = gitobj.OID_RE
@@ -195,6 +202,8 @@ ISSUE_URL = re.compile(r"/issues/([1-9][0-9]{0,9})$")
 
 VENDOR_NAMES = "vendor_names"
 """The reason of a write the GitHub client refused for a vendor or model name of AI (ADR-657)."""
+READY_NOT_PERMITTED = "ready_not_permitted"
+"""The kind of a write the GitHub client refused for want of a permit of the Ready rule (ADR-1298)."""
 
 
 class GitHubUnavailable(Exception):
@@ -640,7 +649,7 @@ class AppGitHub:
         from agent_runner.ci.setup import SLUG  # noqa: PLC0415 - setup imports this module
 
         jwt = self._jwt()
-        caller = quota.CALLER.set((CI_KIND, None))
+        caller = quota.CALLER.set((CI_KIND, CI_SESSION))
         try:
             async with self._client(jwt, self._app_gate()) as client:
                 answer = await client.request("GET", "/app")
@@ -688,7 +697,7 @@ class AppGitHub:
     async def _call(self, repository: Repository, act: Callable[[GitHubClient], Awaitable[Any]]) -> Any:
         if repository.installation_id is None:
             raise GitHubUnavailable("not_installed")
-        caller = quota.CALLER.set((CI_KIND, None))  # background work, its writes in the write lane (ADR-1051)
+        caller = quota.CALLER.set((CI_KIND, CI_SESSION))  # reads of its own session, writes in the write lane
         try:
             token = await self.token(repository.installation_id)
             gate = quota.installation_gate(repository.installation_id)
@@ -698,6 +707,10 @@ class AppGitHub:
             # ADR-657: a status or release text with a vendor or model name of AI was refused before it was sent; the
             # log line names that reason for the operator (`ci.github_failed ... error=vendor_names`)
             raise GitHubUnavailable(VENDOR_NAMES) from None
+        except ReadyRefused:
+            # ADR-1298: a create or Ready the GitHub client refused before it was sent (no permit); the log line names
+            # that reason for the operator (`ci.github_failed ... error=ready_not_permitted`)
+            raise GitHubUnavailable(READY_NOT_PERMITTED) from None
         except GitHubError as error:
             if error.kind == "unauthorized":
                 self.tokens.pop(repository.installation_id, None)
@@ -1006,11 +1019,20 @@ class AppGitHub:
         return found
 
     async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int:
-        """Open the pull request `head` -> `base` from the repository's own branch; its number (module docstring)."""
+        """Open the pull request `head` -> `base` from the repository's own branch; its number (module docstring). The
+        GitHub client refuses every new pull request that is no draft, except this one under its release permit, which
+        `ready_shapes.release_permit` gives only for a release rule of `repository` from its own branch (ADR-1298:
+        release pull requests keep their own rules); any other pair is `GitHubUnavailable` `unprocessable`, nothing
+        sent."""
+        try:
+            permit = ready_shapes.release_permit(repository, head, base)
+        except ValueError:
+            raise GitHubUnavailable("unprocessable") from None
 
         async def post(client: GitHubClient) -> int:
             payload = {"title": title, "head": head, "base": base, "body": body}
-            answer = await client.request("POST", f"/repos/{repository.repo}/pulls", body=payload)
+            with ready_shapes.release_create(permit):
+                answer = await client.request("POST", f"/repos/{repository.repo}/pulls", body=payload)
             number = answer.data.get("number") if isinstance(answer.data, dict) else None
             if not isinstance(number, int) or isinstance(number, bool) or number < 1:
                 raise GitHubError("invalid_response", status=answer.status)

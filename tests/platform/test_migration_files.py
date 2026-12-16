@@ -187,6 +187,185 @@ def test_a_malformed_requirement_is_refused(mf: ModuleType, tmp_path: Path, line
         mf.requirements(line)
 
 
+def test_only_the_exact_header_line_marks_a_migration_outside_a_transaction(mf: ModuleType) -> None:
+    assert mf.outside_transaction("-- x: y\n  -- transaction: none  \nCREATE INDEX CONCURRENTLY a ON b (c);\n")
+    assert not mf.outside_transaction("-- x: y\n\nSELECT 1;\n-- transaction: none\n")
+    assert not mf.outside_transaction("-- x: y\n-- transaction: none please\n")
+    assert not mf.outside_transaction("")
+    mf.check_outside_header("-- x: y\n-- transaction: none\n-- a transaction block, no header\nSELECT 1;\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("-- Transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n", id="case"),
+        pytest.param("--transaction:none\nCREATE INDEX CONCURRENTLY a ON b (c);\n", id="spacing"),
+        pytest.param("-- transaction: None\nCREATE INDEX CONCURRENTLY a ON b (c);\n", id="value case"),
+        pytest.param("-- transaction:  none\nCREATE INDEX CONCURRENTLY a ON b (c);\n", id="double space"),
+        pytest.param("-- transaction: none please\nCREATE INDEX CONCURRENTLY a ON b (c);\n", id="more text"),
+        pytest.param("SELECT 1;\n-- transaction: none\n", id="not in the header block"),
+    ],
+)
+def test_a_near_miss_of_the_header_is_refused(mf: ModuleType, tmp_path: Path, text: str) -> None:
+    with pytest.raises(ValueError, match="near-miss header"):
+        mf.check_outside_header(text)
+    directory = _write(tmp_path / "m", {"0001_a.sql": "SELECT 1;", f"{ID}_x.sql": text})
+    assert _refused(mf, directory) == (mf.RULE_TRANSACTION_HEADER, f"{ID}_x.sql")
+
+
+SEPARATORS = ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+"""Where `str.splitlines()` breaks a line but a PostgreSQL `--` comment does not end (`\r` ends it, and is refused)."""
+UNICODE_SPACES = [
+    "\xa0",
+    "\u1680",
+    *(chr(code) for code in range(0x2000, 0x200B)),
+    "\u202f",
+    "\u205f",
+    "\u3000",
+    "\ufeff",
+]
+
+
+@pytest.mark.parametrize("separator", SEPARATORS, ids=[f"U+{ord(item):04X}" for item in SEPARATORS])
+def test_a_statement_hidden_behind_a_line_separator_in_a_comment_is_refused(
+    mf: ModuleType, tmp_path: Path, separator: str
+) -> None:
+    """The review's input: PostgreSQL reads one comment line, `str.splitlines()` would have read a DROP after it."""
+    text = f"-- transaction: none\n-- an innocent note{separator}DROP INDEX CONCURRENTLY IF EXISTS keep;\n"
+    with pytest.raises(ValueError, match="character outside the allow-list"):
+        mf.split_statements(text)
+    directory = _write(tmp_path / "m", {"0001_a.sql": "SELECT 1;", f"{ID}_x.sql": text})
+    assert _refused(mf, directory) == (mf.RULE_OUTSIDE, f"{ID}_x.sql")
+
+
+def test_every_character_outside_the_allowed_set_is_refused(mf: ModuleType) -> None:
+    r"""Every code point from U+0000 to U+00FF, the Unicode line and paragraph separators and the Unicode spaces, in a
+    comment line and in a statement: refused unless it is `\n`, the tab or printable ASCII; in a comment line those
+    are taken."""
+    statement = "CREATE INDEX CONCURRENTLY a ON b (c{});"
+    for char in [*(chr(code) for code in range(0x100)), "\u2028", "\u2029", *UNICODE_SPACES]:
+        if char == "\n":
+            continue
+        comment = f"-- transaction: none\n-- a note {char} here\nCREATE INDEX CONCURRENTLY a ON b (c);\n"
+        inside = f"-- transaction: none\n{statement.format(char)}\n"
+        if char in mf.FILE_CHARS:
+            assert len(mf.split_statements(comment)) == 1, repr(char)
+            continue
+        for text in (comment, inside):
+            with pytest.raises(ValueError, match="character outside the allow-list"):
+                mf.split_statements(text)
+    assert set(mf.FILE_CHARS) == {"\n", "\t", *(chr(code) for code in range(0x20, 0x7F))}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("-- note\u2028-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n", id="U+2028"),
+        pytest.param("\f-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n", id="form feed"),
+        pytest.param("\xa0-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n", id="no-break space"),
+    ],
+)
+def test_the_header_is_read_in_the_lines_postgresql_sees(mf: ModuleType, text: str) -> None:
+    """A header after a Unicode separator or before a character PostgreSQL or Python strip differently is no header and
+    is refused as a near miss, never silently taken as a migration inside a transaction."""
+    assert not mf.outside_transaction(text)
+    with pytest.raises(ValueError, match="near-miss header"):
+        mf.check_outside_header(text)
+
+
+ROUTING_INDEXES = REPO_ROOT / "src" / "agent_hub" / "db" / "migrations" / "20261214164819_routing_indexes.sql"
+
+
+def test_the_statements_of_a_migration_outside_a_transaction(mf: ModuleType) -> None:
+    text = (
+        "-- head\n-- transaction: none\n\n"
+        "DROP INDEX CONCURRENTLY IF EXISTS hub.x;\n\n-- a whole-line comment between statements\n"
+        "create   unique index\n  concurrently if not exists x ON hub.t (a, lower(b))\n\n"
+        "  INCLUDE (c) WHERE d IN ('a.b', 'c-d_e f', '') AND e >= 1 AND f <> 2 AND g != 3\n"
+        "  AND (h + 1) * 2 / 3 < 4 AND i::text = 'x' AND j[1] IS NULL;\n"
+        "-- tail\n"
+    )
+    assert mf.split_statements(text) == [
+        "DROP INDEX CONCURRENTLY IF EXISTS hub.x;",
+        "create   unique index\n  concurrently if not exists x ON hub.t (a, lower(b))\n\n"
+        "  INCLUDE (c) WHERE d IN ('a.b', 'c-d_e f', '') AND e >= 1 AND f <> 2 AND g != 3\n"
+        "  AND (h + 1) * 2 / 3 < 4 AND i::text = 'x' AND j[1] IS NULL;",
+    ]
+    assert mf.split_statements("-- only a comment\n\n") == []
+    # the migration of this pull request passes as it is
+    parts = mf.split_statements(ROUTING_INDEXES.read_text(encoding="utf-8"))
+    assert [part.split()[0] for part in parts] == ["DROP", "CREATE"] * 5
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("CREATE INDEX CONCURRENTLY i1 ON t (x) /* a /*/ ; */ */;\nSELECT 2;", id="review: nested comment"),
+        pytest.param(
+            "CREATE RULE r1 AS ON INSERT TO t DO ALSO (INSERT INTO u VALUES (1); INSERT INTO u VALUES (2));",
+            id="review: rule",
+        ),
+        pytest.param(
+            "CREATE FUNCTION f1() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END;", id="review: atomic"
+        ),
+        pytest.param("SELECT 1;", id="other form"),
+        pytest.param("CREATE INDEX a ON t (x);", id="index without concurrently"),
+        pytest.param("REINDEX INDEX CONCURRENTLY a;", id="reindex"),
+        pytest.param("DO $$ BEGIN PERFORM 1; END $$;", id="dollar quote"),
+        pytest.param("CREATE INDEX CONCURRENTLY a$b ON t (x);", id="dollar"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) /* c */;", id="block comment"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x); -- c", id="comment after code"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x)\n-- c\n;", id="comment inside a statement"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x--1\n);", id="two minus signs"),
+        pytest.param('CREATE INDEX CONCURRENTLY "a" ON t (x);', id="double quote"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = E'a';", id="escape string"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = 'a\\b';", id="backslash"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = 'a''b';", id="doubled quote"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = 'a;b';", id="semicolon in a string"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = 'a,b';", id="comma in a string"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = 'a\nb';", id="line break in a string"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = 'open;", id="unterminated string"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x); DROP INDEX CONCURRENTLY a;", id="two on a line"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t ((x);", id="open parenthesis"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t x) (;", id="closed parenthesis first"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = 1 % 2;", id="other character"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = '\xe4';", id="letter outside ASCII"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x)", id="no semicolon"),
+    ],
+)
+def test_a_migration_outside_a_transaction_outside_the_allow_list_is_refused(
+    mf: ModuleType, tmp_path: Path, body: str
+) -> None:
+    with pytest.raises(ValueError, match=r"index statement|quote|character|parentheses|semicolon"):
+        mf.split_statements(body)
+    directory = _write(tmp_path / "m", {"0001_a.sql": "SELECT 1;", f"{ID}_x.sql": f"-- transaction: none\n{body}\n"})
+    assert _refused(mf, directory) == (mf.RULE_OUTSIDE, f"{ID}_x.sql")
+    # inside a transaction the same text is no concern of the loader
+    _write(tmp_path / "m", {f"{ID}_x.sql": f"{body}\n"})
+    assert [item.stem for item in mf.load(tmp_path / "m")] == ["0001_a", f"{ID}_x"]
+
+
+def test_only_a_series_that_applies_them_takes_migrations_outside_a_transaction(mf: ModuleType, tmp_path: Path) -> None:
+    outside = "-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n"
+    directory = _write(tmp_path / "m", {"0001_a.sql": "SELECT 1;", f"{ID}_x.sql": outside, f"{ID + 1}_y.sql": outside})
+    with pytest.raises(mf.MigrationFileError) as caught:
+        mf.load(directory)
+    assert (caught.value.rule, caught.value.names) == (mf.RULE_TRANSACTION, (f"{ID}_x", f"{ID + 1}_y"))
+    assert [item.stem for item in mf.load(directory, outside=True)] == ["0001_a", f"{ID}_x", f"{ID + 1}_y"]
+
+
+def test_a_migration_inside_a_transaction_must_not_require_one_outside(mf: ModuleType, tmp_path: Path) -> None:
+    """The hub applies a migration outside a transaction after the transaction of every other pending file, so one
+    inside a transaction that builds on it would run first."""
+    outside = "-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n"
+    files = {"0001_a.sql": "SELECT 1;", f"{ID}_x.sql": outside}
+    later = _write(tmp_path / "m", {**files, f"{ID + 1}_y.sql": f"-- requires: {ID}_x\nSELECT 1;\n"})
+    assert _refused(mf, later) == (mf.RULE_REQUIRES_OUTSIDE, f"{ID + 1}_y")
+    # one outside a transaction may build on either kind
+    allowed = {f"{ID + 1}_y.sql": f"-- requires: {ID}_x\n-- requires: 0001_a\n{outside}"}
+    assert len(mf.load(_write(tmp_path / "n", {**files, **allowed}), outside=True)) == 3
+
+
 def test_read_file_and_check_series(mf: ModuleType) -> None:
     item = mf.read_file(f"{ID}_x.sql", b"SELECT 1;")
     assert item == mf.MigrationFile(ID, "x", "SELECT 1;", hashlib.sha256(b"SELECT 1;").hexdigest())
@@ -205,7 +384,7 @@ def test_stems_versions_and_errors(mf: ModuleType) -> None:
 
 
 def test_the_packaged_series_load_from_their_resources(mf: ModuleType) -> None:
-    hub = mf.load(resources.files("agent_hub.db").joinpath("migrations"))
+    hub = mf.load(resources.files("agent_hub.db").joinpath("migrations"), outside=True)
     runner = mf.load(REPO_ROOT / "src" / "agent_runner" / "store" / "migrations")
     assert hub[0].stem == "0001_hub"
     assert runner[0].stem == "0001_runner"

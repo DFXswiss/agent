@@ -47,6 +47,12 @@ const job = (jobId: string, vm: string, started: number, changes: Partial<Workvm
   }) as WorkvmRun;
 
 const timed = <T>(minutes: number, body: T): Timed<T> => ({ ts: at(minutes), body });
+/** A record of the VM packages: it names its cores, no old size name. */
+const withoutSize = <T extends { size?: unknown }>(body: T): T => {
+  const copy = { ...body };
+  delete copy.size;
+  return copy;
+};
 /** The hub's `sizes` (a size it does not name has no cores and memory). */
 const SIZES = { standard: { cpus: 4, memoryMib: 8192 }, xlarge: { cpus: 16, memoryMib: 32768 } };
 
@@ -228,6 +234,18 @@ it('lets a running run grow and a queued VM wait from its request', () => {
   ];
   const times = vmTimes(states, NOW).get(vm)!;
   expect([times.waitingMs, times.upMs]).toEqual([11 * MIN, 10 * MIN]);
+});
+
+it('names the cores and memory of a run and a VM of the packages, without a size name', () => {
+  const packaged = withoutSize(run('tr-000000000006', { cpus: 2, memory_mib: 4096 }));
+  // a run that names its cores but not its memory, and no size name: nothing to show
+  const partial = withoutSize(run('tr-000000000007', { cpus: 2, started_at: at(40) }));
+  const rows = machines([timed(5, packaged), timed(4, partial)], [], [], NOW, SIZES).testRuns;
+  expect(rows[0]).toMatchObject({ runId: 'tr-000000000006', size: null, cpus: 2, memoryMib: 4096 });
+  expect(rows[1]).toMatchObject({ runId: 'tr-000000000007', size: null, cpus: null, memoryMib: null });
+  const vm = 'wvm-00000010';
+  const times = vmTimes([timed(4, withoutSize(state(vm, 'created', 5, { cpus: 1, memory_mib: 2048 })))], NOW);
+  expect(times.get(vm)).toMatchObject({ size: null, cpus: 1, memoryMib: 2048 });
 });
 
 it('takes the time of the event for an end the state does not name', () => {

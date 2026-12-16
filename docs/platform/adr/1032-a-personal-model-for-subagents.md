@@ -4,6 +4,7 @@ Status: Accepted (2026-12-11, decision of that day).
 Amends [ADR-641](641-choose-the-model-of-every-task.md) (summary
 and §2), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (§5, `child_model`) and
 [ADR-791](791-one-model-and-provider-family-per-session.md) (§2); each carries a dated note that points here.
+Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed; a child is always placed by ADR-631 §7, and the refusal of §6 holds as before.
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-50](../KONZEPT.md#e-50), [E-73](../KONZEPT.md#e-73), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no

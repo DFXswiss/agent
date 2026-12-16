@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-costs-value-settings.response.json",
+  "title": "GET /v1/orgs/{org}/costs/value/settings response",
+  "description": "the stored settings of the AI value overview (ADR-1164 section 4), only for an org:admin: the newest price of every tier that has a price row and the newest tier of every subscription that has an assignment row",
+  "type": "object",
+  "properties": {
+    "org_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "at": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "the hub clock of the answer"
+    },
+    "prices": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "properties": {
+          "tier": {
+            "$ref": "org-costs-value.response.json#/$defs/tier"
+          },
+          "monthly_price_micro_usd": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valid_from": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "set_by": {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        },
+        "required": [
+          "tier",
+          "monthly_price_micro_usd",
+          "valid_from",
+          "set_by"
+        ],
+        "additionalProperties": false
+      },
+      "description": "in the order of the tier list"
+    },
+    "assignments": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "$ref": "org-costs-value.response.json#/$defs/tier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "set_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "set_by": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the record's owner while the owner is an active member of the organization (the clients name the member from the member list); null whenever the owner is no active member of the organization or the record no longer exists"
+          }
+        },
+        "required": [
+          "subscription_id",
+          "tier",
+          "set_at",
+          "set_by",
+          "owner_id"
+        ],
+        "additionalProperties": false
+      },
+      "description": "ordered by the subscription ID"
+    }
+  },
+  "required": [
+    "org_id",
+    "at",
+    "prices",
+    "assignments"
+  ],
+  "additionalProperties": false
+}

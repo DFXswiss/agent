@@ -1,0 +1,177 @@
+// The counted subscriptions of the AI value overview with their tiers (ADR-1164 sections 3 and 4, 06-web.md section
+// 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
+// period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its owner from
+// the organization's member list, as the operator's pool or as a record without an owner in the organization, the ID
+// on request only (no part of it is shown; its tier and creation tell two of one owner apart) - its stored tier, when its record was created, its active days and cost, and why
+// it is counted. The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the
+// admin chooses it, the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the
+// stored settings and the answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin
+// only: every other member is told so, asks for no settings and finds the sums per tier on the assumptions page. The
+// client cannot read a subscription's plan (it is sealed in the record, ADR-1164 section 3), so it suggests no tier.
+import '../../../../core/i18n/lazy/value';
+import { createContext, useContext, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { exactTime } from '../../../../core/calm/time';
+import { saveValueSettings, type Tier, TIERS, type ValueSubscription } from '../../../../core/costs/value';
+import { requestErrorCode } from '../../../../core/requests/client';
+import { FullListPage } from '../../../calm/FullListPage';
+import { NameWithId } from '../../../calm/NameWithId';
+import { useI18n } from '../../../i18n';
+import type { RowProps } from '../../../lists/WindowedList';
+import { useReason } from '../../../settings/sections/github/reason';
+import { useAppEnv } from '../../../shell/context';
+import { PeriodBar, ReadState, StaleFailure, Truncated, useMoney } from '../parts';
+import { useCostPeriod } from '../useCosts';
+import { NotCharged, QUIET, tierName, useDays, useSubscriptionLabel } from './parts';
+import { useOrgAdmin } from './ValueAssumptionsScreen';
+import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
+
+/** What a row needs beside its subscription: its name, the stored tiers (null while not read), and the save. */
+interface Editing {
+  readonly label: (row: ValueSubscription) => string;
+  readonly tiers: Readonly<Record<string, Tier | null>> | null;
+  readonly busy: boolean;
+  readonly choose: (subscription: string, tier: Tier | null) => void;
+  readonly timeZone: string;
+}
+
+/** Provided by the page around its rows. */
+const EditingContext = createContext<Editing | null>(null);
+
+/** The value of the select for "no tier". */
+const NONE = '';
+
+/** One subscription: its name, the stored tier (a select; it waits while the stored settings are read), the record's
+ *  creation, the active days, the cost and why it is counted. */
+function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
+  const { t, locale } = useI18n();
+  const money = useMoney();
+  const days = useDays();
+  const editing = useContext(EditingContext)!;
+  const name = editing.label(item);
+  // a subscription without a stored row has no tier
+  const tier = editing.tiers === null ? null : (editing.tiers[item.subscriptionId] ?? null);
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="value.subscription.row">
+      <NameWithId name={name} id={item.subscriptionId} testId="value.subscription.name" />
+      <label className="flex min-h-11 items-center gap-2 text-sm">
+        <span className={QUIET}>{t('value.col.tier')}</span>
+        <select
+          className="min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2"
+          value={tier ?? NONE}
+          disabled={editing.tiers === null || editing.busy}
+          onChange={(event) =>
+            editing.choose(item.subscriptionId, event.target.value === NONE ? null : (event.target.value as Tier))
+          }
+          data-testid="value.subscription.tier"
+        >
+          <option value={NONE}>{tierName(t, null)}</option>
+          {TIERS.map((value) => (
+            <option key={value} value={value}>
+              {tierName(t, value)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <span className="ml-auto flex min-w-0 flex-wrap items-center gap-x-4 text-sm">
+        <span className={QUIET} data-testid="value.subscription.created">
+          {t('value.subscription.created', { time: exactTime(item.createdAt, { locale, timeZone: editing.timeZone }) })}
+        </span>
+        <span data-testid="value.subscription.days">{days(item.activeDays)}</span>
+        <span data-testid="value.subscription.cost">{money(item.costMicroUsd)}</span>
+        <span className={QUIET} data-testid="value.subscription.counted">
+          {t(`value.counted.${item.countedBy}`)}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+export function ValueSubscriptionsScreen() {
+  const { org } = useParams() as { org: string };
+  const { t } = useI18n();
+  const { app } = useAppEnv();
+  const reason = useReason();
+  const period = useCostPeriod();
+  const { view } = useValueView();
+  const read = useValueRead(org, period.query, view);
+  const admin = useOrgAdmin(org);
+  const stored = useStoredSettings(org, admin);
+  const label = useSubscriptionLabel(org);
+  const answer = read.answer;
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const choose = (subscription: string, tier: Tier | null) => {
+    setBusy(true);
+    setFailed(null);
+    setSaved(false);
+    saveValueSettings(app.tasks, org, { assignments: [{ subscriptionId: subscription, tier }] })
+      .then(
+        () => {
+          setSaved(true);
+          // the settings and the figures are the hub's: read them again
+          stored.reload();
+          read.reload();
+        },
+        (error: unknown) => setFailed(requestErrorCode(error)),
+      )
+      .finally(() => setBusy(false));
+  };
+  const back = `${valuePath(org)}/assumptions${viewSearch(period.search, view)}`;
+  const tiers = stored.answer?.tiers ?? null;
+  return (
+    <EditingContext.Provider value={{ label, tiers, busy, choose, timeZone: answer?.timeZone ?? 'UTC' }}>
+      <FullListPage<ValueSubscription>
+        title={t('value.subscriptions.title')}
+        back={{ to: back, label: t('value.assumptions.title') }}
+        listId="value.subscriptions"
+        items={answer?.subscriptions ?? []}
+        getKey={(row) => row.subscriptionId}
+        Row={SubscriptionRow}
+        rowAttributes={(row) => ({ 'data-subscription': row.subscriptionId, 'data-pool': String(row.pool) })}
+        text={label}
+        searchLabel={t('value.subscriptions.search')}
+        ready={answer !== null}
+        page={50}
+        intro={
+          <>
+            <NotCharged />
+            <p className="text-sm text-gray-700">{t('value.subscriptions.intro')}</p>
+            <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
+            <StaleFailure read={read} area="value" />
+            {admin && <ReadState read={stored} asked area="value.settings" />}
+            {answer?.subscriptionsTruncated === true && (
+              <Truncated cap={answer.limits.subscriptions} testId="value.subscriptions.truncated" />
+            )}
+            {saved && (
+              <p role="status" className="text-sm text-gray-700" data-testid="value.subscriptions.saved">
+                {t('value.saved')}
+              </p>
+            )}
+            {failed !== null && (
+              <p
+                role="alert"
+                className="text-sm text-red-800"
+                data-testid="value.subscriptions.failed"
+                data-code={failed}
+              >
+                {t('value.save.failed', { reason: reason(failed) })}
+              </p>
+            )}
+          </>
+        }
+        empty={
+          answer === null ? (
+            <ReadState read={read} asked={period.query !== null} area="value" />
+          ) : (
+            <p className="text-gray-700" data-testid="value.subscriptions.none">
+              {t(answer.subscriptions === null ? 'value.subscriptions.admin-only' : 'value.subscriptions.none')}
+            </p>
+          )
+        }
+        testId="value.subscriptions.page"
+      />
+    </EditingContext.Provider>
+  );
+}

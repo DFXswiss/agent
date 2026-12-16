@@ -487,6 +487,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
+        # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
+        "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
+        "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
@@ -609,6 +613,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "event_pruned": ("E-46", "the counts of the removed terminal and browser events; only grows"),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
+        "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
@@ -643,6 +648,26 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the sums of the two-hour rollups per workgroup, person and kind, replaced only by their recomputation; the"
             " rollups are in metric_rollup_2h (monitoring.rollup.USAGE_FILL)",
         ),
+        "runner_usage_hour": (
+            "3c",
+            "the core-seconds of the 5-minute rollups per workgroup, UTC hour, person and kind, replaced only by their"
+            " recomputation; the rollups are in metric_rollup and metric_rollup_removed (monitoring.rollup.HOURS_FILL)",
+        ),
+        "runner_usage_hour_kind": (
+            "3c",
+            "the sums of runner_usage_hour per workgroup, UTC hour and kind, replaced only by their recomputation"
+            " (monitoring.rollup.HOUR_KINDS_FILL)",
+        ),
+        "runner_usage_person_day": (
+            "3c",
+            "the sums of runner_usage_hour per workgroup, UTC day and person, replaced only by their recomputation"
+            " (monitoring.rollup.PERSON_DAYS_FILL)",
+        ),
+        "ci_vm": (
+            "3c",
+            "a work VM the runtime items named a CI VM, written once and never changed; the items are counted in"
+            " reservation_counter (monitoring.rollup.CI_VMS_FILL)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member_span": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
@@ -662,6 +687,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, the cursor of the one-time fill of the membership spans, written by the job's first pass and"
             " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
             " starts without a row and the hub's first start fills again",
+        ),
+        "audit_verify": (
+            "cursor",
+            "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
+            " moved by its steps; derived from hub.audit; not exported, so a restored hub verifies its chain again",
         ),
         "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
         "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),

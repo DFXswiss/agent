@@ -16,7 +16,7 @@ import pytest
 
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.crypto import invite as invite_codes
-from agent_hub.platform import log as platform_log
+from agent_hub.orgs import logs
 from tests.platform.hub.auth.authenticator import INVITES, FakeBrowser, new_invite, seed_invite
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.platform.conftest import Platform
@@ -24,9 +24,9 @@ from tests.platform.hub.platform.conftest import Platform
 
 @pytest.fixture(autouse=True)
 def fresh_platform_cache() -> Any:
-    platform_log.CACHE.clear()
+    logs.PLATFORM_LOGS.clear()
     yield
-    platform_log.CACHE.clear()
+    logs.PLATFORM_LOGS.clear()
 
 
 def registered_user(hub: HubHarness, invite_id: str) -> str | None:

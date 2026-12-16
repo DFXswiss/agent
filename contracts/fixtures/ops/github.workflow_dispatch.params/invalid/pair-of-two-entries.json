@@ -1,0 +1,5 @@
+{
+  "repo": "DFXswiss/app",
+  "workflow": "golden-regenerate.yaml",
+  "ref": "feature/x"
+}
