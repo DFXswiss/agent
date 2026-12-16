@@ -415,6 +415,8 @@ describe('the parent picker', () => {
     for (const text of ['n', 'no', 'not', 'noth', 'nothing']) fireEvent.change(search(), { target: { value: text } });
     // the visible line follows every key
     expect(screen.getByTestId('task.parent.status')).toHaveTextContent('No task one level above matches.');
+    // the live region waits until the typing rested
+    expect(region).toHaveTextContent(/^$/);
     await waitFor(() => expect(region).toHaveTextContent('No task one level above matches.'));
     said.stop();
     expect(said.texts).toEqual(['No task one level above matches.']);
