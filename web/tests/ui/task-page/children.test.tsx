@@ -180,6 +180,8 @@ describe('a move of a child by anchor', () => {
     fireEvent.click(downs[0]!);
     expect(t.client.of('POST /v1/tasks/rank')).toHaveLength(1);
     // the hub's order: the second child first now
+    // the focus leaves meanwhile (to the body): the arrow takes it again at the child's new place
+    (document.activeElement as HTMLElement).blur();
     const order = [rows[1]!, rows[0]!, rows[2]!];
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: order, next_before: null }));
     await act(async () => answer.resolve({ tasks: [rows[1]] }));

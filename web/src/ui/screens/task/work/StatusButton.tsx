@@ -50,11 +50,7 @@ const NO_DEFAULTS: ReadonlySet<string> = new Set();
  * The name of a move's target: the transition's name, else the status it leads to as the lozenge will show it - a
  * default status (`defaults`) by its category, as every place shows a task in it (module comment).
  */
-function useTargetName(
-  row: WorkRow,
-  names: WorkNames | null,
-  defaults: ReadonlySet<string>,
-): (move: Move) => string {
+function useTargetName(row: WorkRow, names: WorkNames | null, defaults: ReadonlySet<string>): (move: Move) => string {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const moveNames = useStore(names === null ? noNames : selectMoveNames(row.org_id), app.store);

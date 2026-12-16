@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import { loadTask } from '../../../../core/tasks/send';
-import { type KeyMiss, knownPrefix, resolveKey } from '../../../../core/work/keys';
+import { type KeyMiss, resolveKey } from '../../../../core/work/keys';
 import { typedKey } from '../../../../core/work/parents';
 import { useAppEnv } from '../../../shell/context';
 import { useWorkNames } from '../../../work/hooks';
@@ -42,8 +42,7 @@ export function useKeyLookup(org: string, text: string): KeyLookup {
       if (live) setFound(next);
     };
     const timer = setTimeout(() => {
-      // a prefix of no topic the reader opened names no task: the words of an unknown key
-      if (!knownPrefix(names, prefix)) return done({ status: 'missed', key, reason: 'not_found' });
+      // a prefix of no topic the reader opened resolves through no topic: the words of an unknown key, no request
       void resolveKey(app.tasks, org, names, prefix, Number(digits)).then(async (resolved) => {
         if (resolved.status === 'missed') return done({ status: 'missed', key, reason: resolved.reason });
         const row = await loadTask(app.tasks, resolved.task).catch(() => null);

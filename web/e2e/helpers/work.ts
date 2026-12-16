@@ -204,7 +204,12 @@ export async function seedTaskPage(user: PageUser, org: string): Promise<TaskPag
   await user.request('PUT', `/v1/orgs/${org}/resolutions/${resolution}`, { position: 1 });
   await writeOrgEvent(user, org, 'resolution.profile', resolution, { name: "Won't do" });
   type Status = { status_id: string; category: string; category_default: boolean };
-  type Transition = { transition_id: string; from_status_id: string | null; to_status_id: string; conditions: string[] };
+  type Transition = {
+    transition_id: string;
+    from_status_id: string | null;
+    to_status_id: string;
+    conditions: string[];
+  };
   const read = (await user.request('GET', `/v1/orgs/${org}/workflows/${seed.workflow}`)) as {
     workflow: { version: number; statuses: Status[]; transitions: Transition[] };
   };

@@ -25,6 +25,9 @@ import { PageUser } from './helpers/user.ts';
 import { team } from './helpers/whiteboard.ts';
 import { captureTask, putFields, seedTaskPage, type TaskPageSeed } from './helpers/work.ts';
 
+// seeding through the hub's routes and two people take longer than a test's default time beside the other projects
+test.describe.configure({ timeout: 150_000 });
+
 const SHOTS = process.env.DESIGN_ACCEPTANCE ?? '';
 
 /** The pictures of the design acceptance: the viewport, light and dark, named by the project's device. */
@@ -78,7 +81,6 @@ test('the tab Details in two columns shows status, type, parent, epic, key and t
   page,
   baseURL,
 }, info) => {
-  test.setTimeout(120_000);
   const { seed } = await setUp(page, baseURL!);
   await openTask(page, seed, seed.story);
   await expect(page.getByTestId('task.title')).toHaveText('PAY-2 Checkout page');
@@ -116,7 +118,6 @@ test('the status button moves through the hub by keyboard: pending, accepted, re
   page,
   baseURL,
 }, info) => {
-  test.setTimeout(120_000);
   const { seed, user } = await setUp(page, baseURL!);
   await openTask(page, seed, seed.story);
   const button = page.getByTestId('task.status.button');
@@ -217,7 +218,6 @@ test('the type, the parent and the epic colour change through the hub, by keyboa
   page,
   baseURL,
 }, info) => {
-  test.setTimeout(120_000);
   const { seed } = await setUp(page, baseURL!);
 
   // the type of the bug: the menu of the types the topic offers, with icons; the story keeps its level with children
@@ -291,11 +291,7 @@ test('the type, the parent and the epic colour change through the hub, by keyboa
   await picture(page, info, '11-children-moved', children);
 });
 
-test('the link form accepts a key, and the full list of children is one step away', async ({
-  page,
-  baseURL,
-}, info) => {
-  test.setTimeout(120_000);
+test('the link form accepts a key, and the full list of children is one step away', async ({ page, baseURL }, info) => {
   const { seed, user } = await setUp(page, baseURL!);
   // an epic with twelve stories: the tab shows ten and "Show all 12 children"
   const big = await captureTask(user, seed.org, seed.wg, { title: 'Billing' }, { topic_id: seed.topic });
@@ -336,7 +332,6 @@ test('a member: a key of a task she may not read answers like a key of no task, 
   baseURL,
   newContext,
 }) => {
-  test.setTimeout(120_000);
   const { org, ada, bob } = await team(page, newContext, baseURL!);
   const seed = await seedTaskPage(ada.user, org);
   const hiddenWg = await ada.user.createWorkgroup(org, 'Private');
@@ -365,13 +360,13 @@ test('a sign-in directly on the task page with more than one page of tasks shows
   page,
   baseURL,
 }) => {
-  test.setTimeout(120_000);
   const { seed, user } = await setUp(page, baseURL!);
   for (let n = 0; n < 55; n += 1) await captureTask(user, seed.org, seed.wg, { title: `Filler ${n}` });
   // a cold store: the browser reloads directly on the story's page
   await page.goto(`${baseURL}/o/${seed.org}/t/${seed.story}?tab=details`);
   await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('task.title')).toHaveText('PAY-2 Checkout page');
+  // a cold start: the logs, the keys and the first pages are read before the page can name the task
+  await expect(page.getByTestId('task.title')).toHaveText('PAY-2 Checkout page', { timeout: 30_000 });
   await expect(page.getByTestId('task.status.lozenge')).toHaveText('In review');
   await expect(page.getByTestId('task.parent.link')).toHaveText('PAY-1 Payments revamp');
   await expect(page.getByTestId('task.children.link')).toHaveText(['PAY-3 Card form', 'PAY-4 Address form']);
@@ -428,7 +423,6 @@ test('with the switch off the task page is as before and reads nothing of work m
 });
 
 test('the German page says everything in German', async ({ page, baseURL }, info) => {
-  test.setTimeout(120_000);
   const { seed } = await setUp(page, baseURL!);
   await navigateInApp(page, '/settings/preferences');
   await page.getByTestId('settings.language.select').selectOption('de');

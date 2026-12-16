@@ -168,9 +168,22 @@ describe('the parent picker', () => {
     await waitFor(() =>
       expect(screen.getByTestId('task.parent.status')).toHaveTextContent('SEC-404 names no task you can read.'),
     );
+    const asked = t.client.calls.length;
     fireEvent.change(search(), { target: { value: 'NOPE-1' } });
     await waitFor(() =>
       expect(screen.getByTestId('task.parent.status')).toHaveTextContent('NOPE-1 names no task you can read.'),
+    );
+    // a prefix of no topic the reader opened asks the hub nothing
+    expect(t.client.calls.slice(asked).filter((call) => call.target.includes('/keys/'))).toEqual([]);
+    // a key of a task of another level (a story, while a story looks for an epic)
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/31`, () => ({ task_id: S1, current: true }));
+    task(t, S1, { issue_type: 'story', number: 31 }, 'Checkout');
+    t.client.on(`GET /v1/tasks/${S1}`, () => ({ task: t.store.getState().tasks.tasks[S1], sessions: [] }));
+    fireEvent.change(search(), { target: { value: 'SEC-31' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.status')).toHaveTextContent(
+        'SEC-31 is not one level above this task in its workgroup.',
+      ),
     );
     // the task itself, by a former key: no candidate, and it says why
     fireEvent.change(search(), { target: { value: 'OPS-9' } });
