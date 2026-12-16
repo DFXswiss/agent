@@ -536,6 +536,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per version and recipient of a secret the operator sealed to central executors, all kept (ADR-538)",
         ),
+        "build_rule": ("entity", "one per version of a build rule the root signed, all kept (ADR-538 section 4c)"),
         "relay_key": ("record", "one per boot key a runner reported for a session, never deleted (ADR-538 section 3a)"),
         "relay_grant": (
             "record",

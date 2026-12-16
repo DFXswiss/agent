@@ -405,10 +405,11 @@ def test_the_notice_of_a_placement_and_of_a_new_child_is_published(keys: Keys, m
         assert published[0].frame()["detail"] == {"until": format_time(LATER)}
 
 
-def test_an_own_subscription_used_up_for_an_unknown_time_and_blocked_is_a_wait(keys: Keys) -> None:
-    """Review 2 at 1429e0b: the owner's own subscription, used up for a time nobody knows and refused by its provider
-    besides, is used up until the time of its next try for every session that does not run on it - a new main
-    session waits on it, a new child and a waiting child wait - never an order without a wait."""
+def test_an_own_subscription_used_up_for_an_unknown_time_and_blocked_is_no_access(keys: Keys) -> None:
+    """ADR-818 amendment 2026-12-16: the owner's own subscription, used up for a time nobody knows and refused by its
+    provider besides, is no access for any session - a new main session, a new child and a child decided again get
+    no access, never a start or a wait on a record whose current version its provider refused. The incident of
+    2026-12-16: three review children waited on and then started on such a record, and each failed with `401`."""
     writer = keys.bill.scene.writer.id
     _record(keys, writer, "claude_subscription")
     _settings(keys, "subscription")
@@ -422,18 +423,14 @@ def test_an_own_subscription_used_up_for_an_unknown_time_and_blocked_is_a_wait(k
     )
     parent = _session(keys)
     _limit(keys, limits.own_key(writer), "blocked", parent)
-    retry = T0 + limits.PROBE
     main = _decide(keys, parent, T0)
-    assert main == Order("subscription", "own", None, retry + access.offset(parent))
+    assert main == Order(reason=access.UNAVAILABLE)
     child = _child(keys, parent)
     order = _decide(keys, child, T0, trigger=access.CHILD)
-    assert order == Order(wait_until=retry + access.offset(child), reason=access.QUOTA)
-    # the child that waits is decided again: it still waits
+    assert order == Order(reason=access.UNAVAILABLE)
+    # the child decided again, after the time the record would have been tried again: still no access
     later = T0 + limits.PROBE + timedelta(minutes=5)
-    again = _decide(keys, child, later, again=True)
-    assert again is not None
-    assert again.wait_until is not None
-    assert again.kind is None
+    assert _decide(keys, child, later, again=True) == Order(reason=access.UNAVAILABLE)
 
 
 def test_an_organization_without_subscriptions_for_the_session_has_no_outage(keys: Keys) -> None:

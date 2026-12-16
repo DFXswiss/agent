@@ -43,6 +43,7 @@ import {
   providerName,
   sharedGroups,
   sharedOrg,
+  startLoginPath,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
@@ -144,7 +145,7 @@ export function NeedLine({
   const action = row.status === 'check_needed' ? 'check' : 'login';
   const label = t(`subscriptions.action.${action}`);
   // a token file is replaced by the operator on the device: no login here (a record and the second agent program's
-  // own login log in, `loginPath`)
+  // own login log in, `startLoginPath`)
   const asking = asksOwner(row.status) && (row.source === 'record' || row.source === 'program');
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
@@ -156,7 +157,7 @@ export function NeedLine({
           <>
             {' – '}
             {onLogin === undefined ? (
-              <Link to={loginPath(row)} className={ACTION} data-testid="subscriptions.need.action">
+              <Link to={startLoginPath(row)} className={ACTION} data-testid="subscriptions.need.action">
                 {label}
               </Link>
             ) : (
@@ -345,7 +346,7 @@ function Account({
   // the accessible name of its bars (with the ID of another owner's subscription) and the name its line shows
   const name = rowName(row);
   const shownName = rowTitle(row);
-  // the address of its account, or "e-mail unknown" for an own record that names none
+  // the address its own record names, nothing without one (`shownEmail`)
   const email = emailText(row);
   // a subscription that needs something says since when itself (`NeedLine`), never "old"
   const old = read !== null && now - read > OLD_MS && row.need === null;
@@ -369,11 +370,7 @@ function Account({
         <span className="font-medium">{shownName}</span>
         {/* the address once: an unnamed subscription is named by it already */}
         {email !== null && email !== name && (
-          <span
-            className="text-gray-600"
-            data-testid="subscriptions.account.email"
-            data-known={row.email !== null ? 'yes' : 'no'}
-          >
+          <span className="text-gray-600" data-testid="subscriptions.account.email">
             {' '}
             {email}
           </span>

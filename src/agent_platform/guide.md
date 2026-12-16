@@ -1225,6 +1225,7 @@ agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it show
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
 agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
+agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session)
 ```
 
 **Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the
@@ -1259,11 +1260,22 @@ Since the owner decision of 2026-12-14 it is on by default: the hub merges every
 by itself (Review 1 and Review 2 without defects on the head, the checks green, no conflict, a valid pull request
 text), with the method the base allows, and tells the task's session when it merged and why a finished one cannot be
 merged; a person keeps one pull request out with `pr auto-merge ... off`.
-Since the owner's rule of 2026-12-15 (ADR-1276) it merges only a head in a class that changes nothing in production -
-today tests only -, whatever the pull request's setting or the task's working mode `auto_merge` (`task create
---auto-merge`) say; the hub reads the class itself (ADR-1316 P5), and for a head in no class `pr show` prints
-`Auto-merge: waiting - not_eligible: <class_reason>` (`no_class`, `not_asked`, `unread`), a person merges such a pull
-request, and the session is not told of it.
+Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) it merges only a head in a class
+that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that
+stays off on staging and production -, whatever the pull request's setting or the task's working mode `auto_merge`
+(`task create --auto-merge`) say.
+A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
+`Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
+`src/agent_hub/features.json`.
+The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
+`Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
+The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
+fix, for a feature the switch exists and no value of `stg` or `prd` changes and it is off there, no CI, deploy,
+dependency or migration file.
+For a head in no class `pr show` prints `Auto-merge: waiting - not_eligible: <class_reason>` (`no_class`, `not_asked`,
+`unread`, or why the declared class does not hold: `class_declaration`, `class_unconfirmed`, `class_paths`,
+`bugfix_without_test`, `switch_on`, `switch_unread`), a person merges such a pull request, and the session is not told
+of it.
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).

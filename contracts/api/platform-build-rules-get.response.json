@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-build-rules-get.response.json",
+  "title": "GET /v1/platform/build-rules response",
+  "description": "The newest version of every build rule as its root-signed item, removed rules included (ADR-538 section 4c point 1), by label.",
+  "type": "object",
+  "properties": {
+    "rules": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "platform-build-rules-post.request.json#/$defs/build_rule"
+      }
+    }
+  },
+  "required": [
+    "rules"
+  ],
+  "additionalProperties": false
+}

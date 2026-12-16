@@ -631,11 +631,14 @@ function listedRow(item: Listed): SubscriptionRow {
 /** A row whose record the load is still opening (`listedRow`). */
 export const opening = (row: SubscriptionRow): boolean => row.opening === true;
 
-/** An own record that opened and names no address of its account (`email`; a setup token, whose account the provider
- *  never names, or a login without one): the pages say "e-mail unknown". A row still opening, one the browser could not
- *  load now and one that does not verify say nothing about its address; neither does any other row. */
-export const emailUnknown = (row: SubscriptionRow): boolean =>
-  row.source === 'record' && row.email === null && row.code === null && row.status !== 'unverifiable' && !opening(row);
+/** The address of its account a row shows: the one its own opened record names (`email`), the same through an expired
+ *  or refused login (a renewal and its refusal keep the record's address). A record without one - a setup token, whose
+ *  account the provider never names, or a login whose program reported none - shows nothing: no placeholder such as
+ *  "e-mail unknown", which read as a lost account beside "login needed", and never an address taken from another
+ *  record or account. A row still opening, one the browser could not load now, one that does not verify and a row of
+ *  another owner show none either. */
+export const shownEmail = (row: SubscriptionRow): string | null =>
+  row.source === 'record' && row.code === null && row.status !== 'unverifiable' && !opening(row) ? row.email : null;
 
 /** The rows the list names at once (`listedRow` for every own record, `sharedRows`), in the order of the loaded rows:
  *  what the page shows while the records are opened. */
@@ -734,6 +737,17 @@ export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary
   // the second program's login is logged in on the same page as the own subscription (its section "Model access")
   if (row.primary || row.source === 'program') return '/subscriptions/access#settings-credentials';
   return `/subscriptions?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
+}
+
+/** The search parameter of the page "Model access" that opens the own subscription's login at once ("Log in again"). */
+export const RENEW_PARAM = 'renew';
+
+/** Where one click starts a login (an action, a notification): `loginPath`, for the own subscription with
+ *  `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). */
+export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
+  return row.primary && row.source === 'record'
+    ? `/subscriptions/access?${RENEW_PARAM}=1#settings-credentials`
+    : loginPath(row);
 }
 
 /** By what is left: `ok`, `warn` (30 % left or less, from 70 % used) or `low` (10 % left or less, from 90 % used). */

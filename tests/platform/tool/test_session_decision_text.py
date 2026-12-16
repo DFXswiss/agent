@@ -59,9 +59,9 @@ def test_the_tool_keeps_the_sentences_of_the_clients_catalogs() -> None:
         assert errors[reason]["body"] == text, reason
     named = _read(I18N / "lazy" / "subscriptions.en.json")
     assert named["free"] == subscriptions.FREE_TEXT
-    # an own record with the address of its account, or that it is unknown (`fullName`, `emailText` of the page)
-    assert named["email.unknown"] == subscriptions.EMAIL_UNKNOWN_TEXT
+    # an own record with the address of its account (`fullName`, `emailText` of the page); no placeholder without one
     assert named["name.email"] == subscriptions.NAME_EMAIL_TEXT
+    assert "email.unknown" not in named
 
 
 def test_the_tool_says_the_line_of_the_page_in_every_branch(tool: Tool, hub: HubFake, account: User) -> None:
