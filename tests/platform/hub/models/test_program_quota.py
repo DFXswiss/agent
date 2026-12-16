@@ -16,7 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import access, limits
+from agent_hub.models import access, limits, occasions
 from agent_hub.models.access import Order
 from agent_hub.outbox.bodies import QuotaBody
 from agent_hub.scheduler import settings
@@ -24,7 +24,7 @@ from agent_hub.subscriptions import store
 from agent_hub.usage import binding
 from tests.platform.hub.conftest import SWITCHED_OFF
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _decide, _limit, _session
+from tests.platform.hub.models.test_access import _decide, _limit, _log, _session
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
 
 FETCHED = "2026-12-16T12:00:00.000Z"
@@ -119,24 +119,93 @@ def test_a_reading_without_the_record_is_dropped(keys: Keys) -> None:
     assert keys.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
 
 
-def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(keys: Keys) -> None:
+def _open(keys: Keys, key: str) -> list[tuple[Any, ...]]:
+    """The limits of the access `key` no reading ended yet: kind and reason, the mark without a reason first."""
+    return keys.rows(
+        "SELECT kind, reason FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL"
+        " ORDER BY reason NULLS FIRST",
+        key,
+    )
+
+
+def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Condition 3 of the owner decision of 2026-12-14, as the credential routes refuse the second program's kinds:
     while `multi_agent` is off in the hub's bound switches a reading of the family is acknowledged and nothing is
-    stored, even for an owner with the record and from the polling device; switched on again, the same reading is
-    kept."""
+    stored, even for an owner with the record and from the polling device - and neither handler of `quota` acts on
+    it (`binding.family_ignored`): no limit of the family's key ends, a free reading's end of a `retry_after` mark nor
+    a full reading's end of an `exhausted` mark, and no decision is left, also for a reading from a device that does
+    not poll the owner. Switched on again, the same reading is kept, ends those limits and decides again."""
     writer = UUID(keys.bill.scene.writer.id)
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    key = limits.own_key(writer, FAMILY)
+    now = _now(keys)
+    made = now - timedelta(minutes=1)
+    _limit(keys, key, "exhausted", codex, at=made, until=now + timedelta(hours=1))
+    _limit(keys, key, "exhausted", codex, at=made, until=now + timedelta(hours=2))
+    keys.execute(
+        "UPDATE hub.access_limit SET reason = %s WHERE access_key = %s AND until = %s",
+        limits.RETRY_AFTER,
+        key,
+        now + timedelta(hours=2),
+    )
+    seeded = [("exhausted", None), ("exhausted", limits.RETRY_AFTER)]
+    assert _open(keys, key) == seeded
+    queued: list[tuple[str, Any]] = []
+    reported, served = occasions.reported, occasions.read
+
+    def spy_reported(context: Any, sessions: Any, at: Any, *, trigger: str) -> Any:
+        queued.append(("reported", list(sessions)))
+        return reported(context, sessions, at, trigger=trigger)
+
+    def spy_read(context: Any, accesses: Any, at: Any, *, trigger: str = access.READING) -> Any:
+        queued.append(("read", list(accesses)))
+        return served(context, accesses, at, trigger=trigger)
+
+    monkeypatch.setattr(occasions, "reported", spy_reported)
+    monkeypatch.setattr(occasions, "read", spy_read)
+    decisions = len(_log(keys, codex))
+
     binding.bind(dataclasses.replace(keys.hub.config, features=SWITCHED_OFF))
+    # a free reading from the polling device: it would end the `retry_after` mark
     assert _reading(keys, _window("five_hour", 42, None)) == ("ok", None)
     assert keys.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
     assert _first_windows(keys) == []
+    assert _open(keys, key) == seeded
+    # a full reading from the polling device: it would end the `exhausted` marks
+    full = _window("five_hour", 100, format_time(now + timedelta(hours=3)))
+    assert _reading(keys, full, seconds=0) == ("ok", None)
+    assert _open(keys, key) == seeded
+    # the same reading from a device that does not poll the owner (the low device polls the writer)
+    meter = keys.bill.meter
+    body = {"owner_id": str(writer), "family": FAMILY, "windows": [full], "fetched_at": format_time(now)}
+    assert meter.status("quota", body, meter.high) == ("ok", None)
+    assert keys.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
+    assert _open(keys, key) == seeded
+    assert queued == []
+    assert len(_log(keys, codex)) == decisions
+
     binding.bind(keys.hub.config)
+    # switched on: the free reading is kept, ends the `retry_after` mark and decides again for the session on it
     assert _reading(keys, _window("five_hour", 42, None), seconds=0) == ("ok", None)
     with keys.hub.pool.connection() as connection:
         found = store.family_reading(connection, writer, FAMILY)
     assert found is not None
     assert [entry["used_percent"] for entry in found["windows"]] == [42]
+    assert _open(keys, key) == [("exhausted", None)]
+    assert ("reported", [UUID(codex)]) in queued
+    assert len(_log(keys, codex)) > decisions
+    # and the full reading ends the `exhausted` mark; the device that does not poll the owner is refused again
+    assert meter.status("quota", {**body, "fetched_at": format_time(now + timedelta(seconds=1))}, meter.high) == (
+        "rejected",
+        "forbidden",
+    )
+    assert _open(keys, key) == [("exhausted", None)]
+    assert _reading(keys, full, seconds=1) == ("ok", None)
+    assert _open(keys, key) == []
 
 
 def test_only_the_polling_device_may_report_a_family_reading(keys: Keys) -> None:

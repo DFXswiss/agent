@@ -43,8 +43,9 @@ neither the first program's windows, its limit nor its samples. It keeps its own
 subscriptions", under that record (`agent_hub.subscriptions.history.record_family_reading`). The hub decides from it
 under the family's own key (`agent_hub.models.outbox.quota_read`, `agent_hub.models.access.program_step`). The reading
 belongs to the feature `multi_agent` (condition 3 of the owner decision of 2026-12-14, as the second program's kinds in
-`agent_hub.credentials.routes`): while it is off in the hub's bound switches (`agent_hub.usage.binding.features`) such
-an item is dropped silently - acknowledged like an item the hub ignores, nothing stored, no sample written.
+`agent_hub.credentials.routes`): while it is off in the hub's bound switches (`agent_hub.usage.binding.family_ignored`,
+the one predicate this handler and `quota_read` share) such an item is dropped silently - acknowledged like an item
+the hub ignores, from any device, nothing stored, no sample written, no limit ended and no decision left.
 
 Either form then keeps the sample of the measured subscription - the further one, or the owner's primary record - for
 the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-091 section 3c).
@@ -75,7 +76,6 @@ from agent_hub.central.store import measuring
 from agent_hub.consumption.totals import usage_totals
 from agent_hub.costs import record as cost_record
 from agent_hub.errors import HubError
-from agent_hub.features import MULTI_AGENT
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
 from agent_hub.sessions import rows
@@ -183,11 +183,10 @@ def handle_usage(item: ItemContext, body: UsageBody) -> None:
 
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the windows of the owner when this device polls them (module docstring)."""
-    switches = binding.features()
-    if body.family is not None and not switches.enabled(MULTI_AGENT):
+    if binding.family_ignored(body.family):
         return  # the second program's reading while `multi_agent` is off: dropped like an ignored item
     central = measuring(item.connection, binding.root_key())
-    kinds = subscription_kinds(switches)
+    kinds = subscription_kinds(binding.features())
     if not polls_for(
         item.connection, item.device, body.owner_id, item.now, binding.online_window(), central=central, kinds=kinds
     ):
