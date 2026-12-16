@@ -318,6 +318,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["kind", "version"],
     },
+    "build_rule.put": {
+        "properties": {
+            "result": [{"type": "string", "enum": ["stored"]}],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+        },
+        "required": ["result", "version"],
+    },
     "central_secret.put": {
         "properties": {
             "stored": [{"type": "integer", "minimum": 0, "maximum": 100}],
@@ -2904,6 +2911,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
     "read.platform.central": {"properties": {}, "required": []},
+    "read.platform.build_rules": {"properties": {}, "required": []},
     "read.platform.central_secrets": {"properties": {}, "required": []},
     "read.platform.enrollments": {"properties": {}, "required": []},
     "read.platform.fleet": {"properties": {}, "required": []},

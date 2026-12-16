@@ -4,11 +4,11 @@ Each is read here and nowhere else, so the steps are complete and tested while t
 change of this module only:
 
 - `verify` - the check of a rule's item against the platform root (04-crypto.md section 4.15i,
-  `agent_runner.crypto.centralsecrets.buildrule.verify` of pull request #1397). Until it is merged every item is
-  refused, so no rule is carried out.
+  `agent_runner.crypto.centralsecrets.buildrule.verify` of pull request #1397). Until a later pull request wires this
+  module to it every item is refused, so no rule is carried out.
 - `refusal`, `conflict` - the content check of a rule and the check across the rules of the format (#1397).
 - `record` - the newest opened body of a central record of the kinds `registry_token` and `github_app` sealed to this
-  executor (`agent_runner.relay.secrets.CentralSecrets`, kinds of #1397); until then none exists.
+  executor (`agent_runner.relay.secrets.CentralSecrets`, kinds of #1397); until the wiring pull request none is read.
 - `channel_ready` - the archive channel of this executor is set up (ADR-538 section 4b point 3, pull request #1384);
   until then the executor announces no `central.builds` (`agent_runner.central.buildrun.configured`).
 - `fetch_head`, `upload_image`, `run_build` - the runner device's side of a build (`agent_runner.ci.central_build`):
@@ -28,26 +28,27 @@ class Missing(Exception):
 
 
 def verify(item: Mapping[str, Any]) -> Mapping[str, Any]:
-    """The verified rule (module docstring); refused before #1397."""
+    """The verified rule (module docstring); refused until the wiring pull request."""
     del item
     raise Missing("build_rules")
 
 
 def refusal(rule: Mapping[str, Any]) -> str | None:
     """The content check of a rule (`buildrule.rule_refusal` of #1397, with the sizes of the package catalogue);
-    before #1397 no rule verifies, so none reaches it."""
+    until the wiring pull request no rule verifies, so none reaches it."""
     del rule
     return None
 
 
 def conflict(rule: Mapping[str, Any], others: list[Mapping[str, Any]]) -> str | None:
-    """The check across the rules in force (`buildrule.conflict` of #1397); before #1397 none reaches it."""
+    """The check across the rules in force (`buildrule.conflict` of #1397); until the wiring pull request none reaches
+    it."""
     del rule, others
     return None
 
 
 def record(context: Any, kind: str, name: str) -> Mapping[str, Any]:
-    """The opened body of a record (module docstring); none before #1397."""
+    """The opened body of a record (module docstring); none until the wiring pull request."""
     del context, kind, name
     raise Missing("records")
 

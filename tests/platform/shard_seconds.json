@@ -947,7 +947,6 @@
   "runner/ci/test_attribution.py": 0.1,
   "runner/ci/test_budgets.py": 2.2,
   "runner/ci/test_build.py": 0.1,
-  "runner/ci/test_builds.py": 0.3,
   "runner/ci/test_check_runs.py": 0.2,
   "runner/ci/test_controller.py": 0.6,
   "runner/ci/test_gate_start.py": 1.1,
