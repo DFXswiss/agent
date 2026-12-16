@@ -38,7 +38,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Measured per request: 19 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 that held in every measured cell.
 - Partly measured: 7 rows.
 - Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- #1415 measured four monitoring routes: the violation [V14](#v14) and the held calls [M10](#m10), [M11](#m11) and [M12](#m12).
+- #1415 measured six routes: the violation [V14](#v14) and the held calls [M10](#m10), [M11](#m11), [M12](#m12), [M13](#m13) and [M14](#m14).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 - Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
 - Partly measured: 4 rows.
@@ -413,6 +413,21 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 - Call: `GET /v1/monitoring/runner-hours` (`range=24h`): 20 warm requests, median 7.5 ms, slowest 10.1 ms (before #1415: median 7.6 ms, slowest 9.5 ms).
 - Volume and source: as V14, measured by #1415; the worst case of the route is in [08-monitoring.md section 6.3a](spec/08-monitoring.md#63a-used-device-capacity-per-hour-feature-start_device_capacity-adr-1291).
+
+### M13
+
+- Call: `GET /v1/monitoring/capacity` of an organization with 10 devices: 20 warm requests each, before #1415 → with it.
+- While the rollup pass has never run: `1h` median 5.8 → 3.8 ms, slowest 7.8 → 4.9 ms; `5h` median 9.4 → 7.5 ms, slowest 11.1 → 8.5 ms.
+- With the rollups and back-fills done and the pass 10 minutes back: `1h` median 7.0 → 6.6 ms, slowest 10.4 → 7.7 ms; `5h` median 9.0 → 8.9 ms, slowest 11.6 → 9.5 ms; `24h` median 9.0 → 8.9 ms, slowest 10.7 → 11.3 ms.
+- Volume: as V14, and the 10 devices of the organization sampled every 15 s for 7 hours (16,800 more raw samples).
+- Measured: 2026-12-16 by #1415, through the hub's application in a test process on a work VM with 2 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
+
+### M14
+
+- Call: `GET /v1/platform/fleet` with 12 devices and 150 running work VMs: 20 warm requests each, before #1415 → with it.
+- While the rollup pass has never run: median 17.4 → 16.6 ms, slowest 20.9 → 21.3 ms.
+- With the rollups and back-fills done and the pass 10 minutes back: median 18.4 → 19.1 ms, slowest 21.5 → 22.5 ms.
+- Volume and source: as M13.
 
 ## Partly measured
 
@@ -840,7 +855,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/me/telegram` | browser | plain | not measured |
 | GET | `/v1/me/vault-confirmations` | browser | plain | not measured |
 | GET | `/v1/modes` | browser | plain | not measured |
-| GET | `/v1/monitoring/capacity` | browser | plain | not measured |
+| GET | `/v1/monitoring/capacity` | browser | plain | holds [M13](#m13) |
 | GET | `/v1/monitoring/job` | browser | plain | not measured |
 | GET | `/v1/monitoring/overview` | browser | plain | holds [M11](#m11) |
 | GET | `/v1/monitoring/runner-hours` | browser | plain | holds [M12](#m12) |
@@ -951,7 +966,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/platform/devices/{device}/retire` | browser | plain | not measured |
 | PUT | `/v1/platform/devices/{device}/vm-class` | browser | plain | not measured |
 | GET | `/v1/platform/enrollments` | root | plain | not measured |
-| GET | `/v1/platform/fleet` | browser | plain | not measured |
+| GET | `/v1/platform/fleet` | browser | plain | holds [M14](#m14) |
 | GET | `/v1/platform/github-budgets` | browser | plain | not measured |
 | GET | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks` | browser | plain | not measured |
