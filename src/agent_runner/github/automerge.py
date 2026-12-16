@@ -71,13 +71,12 @@ no `github.merge` of this device and no other attempt passes its checks against 
 the pull request again, and only when it is open, at exactly the head the hub ordered (`Attempt.head_sha`), on the
 locked base and mergeable without a conflict (`still`), and the merge account is neither its author, nor the poster of
 the Review 1 or Review 2 comment the guard counts for that head, nor an approver of that head, nor the author or
-committer of a commit of it (`duties_hold`, decision D4: the merger is no reviewer; else, and when one of these reads
-fails, `refused` `rights_denied`), does it run `github.merge`'s
-own checks (`merge_checks`): `merge._decide` with the merger as no
-session - open and not a draft, exactly the head, the workgroup's protected branches, merge criteria and separate
-duties, agent CI's merge gate, the text rule, the A38 review rule of the head (`review_rule.refusal`, ADR-1153) and
-its light checks (`checks_rule.refusal`) - and the migration check against the current tip of the base
-(`merge.migration_refusal`).
+committer of a commit of it (`duties_hold`, decision D4: the merger is no reviewer; else, and when GitHub refuses one
+of these reads, `refused` `rights_denied`; a transient failure of GitHub is `outdated`, not counted), does it run
+`github.merge`'s own checks (`merge_checks`): `merge._decide` with the merger as no session - open and not a draft,
+exactly the head, the workgroup's protected branches, merge criteria and separate duties, agent CI's merge gate, the
+text rule, the A38 review rule of the head (`review_rule.refusal`, ADR-1153) and its light checks
+(`checks_rule.refusal`) - and the migration check against the current tip of the base (`merge.migration_refusal`).
 A protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal `refused`
 `merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
 call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and the `merge_method` the hub ordered, with the
@@ -751,13 +750,19 @@ async def duties_hold(client: GitHubClient, repo: str, number: int, pull: Mappin
     never counted the merge account's own approval) - and neither the author nor the committer of any of its commits
     (`duties_apart`). `merge._decide` does not check it - it judges the workgroup's criteria and separate duties of
     sessions -, so the attempt reads exactly this: the pull request's review comments, reviews and commits and the
-    merger's own user, never a fact the device reports. False when one of them does not read - GitHub's error as well,
-    so a failed read under the lock is refused `rights_denied` like a breach (ADR-695 addendum of 2026-12-15, ADR-1316
-    P5) - or the list may be cut (fail closed)."""
+    merger's own user, never a fact the device reports. False when one of them does not read - also when GitHub refuses
+    the read (a `GitHubError` that is not `retryable`: a 403 that is no rate limit, a 404, an answer out of form), so it
+    is refused `rights_denied` like a breach - or the list may be cut (fail closed). A `retryable` `GitHubError` (a rate
+    limit, a 5xx, a network error) is raised: the attempt is `outdated` and not counted against the head, so a quota
+    stall never stops auto-merge of a head (ADR-695 addendum of 2026-12-15, ADR-1316 P5)."""
     api = FactsApi(client, asyncio.get_running_loop())
     try:
         merger, login = await asyncio.to_thread(api.resolve_own_user)
-    except Exception:  # the guard's own error or a failed read: no merger is known, nothing merges
+    except GitHubError as error:
+        if error.retryable:
+            raise  # GitHub's transient failure: `outdated`, never counted (as below)
+        return False
+    except Exception:  # the guard's own error or a refused read: no merger is known, nothing merges
         return False
     user = pull.get("user")
     try:
@@ -771,8 +776,10 @@ async def duties_hold(client: GitHubClient, repo: str, number: int, pull: Mappin
         if approved_by(approvals, merger, login, head):
             return False
         listed = [ops.obj(item) for item in await client.items(f"/repos/{repo}/pulls/{number}/commits")]
-    except GitHubError:
-        return False  # a read under the lock that fails: nobody is known, nothing merges
+    except GitHubError as error:
+        if error.retryable:
+            raise  # GitHub's transient failure (rate limit, 5xx, network): `outdated`, never counted (`carry_out`)
+        return False  # a read under the lock that GitHub refuses: nobody is known, nothing merges
     return len(listed) < MAX_COMMITS and duties_apart(merger, listed)
 
 
@@ -791,8 +798,10 @@ async def _carried(env: SessionEnv, target: Target, order: Order, attempt: Attem
                 if not still(pull, attempt, base_ref):
                     return OUTDATED, None
                 if not await duties_hold(client, target.repo, target.number, pull, attempt.head_sha):
-                    # the merger is the author, a counted reviewer or a committer of the change: refused loudly with
-                    # its code, which the hub names to the session (`tell`), never a silent hold
+                    # the merger is the author, a counted reviewer, an approver of the ordered head or a committer of
+                    # the change, or GitHub refused one of these reads: refused loudly with its code, which the hub
+                    # names to the session (`tell`), never a silent hold; a transient failure of GitHub is raised and
+                    # ends `outdated`, not counted (`duties_hold`)
                     return REFUSED, "rights_denied"
                 refused = await merge_checks(
                     env, client, settings, target=target, head=attempt.head_sha, base_ref=base_ref
@@ -823,8 +832,9 @@ async def carry_out(env: SessionEnv, target: Target, order: Order, attempt: Atte
             outcome, code = REFUSED, "github_not_connected"
         except Exception:
             # before the merge call (`merge_call` answers every failure of its own): the lock's bounded wait for
-            # another merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), or the base or the checks did
-            # not read - nothing was called and nothing about the head is refused, the hub decides again
+            # another merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), the base or the checks did not
+            # read, or a read of decision D4 failed transiently (`duties_hold`) - nothing was called and nothing about
+            # the head is refused, the hub decides again
             outcome, code = OUTDATED, None
         # only `merge_call` answers `upstream_error`: the call was made
         lost = outcome == REFUSED and code == "upstream_error"
@@ -1146,7 +1156,7 @@ REFUSERS: Mapping[str, str] = {
         "GitHub (its rules, or the merge account's rights) or the device's own check right before the merge call (a"
         " protected base, the merge criteria, the text, the reviews or the light checks, or the merge account is the"
         " author, a committer, the poster of a counted Review 1 or Review 2 comment or an approver of the pull"
-        " request, or one of them could not be read - decision D4 of ADR-695)"
+        " request, or GitHub refused one of these reads - decision D4 of ADR-695)"
     ),
     "merge_outdated": "GitHub (409, the head moved) or the device's own migration check against the base",
 }

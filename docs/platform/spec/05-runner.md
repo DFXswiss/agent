@@ -4579,8 +4579,10 @@ The device reads the pull request's base and takes `github.merge`'s lock of the 
 reads the pull request again (`still`: open, at exactly `head_sha`, on the locked base, mergeable without a conflict),
 then decision D4 (`duties_hold`): the merge account is none of the people of the head - its author, the posters of the
 Review 1 and Review 2 comments the guard counts for that head (the merger is no reviewer), an approver of that head,
-the authors and committers of its commits; a breach, or one of them that does not read (GitHub's error included), is
-`refused` `rights_denied`.
+the authors and committers of its commits; a breach, or one of them GitHub refuses (a `GitHubError` that is not
+`retryable`) or that does not read in its form, is `refused` `rights_denied`; a transient failure of GitHub (a
+`retryable` `GitHubError`: its rate limit, a `5xx`, a network error) ends the attempt `outdated` without a code, which
+the hub does not count against the head.
 Then `github.merge`'s own checks (the workgroup's protected branches, merge criteria and separate duties of ADR-094 for
 the merge account, agent CI's merge gate, the text rule, the A38 review rule and the light checks of the head, the
 migration check against the current tip of the base); only then does the device call `PUT …/pulls/{n}/merge` with

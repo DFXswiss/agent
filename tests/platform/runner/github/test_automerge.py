@@ -1268,12 +1268,19 @@ def test_the_facts_are_read_again_under_githubs_merge_lock_of_the_base(
             AUTHORED,
             ("refused", "rights_denied"),
         ),
-        # the commits do not read: nobody is known, nothing merges - refused loudly like a breach (ADR-695 section 10)
+        # GitHub refuses the commits: nobody is known, nothing merges - refused loudly like a breach
         (
             {"id": MERGER_ID, "login": MERGER_LOGIN},
-            GitHubError("server_error", status=502),
+            GitHubError("not_found", status=404),
             AUTHORED,
             ("refused", "rights_denied"),
+        ),
+        # a transient failure of GitHub (a 5xx): nothing merges, `outdated`, never counted against the head
+        (
+            {"id": MERGER_ID, "login": MERGER_LOGIN},
+            GitHubError("server_error", status=502, retryable=True),
+            AUTHORED,
+            ("outdated", None),
         ),
     ],
 )
@@ -1310,10 +1317,21 @@ def test_the_merger_is_no_author_or_committer_under_the_lock(
         # a counted comment names no poster, or the reviews do not read: nobody is known, nothing merges
         (review_rule.Reviews("ok", "clean", reviewed(None), reviewed(REVIEWER_TWO)), ("refused", "rights_denied")),
         (review_rule.UNREAD_FACTS, ("refused", "rights_denied")),
-        # a failure of the read under the lock: nothing is called, refused loudly like a breach (ADR-695 section 10)
-        (GitHubError("server_error", status=502), ("refused", "rights_denied")),
+        # GitHub refuses the read under the lock: nothing is called, refused loudly like a breach (ADR-695 section 10)
+        (GitHubError("forbidden", status=403), ("refused", "rights_denied")),
+        # GitHub's rate limit: nothing is called, `outdated`, never counted against the head
+        (GitHubError("rate_limited", status=429, retryable=True), ("outdated", None)),
     ],
-    ids=["others", "no-review-2", "merger-review-1", "merger-review-2", "no-poster", "unread", "failed-read"],
+    ids=[
+        "others",
+        "no-review-2",
+        "merger-review-1",
+        "merger-review-2",
+        "no-poster",
+        "unread",
+        "refused-read",
+        "rate-limited",
+    ],
 )
 def test_the_merger_is_no_reviewer_of_the_head_under_the_lock(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, reviews: Any, expected: tuple[str, Any]
@@ -1350,10 +1368,20 @@ def approval(user: dict[str, Any], state: str = "APPROVED", sha: str = HEAD) -> 
         # the merge account approved exactly the head (by its ID, or by its login without case where no ID is named)
         ([approval({"id": MERGER_ID, "login": MERGER_LOGIN})], ("refused", "rights_denied")),
         ([approval({"login": MERGER_LOGIN.lower()}, sha=HEAD.upper())], ("refused", "rights_denied")),
-        # the reviews do not read: nobody is known, nothing merges
-        (GitHubError("server_error", status=502), ("refused", "rights_denied")),
+        # GitHub refuses the reviews (an answer out of form): nobody is known, nothing merges
+        (GitHubError("invalid_response", status=200), ("refused", "rights_denied")),
+        # a network error: nothing merges, `outdated`, never counted against the head
+        (GitHubError("unreachable", retryable=True, cause="ReadError"), ("outdated", None)),
     ],
-    ids=["other-approver", "older-head", "commented", "merger-approved", "merger-login", "failed-read"],
+    ids=[
+        "other-approver",
+        "older-head",
+        "commented",
+        "merger-approved",
+        "merger-login",
+        "refused-read",
+        "unreachable",
+    ],
 )
 def test_the_merger_is_no_approver_of_the_head_under_the_lock(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, reviews: Any, expected: tuple[str, Any]
