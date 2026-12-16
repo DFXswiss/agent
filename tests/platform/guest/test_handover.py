@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import sys
 import tarfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -493,13 +494,15 @@ def test_a_listing_names_only_git_modes() -> None:
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
-    for manifest in ({"files": [{"path": "f", "mode": "100644\nevil"}]}, {"files": []}):
+    refused: list[dict[str, Any]] = [{"files": [{"path": "f", "mode": "100644\nevil"}]}, {"files": []}]
+    for manifest in refused:
         archive.seek(0)
         with pytest.raises(handover.Invalid):
             routes.listing(archive, "sha1", manifest)
     archive.seek(0)
     good = routes.listing(archive, "sha1", {"files": [{"path": "f", "mode": "100755"}]})
-    assert good.endswith(b"\x00100755\n") and good.startswith(b"f\x00")
+    assert good.startswith(b"f\x00")
+    assert good.endswith(b"\x00100755\n")
 
 
 def test_a_workspace_listing_of_no_file_is_refused_at_dir(
@@ -592,6 +595,24 @@ def test_params_that_body_json_cannot_encode_are_refused(ws: Session, control_cl
     for raw_body in (b'{"params":{"a":1e400}}', b'{"params":{"a":"\\ud800"}}'):
         reply = control_client.request("POST", BASE + "/params", raw=raw_body)
         assert (reply.status, reply.json()["detail"]["pointers"]) == (400, ["/params"])
+
+
+def test_params_nested_across_the_recursion_limit_are_never_a_503(ws: Session, control_client: ControlClient) -> None:
+    # params that parse but nest too deep to encode again raised RecursionError past the body JSON check (Python
+    # 3.11); walk the depth across a lowered limit, step by step, and across the C recursion limit of 3.12 and later
+    put_executor(control_client, executor_identity(), "web.request")
+    statuses: set[int] = set()
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(300)
+    try:
+        for depth in [*range(1, 400), 1000, 2000, 5000, 20000]:
+            raw_body = b'{"params":' + b'{"a":' * depth + b"1" + b"}" * depth + b"}"
+            reply = control_client.request("POST", BASE + "/params", raw=raw_body)
+            assert reply.status in (200, 400), depth
+            statuses.add(reply.status)
+    finally:
+        sys.setrecursionlimit(limit)
+    assert statuses == {200, 400}
 
 
 def test_an_archive_is_imported_into_the_workspace(

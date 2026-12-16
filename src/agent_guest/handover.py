@@ -128,7 +128,7 @@ def parse(raw: bytes, pointer: str) -> Any:
     try:
         value = routing.parse_json(raw)
         body_json(value)
-    except ValueError:  # UnicodeDecodeError and UnicodeEncodeError included
+    except (ValueError, RecursionError):  # UnicodeDecodeError, UnicodeEncodeError and a nesting too deep to encode
         raise Invalid(pointer) from None
     return value
 
@@ -165,11 +165,11 @@ def item_fields(kind: str, operation_id: str, session_id: str) -> dict[str, obje
 def seal_item(executor: Executor, operation_id: str, session_id: str, body: dict[str, Any]) -> dict[str, Any]:
     """The ``params`` item ``{fields, content, keys}`` of ``body`` (``{"params"}``, with ``transfer`` the envelope of
     the operation's archive) for the named executor; ``TooLarge`` above the relay's bound, ``Invalid`` at ``/params``
-    for params body JSON cannot encode (a number out of range, a lone surrogate)."""
+    for params body JSON cannot encode (a number out of range, a lone surrogate, a nesting at the recursion limit)."""
     fields = item_fields("params", operation_id, session_id)
     try:
         plaintext = body_json(body)
-    except ValueError:  # UnicodeEncodeError included
+    except (ValueError, RecursionError):  # UnicodeEncodeError included
         raise Invalid("/params") from None
     key = os.urandom(KEY_BYTES)
     content = bootkey.aead_seal(key, plaintext, P + LABEL_ITEM + canonical(fields))
