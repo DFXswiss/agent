@@ -3686,13 +3686,19 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet`: six figures – devices, online (with the hub's `summary.paused` as "n paused for new sessions" below it), active sessions (`summary.active_sessions`, with `summary.active_vms` below it), VMs in total (`summary.vms`, the inventory "with reserve, stopped and set aside"), VMs that need
+- **The landing page** `/platform/fleet`: six figures – devices, online, active sessions, VMs (the hub's `summary`), VMs that need
   attention (the hub's count of memory alarms, `summary.memory_alarms`, the count the page always showed; no sum of
-  the page's own, rule E-58) and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (the device's name as below),
-  the state in words (online or offline, "Paused" beside it for a device with a `pause`, and a certification state other than active),
-  its active work (the hub's `active`: "n sessions" and "in n active VMs"; a dash where the hub sent none),
-  all its VMs (the sum of the hub's `group_counts` over its six groups, with the groups that hold any in words below it, "1 agent · 4 reserve · 2 stopped"; a row value, not a summary figure), a notice (unreachable, the capacity-low badge, "n VMs set aside") and CPU and memory as bars
+  the page's own, rule E-58) and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
+  without a readable name"), the state in words (online or offline, and a certification state other than active),
+  the number of its VMs (the sum of the hub's `group_counts` over its six groups, the counts the device page shows
+  per group; a row value, not a summary figure), a notice (unreachable, the capacity-low badge, "n VMs set aside") and CPU and memory as bars
   of the hub's shares.
+  Below the figure online stands the hub's `summary.paused` as "n paused for new sessions".
+  The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "in n active VMs".
+  The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
+  Beside online or offline a row says "Paused" for a device with a `pause`.
+  Each row also shows its active work, the hub's `active` as "n sessions" and "in n active VMs", and a dash where the hub sent none.
+  Below the number of its VMs a row names the groups that hold any in words, for example "1 agent · 4 reserve · 2 stopped".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
   A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list.
@@ -3749,10 +3755,11 @@ The data behind these three pages, as the hub delivers it (where each value stan
 
 - Every device of the platform, platform and org devices of every org, newest enrolment first: name (the decrypted
   label where the admin reads the device's org, else the runner's hardware name, else "Device without a readable
-  name" with the copy control of its ID; a name that is missing, or that more than one listed device shows without regard to case, is followed by the shortest end of the device's ID, at least four characters, that no other listed device's ID ends with: "Mac mini M4 · …0015"), kind, state other than active, online/offline, reachable, capacity-low
+  name" with the copy control of its ID), kind, state other than active, online/offline, reachable, capacity-low
   badge, the load score ("Load 63%", the hub's `load`, ADR-819), version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
   disk as used of present, network (the hub's rate of the newest sample, else totals), the owning org of an org device
   or the orgs a platform device serves.
+  A device whose name is missing, or whose name more than one listed device shows without regard to case, carries the shortest end of its ID, at least four characters, that no other listed device's ID ends with: "Mac mini M4 · …0015".
   The hub's `summary`: devices, online, VMs of the whole platform, counted
   before any cap; its figures stand at the top of `/platform/fleet`.
   The summary also counts the paused devices and the active VMs and sessions, and each device carries its active work (`active`) and its `pause`; an older hub without them shows a dash, never a zero.
