@@ -108,9 +108,12 @@ describe('the tab Details in two columns', () => {
     expect(within(summary).getByTestId('task.details.number')).toHaveTextContent('#42');
     // the heading names the task by its key
     expect(screen.getByTestId('task.title')).toHaveTextContent('SEC-7 Review the invoices');
-    // the reads of the page run side by side: the moves and the children do not wait for each other
+    // the page reads its children at once; the moves only once the person reaches for the status button, so they never
+    // run beside the page's own reads (06-web.md 12.2a)
+    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(1));
+    expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(0);
+    fireEvent.focus(screen.getByTestId('task.status.button'));
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(1));
-    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(1);
   });
 });
 

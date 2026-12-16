@@ -2728,8 +2728,10 @@ blocks (§12.3c).
   never falls to the body.
   Each event (pending, accepted, refused) is said once by the part's polite live region; a refusal is no alert.
   Motion follows `prefers-reduced-motion` (the pending mark of WM-06).
-- **Reads**: the page waits for nothing new: the moves, the children and the types are read beside the page's reads,
-  each part shows its own loading state, and the content stands as before.
+- **Reads**: the page waits for nothing new: the children and the types are read beside the page's reads, each part
+  shows its own loading state, and the content stands as before.
+  The moves of the status button are read once the person reaches for it (its focus, the pointer over it, a click), so
+  they never run beside the reads the page shows its content with (section 12.2a); the menu says it reads them meanwhile.
   Caches: the organization's own types and
   names once per sign-in and organization (WM-06); the moves, the topic's offer and the children per mount of the task
   page, which is keyed by the task, so an answer of a previous task never lands on the next.

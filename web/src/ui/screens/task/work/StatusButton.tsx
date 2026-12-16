@@ -220,10 +220,13 @@ export function StatusButton({
   const [refused, setRefused] = useState<{ readonly refused: Refused; readonly target: string } | null>(null);
   const [said, say] = useSaid();
   const version = versionOf(row);
-  // the moves, read for a writer at once (the menu opens without a wait) and again when the task changed; an answer
-  // for an earlier version of the task is dropped (`live`)
+  // the moves, read for a writer once the person reaches for the button (focus, the pointer over it, a click), so the
+  // page's own reads never wait beside them (06-web.md 12.2a), and again when the task changed; an answer for an
+  // earlier version of the task is dropped (`live`)
+  const [wanted, setWanted] = useState(false);
+  const want = () => setWanted(true);
   useEffect(() => {
-    if (!writer) return;
+    if (!writer || !wanted) return;
     let live = true;
     loadMoves(app.tasks, row.task_id).then(
       (moves) => live && setRead({ status: 'ready', moves }),
@@ -232,7 +235,7 @@ export function StatusButton({
     return () => {
       live = false;
     };
-  }, [app, row.task_id, writer, version, round]);
+  }, [app, row.task_id, writer, wanted, version, round]);
   const workflow = read.status === 'ready' ? read.moves.workflow : null;
   const known = defaults?.workflow ?? null;
   useEffect(() => {
@@ -309,7 +312,10 @@ export function StatusButton({
             aria-label={t('work.page.status.change', { status: shown })}
             // while a move waits the button stays focusable and opens nothing (module comment)
             aria-disabled={pending !== null || undefined}
+            onFocus={want}
+            onPointerEnter={want}
             onClick={() => {
+              want();
               if (pending !== null) return;
               setOpen((was) => !was);
               setAsking(null);

@@ -90,6 +90,29 @@ describe('the status of a reader', () => {
 });
 
 describe('the status button of a writer', () => {
+  it('reads the moves only once the person reaches for the button: focus, the pointer or a click', async () => {
+    const { t, row } = await world();
+    const calls = () => t.client.of(`GET /v1/tasks/${TASK}/transitions`);
+    const first = mountWork(t, <StatusButton row={row} writer />);
+    // nothing beside the page's own reads
+    await act(async () => undefined);
+    expect(calls()).toHaveLength(0);
+    fireEvent.focus(button());
+    await waitFor(() => expect(calls()).toHaveLength(1));
+    // once wanted it stays read; a further focus reads nothing again
+    fireEvent.focus(button());
+    expect(calls()).toHaveLength(1);
+    first.unmount();
+    const second = mountWork(t, <StatusButton row={row} writer />);
+    fireEvent.pointerEnter(button());
+    await waitFor(() => expect(calls()).toHaveLength(2));
+    second.unmount();
+    mountWork(t, <StatusButton row={row} writer />);
+    fireEvent.click(button());
+    await waitFor(() => expect(items().length).toBeGreaterThan(0));
+    expect(calls()).toHaveLength(3);
+  });
+
   it('reads the moves once and offers them by the transition name, else by the target status', async () => {
     const { t, row } = await world();
     mountWork(t, <StatusButton row={row} writer />);
@@ -118,6 +141,7 @@ describe('the status button of a writer', () => {
       workflow: { statuses: [{ status_id: DONE, category: 'completed', category_default: true }] },
     }));
     mountWork(t, <StatusButton row={row} writer />);
+    fireEvent.focus(button());
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/workflows/${WORKFLOW}`)).toHaveLength(1));
     await openMenu();
     await waitFor(() => expect(items()[2]).toHaveTextContent('Completed – needs a person'));
@@ -389,6 +413,7 @@ describe('the moves as the hub answers them', () => {
       throw new HubError('unavailable', 503);
     });
     mountWork(t, <StatusButton row={row} writer />);
+    fireEvent.focus(button());
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(1));
     t.client.on(`GET /v1/tasks/${TASK}/transitions`, () => moves());
     fireEvent.click(button());
@@ -402,6 +427,8 @@ describe('the moves as the hub answers them', () => {
     const slow = held<unknown>();
     t.client.on(`GET /v1/tasks/${TASK}/transitions`, () => slow.promise);
     const view = mountWork(t, <StatusButton row={row} writer />);
+    fireEvent.focus(button());
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(1));
     t.client.on(`GET /v1/tasks/${TASK}/transitions`, () => moves({ transitions: [] }));
     view.update(<StatusButton row={{ ...row, status: 'inProgress' } as TaskRow} writer />);
     // the earlier answer arrives last and is dropped
