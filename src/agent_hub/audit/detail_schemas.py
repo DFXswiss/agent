@@ -2571,6 +2571,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_core",
                         "not_read_yet",
                         "unread",
+                        "not_eligible",
                         "closed",
                         "draft",
                         "fork",
@@ -2649,6 +2650,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "approvals": [{"type": "integer", "minimum": 0, "maximum": 100}],
             "named_checks": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "none"]}],
             "change_class": [{"type": "string", "enum": ["markdown", "tests", "none"]}],
+            "class_reason": [{"type": "string", "enum": ["unread", "no_class", "not_asked"]}],
             "review1": [{"type": "string", "enum": ["clean", "defects", "missing"]}],
             "guard_source": [{"type": "string", "enum": ["status", "approval"]}],
             "migration_files": [{"type": "boolean"}],
@@ -2897,6 +2899,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.waiting": {"properties": {}, "required": []},
     "read.push.key": {"properties": {}, "required": []},
     "read.scope.events": {"properties": {}, "required": []},
+    "read.scope.removed_events": {"properties": {}, "required": []},
     "read.session.get_context": {
         "properties": {
             "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],

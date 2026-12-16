@@ -50,7 +50,7 @@ class FactsModel(BaseModel):
     named_checks: Literal["success", "failure", "pending", "missing", "none"]
     head_at: Time
     change_class: Literal["markdown", "tests", "none"] | None = None
-    """Optional (ADR-695 addendum of 2026-12-14): only for an item whose assignment carried `by_class`."""
+    """Optional (ADR-695 addendum of 2026-12-14): for an item whose assignment carried `by_class`."""
     review1: Literal["clean", "defects", "missing"] | None = None
     """Optional, like the other facts below (owner decision of 2026-12-14): only for an item whose assignment carried
     `finished`; absent, each fails closed (`agent_hub.automerge.conditions`), so the report of an older device that

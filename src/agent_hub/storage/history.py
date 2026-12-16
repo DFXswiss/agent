@@ -615,7 +615,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the newest picture of a check for humans, relayed only: the hub stores no pictures (owner's decision of"
             " 2026-12-12, ADR-100 amendment)",
         ),
-        "event_pruned": ("E-46", "the counts of the removed terminal and browser events; only grows"),
+        "event_pruned": (
+            "E-46",
+            "the counts of the removed terminal and browser events and of the stored event contents of before"
+            " 2026-12-14 (class event-contents-2026-12, owner's decision of 2026-12-15); only grows",
+        ),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),

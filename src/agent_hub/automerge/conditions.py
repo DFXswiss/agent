@@ -47,9 +47,14 @@ the condition's reason.
 - `quiet_time`: only when the link sets a quiet time; it passes once at least that many minutes have passed since the
   head's commit.
 
-The class of a head (`change_class`: `markdown`, `tests`, `none`) decides nothing since the owner decision of
-2026-12-14: every link a person did not set `off` is a candidate for every head (`agent_hub.automerge.store`
-"Candidate"), and the class is only reported for the audit.
+`classed` is the class of the head (ADR-1276, rule of the owner of 2026-12-15): it holds only for a `change_class` of
+`CLASSES` - `markdown` or `tests`, which the hub's facts carry from the paths of the head (`hubfacts.change_class`)
+for every link (ADR-1316 P5) - and fails closed for `none`, facts without a class (None) and any other value. Every link a person did not set
+`off` is a candidate (owner decision of 2026-12-14, `agent_hub.automerge.store` "Candidate"), but only a head in a
+class may merge: `not_eligible` is missing while the head is in no class, right after the reasons without facts, so a
+head that can never merge shows why at once (`class_reason`). The classes `feature_off` and
+`bugfix` of ADR-1276 are decided by the hub once it reads the facts itself (ADR-1316, P5); until then such a head is in
+no class and a person merges it.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -73,6 +78,7 @@ REASONS = (
     "not_core",
     "not_read_yet",
     "unread",
+    "not_eligible",
     "closed",
     "draft",
     "fork",
@@ -99,6 +105,11 @@ the reason is one of `agent_hub.automerge.reads.READ_REASONS`, which name why (A
 reason before them, is never decided any more and stays only on rows a previous hub wrote."""
 OUTCOMES = ("refused", "outdated", "stopped")
 """The reasons after an attempt (`refused`, `outdated`) and after three refusals of one head (`stopped`)."""
+CLASSES = ("markdown", "tests")
+"""The classes of a head that may merge automatically today (module docstring, ADR-1276): tests only, and the
+Markdown records of tests."""
+CLASS_REASONS = ("unread", "no_class", "not_asked")
+"""Why a head is in no class (`class_reason`, contracts/changes/ADR-1276.md), shown after `not_eligible`."""
 METHODS = ("merge", "squash")
 """The merge methods the hub orders, in the order it prefers them (`method_of`): a merge commit keeps the reviewed,
 signed commits; a squash commit holds exactly the reviewed tree. A rebase is never ordered: it writes new commits that
@@ -132,8 +143,8 @@ class Facts:
     named_checks: str
     head_at: datetime
     change_class: str | None = None
-    """The class of every changed path (`markdown`, `tests`, `none`), reported only for a link the hub assigned
-    `by_class`; None when the report carried none."""
+    """The class of the head (`markdown`, `tests`, `none`); None when the report carried none (a runner before the
+    classes)."""
     review1: str | None = None
     """The Review 1 comment the guard counts on the head: `clean`, `defects` or `missing`; None from a device that does
     not report it (module docstring)."""
@@ -157,6 +168,20 @@ class Facts:
     head_sha: str | None = None
     """The head in the clear, of the hub's own facts of a core repository (ADR-1316 P5, `hubfacts.facts_of`): the
     orders name it, so the device checks the head without a key of its own."""
+
+
+def classed(facts: Facts) -> bool:
+    """The head falls in one of `CLASSES` (module docstring); anything else fails closed."""
+    return facts.change_class in CLASSES
+
+
+def class_reason(facts: Facts, *, asked: bool = True) -> str:
+    """The reason shown after `not_eligible` for a head in no class: without a reported class `not_asked` for a link
+    whose class the hub asks no device for (`asked` false: set `on` or of a task with the mode) and `unread` for one it
+    asked (a runner before the classes); else `no_class` (`none`, or a word the hub does not know)."""
+    if facts.change_class is None:
+        return "unread" if asked else "not_asked"
+    return "no_class"
 
 
 def method_of(facts: Facts) -> str | None:
@@ -214,6 +239,7 @@ def _quiet(facts: Facts, conditions: Conditions, now: datetime) -> bool:
 
 Missing = Callable[[Facts, Conditions, datetime], bool]
 CHECKS: tuple[tuple[str, Missing], ...] = (
+    ("not_eligible", lambda facts, _conditions, _now: not classed(facts)),
     ("closed", lambda facts, _conditions, _now: facts.open is not True),
     ("draft", lambda facts, _conditions, _now: facts.draft is not False),
     ("fork", lambda facts, _conditions, _now: facts.fork is not False),
@@ -235,8 +261,8 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("named_checks", lambda facts, conditions, _now: bool(conditions.checks) and facts.named_checks != "success"),
     ("quiet_time", _quiet),
 )
-"""The conditions on the facts, in the order of `REASONS` after the reasons without facts: each predicate is true while
-its condition is missing."""
+"""The conditions on the facts, in the order of `REASONS` after the reasons without facts (module docstring): each
+predicate is true while its condition is missing."""
 
 
 def first_missing(

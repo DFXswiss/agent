@@ -39,9 +39,9 @@ enforced as well, by `github.merge`'s own checks under the merge lock (`merge_ch
 own read under the lock (`duties_hold`).
 
 **Classes**: the answer that orders the attempt of a link merged by its class (`by_class`) names the class the hub
-decided on (`Attempt.change_class`); after such an attempt merged, the device posts one comment on the pull request
-with the merge account naming the class and the head (`report_merge`; a comment that fails changes nothing of the
-outcome).
+decided on (`Attempt.change_class`; since ADR-1276 the hub merges only a head in a class); after such an attempt
+merged, the device posts one comment on the pull request with the merge account naming the class and the head
+(`report_merge`; a comment that fails changes nothing of the outcome).
 
 **Dispatch** (`dispatch`): the hub's answer may order the start of the CI gate of ADR-902 for a head without light
 checks (`{head_key, workflow}`); the device starts it with the merge account (`DISPATCH_TYPE`, `actions: write`) by

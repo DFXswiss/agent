@@ -26,6 +26,8 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from agent_hub.audit import prune
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.checkpoint import write_checkpoint
 from agent_hub.audit.eventbatch import summarise
 from agent_hub.backup.export import line, signed_text, write_export
@@ -138,7 +140,19 @@ class Estate:
         assert terminal.prune_all(hub.pool, hub.clock()).events == 2
         with hub.pool.connection() as connection:
             write_checkpoint(connection, hub.config.signer(), hub.clock())
+        estate._anchored()
         return estate
+
+    def _anchored(self) -> None:
+        """The legacy read rows of the owner's decision of 2026-12-15 leave the audit behind a signed anchor (ADR-063
+        addendum; the scene's clock lies before both cut-offs): a row in `audit_anchor` and gaps in the chain, which
+        the restore verifies from the anchor."""
+        with self.hub.pool.connection() as connection:
+            for action in ("read.device.pull", "read.me"):
+                append_audit(connection, AuditRow(at=self.hub.clock(), actor_kind="hub", action=action, result="ok"))
+            database = connection.info.dbname
+        with psycopg.connect(**{**admin_params(), "dbname": database}, autocommit=True) as admin:
+            assert prune.apply(admin, self.hub.config.signer(), self.hub.clock()).created
 
     def _sealed(self, author: Actor, kind: str, plaintext: str, **extra: Any) -> Json:
         draft, wg = self.scene.draft, self.scene.wg

@@ -10,6 +10,7 @@ The condition `criteria` is checked right before the merge call, by the pre-merg
   A platform driver, not a model, then merges such a pull request with `github.merge` at exactly its current head once every condition of §3 holds on that head, and only into an allowed base such as `develop`.
   It never merges into a release branch (`staging`, `main`) and never a change of the merge gate itself: people watch the releases and merge the release pull requests by hand.
   Since the owner decision of 2026-12-14 ("Owner decision of 2026-12-14: merge by default" below) no person switches it on: the hub merges every finished pull request into `develop` by itself, and a link set `off` is the opt-out.
+  Since the rule of 2026-12-15 ([ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), addendum below) only a head in a class that changes nothing in production; a person merges every other one.
 
 The owner, 2026-12-05: "ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können
 dass er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die
@@ -600,6 +601,13 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
 4. **Tests.**
    `tests/platform/hub/automerge/test_production_defects.py` reads the facts of such pull requests with the device's reader from GitHub's answers and reports them to the hub on a real PostgreSQL: `test_a_head_with_only_review_1_is_not_merged`, `test_a_head_with_no_check_or_only_skipped_checks_is_not_merged` and `test_every_merge_writes_its_merged_audit_row`.
    They read DFXswiss/app's real trusted file, whose lifecycle requires `pr.yml`.
+
+## Addendum of 2026-12-15: only changes that alter nothing in production
+
+[ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (rule of the owner of 2026-12-15) adds a condition to section 3 for every candidate: the head is in a class the hub merges - today `tests`, with the Markdown records of `markdown`, of the trusted `.github/auto-merge.json`.
+It narrows the merge by default of the owner decision of 2026-12-14: every link a person did not set `off` stays a candidate, but a head in no class waits `not_eligible` with its `class_reason`, and a person merges it.
+The settings of section 1 stay as they are, and `off` on the pull request still wins.
+Section 10 point 2 stays: only a link left `inherit` with its task's mode off carries `by_class`, so a link set `on` or of a task with the mode reports no class and waits `not_eligible` (`not_asked`) until the hub reads the class itself (ADR-1316, P5).
 
 ## Consequences
 

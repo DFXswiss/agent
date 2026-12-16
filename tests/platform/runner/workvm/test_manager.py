@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -2478,7 +2479,7 @@ def test_a_vm_that_cannot_be_deleted_for_an_unexpected_reason_stays_deleting(wor
             lima = plain(slot)
 
             def broken(name: str, *, missing_ok: bool = True) -> bool:
-                raise OSError(39, "Directory not empty")
+                raise OSError(errno.ENOTEMPTY, "Directory not empty")
 
             lima.delete = broken  # type: ignore[method-assign]
             return lima
@@ -2532,7 +2533,7 @@ def test_an_unexpected_failure_of_a_listing_or_a_step_is_logged_and_the_pass_goe
             lima = plain(slot)
 
             def denied(name: str, *, missing_ok: bool = True) -> bool:
-                raise OSError(39, "Directory not empty")
+                raise OSError(errno.ENOTEMPTY, "Directory not empty")
 
             lima.delete = denied  # type: ignore[method-assign]
             return lima
@@ -2558,7 +2559,7 @@ def test_too_many_open_files_raises_the_alarm_once_and_names_the_errno(world: Wo
     from agent_runner.failplace import guarded  # noqa: PLC0415
 
     def emfile(*_args: Any, **_kwargs: Any) -> Any:
-        raise OSError(24, "Too many open files")
+        raise OSError(errno.EMFILE, "Too many open files")
 
     async def needed(_vm: Any) -> bool:
         return True  # its session works on: the VM stays through every round

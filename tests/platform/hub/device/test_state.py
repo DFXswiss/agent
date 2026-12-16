@@ -70,7 +70,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "log_max_object_bytes": 8 * 1024**3,
         "exclude": dict(contexts_state.EXCLUDE),
     },
-    # ADR-538 step P1: without a central executor no function is central; step P2 (api 2) adds `renewals`
+    # ADR-538 step P1: without a central executor no function is central; step P2 (api 2) adds `renewals`; step P4
+    # adds `minted` (#1321); `platform_head` is absent, the hub names it to a central executor only
     "central": {
         "api": 2,
         "functions": [],
@@ -79,6 +80,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "operations": [],
         "routed": [],
         "renewals": [],
+        "minted": [],
     },
     "capacity_move": {"api": 1},  # ADR-631: to a runner of `capacity.move` (the tests' devices, ADR-1284 decision 6)
     "queue_move": {"api": 1},  # ADR-953 decision 4: always

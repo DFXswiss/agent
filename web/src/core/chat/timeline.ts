@@ -19,6 +19,10 @@
 // - `session.status` events of the `waiting` state (an operation the platform holds until the task owner acts,
 //   KOR-25) folded into one card per kind (`core/github/waiting.ts`); they are no session transition.
 //
+// - a placeholder row per event the hub's cleanup removed (`removed.ts`, the owner's decision of 2026-12-15): kind
+//   `event.removed` where the event stood, „Eintrag entfernt (Aufräumen 2026-12)“, never content; in a session chat
+//   only the session's own.
+//
 // Output of a subagent session carries the node of the session tree (indent and label "Subagent 1.2"). The session
 // chat (`/o/:org/s/:session`, tab Chat) is the same timeline restricted to the session's own events.
 import { parseTime } from '../encoding/time';
@@ -29,6 +33,7 @@ import type { SessionEntry, TaskRow, TasksState } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { flatten, type SessionNode, sessionTree } from '../sessions/tree';
 import { pagesKey } from '../tasks/pages';
+import type { RemovedEntry } from './removed';
 import { latestRuns } from './workvm';
 import { foldWaiting, type WaitingCard } from '../github/waiting';
 import type { PlatformConfig } from '../config/check';
@@ -85,7 +90,11 @@ export const HIDDEN_KINDS: ReadonlySet<string> = new Set([
 const SYSTEM_SEQ = Number.MAX_SAFE_INTEGER;
 
 /** `turn`: the end of a turn the tab "Claude Code" adds (`claude.ts` `turns`). */
-export type ItemSource = 'event' | 'unverifiable' | 'transition' | 'task' | 'countdown' | 'turn';
+/** `removed`: the placeholder of an event the hub's cleanup removed (`removed.ts`). */
+export type ItemSource = 'event' | 'unverifiable' | 'transition' | 'task' | 'countdown' | 'turn' | 'removed';
+
+/** The chat-item kind of a placeholder (`removedItem`). */
+export const REMOVED_KIND = 'event.removed';
 
 export interface TimelineItem {
   readonly key: string;
@@ -199,6 +208,23 @@ function systemItems(entry: SessionEntry): TimelineItem[] {
     }));
 }
 
+/** The placeholder row of a removed event: at its time and seq, with its kind and the hub's reason (no content). */
+export function removedItem(entry: RemovedEntry, nodes: ReadonlyMap<string, SessionNode>): TimelineItem {
+  const node = entry.session === null ? undefined : nodes.get(entry.session);
+  return {
+    key: `r${entry.scopeSeq}`,
+    kind: REMOVED_KIND,
+    source: 'removed',
+    at: timeOr(entry.ts, 0),
+    seq: entry.scopeSeq,
+    sessionId: entry.session,
+    author: null,
+    body: { kind: entry.kind, reason: entry.reason },
+    code: null,
+    subagent: node !== undefined && node.depth > 0 ? node : null,
+  };
+}
+
 const compare = (a: TimelineItem, b: TimelineItem): number =>
   a.at - b.at || a.seq - b.seq || Number(a.key > b.key) - Number(a.key < b.key);
 
@@ -212,11 +238,14 @@ export interface TimelineInput {
   readonly floor?: number;
   /** The full view of the tab "Claude Code" (ADR-105 addendum): every hook decision, not only `deny`. */
   readonly full?: boolean;
+  /** The placeholders of the task's removed events (`removed.ts`). */
+  readonly removed?: readonly RemovedEntry[];
 }
 
 interface Parts {
   readonly nodes: ReadonlyMap<string, SessionNode>;
-  /** The system rows (transitions, countdowns, the close), sorted; none for a session chat. */
+  /** The system rows (transitions, countdowns, the close, the placeholders of removed events), sorted; a session chat
+   *  has only its own placeholders. */
   readonly system: TimelineItem[];
 }
 
@@ -224,8 +253,12 @@ function partsOf(input: TimelineInput): Parts {
   const { task, sessions } = input;
   const tree = sessionTree(sessions, task.task_id);
   const nodes = new Map(flatten(tree).map((node) => [node.entry.row.session_id, node]));
-  if (input.session !== undefined) return { nodes, system: [] };
-  const system: TimelineItem[] = [];
+  const floor = input.floor ?? 0;
+  const removed = (input.removed ?? [])
+    .filter((entry) => entry.scopeSeq >= floor && (input.session === undefined || entry.session === input.session))
+    .map((entry) => removedItem(entry, nodes));
+  if (input.session !== undefined) return { nodes, system: removed.sort(compare) };
+  const system: TimelineItem[] = [...removed];
   for (const node of flatten(tree)) system.push(...systemItems(node.entry));
   for (const node of tree) {
     system.push({
@@ -296,6 +329,7 @@ interface Built {
   readonly floor: number | undefined;
   readonly row: TaskRow;
   readonly sessions: TasksState['sessions'];
+  readonly removed: readonly RemovedEntry[] | undefined;
   readonly parts: Parts;
   /** Per `scope_seq`: the entry the item was made from and the item (null: the entry shows none). */
   readonly byEntry: Map<number, { readonly entry: EventEntry; readonly item: TimelineItem | null }>;
@@ -320,6 +354,7 @@ function build(input: TimelineInput): Built {
     floor: input.floor,
     row: input.task,
     sessions: input.sessions,
+    removed: input.removed,
     parts,
     byEntry,
     events,
@@ -387,7 +422,13 @@ export function selectTimeline(
     // the key of the paged list the chat reads, whose kinds follow the hub's configuration (`chatKinds`)
     const key = pagesKey({ org: '', scope: wg, query: chatQuery(task, session, state.config.config) });
     const floor = boundaryOf(state.pages[key]);
-    const same = last !== null && last.row === row && last.sessions === sessions && last.floor === floor;
+    const removed = state.removed.byTask[task];
+    const same =
+      last !== null &&
+      last.row === row &&
+      last.sessions === sessions &&
+      last.floor === floor &&
+      last.removed === removed;
     if (same && last!.scope === scope) return last!.items;
     const input: TimelineInput = {
       scope,
@@ -396,6 +437,7 @@ export function selectTimeline(
       floor,
       full,
       ...(session !== undefined && { session }),
+      ...(removed !== undefined && { removed }),
     };
     last = same ? update(last!, input) : build(input);
     return last.items;

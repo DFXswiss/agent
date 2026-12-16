@@ -141,7 +141,9 @@ def device_facts(
     client.routes[("ITEMS", f"/repos/{device.REPO}/actions/runs?head_sha={device.HEAD}")] = ran
     client.routes[("ITEMS", f"/repos/{device.REPO}/actions/runs?head_sha={device.MERGE}")] = []
     client.routes[("ITEMS", f"/repos/{device.REPO}/commits/{device.HEAD}/check-runs?filter=all")] = runs
-    return dict(device.facts_read(client, device.FINISHED).facts)
+    # a head in a class (ADR-1276), so the hub decides the conditions these tests are about: the order reads no class
+    # (`device.FINISHED` has no `by_class`), and the class itself is proved in the device's and the hub's own tests
+    return {**device.facts_read(client, device.FINISHED).facts, "change_class": "tests"}
 
 
 def held(checkpoints: Checkpoints, found: dict[str, Any], reason: str) -> None:
