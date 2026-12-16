@@ -1111,7 +1111,13 @@ def untold(
     involvement answer's `link`); a link within the bound, told, settled or of a closed task is not in the answer."""
     if not links:
         return {}
-    scope = "l.wg_id = %(wg)s AND (l.epoch, l.tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
+    # `l.tag = ANY(...)` adds nothing to the pairs (every listed tag is one of them) but narrows the links to the listed
+    # ones where the planner reads them, before the joins: else a planner that expected one link joined every open link
+    # of the workgroup and matched the pairs last (ADR-1191; 800 links for a page of 200 of `GET .../pr-links`)
+    scope = (
+        "l.wg_id = %(wg)s AND l.tag = ANY(%(tags)s::text[])"
+        " AND (l.epoch, l.tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
+    )
     params = {
         "wg": wg_id,
         "epochs": [epoch for epoch, _tag in links],

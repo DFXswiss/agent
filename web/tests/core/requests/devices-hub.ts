@@ -8,7 +8,7 @@ import { isRecord } from '../../../src/core/registry';
 type Row = Record<string, unknown>;
 
 /** What a device with these announced features can serve (`purposes.can`): no subscription purpose while it announced
- *  that its login program is missing (`login.cli_missing`). */
+ *  that its login program is missing (`login.cli_missing`); the second program's login with `login.program` only. */
 export function capabilities(features: readonly unknown[]): string[] {
   const announced = new Set(features);
   const logins = announced.has('subscriptions') && !announced.has('login.cli_missing');
@@ -21,6 +21,8 @@ export function capabilities(features: readonly unknown[]): string[] {
     ['subscription_login', logins],
     ['subscription_parallel', logins && announced.has('subscriptions.parallel')],
     ['subscription_screen', logins && announced.has('subscriptions.parallel') && announced.has('vnc')],
+    // the second program's login: by its own announcement only (`login.program`)
+    ['program_login', announced.has('login.program')],
   ];
   return served.filter(([, yes]) => yes).map(([name]) => name);
 }

@@ -323,8 +323,9 @@ The hub is operated as exactly one process
 - Endpoint: `GET /v1/me/devices`
   - Right: user
   - Request → Response: → devices eligible for device requests of this user (assigned to a wg in which the user is a member), with presence, announced `features` and the purposes each `can` serve (computed by the hub:
-    `github_sign_in` – `github.device_flow` or `github.operator`, or an older runner without `github.ways` –, `github_oauth_app`, `subscription_login` – `subscriptions` –, `subscription_parallel` – also `subscriptions.parallel` –, `subscription_screen` – also `vnc`; none of the three while the device announced `login.cli_missing`, its login program is missing).
-    `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen[&org=][&wg=][&task=]`: the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device;
+    `github_sign_in` – `github.device_flow` or `github.operator`, or an older runner without `github.ways` –, `github_oauth_app`, `subscription_login` – `subscriptions` –, `subscription_parallel` – also `subscriptions.parallel` –, `subscription_screen` – also `vnc`; none of the three while the device announced `login.cli_missing`, its login program is missing –,
+    `program_login` – `login.program`: the runner runs the second agent program's login `program.login`, its login command is there).
+    `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|program_login[&org=][&wg=][&task=]`: the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device;
     every other purpose: the devices that serve it), online ones, those assigned to `wg`, by device ID; `org` keeps that organization's rows –, each with `in_wg` while `wg` is given, and `preferred`: the first that serves the purpose and is online, else null (no device serves the state of a pull request: the hub keeps it, ADR-1137, ADR-1316).
     For every purpose but `request` a central executor that takes device requests (§4.16a, feature `central.requests`) and serves the purpose online takes the place of a platform device: it becomes `preferred` and comes first, also where none was preferred;
     a device of an organization that would be preferred keeps its place (ADR-538 §6, D-538-1).
@@ -2059,7 +2060,9 @@ names its own in `combination_detail` (below).
   `PUT /v1/me/model-credentials/{kind}` of the family's kinds is `404 not_found`; rows stored there before are
   listed, removable and count for no access.
   All of it belongs to the feature `multi_agent`: while it is off the hub answers the two kinds like an unknown kind
-  (§4.8 and §6.1: reads and the owner's writes `404 not_found`, the device's write and renewal `403 forbidden`) and
+  (§4.8 and §6.1: reads and the owner's writes `404 not_found`, the device's write and renewal `403 forbidden`; the
+  device's `404` read still clears its change notice of the kind, which a rotation of `CK` notes for a record stored
+  while the switch was on) and
   `program.login` like an unknown request kind (`400 header_invalid`), elects no measuring device for an owner of
   that login alone and announces `subscriptions.api` 6.
   For `google` the only route is `relay` with the pinned access kind and the owner's credential of kind
@@ -2888,7 +2891,9 @@ with `detail.devices` naming that device (an older runner answers the kind `fail
 
 A `program.login {kind: "openai_subscription"}` (the owner decision of 2026-12-14, ADR-1027 §3 amendment) is the
 subscription login of the second agent program, routed like `claude.login`: to the device the client chose for the
-purpose `subscription_login` (the central executor where one exists, else a runner device).
+purpose `program_login` (a central executor that serves it where one exists, else a runner device that serves it).
+The hub stores it only for a device whose runner announced `login.program` (§4.1; `409 peer_outdated` with
+`detail.devices` naming the device otherwise, a central executor included).
 The device answers `authorize {url, user_code?}` and, once it stored the owner's `openai_subscription` record under
 `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the `request_id`), `done` with `final`; no response
 carries a token.
@@ -4796,6 +4801,27 @@ JSON bodies except tar streams.
   - Request → Response: `{dir,paths?:[…],known?:[…],head?,exclude?}` → `application/x-tar` + header `X-Manifest-Sha256`; `exclude` (`CHECKPOINT-EXCLUDE`, ADR-072 addendum 2026-12-12): the hub's rule for an export into the hub's storage (no runner orders one since the ADR-631, addendum of 2026-12-12: a `test.run` is never handed over),
     whose entries - and the files the listed screenshot tools wrote - are neither sent nor listed;
     regular files only, symlinks are reported in the manifest as skipped; each manifest file names its `mode` (`100755` when its owner execute bit is set, else `100644`; HOT-62); `head` (ADR-390): only the first `head` bytes of each file, the manifest's size and sha256 of the bytes sent
+- Endpoint: `PUT /v1/sessions/{id}/handover/{operation_id}` **(ADR-538 §4b, guest change `ADR-538-P4-transfer`)**
+  - Request → Response: `{executor,seq,kem,type}` → `{}`: the central executor the hub named for a handed-over operation (§4.16a `central-checks/route`), with its certification `seq` and X25519 device key `kem` (b64u, 32 bytes) as the runner checked them against its verified platform log, and the operation's type; kept in the memory of the control process, a newer one replaces it.
+    The guest cannot check whose key it is (04-crypto.md §4.15g, "Recipient"); unknown or inactive session `404 not_found`.
+    A key nothing can be sealed to (a small-order point such as 32 zero bytes, which passes `b64u_32`), found by a trial seal, is `400 request_invalid` (`/kem`) and is never stored: an executor named before stays.
+    The four routes below answer `409 state_conflict` for an operation without its executor.
+- Endpoint: `POST /v1/sessions/{id}/handover/{operation_id}/export` **(ADR-538 §4b)**
+  - Request → Response: `{kind,dir,paths?,object_format?}` → `application/octet-stream` with the headers `X-Export-Files` and `X-Export-Bytes` (the exported files and their bytes, for the runner's checks that need no credential): the one export of the operation, sealed to its executor in the chunked form of 04-crypto.md §4.15f, each part as its length (4 bytes, big-endian) and its bytes.
+    `kind` `commit_snapshot` (only for `github.commit`) is the archive `files/export` answers; `workspace_listing` (only for `github.merge_base`, with `object_format` `sha1` or `sha256`, which only it names) is one line `path NUL blob NUL mode LF` per file of that archive, sorted, with the file's git blob; another combination `400 request_invalid`.
+    The envelope of the transfer stays in the control process for the operation's `params` item, which carries it; the errors of `files/export` pass on, above 512 MiB `413 size_exceeded`.
+    A transfer carries at least one byte (04-crypto.md §4.15f): a `workspace_listing` of no file is `400 request_invalid` (`/dir`).
+- Endpoint: `POST /v1/sessions/{id}/handover/{operation_id}/params` **(ADR-538 §4b)**
+  - Request → Response: `{params}` → `{item}`: the `params` item of 04-crypto.md §4.15g sealed to the operation's executor, its body `{params}` and, after an export, `transfer` with the envelope of that export; above the relay's bound of 256 KiB of encoded content `413 size_exceeded`; params body JSON cannot encode (a number out of range, a lone surrogate) `400 request_invalid` (`/params`).
+- Endpoint: `POST /v1/sessions/{id}/handover/{operation_id}/result` **(ADR-538 §4b)**
+  - Request → Response: `{sealed}` (the result the executor sealed to the boot key, its signature verified by the runner) → `{state}`: `opened` with `{type,result}`, or `stale` with this start's `boot_key` when the seal was made for an earlier one (the runner asks for a re-delivery, §4.16a).
+    `archive` with `{type,result}` when the result names an archive of the operation (`github.checkout`, `github.bundle`, `github.merge_base`), and `large` with `{type}` for a result above the relay's bound: both then wait for `.../transfer`.
+    A seal that opens but is no result of the operation's type `400 request_invalid` (`/sealed`).
+- Endpoint: `POST /v1/sessions/{id}/handover/{operation_id}/transfer` **(ADR-538 §4b)**
+  - Request → Response: `?dir=&replace=&changes=` (as `files/import` takes them; ignored for a large result), header `X-Transfer-Key` (the key item sealed to the boot key, b64u), body `application/octet-stream` → `{state}`.
+    The body holds the parts of the transfer the opened result named, framed as above and exactly as long as its descriptor gives.
+    `state` is `imported` with `{files,bytes}` (the archive, imported as `files/import` imports it), `opened` with `{type,result}` (the large result), or `stale` with `boot_key`.
+    Nothing is taken before every part opened in order and the whole matches `bytes` and `sha256` (04-crypto.md §4.15f); otherwise `400 request_invalid` (`/body`, `/key`) and the transfer stays for another try; no transfer named `409 state_conflict`; the errors of `files/import` pass on.
 - Endpoint: `POST /v1/sessions/{id}/context/export`
   - Request → Response: `{workspace_max_bytes,transcript_max_bytes,trees?,exclude?}` → `application/x-tar`: context archive v1 (ADR-072 §2 and addendum 2026-12-12: `context.json`, `transcript/…`, never the workspace - the hub stores no copies of code;
     `exclude` (`guest/objects.json#/$defs/context_exclude`, the hub's `contexts.exclude`, ADR-072 addendum 2026-12-12 "a checkpoint holds no picture"): every picture of a conversation line becomes its `image_placeholder` (its other fields name what an export of workspace files into the hub's storage leaves out; no runner orders one since the ADR-631 addendum of 2026-12-12);

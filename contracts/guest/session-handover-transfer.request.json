@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-handover-transfer.request.json",
+  "title": "guest POST /v1/sessions/{id}/handover/{operation_id}/transfer request",
+  "description": "query parameters, as files/import takes them for an archive (ignored for a large result); the header X-Transfer-Key carries the key item sealed to the boot key (b64u), the body is application/octet-stream: the sealed parts of 04-crypto.md section 4.15f in order, each as its length (4 bytes, big-endian) and its bytes, exactly as many bytes as the descriptor of the opened result gives",
+  "type": "object",
+  "properties": {
+    "dir": {
+      "$ref": "objects.json#/$defs/rel_path"
+    },
+    "replace": {
+      "type": "string",
+      "enum": [
+        "true",
+        "false"
+      ]
+    },
+    "changes": {
+      "type": "string",
+      "enum": [
+        "true",
+        "false"
+      ]
+    }
+  },
+  "required": [
+    "dir",
+    "replace"
+  ],
+  "additionalProperties": false
+}

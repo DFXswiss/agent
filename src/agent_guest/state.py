@@ -19,8 +19,10 @@ Interface:
   ``create(session_id, kind, body) -> pending_id`` writes the pending row and its journal record
   (``operation.request``, ``platform.query`` or ``workvm.call`` with ``pending_id`` added) in one transaction;
   ``answer(pending_id, answer)`` stores the runner's answer once (an identical repeat is accepted, a different one is
-  ``state_conflict``); ``wait(pending_id, timeout, session_id) -> answer | None`` blocks until answered, the time
-  limit or ``close()``. With the journal's ``sealer`` the request and the answer are stored sealed under the session's
+  ``state_conflict``); ``wait(pending_id, timeout, session_id, final=False) -> answer | None`` blocks until answered,
+  the time limit or ``close()``; with ``final`` a query or work VM call unanswered at the time limit ends at once
+  (``unanswered``: the row is removed with ``guest.error pending_unanswered``, never an hour later as
+  ``pending_expired``). With the journal's ``sealer`` the request and the answer are stored sealed under the session's
   journal key (``journalseal``, ADR-776 section 4); an answer that no longer opens (the session's folder locked) is
   no answer, and a call or answer of a session whose folder is locked is refused ``not_found`` (never stored in
   clear)
@@ -48,6 +50,11 @@ PENDING_KINDS = {
     "workvm": "workvm.call",
     "relay": "hub.relay",
 }
+FINAL_KINDS = frozenset({"query", "workvm"})
+"""The pending kinds whose tool waits once and then answers `timeout` (`mcp_tools._forward`, `mcp.forward_query`): no
+answer can reach the session after that wait, so the call ends there (`Pending.unanswered`)."""
+UNANSWERED = "pending_unanswered"
+"""The `guest.error` code of a call that ended unanswered at its tool's time limit."""
 
 
 class StateError(Exception):
@@ -255,15 +262,40 @@ class Pending:
         text = None if row[1] is None else self._opened(session_id, ANSWER, row[1])
         return None if text is None else dict(json.loads(text))
 
-    def wait(self, pending_id: str, timeout: float, session_id: str) -> dict[str, Any] | None:
+    def wait(self, pending_id: str, timeout: float, session_id: str, final: bool = False) -> dict[str, Any] | None:
+        """The answer within `timeout`, else None. With `final` (the tool's last wait for a call of a kind in
+        `FINAL_KINDS`), a call still unanswered at the time limit ends here: `unanswered`."""
         deadline = time.monotonic() + max(0.0, timeout)
         with self._cond:
             while True:
                 answer = self._lookup(pending_id, session_id)
                 remaining = deadline - time.monotonic()
-                if answer is not None or self._closed or remaining <= 0:
+                if answer is not None or self._closed:
                     return answer
+                if remaining <= 0:
+                    return self.unanswered(pending_id, session_id) if final else None
                 self._cond.wait(remaining)
+
+    def unanswered(self, pending_id: str, session_id: str) -> dict[str, Any] | None:
+        """End a call of a kind in `FINAL_KINDS` whose tool stopped waiting without an answer: the row is removed
+        with `guest.error pending_unanswered` of its session in the same transaction, at the end of the tool's own
+        wait instead of `PENDING_SECONDS` later (`pending_expired`); a later answer of the runner is refused
+        `not_found` (the runner logs it as late). An answer that arrived meanwhile is returned instead; a call of
+        another kind (an operation's answer may come after the tool's wait, `get_operation`) stays."""
+        with self.journal.transaction() as db:
+            query = "SELECT session_id, state, answer, kind FROM pending WHERE id = ?"
+            row = db.execute(query, (pending_id,)).fetchone()
+            if row is None or row[0] != session_id:
+                raise StateError("not_found")
+            _, state, stored, kind = row
+            if state == "answered":
+                text = self._opened(session_id, ANSWER, stored)
+                return None if text is None else dict(json.loads(text))
+            if kind not in FINAL_KINDS:
+                return None
+            db.execute("DELETE FROM pending WHERE id = ?", (pending_id,))
+            self.journal.insert(db, "guest.error", {"code": UNANSWERED}, session_id)
+        return None
 
     def close(self) -> None:
         with self._cond:

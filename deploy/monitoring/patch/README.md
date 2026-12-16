@@ -22,8 +22,9 @@ Apply in the infrastructure repository with `git apply agent-platform.patch`.
 
 Below the one monitoring stack of the repository (`infrastructure/*/monitoring-stack`):
 
-- `grafana/provisioning/dashboards/json/Agent platform/agent-platform-{devices,vms,sessions}.json` – new folder
-  `Agent platform` (the provider uses `foldersFromFilesStructure`).
+- `grafana/provisioning/dashboards/json/Agent platform/agent-platform-{devices,vms,sessions,hub}.json` – new folder
+  `Agent platform` (the provider uses `foldersFromFilesStructure`); `agent-platform-hub` reads the hub's textfile
+  `agent_hub.prom` (the hub's requests and statements over 100 ms, ADR-1191 section 7).
 - `grafana/provisioning/alerting/agent-platform.yaml` – the nine rules, the absence rule rendered with one zero
   fallback per runner device.
 - `grafana/provisioning/alerting/ci-queue.yaml` – the six CI queue rules of ADR-817, as they are (no device names).
@@ -48,7 +49,7 @@ And `tree/`, copied as is:
 
 - `infrastructure/tests/monitoring-stack/test_agent_platform_alerts.py` – regression contract of the alert file
   (seven UIDs ≤ 40 characters, group conventions, labels, query/reduce/threshold wiring, one zero fallback per device,
-  the three dashboard UIDs).
+  the four dashboard UIDs).
 
 Prerequisite: the runner device is a fleet host (host baseline: node_exporter with textfile collector, Alloy push,
 host folder with `node_exporter.args`).

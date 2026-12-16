@@ -115,7 +115,7 @@ function padded(value: Uint8Array): Uint8Array<ArrayBuffer> {
 function checkClientData(clientData: Uint8Array, challenge: Uint8Array, origin: string): void {
   const prefix = clientDataPrefix(challenge, origin);
   if (!equalBytes(clientData.subarray(0, prefix.length), prefix)) fail('header_invalid');
-  let parsed: unknown = null;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(fromUtf8(clientData));
   } catch {

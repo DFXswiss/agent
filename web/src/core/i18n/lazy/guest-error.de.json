@@ -8,6 +8,7 @@
   "scanner_failed": "Die Erkennung geänderter Dateien ist ausgefallen.",
   "journal_write_failed": "Ein Eintrag der Session konnte nicht gespeichert werden.",
   "pending_expired": "Eine Anfrage an die Plattform blieb eine Stunde unbeantwortet und wurde verworfen.",
+  "pending_unanswered": "Ein Lese- oder Work-VM-Aufruf der Session bekam innerhalb seiner Frist keine Antwort und wurde beendet.",
   "session_unit_failed": "Die Sandbox der Session ist ausgefallen.",
   "credential_missing": "Der Modellzugang fehlte kurz und wurde neu bereitgestellt.",
   "auth_failed": "Ein Zugriff mit einem falschen Session-Schlüssel wurde abgewiesen.",

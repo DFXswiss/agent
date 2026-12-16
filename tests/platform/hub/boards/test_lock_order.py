@@ -170,6 +170,7 @@ def _recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     spy("events", service, "append_events")
     spy("audit", service, "audit")
     spy("audit", task_fields_route, "audit")
+    spy("audit", task_fields_route, "hold")  # the task's own row, appended with the request's next append
     spy("audit", ranks, "append_audit")
     spy("audit", ranks, "append_audits")  # a move of many appends its rows together
     return order

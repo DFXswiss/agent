@@ -88,22 +88,48 @@ INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_hea
 SELECT d.id, 'test', %(now)s, %(now)s FROM hub.device d
 ON CONFLICT (device_id) DO UPDATE SET last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL
 """
-_TASKS = f"""
-INSERT INTO hub.task
-SELECT (jsonb_populate_record(t, jsonb_build_object('id', {V7}, 'number', t.number + i,
-  'rank', t.rank || lpad(i::text, 8, '0') || '1'))).*
-FROM hub.task t, generate_series(1, %(count)s) i WHERE t.id = %(task)s
+_TASKS = """
+INSERT INTO hub.task (<columns>)
+SELECT <values>
+FROM hub.task x, generate_series(1, %(count)s) i WHERE x.id = %(task)s
 """
-_SESSIONS = f"""
+_TASK_VALUES = {"id": V7, "number": "x.number + i", "rank": "x.rank || lpad(i::text, 8, '0') || '1'"}
+_SESSIONS = """
 WITH t AS (SELECT array_agg(id) AS a FROM hub.task WHERE id <> %(task)s),
   d AS (SELECT array_agg(id) AS a FROM hub.device)
-INSERT INTO hub.session
-SELECT (jsonb_populate_record(s, jsonb_build_object('id', {V7},
-  'task_id', t.a[1 + i %% cardinality(t.a)], 'device_id', d.a[1 + i %% cardinality(d.a)], 'state', %(state)s::text,
-  'vm_id', NULL))).*
-FROM hub.session s, t, d, generate_series(1, %(count)s) i
-WHERE s.id = %(session)s
+INSERT INTO hub.session (<columns>)
+SELECT <values>
+FROM hub.session x, t, d, generate_series(1, %(count)s) i
+WHERE x.id = %(session)s
 """
+_SESSION_VALUES = {
+    "id": V7,
+    "task_id": "t.a[1 + i %% cardinality(t.a)]",
+    "device_id": "d.a[1 + i %% cardinality(d.a)]",
+    "state": "%(state)s::text",
+    "vm_id": "NULL",
+}
+"""The copies of the template row `x` with the values above, every other column as the template's. Each copy names
+its columns (`_copied`) instead of passing the whole row through `jsonb_populate_record(x, ...)`, the same values: that
+round trip of a row of about seventy columns took 0.24 ms per row, 135 s for the 500,000 ended sessions on a 4-CPU
+machine, most of the file's time."""
+
+
+def _copied(connection: Any, statement: str, table: str, values: dict[str, str]) -> str:
+    """`statement` with the column list of `hub.<table>` and, per column, its value in `values` or else the template
+    row's (`x.<column>`)."""
+    names = [
+        str(row[0])
+        for row in connection.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = %s"
+            " ORDER BY ordinal_position",
+            (table,),
+        ).fetchall()
+    ]
+    assert set(values) <= set(names), table
+    columns = ", ".join(f'"{name}"' for name in names)
+    copied = ", ".join(values.get(name, f'x."{name}"') for name in names)
+    return statement.replace("<columns>", columns).replace("<values>", copied)
 
 
 def _slowest(call: Callable[[], object]) -> float:
@@ -130,9 +156,11 @@ def _estate(desk: Desk) -> tuple[str, str]:
     with desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute(_DEVICES, {**values, "count": DEVICES})
         connection.execute(_PRESENCE, values)
-        connection.execute(_TASKS, {**values, "count": TASKS})
-        connection.execute(_SESSIONS, {**values, "count": SESSIONS, "state": "stopped"})
-        connection.execute(_SESSIONS, {**values, "count": RESTING, "state": "idle"})
+        tasks = _copied(connection, _TASKS, "task", _TASK_VALUES)
+        sessions = _copied(connection, _SESSIONS, "session", _SESSION_VALUES)
+        connection.execute(tasks, {**values, "count": TASKS})
+        connection.execute(sessions, {**values, "count": SESSIONS, "state": "stopped"})
+        connection.execute(sessions, {**values, "count": RESTING, "state": "idle"})
         connection.execute("ANALYZE hub.device, hub.session, hub.task, hub.wg_device, hub.org_member")
     return task, session
 

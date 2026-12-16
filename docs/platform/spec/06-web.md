@@ -3992,6 +3992,14 @@ German addresses the person as "du" and says "Session".
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
+- **The second agent program's subscription** (only while the hub has `multi_agent` on; the owner decision of
+  2026-12-14): "Sign in on a device" offers only devices that run this login (`programLoginDevices`:
+  `GET /v1/me/devices?purpose=program_login`, a device that announced `login.program`; when the user's devices can't,
+  the section says that a newer release of the device is needed) and sends the device request
+  `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
+  where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
+  `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
+  Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`).

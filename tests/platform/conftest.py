@@ -62,8 +62,13 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """No test marked `timing` runs in no job: one whose mark the plan of the job `timing` does not find stops the run
     (`timing_guard.check`), before the marker expression deselects anything. Then the longer hard limit of the
-    request-only suites (`LONG_SUITES`) where no explicit limit is set."""
-    timing_guard.check(config, items)
+    request-only suites (`LONG_SUITES`) where no explicit limit is set.
+
+    The guard checks the platform run (`-c tests/platform/pytest.ini`) only: this hook also sees the items of the legacy
+    run (plain `pytest`), which collects no platform suite (`pytest_ignore_collect`) and whose own tests marked `timing`
+    run in the job `timing` of `test.yml`, never in a part of the plan of `platform-runner.yml`."""
+    if config.inipath == PLATFORM_INI:
+        timing_guard.check(config, items)
     for item in items:
         if item.get_closest_marker("timeout") is not None:
             continue

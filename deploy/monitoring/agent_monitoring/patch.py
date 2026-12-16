@@ -43,6 +43,7 @@ from agent_monitoring.assets import (
     DASHBOARD_DIR,
     DASHBOARD_FOLDER,
     DASHBOARD_UIDS,
+    HUB_DASHBOARD_UIDS,
     PLACEHOLDER,
     check_devices,
     render_devices,
@@ -164,7 +165,7 @@ def render(infra: Path, devices: Sequence[str], runner_dir: str) -> list[str]:
     provisioning = stack / "grafana" / "provisioning"
     folder = provisioning / "dashboards" / "json" / DASHBOARD_FOLDER
     folder.mkdir(parents=True, exist_ok=True)
-    for uid in DASHBOARD_UIDS:
+    for uid in (*DASHBOARD_UIDS, *HUB_DASHBOARD_UIDS):
         shutil.copyfile(DASHBOARD_DIR / f"{uid}.json", folder / f"{uid}.json")
     alerting = provisioning / "alerting"
     _edit(alerting / ALERT_FILE.name, render_devices(ALERT_FILE.read_text(encoding="utf-8"), list(devices)))

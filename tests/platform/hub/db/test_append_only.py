@@ -500,6 +500,12 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("core_pull", "core_pull_claimed", "O", 1 | 2 | 4, "core_pull_claimed"))
     expected.append(("core_pull_task", "core_pull_task_claims", "O", 1 | 4, "core_pull_claimed"))
     expected.append(("task", "task_core_pull_claims", "O", 1 | 16, "core_pull_claimed"))
+    # and the time of the newest change of a core pull request: set before an insert or update of the pull request, and
+    # after an insert or update of one of its check runs or review comments (ADR-1316 P5, migration
+    # 20261215213012_core_pull_facts; 4 = insert, 16 = update)
+    expected.append(("core_pull", "core_pull_changed", "O", 1 | 2 | 4 | 16, "core_pull_changed"))
+    expected.append(("core_check", "core_check_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
+    expected.append(("core_review", "core_review_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
     assert sorted(rows) == sorted(expected)
 
 

@@ -249,7 +249,25 @@ The hub writes its lines on the logger `agent_hub.timing`, on its standard error
 - A statement's `sql` carries no values: its quoted and numeric constants are `?`, its parameters are not part of it.
 - In pipeline mode psycopg gives no duration per statement: a statement queued in a pipeline counts its send under its own shape, and the server's time counts under `sql="PIPELINE WAIT"` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 
-**List the routes over 100 ms.**
+**The alarms** (ADR-1191 section 7; 08-monitoring.md §3.1).
+
+- `agent-hub-request-over-budget`: a route that is no open call had a request over 100 ms in the last 15 minutes.
+  B is its worst duration in seconds, E its requests over 100 ms in that time; the labels name `method`, `route` and `kind`.
+- `agent-hub-open-call-over-budget`: the same for an open call of ADR-1191 section 5 (open until the owner decides, not exempt), so the two can be routed apart.
+  A stream fires only when its response start is slow and a WebSocket when its accept or close is; a long poll is measured to its answer, so `POST /v1/me/host/poll` and `POST /v1/device/host/request`, which hold up to 20 s on purpose, fire on every hold.
+  That is what the rule, read strictly, produces until the owner decides on those calls; nothing here suppresses it.
+- `agent-hub-statement-over-budget`: a statement of a request ran over 100 ms in the last 15 minutes.
+  The labels name the `owner` (the request), the `statement` hash and the start of its text (`sql`); B and E as above.
+- One alert per route or statement: it stays firing while the route or statement keeps breaking the bound and clears 15 minutes after the last time.
+  Each is a bug of rule E-87, repaired in its own pull request with figures before and after (ADR-1191 section 6); the known ones are listed with their repairs where ADR-1191 section 7 keeps them.
+- The statements of jobs and other work of the hub raise no alarm (they are no calls, ADR-1191 section 3); the dashboard shows them.
+
+**The view.**
+
+The dashboard "Agent platform: hub calls over 100 ms" (`agent-platform-hub`) lists, for the chosen time range, the routes and statements over 100 ms with their count, worst duration, last minute over the bound and, for a route, its median and 95th percentile.
+It reads Prometheus, so it spans hub restarts.
+
+**List the routes over 100 ms by hand.**
 
 - From the log: `grep 'hub.request ' | grep 'budget=over'`, then count by `route` and `kind`.
 - From Prometheus, the routes with answers over 100 ms in the last hour: `sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total[1h])) > 0`.

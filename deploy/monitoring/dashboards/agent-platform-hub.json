@@ -1,0 +1,747 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "Hub requests and statements over 100 ms (rule E-87, ADR-1191 section 7: the operator's view of what broke the bound recently; 08-monitoring.md section 3.1).",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [
+        "agent-platform"
+      ],
+      "targetBlank": false,
+      "title": "Agent platform",
+      "type": "dashboards"
+    }
+  ],
+  "liveNow": false,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Routes over 100 ms (alarmed)",
+      "description": "Routes with a request over 100 ms in the chosen time range (rule E-87, ADR-1191 section 7), without the open calls of section 5 (next table): these fire agent-hub-request-over-budget. Requests and the count over 100 ms in the range; p50 and p95 from the histogram's buckets (an aid for reports, never the bound); worst: the longest request the hub kept per minute; last over 100 ms: the last minute that held one. Counters reset at a hub start; increase() spans it.",
+      "type": "table",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total{server=~\"$server\"}[$__range])) and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 unless on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (method, route, kind) (increase(agent_hub_request_duration_seconds_count{server=~\"$server\"}[$__range])) and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 unless on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (method, route, kind, le) (increase(agent_hub_request_duration_seconds_bucket{server=~\"$server\"}[$__range]))) and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 unless on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (method, route, kind, le) (increase(agent_hub_request_duration_seconds_bucket{server=~\"$server\"}[$__range]))) and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 unless on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 unless on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (method, route, kind) (max_over_time(timestamp(agent_hub_request_duration_seconds_max{server=~\"$server\"} > 0.1)[$__range:1m])) * 1000 and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 unless on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "over 100 ms",
+              "Value #B": "requests",
+              "Value #C": "p50",
+              "Value #D": "p95",
+              "Value #E": "worst",
+              "Value #F": "last over 100 ms"
+            },
+            "indexByName": {
+              "method": 0,
+              "route": 1,
+              "kind": 2,
+              "over 100 ms": 3,
+              "requests": 4,
+              "p50": 5,
+              "p95": 6,
+              "worst": 7,
+              "last over 100 ms": 8
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "decimals": 3
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p50"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "worst"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last over 100 ms"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "worst",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "title": "Open calls of ADR-1191 section 5 over 100 ms (alarmed apart)",
+      "description": "The open calls of ADR-1191 section 5 (agent_hub_request_open_call, the frozen list of agent_hub.http.open_calls) with a request over 100 ms: open until the owner decides, not exempt, so they fire agent-hub-open-call-over-budget, apart from the other calls. A stream is measured to its response start, a WebSocket to its accept or close, a long poll to its answer, so a long poll that holds on purpose shows every hold (08-monitoring.md section 3.1).",
+      "type": "table",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total{server=~\"$server\"}[$__range])) and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 and on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (method, route, kind) (increase(agent_hub_request_duration_seconds_count{server=~\"$server\"}[$__range])) and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 and on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (method, route, kind, le) (increase(agent_hub_request_duration_seconds_bucket{server=~\"$server\"}[$__range]))) and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 and on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (method, route, kind, le) (increase(agent_hub_request_duration_seconds_bucket{server=~\"$server\"}[$__range]))) and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 and on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 and on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (method, route, kind) (max_over_time(timestamp(agent_hub_request_duration_seconds_max{server=~\"$server\"} > 0.1)[$__range:1m])) * 1000 and on (method, route, kind) (max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{server=~\"$server\"}[$__range])) > 0.1 and on (method, route) agent_hub_request_open_call{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "over 100 ms",
+              "Value #B": "requests",
+              "Value #C": "p50",
+              "Value #D": "p95",
+              "Value #E": "worst",
+              "Value #F": "last over 100 ms"
+            },
+            "indexByName": {
+              "method": 0,
+              "route": 1,
+              "kind": 2,
+              "over 100 ms": 3,
+              "requests": 4,
+              "p50": 5,
+              "p95": 6,
+              "worst": 7,
+              "last over 100 ms": 8
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "decimals": 3
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p50"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "worst"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last over 100 ms"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "worst",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "title": "Statements of requests over 100 ms (alarmed)",
+      "description": "Statement shapes of requests with a run over 100 ms in the range (ADR-1191 section 3), by owner: these fire agent-hub-statement-over-budget. sql is the start of the shape's text without values. The hub keeps no histogram per statement, so the mean (time over runs) stands where a route shows its percentiles.",
+      "type": "table",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(sum by (owner, statement) (increase(agent_hub_statements_over_budget_total{server=~\"$server\", owner=~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) and on (owner, statement) (max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner=~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) > 0.1)) * on (statement) group_left (sql) max by (statement, sql) (agent_hub_statement_info{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(sum by (owner, statement) (increase(agent_hub_statements_total{server=~\"$server\", owner=~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) and on (owner, statement) (max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner=~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) > 0.1)) * on (statement) group_left (sql) max by (statement, sql) (agent_hub_statement_info{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(sum by (owner, statement) (increase(agent_hub_statement_seconds_total{server=~\"$server\", owner=~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) / sum by (owner, statement) (increase(agent_hub_statements_total{server=~\"$server\", owner=~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) and on (owner, statement) (max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner=~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) > 0.1)) * on (statement) group_left (sql) max by (statement, sql) (agent_hub_statement_info{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner=~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) and on (owner, statement) (max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner=~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) > 0.1)) * on (statement) group_left (sql) max by (statement, sql) (agent_hub_statement_info{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(max by (owner, statement) (max_over_time(timestamp(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner=~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"} > 0.1)[$__range:1m])) * 1000 and on (owner, statement) (max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner=~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) > 0.1)) * on (statement) group_left (sql) max by (statement, sql) (agent_hub_statement_info{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "over 100 ms",
+              "Value #B": "runs",
+              "Value #C": "mean",
+              "Value #D": "worst",
+              "Value #E": "last over 100 ms"
+            },
+            "indexByName": {
+              "owner": 0,
+              "statement": 1,
+              "sql": 2,
+              "over 100 ms": 3,
+              "runs": 4,
+              "mean": 5,
+              "worst": 6,
+              "last over 100 ms": 7
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "decimals": 3
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mean"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "worst"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last over 100 ms"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "worst",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "title": "Statements of jobs and other work over 100 ms (shown, not alarmed)",
+      "description": "Statements over 100 ms of the hub's jobs, signal workers, threads and tasks: no calls (ADR-1191 section 3), so shown, not alarmed; a call that waits for what they hold is seen in the tables above.",
+      "type": "table",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 30
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(sum by (owner, statement) (increase(agent_hub_statements_over_budget_total{server=~\"$server\", owner!~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) and on (owner, statement) (max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner!~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) > 0.1)) * on (statement) group_left (sql) max by (statement, sql) (agent_hub_statement_info{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(sum by (owner, statement) (increase(agent_hub_statements_total{server=~\"$server\", owner!~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) and on (owner, statement) (max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner!~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) > 0.1)) * on (statement) group_left (sql) max by (statement, sql) (agent_hub_statement_info{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(sum by (owner, statement) (increase(agent_hub_statement_seconds_total{server=~\"$server\", owner!~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) / sum by (owner, statement) (increase(agent_hub_statements_total{server=~\"$server\", owner!~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) and on (owner, statement) (max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner!~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) > 0.1)) * on (statement) group_left (sql) max by (statement, sql) (agent_hub_statement_info{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner!~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) and on (owner, statement) (max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner!~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) > 0.1)) * on (statement) group_left (sql) max by (statement, sql) (agent_hub_statement_info{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(max by (owner, statement) (max_over_time(timestamp(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner!~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"} > 0.1)[$__range:1m])) * 1000 and on (owner, statement) (max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{server=~\"$server\", owner!~\"(GET|HEAD|POST|PUT|DELETE|OTHER) .+\"}[$__range])) > 0.1)) * on (statement) group_left (sql) max by (statement, sql) (agent_hub_statement_info{server=~\"$server\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "over 100 ms",
+              "Value #B": "runs",
+              "Value #C": "mean",
+              "Value #D": "worst",
+              "Value #E": "last over 100 ms"
+            },
+            "indexByName": {
+              "owner": 0,
+              "statement": 1,
+              "sql": 2,
+              "over 100 ms": 3,
+              "runs": 4,
+              "mean": 5,
+              "worst": 6,
+              "last over 100 ms": 7
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "—",
+          "decimals": 3
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mean"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "worst"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last over 100 ms"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "worst",
+            "desc": true
+          }
+        ]
+      }
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": [
+    "agent-platform"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "definition": "label_values(agent_hub_textfile_timestamp_seconds, server)",
+        "includeAll": true,
+        "multi": true,
+        "name": "server",
+        "label": "Hub",
+        "query": "label_values(agent_hub_textfile_timestamp_seconds, server)",
+        "refresh": 2,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Agent platform: hub calls over 100 ms",
+  "uid": "agent-platform-hub",
+  "version": 1,
+  "weekStart": ""
+}

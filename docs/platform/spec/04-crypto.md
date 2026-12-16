@@ -1320,12 +1320,13 @@ until P6.
   `contracts/vectors/central-secret.json` (the section `agent_hub.central.vectors`, copied to the runner as
   `agent_runner.crypto.centralsecrets.vectors`): one item with fixed keys, its opened body, and the refused cases.
 
-### 4.15f Operation result sealed to the boot key **(ADR-538 §4b, step P4: the formats built, carried by the hub's relay; runner and guest not yet; rule E-62)**
+### 4.15f Operation result sealed to the boot key **(ADR-538 §4b, step P4: the formats built, carried by the hub's relay; the guest's part built; the runner not yet; rule E-62)**
 
 The whole result of an operation a central executor ran for a handed-over session, sealed to the guest's boot key (§4.15b) and carried by the hub's transfer relay and the session's runner, neither of which can open it (03-api.md §4.16a).
 The same section defines the pre-check answer and the git metadata answer for the session's runner, the executor's signatures over every value it gives that runner, and the chunked form of a large archive, result or git metadata in both directions.
 The formats of this section are built in `agent_runner.central.handover` (seal, open, sign, verify, the chunked form and `boot_sig`).
-The hub's routes and transfer relay carry these values and check their form and size (`agent_hub.central.transfers`, 03-api.md §4.16a); the session's runner and the guest do not use them yet, and the guest's part comes with the guest change `ADR-538-P4-transfer`.
+The hub's routes and transfer relay carry these values and check their form and size (`agent_hub.central.transfers`, 03-api.md §4.16a); the session's runner does not use them yet.
+The guest's part is built with the guest change `ADR-538-P4-transfer` (`agent_guest.handover` and the control routes `.../handover/...` of 03-api.md §7.1): it opens results, key items and parts sealed to the boot key and seals upward transfers; no runner calls those routes yet.
 
 - **Fields.**
   `fields = {"executor", "operation_id", "recipient", "session_id", "v": 1}`: the executing central executor, the operation and its session (UUIDv7 each), and `recipient` `"boot"` for the guest or the executor's own device ID for the copy it keeps.
@@ -1390,11 +1391,12 @@ The hub's routes and transfer relay carry these values and check their form and 
   The large git metadata answer names its descriptor inside its seal, and a descriptor that does not belong to its key item is refused with `decrypt_failed`.
   The parts of the vectors hold a few bytes each; the format bounds a part at 1 MiB and does not require it to be full.
 
-### 4.15g Item sealed by the guest to the central executor **(ADR-538 §4b, step P4: the format built, carried by the hub's relay; runner and guest not yet; rule E-62)**
+### 4.15g Item sealed by the guest to the central executor **(ADR-538 §4b, step P4: the format built, carried by the hub's relay; the guest's part built; the runner not yet; rule E-62)**
 
 Content a handed-over operation needs and the stored form leaves out, sealed to the one central executor the hub named for the operation (03-api.md §4.16a, `central-checks/route`): before P5 to its device `kem`; from P5 to the central platform key.
 The format is built in `agent_runner.central.handover` (`seal_item`, `check_item`, `open_item`, `envelope`, `open_envelope`).
-The hub's route `POST /v1/device/central-checks` takes such items and checks their form, key entry and size, and its transfer relay carries them to the executor (`agent_hub.central.transfers`, 03-api.md §4.16a); the session's runner and the guest do not use the format yet, and the guest's seal comes with the guest change `ADR-538-P4-transfer`.
+The hub's route `POST /v1/device/central-checks` takes such items and checks their form, key entry and size, and its transfer relay carries them to the executor (`agent_hub.central.transfers`, 03-api.md §4.16a); the session's runner does not use the format yet.
+The guest seals its `params` item with the guest change `ADR-538-P4-transfer` (`agent_guest.handover.seal_item`, the control route `.../handover/{operation_id}/params` of 03-api.md §7.1).
 This narrows "sealed to the central executor" of ADR-538 §1 (one entry per valid executor) for the content of one operation, which is never stored at the hub; only the named executor keeps it, sealed to its device key, for the execution and at least 30 minutes after the operation ended (ADR-538 §4b point 2).
 The guest seals the parameters; the session's runner seals with the same form the git metadata it keeps itself.
 The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`, `workspace_listing`, `keeper_export`), never as such an item.

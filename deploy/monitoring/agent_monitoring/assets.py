@@ -22,6 +22,10 @@ CI_ALERT_FILE = ASSETS / "alerting" / "ci-queue.yaml"
 DASHBOARD_DIR = ASSETS / "dashboards"
 DASHBOARD_FOLDER = "Agent platform"
 DASHBOARD_UIDS = ("agent-platform-devices", "agent-platform-vms", "agent-platform-sessions")
+"""The dashboards of the runner's textfile; the test stack checks every panel for data (`agent_monitoring.stack`)."""
+HUB_DASHBOARD_UIDS = ("agent-platform-hub",)
+"""The dashboards of the hub's textfile `agent_hub.prom` (ADR-1191 section 7: the operator's view of the requests and
+statements over 100 ms); delivered with the others, not checked for data by the test stack, which reads no hub."""
 ALERT_FOLDER = "Infrastructure"
 RULE_UIDS = (
     "agent-runner-textfile-absent",
@@ -67,6 +71,9 @@ RULE_UIDS = (
     "agent-hub-github-app-events-missing",
     "agent-hub-github-hook-silent",
     "agent-hub-github-handoff-failed",
+    "agent-hub-request-over-budget",
+    "agent-hub-open-call-over-budget",
+    "agent-hub-statement-over-budget",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 METRIC_RE = re.compile(r"\bagent_runner_[a-z0-9_]+\b")

@@ -557,13 +557,17 @@ def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, s
 
 WAITING_JOINS = (
     " JOIN hub.task wt ON wt.id = {link}.task_id"
-    " LEFT JOIN hub.pr_link_auto_merge ws"
-    " ON ws.wg_id = {link}.wg_id AND ws.epoch = {link}.epoch AND ws.tag = {link}.tag"
-    " LEFT JOIN hub.auto_merge_state wa"
-    " ON wa.wg_id = {link}.wg_id AND wa.epoch = {link}.epoch AND wa.tag = {link}.tag"
+    " LEFT JOIN LATERAL (SELECT ws.setting FROM hub.pr_link_auto_merge ws"
+    " WHERE ws.wg_id = {link}.wg_id AND ws.epoch = {link}.epoch AND ws.tag = {link}.tag LIMIT 1) ws ON true"
+    " LEFT JOIN LATERAL (SELECT wa.state FROM hub.auto_merge_state wa"
+    " WHERE wa.wg_id = {link}.wg_id AND wa.epoch = {link}.epoch AND wa.tag = {link}.tag LIMIT 1) wa ON true"
 )
 """The rows `WAITING_SQL` decides by, joined to the link `hub.pr_link {link}` as `_LINKS` joins them: its task `wt`, its
-setting `ws` and its stored state `wa`."""
+setting `ws` and its stored state `wa`. The setting and the state are each one lookup of their table's primary key
+`(wg_id, epoch, tag)` per link (`LIMIT 1` keeps the planner from flattening the subquery into a join, and changes
+nothing: the key holds at most one row): as plain joins, a planner that expected one link read every stored state of the
+workgroup once per link and filtered `(epoch, tag)` afterwards (ADR-1191; 191,329 rows dropped for 400 open links,
+22-30 ms of the first page of `GET .../pr-links?state=open`)."""
 WAITING_SQL = (
     f"(wt.state <> 'closed' AND COALESCE(ws.setting, '{INHERIT}') <> '{OFF}'"
     f" AND (wa.state IS NULL OR wa.state = '{WAITING}'))"

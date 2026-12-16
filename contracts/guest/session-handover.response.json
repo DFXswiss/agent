@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-handover.response.json",
+  "title": "guest PUT /v1/sessions/{id}/handover/{operation_id} response",
+  "description": "Empty: the guest keeps the named executor for the operation in the memory of its control process.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
