@@ -454,6 +454,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - While the rollup pass has never run: median 17.4 → 16.6 ms, slowest 20.9 → 21.3 ms.
 - With the rollups and back-fills done and the pass 10 minutes back: median 18.4 → 19.1 ms, slowest 21.5 → 22.5 ms.
 - Volume and source: as M19.
+- Before #1455 → with it (the active work and the paused devices in the summary): 14 devices, 60 agent VMs with two occupying sessions each, 20 pool VMs and 150 work VMs, each VM sampled every 15 s for 15 minutes; three runs of 20 warm requests each.
+- Medians 14.7 to 15.9 → 16.5 to 17.3 ms, slowest 16.7 → 20.2 ms.
+- Measured: 2026-12-16 by #1455, through the hub's application in a test process on a work VM with 4 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
 
 ### M21
 
