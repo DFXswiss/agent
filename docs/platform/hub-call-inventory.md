@@ -1,6 +1,7 @@
 # Hub calls under rule E-87: inventory of the known violations
 
 Status: read at `develop` a1345c1 on 2026-12-16; #1370 and #1372 were merged on 2026-12-16 after it, and their figures are named where they change an entry.
+#1379 was merged on 2026-12-16 as well (`develop` 76766ba, merged into this branch): it adds the alarm rules and the dashboard for calls over 100 ms and the list of the open calls `agent_hub.http.open_calls.OPEN_CALLS`, and adds or removes no route.
 The state of a pull request named here (merged, closed without merge) is the state on the date given with it; a repair is named only by the number of a pull request that exists, and as merged only once it is merged.
 Rule [E-87](KONZEPT.md#e-87): every API call of the hub answers within 100 ms, every statement behind it too ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)).
 This file is the inventory that ADR-1191 section 7 requires: every known violation with its route or statement, its figures and the pull request that repairs it, until it lists none.
@@ -9,6 +10,7 @@ The places of ADR-1191 section 9 (bounds, waits, locks, timeouts, alarms and tes
 
 All figures here are local measurements of the pull requests named with them, on work VMs with copies of a seeded scene; none is from production.
 This platform has no login configured for the production log store, so the hub's own figures of production (`agent_hub.http.timing`, [08-monitoring.md section 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements), [hub-operation.md section 7](runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule)) are not part of this inventory yet.
+Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` and `agent-hub-statement-over-budget` and the dashboard `agent-platform-hub` show such a call in production; a call they show belongs here with its figures.
 
 ## How it is kept
 
@@ -16,6 +18,7 @@ This platform has no login configured for the production log store, so the hub's
 - `tests/platform/test_hub_call_inventory.py` (a light consistency test) fails when a route exists that the section does not list, when the section lists a route that does not exist or with another auth class or kind, when a state is not one of the forms below and when a state names an entry this file does not have.
 - A state is `not measured`, `open, section 5`, `violation Vn`, `holds Mn` or `partly measured Pn`, the last three linking to an entry below; an open call that was measured as well carries both, separated by `;`.
 - `open, section 5` marks exactly the open calls of ADR-1191 section 5 at its snapshot fc514f6 that still exist: the test holds them as a frozen list derived from that commit (every route section 5 names, its five WebSockets and every route of the web build of fc514f6), so a route that entered `develop` later can never be marked open here (section 6: only the owner adds one).
+  The test also checks that its list equals `agent_hub.http.open_calls.OPEN_CALLS` (#1379), so the two copies cannot drift.
 - A pull request that repairs a violation, or measures a call, changes the call's state and entry here in the same pull request, with its figures and their source.
 
 ## Coverage

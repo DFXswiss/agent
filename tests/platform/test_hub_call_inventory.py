@@ -13,6 +13,8 @@ from types import ModuleType
 
 import pytest
 
+from agent_hub.http.open_calls import OPEN_CALLS
+
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "docs" / "platform" / "hub-call-inventory.md"
 SCRIPT = ROOT / "scripts" / "hub_routes.py"
@@ -258,6 +260,13 @@ def test_only_the_open_calls_of_the_snapshot_are_open() -> None:
     current = {(key[0], key[1]) for key in listed}
     unmarked = sorted(key for key in SNAPSHOT_OPEN & current if key not in marked)
     assert unmarked == [], "open calls of the snapshot the inventory does not mark open"
+
+
+def test_the_snapshot_list_equals_the_hubs_list_of_open_calls() -> None:
+    """`SNAPSHOT_OPEN` stays this test's own copy of the open calls of the snapshot; the hub keeps another one,
+    `agent_hub.http.open_calls.OPEN_CALLS` (#1379), which labels a WebSocket `GET` as the request timing does. Both
+    name the same calls, so neither can drift from the other."""
+    assert {("GET" if method == "WEBSOCKET" else method, path) for method, path in SNAPSHOT_OPEN} == OPEN_CALLS
 
 
 def test_the_script_prints_the_rows_of_the_inventory(capsys: pytest.CaptureFixture[str]) -> None:
