@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
-from agent_hub.models import access, limits
+from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
@@ -172,6 +172,40 @@ def _slowest(call: Callable[[], object]) -> float:
     return slowest
 
 
+def _slowest_prepared(prepare: Callable[[], object], call: Callable[[], object]) -> float:
+    """`_slowest` of calls that each find what `prepare` made for them outside the measure."""
+    slowest = 0.0
+    for _ in range(TRIES):
+        prepare()
+        started = time.perf_counter()
+        call()
+        slowest = max(slowest, time.perf_counter() - started)
+    return slowest
+
+
+def _blocks(keys: Keys, key: str) -> int:
+    """The blocks of `key` that have not ended."""
+    [(count,)] = keys.rows(
+        "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL", key
+    )
+    return int(count)
+
+
+def _block(keys: Keys, key: str, session: str, now: datetime) -> None:
+    """A block of `key` by a refusal of `session`, the one before it ended by the previous stored record."""
+    assert _blocks(keys, key) == 0
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, ended_at, org_id, session_id, device_id,"
+        " created_at) VALUES (gen_random_uuid(), %s, 'blocked', %s, NULL, NULL, %s, %s, %s, %s)",
+        key,
+        now,
+        keys.org,
+        session,
+        keys.device.id,
+        now,
+    )
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_limit_statements_answer_within_100_ms_at_production_volume(
@@ -214,5 +248,13 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
             "access.program_step": _slowest(lambda: access.program_step(connection, facts)),
         }
     figures["access.decide (pinned session)"] = _slowest(lambda: _decide(keys, codex, now, again=True))
+    # the routes that store the second program's own subscription (`PUT /v1/me/credentials/{kind}`,
+    # `PUT /v1/device/credentials/{owner}/{kind}`) decide again after their commit (`occasions.credential_stored`),
+    # which ends the blocks of the family's key (`limits.renewed`): each call finds one to end
+    figures["occasions.credential_stored (openai_subscription stored)"] = _slowest_prepared(
+        lambda: _block(keys, own, codex, now),
+        lambda: occasions.credential_stored(keys.hub, UUID(writer), f"{FAMILY}_subscription", now),
+    )
+    assert _blocks(keys, own) == 0
     print("\n".join(f"E-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures
