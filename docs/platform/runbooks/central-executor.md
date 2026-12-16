@@ -66,6 +66,7 @@ The login VMs are the host's work VMs of the scope
 The hub host is itself a VM: there the logins run in a container each (the owner's decision of 2026-12-16, above), and no login runs in a nested VM.
 That mode of `LOGIN_SANDBOX` is not built yet (a later step of ADR-538 P4).
 Until it is built, no subscription login runs on the hub host: the logins stay where they run today, on the runner devices, which keep them until P6.
+For the hub host, step 4 (its central certificate) therefore waits until the container mode of the logins is built: once a valid central certificate names it, the hub prefers it for new subscription logins and the checks (§4), and without that mode it has no sandbox to run them in (decided by the orchestrator under the owner's delegation of 2026-12-16).
 
 Every runner of this release announces the central functions it can take (`central.requests`,
 `central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
@@ -87,6 +88,8 @@ ordinary platform device that reports its VM capacity and may receive sessions.
 The hub host must take no session in that window (rule E-78, rule E-88 and the owner's words "niemals ein runner"); how that is prevented technically is open for the owner, and this runbook names no mechanism for it.
 
 ## 4. Name it: the central certificate
+
+On the hub host this step waits until the container mode of the logins is built (§2): a valid central certificate makes the hub send new subscription logins and the checks to the host (below), and until that mode exists no login may run there.
 
 On the operator's machine, with the root key:
 
@@ -150,7 +153,7 @@ From this moment, once the executor's runner is connected:
   - Expected: no `store:github_minted`
 - What: Logins
   - Where: start a login of a further subscription in the web
-  - Expected: the request goes to the executor (its log shows the login), the login VM starts on its host
+  - Expected: the request goes to the executor (its log shows the login); on the hub host the login runs in its own container (the container mode, once built, §2), never in a login VM; on another host of a central executor that is not itself a VM, the login VM starts on that host
 
 **A hand-over that waits.**
 `runner.central handover_waiting … reason=no_executor` on a runner device: the device
