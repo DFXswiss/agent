@@ -415,6 +415,15 @@ def test_the_timing_parts_of_this_repository_keep_their_budget() -> None:
         assert load <= SCRIPT.TIMING_SECONDS or len(names) == 1, (part, load)
 
 
+def test_every_timing_part_stays_below_six_minutes() -> None:
+    """A part of `TIMING_SECONDS` with the longest setup seen stays below `TIMING_PART_MINUTES` (6 of the job's 9), and
+    no file of the committed timing table alone holds more, so no part of this repository needs more."""
+    assert SCRIPT.TIMING_SECONDS + SCRIPT.TIMING_SETUP_SECONDS < SCRIPT.TIMING_PART_MINUTES * 60
+    root = SCRIPT.REPO_ROOT
+    seconds = SCRIPT.SHARD_PLUGIN.load_seconds(root / SCRIPT.TESTS / SCRIPT.TIMING_TABLE)
+    assert SCRIPT.oversized(SCRIPT.timing_files(root, [SCRIPT.TESTS]), seconds, SCRIPT.TIMING_SECONDS) == []
+
+
 def test_a_test_that_reads_a_changed_file_by_its_path_is_selected(tmp_path: Path) -> None:
     root = tree(tmp_path)
     _graph(root)

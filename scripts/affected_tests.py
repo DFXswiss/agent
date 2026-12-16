@@ -112,14 +112,19 @@ finished, 0.87 to 0.91 s per worker-second, and thirty-three ran out of their 9 
 tests (465 s for 96 %: about 1.0 s per worker-second), after 87 to 144 s of setup. 360 take at most 360 s at that rate,
 504 s with the longest setup seen, 7 % below the 9 minutes; on the 8 December fit (112 s + 0.313 s per worker-second)
 they take about 225 s."""
-TIMING_SECONDS = 240.0
+TIMING_SECONDS = 180.0
 """The measured seconds of `tests/platform/timing_seconds.json` one part of the job `timing` of `platform-runner.yml`
 may hold: its tests marked `timing`, one at a time (`-n 0`), under `coverage run` with their calls untraced. The table
-was measured serially on a 4-CPU machine on 16 December (develop e96db815e: 967 s of tests in 25 files); the job leaves
-about 6 minutes of its 9 after its setup (87 to 144 s for a shard, the same steps), so a part of 240 measured seconds
-keeps more than half again in reserve for a slower runner. In run 49664884862 three parts dealt by the shard table
-(seconds of whole files, not of their timing tests) each collected a third of the suite and two ran out of their 9
+was measured serially on a 4-CPU machine on 16 December (develop e96db815e: 992 s of tests in 29 files, the longest
+file 176 s). A part of 180 measured seconds plus the longest setup seen for the same steps (144 s) stays below 6
+minutes (`TIMING_PART_MINUTES`), three minutes short of the job's limit of 9: the 1005 s of today's table (a file it
+lacks counts the shard plugin's 12 s) take six parts of 165 to 176 s. In run 49664884862 three parts dealt by the shard
+table (seconds of whole files, not of their timing tests) each collected a third of the suite and two ran out of their 9
 minutes before their last test."""
+TIMING_PART_MINUTES = 6
+"""The minutes one part of the job `timing` may take with its setup (`TIMING_SECONDS`), of the job's 9."""
+TIMING_SETUP_SECONDS = 144
+"""The longest setup seen for the steps of a part (a shard of `platform-runner.yml`, 87 to 144 s)."""
 TIMING_TABLE = "timing_seconds.json"
 """The table of measured seconds of the tests marked `timing` per test file (`tests/platform/`, the format of
 `shard_seconds.json`, renewed from the summaries of the job `timing`)."""

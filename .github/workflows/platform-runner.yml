@@ -158,8 +158,9 @@ jobs:
     # 4-CPU machine measured 120 to 710 ms, and a seed of a volume test ran past its 180 s. Here they run one at a time
     # (`-n 0`), on a runner of their own, in the parts `plan` computes (`timing_parts`, scripts/affected_tests.py
     # timing_parts): only the test files that hold a test marked `timing`, dealt out by their measured seconds in
-    # tests/platform/timing_seconds.json within TIMING_SECONDS, so a part collects only its own files and stays within
-    # its 9 minutes. In run 49664884862 three fixed parts dealt by the shard table each collected a third of the suite
+    # tests/platform/timing_seconds.json within TIMING_SECONDS (180 s: six parts of 165 to 176 s today), so a part
+    # collects only its own files and stays below 6 minutes with its setup, 3 short of its limit of 9 (unchanged). Every
+    # file with a test marked `timing` runs in exactly one part. In run 49664884862 three fixed parts dealt by the shard table each collected a third of the suite
     # (16,022 and 53,792 tests for 26 and 52 timing tests) and two ran out of their 9 minutes. Their calls run without
     # the coverage tracer (tests/platform/conftest.py); the rest of each test is measured as in a shard, and its data
     # goes to `combine` like a shard's. The seconds per test file go to the job summary, from which the table is renewed.
