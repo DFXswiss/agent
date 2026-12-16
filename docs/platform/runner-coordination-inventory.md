@@ -92,6 +92,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 |---|---|---|
 | `mode_drivers` | `modes/reconcile.py` (the drivers of working modes, WP-12) | P12 |
 | `telegram` | `telegram/reconcile.py` | P12 |
+| `central_builds` | `central/reconcile.py` (the central executor's steps of the image builds the hub orders, ADR-538 section 4c) | credential |
 | `central_minted` | `central/reconcile.py` (the minted GitHub tokens handed to the central executor, ADR-538 step P4) | credential |
 | `credentials` | `credentials/reconcile.py` | credential |
 | `dfx_keys` | `dfxkeys/reconcile.py` | credential |

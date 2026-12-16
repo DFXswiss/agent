@@ -418,6 +418,18 @@ packages that add them.
   - Why it is needed: an account is admitted only with keys the root or its invitation vouches for (ADR-060)
   - Handling: the step the platform starts (E-05): the operator certifies the account or it registers through an invitation
   - Started by: operator
+- Code: `image_missing`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: the central executor cannot publish an image build whose image archive never reached its spool (ADR-538 section 4c)
+  - Handling: the step the platform starts (E-05): the executor reports the step `error`, the hub ends the build and shows its reason, and the next head of the branch builds again
+  - Started by: runner
+- Code: `invalid_response`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: GitHub answered the central executor's read of a rule's repository with a body of another form (ADR-538 section 4c)
+  - Handling: the step the platform starts (E-05): the executor reports the step `error` with this reason, the hub ends the build and shows it, and a new version of the rule judges the head again
+  - Started by: runner
 - Code: `invite_code_invalid`
   - Where: request
   - Class: `input`
@@ -693,6 +705,12 @@ packages that add them.
   - Why it is needed: the session cannot become the main orchestrator: not a running main session of the user's own task in the user's private organization on a platform device (ADR-082 §9.6, `detail.reason`); or `POST /v1/tasks` creates no hosted orchestrator: outside the user's private organization (`not_private`) or because the user has one already (`exists`, ADR-763)
   - Handling: the step the platform starts (E-05): the page offers the step only where the hub admits it; the user opens such a session or connects the agent from a computer; the page `/orchestrator` reads the existing hosted orchestrator again and opens it
   - Started by: user
+- Code: `oversized`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: an image archive is larger than its build rule's `max_bytes`, which bounds the executor's spool (ADR-538 section 4c point 4)
+  - Handling: the step the platform starts (E-05): the partial archive is removed, the build ends `failed` with this reason and the hub shows it; the operator raises `max_bytes` with a new version of the rule
+  - Started by: runner
 - Code: `origin_mismatch`
   - Where: passkey ceremony
   - Class: `third_party`

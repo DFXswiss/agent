@@ -290,6 +290,10 @@ def features(context: Any) -> tuple[str, ...]:
 
     if configured(context):
         found.extend(RELAY_FEATURES)
+    from agent_runner.central import buildrun, builds  # noqa: PLC0415 - the central area imports the sync area
+
+    if buildrun.configured(context):
+        found.append(builds.FEATURE)  # ADR-538 section 4c point 9: the setting and the archive channel
     found.extend(CENTRAL_FEATURES)
     return tuple(found)
 

@@ -116,7 +116,8 @@ def test_the_job_reads_the_heads_and_decides(desk: Desk, executor: Actor, monkey
 def test_the_job_runs_one_pass(desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch) -> None:
     told: list[UUID] = []
     monkeypatch.setattr(jobs, "hint", lambda device, kind: told.append(device))
-    monkeypatch.setitem(jobs._state, "heads", jobs.Heads(App({"commit": {"sha": HEAD}})))  # type: ignore[arg-type]
+    answers = App(*[{"commit": {"sha": HEAD}}] * 3)
+    monkeypatch.setitem(jobs._state, "heads", jobs.Heads(answers))  # type: ignore[arg-type]
 
     class Context:
         pool = desk.hub.pool
@@ -127,6 +128,15 @@ def test_the_job_runs_one_pass(desk: Desk, executor: Actor, monkeypatch: pytest.
     assert jobs.run(Context()) == 1
     with desk.hub.pool.connection() as connection:
         assert store.newest(connection, [RULE_ID])[RULE_ID].state == loop.WAITING
+    assert told == []  # nobody's orders changed
+    # a pass that changed an executor's orders tells it to read its desired state
+    changed = store.Changes(rows=2, told={executor.id})
+    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds: changed)
+    assert jobs.run(Context()) == 2
+    assert told == [UUID(executor.id)]
+    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds: store.Changes())
+    assert jobs.run(Context()) == 0  # nothing written, nobody told
+    assert told == [UUID(executor.id)]
     monkeypatch.setattr(seams, "rules", lambda connection: [])
     assert jobs.run(Context()) == 0
 
