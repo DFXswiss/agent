@@ -2665,9 +2665,9 @@ blocks (§12.3c).
   for a default status and for a reader without the organization key, ADR-906 §12 invariant 16).
   A writer opens a
   keyboard menu (`role="menu"`; arrows, Home, End, Escape, Tab) of the moves the hub answers
-  (`GET /v1/tasks/{task}/transitions`, read when the page opens - beside the page's other reads - and again when the
-  task's state, status, own status, person, topic or resolution changes; an answer for an earlier version of the task
-  is dropped): each by its transition's sealed name, else by its target status; a move whose conditions still fail
+  (`GET /v1/tasks/{task}/transitions`, read once the person reaches for the button - its focus, the pointer over it, a
+  click - and again when the task's state, status, own status, person, topic or resolution changes; an answer for an
+  earlier version of the task is dropped): each by its transition's sealed name, else by its target status; a move whose conditions still fail
   stands with what it needs ("Done – needs a person, all children completed") and cannot be chosen; a move that needs a
   resolution (`resolution_required`) asks for one of the organization's live resolutions
   (`GET /v1/orgs/{org}/resolutions`, read when asked for; names from the sealed `resolution.profile`, "Resolution n"

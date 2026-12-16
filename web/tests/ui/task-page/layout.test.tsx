@@ -115,6 +115,19 @@ describe('the tab Details in two columns', () => {
     fireEvent.focus(screen.getByTestId('task.status.button'));
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(1));
   });
+
+  it('names the number of a task without a key once, in the detail column by its handle', async () => {
+    await page('details', { key: null });
+    const side = screen.getByTestId('task.details.side');
+    const value = within(side).getByTestId('task.key.value');
+    expect(value).toHaveTextContent('#42');
+    expect(value).toHaveAttribute('data-kind', 'handle');
+    const summary = within(side).getByTestId('task.details.summary');
+    expect(within(summary).queryByTestId('task.details.number')).toBeNull();
+    // the other facts of the summary stay
+    expect(within(summary).getByTestId('task.details.title')).toHaveTextContent('Review the invoices');
+    expect(within(side).getAllByText('#42')).toHaveLength(1);
+  });
 });
 
 describe('the fields panel above another tab', () => {

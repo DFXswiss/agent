@@ -52,6 +52,7 @@ import { TaskMonitor } from './TaskMonitor';
 import { chargesLink, HIDDEN, useTaskCharges } from './charges';
 import { WorkDetails } from '../../screens/task/work/WorkDetails';
 import { useWorkOn } from '../../work/hooks';
+import { useTaskLabel } from '../../work/TaskName';
 import '../../../core/i18n/lazy/tickets';
 
 /** One field of the summary: its label and value. */
@@ -177,7 +178,8 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
 
 /** Number, title, workgroup, creation, last change, the agent's state, the charges and what the task has consumed
  * (`ConsumptionGlance`; module comment). `work`: the tab in two columns (work management, WM-08), whose detail column
- * names the creator and whose status shows the agent's state beside it - not again here. */
+ * names the creator, and the number of a task it names by its handle, and whose status shows the agent's state beside
+ * it - not again here. */
 function Summary({
   row,
   directory,
@@ -198,6 +200,9 @@ function Summary({
   const changed = lastChange(row);
   // the head of the page shows the task at a glance: its fields are not repeated here (06-web.md section 12.3b)
   const glance = useGlanceShown();
+  // in two columns the detail column names a task without a key by its handle `#<number>`: not again here
+  const label = useTaskLabel(row);
+  const handled = work && label !== null && label.kind === 'handle';
   return (
     <section
       className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3"
@@ -211,9 +216,11 @@ function Summary({
       <dl className={work ? 'grid grid-cols-1 gap-2 text-sm' : 'grid grid-cols-1 gap-2 text-sm sm:grid-cols-2'}>
         {!glance && (
           <>
-            <Item label={t('task.details.number')} testId="task.details.number">
-              {row.number === undefined ? t('tickets.panel.none') : `#${row.number}`}
-            </Item>
+            {!handled && (
+              <Item label={t('task.details.number')} testId="task.details.number">
+                {row.number === undefined ? t('tickets.panel.none') : `#${row.number}`}
+              </Item>
+            )}
             <Item label={t('task.details.title')} testId="task.details.title" state={title.status}>
               {title.status === 'verified' && title.text}
               {title.status === 'missing' && t('tasks.title.loading')}
