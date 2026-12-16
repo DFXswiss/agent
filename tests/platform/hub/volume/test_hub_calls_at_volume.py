@@ -30,13 +30,25 @@ head ae7052b one run saw V1 hold (0 of 370) and the next saw it over (6 of 370),
 listed call would depend on chance and prove nothing. What the test proves: no unlisted measured call breaks the
 bound at this volume on the machine that ran it, and every listed call is measured and reported every run.
 
-The list stays honest by rule, not by chance: every row names its inventory entry and the run that last showed it
-over (date, head, k of n), and `tests/platform/test_volume_known_over.py` (a light consistency test) fails on a row
-without them or with an entry the inventory does not have. Removing a row is a person's change after a re-measurement
-that shows the call holding; the test never removes one. An open call of ADR-1191 section 5 is no exception: a call
-that holds by design (a long poll, a stream kept open) is measured as #1199 records it (a long poll to its answer, a
-stream to its start) and, if it is over, belongs in `KNOWN_OVER` with its entry like every other call, until the
-owner decides on it.
+**The verdict holds for the machine the run was on.** The strict rule judges every single request as it was measured,
+so a slow machine can make an unlisted call red that a quiet one keeps green: on head 8286b60, run 1 ran every
+statement slower (the 30 reads of context objects of V1's slowest request took 84.3 ms in all, against 7.4 ms in
+run 2) and failed four unlisted calls (V2, V3, M6, M7), and run 2 passed. A red run therefore names either the code or
+the machine. **The machine baseline** (`baseline`) lets a reader tell: in the same run, before the calls, it sends a
+fixed trivial statement (`BASELINE_TRIVIAL`) and a fixed small indexed read (`BASELINE_READ`) `BASELINE_N` times each
+through the hub's own pool and records their median and worst, with the CPU count, the memory and the PostgreSQL
+settings `BASELINE_SETTINGS`; the report prints it first and the JSON document carries it. It relaxes and skips
+nothing: the verdict is the same with any baseline. A run whose verdict means the code alone needs a dedicated
+machine (CONTRIBUTING).
+
+The list stays honest by rule, not by chance: every row names its inventory entry and the evidence of a run that
+showed it over (date, head, k of n) - evidence, not the newest run, since a field that had to name the last run would
+need a new head after every run - and `tests/platform/test_volume_known_over.py` (a light consistency test) fails on a
+row without them or with an entry the inventory does not have. Removing a row is a person's change after a
+re-measurement that shows the call holding; the test never removes one. An open call of ADR-1191 section 5 is no
+exception: a call that holds by design (a long poll, a stream kept open) is measured as #1199 records it (a long poll
+to its answer, a stream to its start) and, if it is over, belongs in `KNOWN_OVER` with its entry like every other call,
+until the owner decides on it.
 
 **Adding a call** is one row of `CALLS`: its inventory entry, the method and route template as the timing labels the
 request, and how to send it (with an unmeasured preparation where the call needs one, such as a prompt to withdraw).
@@ -49,7 +61,9 @@ from __future__ import annotations
 
 import json
 import os
+import statistics
 import subprocess
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -94,6 +108,12 @@ PROFILED = 6
 """Statement shapes the report names for the slowest warm request of each call."""
 BOUND = timing.BUDGET_SECONDS
 NOT_CONTRACT = {"contract": False}
+BASELINE_N = 200
+"""Statements of each kind of the machine baseline (module docstring, "The machine baseline")."""
+BASELINE_TRIVIAL = "SELECT 1"
+BASELINE_READ = "SELECT id, state FROM hub.task WHERE id = %s"
+"""The small indexed read of the baseline: one task by its primary key (the template task)."""
+BASELINE_SETTINGS = ("shared_buffers", "fsync", "synchronous_commit")
 
 
 @dataclass
@@ -188,19 +208,21 @@ class Known:
 
     entry: str
     """Its entry in the inventory (`docs/platform/hub-call-inventory.md`), the same as its row of `CALLS`."""
-    last_over: str
-    """The run that last showed it over the bound: `<date>, <head>, <k> of <n> <cell>` and what it saw."""
+    evidence: str
+    """A run that showed it over the bound: `<date>, <head>, <k> of <n> <cell>` and what it saw (not necessarily the
+    newest run: module docstring)."""
 
 
 KNOWN_OVER: dict[str, Known] = {
     "GET /v1/device/state": Known(
         "V1",
-        "2026-12-16, ae7052b, 6 of 370 warm (worst 154.7 ms; one read of context objects stalled 88.7 ms); the run"
-        " before on the same head held, 0 of 370",
+        "2026-12-16, 8286b60, 5 of 370 warm (run 2, worst 148.7 ms, 100 statements 62.3 ms in all; 0 of 5 on fresh"
+        " connections); run 1 on the same head, a machine slow overall: 32 of 370 warm (worst 252.2 ms), 5 of 5 fresh",
     ),
     "POST /v1/tasks": Known(
         "V7",
-        "2026-12-16, ae7052b, 3 of 370 warm (worst 200.0 ms; one read of credentials and their pool 105.8 ms)",
+        "2026-12-16, 8286b60, 4 of 370 warm (run 2, worst 123.5 ms, 124 statements 104.7 ms in all; 0 of 5 on fresh"
+        " connections); run 1 on the same head, a machine slow overall: 51 of 370 warm (worst 267.5 ms), 5 of 5 fresh",
     ),
 }
 """The calls of `CALLS` that break the bound in this scene; checked by `tests/platform/test_volume_known_over.py`."""
@@ -288,6 +310,47 @@ def machine() -> str:
     return f"{os.cpu_count()} CPUs, {memory:.1f} GiB"
 
 
+def baseline(pool: ConnectionPool[Any], task: Any) -> dict[str, Any]:
+    """The machine baseline of the run (module docstring, "The machine baseline"): `BASELINE_N` times the trivial
+    statement and the small indexed read on one connection of the hub's pool, each timed from its send to its last row
+    in this process, as median and worst in ms; the CPU count, the memory and the PostgreSQL settings. It informs the
+    reader of a red run; nothing reads it for the verdict."""
+    series: dict[str, dict[str, float]] = {}
+    with pool.connection() as connection:
+        settings: dict[str, str] = {}
+        for name in BASELINE_SETTINGS:
+            row = connection.execute("SELECT current_setting(%s)", (name,)).fetchone()
+            settings[name] = str(row[0]) if row else "?"
+        for kind, statement, params in (("trivial", BASELINE_TRIVIAL, None), ("indexed_read", BASELINE_READ, (task,))):
+            seconds = []
+            for _ in range(BASELINE_N):
+                start = time.perf_counter()
+                connection.execute(statement, params).fetchall()
+                seconds.append(time.perf_counter() - start)
+            series[kind] = {
+                "median_ms": round(statistics.median(seconds) * 1000, 2),
+                "worst_ms": round(max(seconds) * 1000, 2),
+            }
+    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    return {
+        "cpus": os.cpu_count(),
+        "memory_gib": round(memory, 1),
+        "statements_each": BASELINE_N,
+        **series,
+        "settings": settings,
+    }
+
+
+def baseline_line(found: dict[str, Any]) -> str:
+    """The baseline as the first line of the report."""
+    return (
+        f"machine baseline ({found['statements_each']} each, informs, decides nothing): {found['cpus']} CPUs,"
+        f" {found['memory_gib']} GiB; {BASELINE_TRIVIAL}: median {found['trivial']['median_ms']} ms, worst"
+        f" {found['trivial']['worst_ms']} ms; indexed read: median {found['indexed_read']['median_ms']} ms, worst"
+        f" {found['indexed_read']['worst_ms']} ms; PostgreSQL {found['settings']}"
+    )
+
+
 @pytest.fixture
 def hub_pool(migrated_db: HubDatabase) -> Iterator[ConnectionPool[Any]]:
     """The hub's pool as the hub opens it (`open_pool`'s sizes: production's 10 connections), not the suite's 4."""
@@ -334,11 +397,13 @@ def test_every_call_holds_100_ms_at_production_volume(
     # a runner of this release announces the withdrawal of a waiting prompt on its live channel (`device.features`)
     desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw"], desk.scene.device.id)
     bench = Bench(desk, outbox, template, str(live), origin_seq=outbox.position())
+    measured_baseline = baseline(hub_pool, template.task)
     cells = {
         (call.name, cold): measure(bench, call, cold, hub_pool, monkeypatch) for call in CALLS for cold in (False, True)
     }
     broken = {call.name for call in CALLS if cells[(call.name, False)].broken or cells[(call.name, True)].broken}
     report = [
+        baseline_line(measured_baseline),
         f"machine: {machine()}; scene: {found} (production: {scene.PRODUCTION}); built in"
         f" {sum(built.values()):.0f} s ({ {k: round(v) for k, v in built.items()} })",
         f"starts of the prompt routing: valid for {copied[1]} of {copied[0]} tasks after the copy; the migration's"
@@ -359,7 +424,7 @@ def test_every_call_holds_100_ms_at_production_volume(
         *(line for call in CALLS if call.name in KNOWN_OVER for line in known_lines(call, cells)),
     ]
     print("\n".join(report))
-    document = json.dumps(machine_report(found, cells), sort_keys=True)
+    document = json.dumps(machine_report(found, cells, measured_baseline), sort_keys=True)
     print(f"volume-report-json: {document}")
     target = os.environ.get(REPORT_VARIABLE)
     if target:
@@ -390,7 +455,7 @@ def known_lines(call: Call, cells: dict[tuple[str, bool], Cell]) -> list[str]:
 
 
 def head() -> str | None:
-    """The commit the run measured, for the `last_over` of a row of `KNOWN_OVER`: `GITHUB_SHA` in a workflow, else
+    """The commit the run measured, for the evidence of a row of `KNOWN_OVER`: `GITHUB_SHA` in a workflow, else
     the checkout's `HEAD`; None outside a git checkout."""
     if os.environ.get("GITHUB_SHA"):
         return os.environ["GITHUB_SHA"]
@@ -400,11 +465,15 @@ def head() -> str | None:
     return found.stdout.strip() or None
 
 
-def machine_report(scene_counts: dict[str, int], cells: dict[tuple[str, bool], Cell]) -> dict[str, Any]:
-    """The run as one JSON document (module docstring, "The verdict"): the machine, the scene and every call's cells."""
+def machine_report(
+    scene_counts: dict[str, int], cells: dict[tuple[str, bool], Cell], measured_baseline: dict[str, Any]
+) -> dict[str, Any]:
+    """The run as one JSON document (module docstring, "The verdict"): the machine, its baseline, the scene and every
+    call's cells."""
     return {
         "date": datetime.now(UTC).date().isoformat(),
         "head": head(),
+        "baseline": measured_baseline,
         "machine": machine(),
         "scene": scene_counts,
         "calls": [
