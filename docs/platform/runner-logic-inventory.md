@@ -6115,6 +6115,8 @@ covers that.
   - Items: AR-04, AS-01, DV-05, DX-01, MI-19, SE-15, SE-37, SE-40, SE-53, SE-54, SE-56
 - Module: `src/agent_runner/subagents/results.py`
   - Items: AS-01
+- Module: `src/agent_runner/subagents/retries.py`
+  - Items: none - follows the hub's decision about a child refused for capacity (`refused_children`, the attempt with `retry_of` in `remote_children`, `agent_hub.sessions.child_retry`, #1310) and keeps it once seen; no clock and no retry of its own (E-76, ADR-820)
 - Module: `src/agent_runner/subagents/rules.py`
   - Items: SE-11, SE-55
 - Module: `src/agent_runner/subagents/session_request.py`
