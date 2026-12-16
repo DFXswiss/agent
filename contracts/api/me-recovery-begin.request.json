@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-recovery-begin.request.json",
   "title": "POST /v1/me/recovery/begin request",
-  "description": "Body of POST /v1/me/recovery/begin (KOR-01: the ceremony before a new recovery code replaces the old one).",
+  "description": "Body of POST /v1/me/recovery/begin (KOR-01: the ceremony of the fresh passkey proof before a new recovery code replaces the old one, a further sign-in passkey is added or an approval passkey is registered, 03-api.md sections 4.1 and 4.1b).",
   "type": "object",
   "properties": {},
   "additionalProperties": false
