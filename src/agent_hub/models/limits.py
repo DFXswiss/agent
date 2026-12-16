@@ -23,8 +23,9 @@ of it as `effect`):
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;
 - `429` of an own subscription counts towards its streak; a `401`/`403` of it blocks it (`blocked`, ADR-081 section
-  4 point 7) until its record changes (`renewed`: a new version or the removal of the record ends the block) or a
-  readable reading of the current version taken after the block shows its token works (`read`) -
+  4 point 7) until its record changes (`renewed`: a new version or the removal of the record ends the block) or -
+  while the block is not confirmed (`_OWN_WORKS`) - a readable reading of the current version taken after the block
+  shows its token works (`read`) -
   unless the record was written within `GRACE` before the refusal or after it: that request may still have carried
   the token the renewal revoked. A refusal that names the record version its gateway held (`record_version`) is
   judged by it, as for a record of the organization below (`_own_replaced`): one that names another version than the
@@ -700,8 +701,10 @@ def _works(connection: Connection, key: str, at: datetime, cause: str) -> int:
 def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> int:
     """A readable reading of the access `key` taken at `fetched` (module docstring): it ends the block of a token
     file made before it, the block of a record that is not confirmed and was made before it of the record's version
-    written before it, when it shows the access used up (`full`) a streak mark made before it, and when it shows the
-    access free a mark from a provider's `retry_after` made before it. The number of limits it ended."""
+    written before it, the block of the owner's own subscription that is not confirmed and was made before it while
+    the primary record's current version was written before it (`_OWN_WORKS`), when it shows the access used up
+    (`full`) a streak mark made before it, and when it shows the access free a mark from a provider's `retry_after`
+    made before it. The number of limits it ended."""
     kinds = [*([BLOCKED] if key.startswith(OPERATOR) else []), *([EXHAUSTED] if full else [])]
     ended = 0
     if kinds:
@@ -749,13 +752,15 @@ token of the current version, so a block made of one wrong `401`/`403` keeps no 
 next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session.
 
 Only a block that is not confirmed, by the rule of a record of the organization (`_UNCONFIRMED`, "Bounded flapping"
-of the module docstring): a block made within `CONFIRMED_WITHIN` after a reading or an answered request ended an
-earlier block of the same version - ended since the record's current version was written, which stands for the
-version an own block does not carry - is confirmed when the refused session ran on an order the hub made since that
-end, and only the next version (a renewal or a login, `renewed`) ends it. A session on an older order may still hold
-a token a renewal revoked, so its refusal makes an ordinary block that the next reading ends. So an own subscription
-whose usage endpoint answers while its requests are refused costs one more refused session per version and day, not
-one after every reading (Review 2 of #1426)."""
+of the module docstring): a block made within `CONFIRMED_WITHIN` after a reading ended an earlier block of the same
+version - ended since the record's current version was written, which stands for the version an own block does not
+carry; no answered request ends an own block (`worked` reads records only) - is confirmed when the refused session
+ran on an order the hub made since that end, and only the next version (a renewal or a login, `renewed`) ends it. A
+session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the
+next reading ends. The own key has no probation (`probation` reads records only), so an own subscription whose usage
+endpoint answers while its requests are refused costs, per version and 24 hours, one round: every session placed on
+it between the end by a reading and the first refusal of such a session, which confirms the block - not one round
+after every reading (Review 2 of #1426)."""
 
 
 _IN_EFFECT = (
