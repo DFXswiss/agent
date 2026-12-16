@@ -174,7 +174,7 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 ### M8
 
 - Call: `PUT /v1/device/tasks/{task}/modes/{mode}/driver`, beside 202,000 ended main sessions, 220,000 delivered monitor notices and 2,000 hosted orchestrators of other users (`tests/platform/hub/modes/test_driver_timing.py`).
-- Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base 5f61542 (its merge base) and head, four rounds, 400 warm requests per path and side; p50, p95, p99 and slowest in ms; 0 of 3,200 over 100 ms.
+- Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base 5f61542 (its merge base) and head, four rounds, 100 warm requests per path and run (a copy of `_measure` that keeps every request's duration), so 400 per path and side; p50, p95, p99 and slowest in ms; 0 of 1,600 over 100 ms.
 - A mode with a device driver (the report kept): base 13.4, 16.6, 23.8, 28.4; head 12.4, 15.1, 19.0, 69.8.
 - A mode without one (`auto_merge`): base, where it was kept, 13.5, 16.9, 31.0, 64.9; head, where it is refused `404` before any database statement (ADR-1417), 8.0, 9.0, 9.3, 12.6.
 
@@ -204,7 +204,7 @@ A call measured per request only on an older version of its code, only before it
 ### P4
 
 - Calls: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices, beside 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.
-- Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base, head, base, head over four rounds, 400 warm requests per route and side, `tests/platform/hub/monitorops/test_notices_timing.py` (kind `monitor`), base 5f61542 (the merge base of #1417) and head ed2d707.
+- Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base, head, base, head over four rounds, 100 warm requests per route and run (a copy of `_measure` that keeps every request's duration), so 400 per route and side, `tests/platform/hub/monitorops/test_notices_timing.py` (kind `monitor`), base 5f61542 (the merge base of #1417) and head ed2d707.
 - GET, p50, p95, p99 and slowest in ms: base 12.9, 15.6, 19.1, 25.5; head 12.1, 14.8, 19.9, 24.7.
 - POST held: base 12.7, 15.6, 18.1, 20.3; head 11.2, 13.6, 16.6, 22.9.
 - POST refused: base 12.7, 15.6, 17.3, 29.7; head 11.2, 13.0, 14.7, 100.9.
