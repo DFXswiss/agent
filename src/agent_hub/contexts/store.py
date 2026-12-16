@@ -774,6 +774,31 @@ def tag_link(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[
     return found
 
 
+_TAG_LINKS = (
+    f"SELECT p.wg_id, {', '.join('l.' + column for column in _LINK_COLUMNS.split(', '))}"
+    " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
+    " JOIN hub.pr_link l ON l.wg_id = p.wg_id AND l.epoch = p.epoch AND l.tag = p.tag"
+)
+"""The link of every named place `(wg_id, epoch, tag)` that has one, by the primary key of `pr_link`."""
+
+
+def tag_links(
+    connection: Connection, places: list[tuple[UUID, int, str]]
+) -> dict[tuple[UUID, int, str], dict[str, Any]]:
+    """`tag_link` of every place that has a link, in one statement (`_TAG_LINKS`); a place without one is left out."""
+    if not places:
+        return {}
+    rows = connection.execute(
+        _TAG_LINKS, ([place[0] for place in places], [place[1] for place in places], [place[2] for place in places])
+    ).fetchall()
+    found: dict[tuple[UUID, int, str], dict[str, Any]] = {}
+    for row in rows:
+        link = _link_row(row[1:])
+        found[(UUID(str(row[0])), int(row[1]), str(row[2]))] = link
+        del link["epoch"], link["tag"]
+    return found
+
+
 def device_pr_link(connection: Connection, view: DeviceView, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
     """`pr_link` for a device assigned to the workgroup (`device:wg`); a workgroup the device is not assigned to names
     nothing (`404 not_found`), so the answer never tells whether a tag exists there. The CI area of a runner reads it to

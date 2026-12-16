@@ -136,6 +136,30 @@ def can(
     raise ValueError("unknown right or missing scope")
 
 
+_READERS = (
+    "SELECT w.id, w.org_id, EXISTS (SELECT 1 FROM hub.wg_access a JOIN hub.org_member m ON m.org_id = w.org_id"
+    " AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
+    " WHERE a.wg_id = w.id AND a.user_id = %s AND a.revoked_seq IS NULL)"
+    " FROM hub.wg w WHERE w.id = ANY(%s::uuid[])"
+)
+"""Per known workgroup of a list its org and whether the user's own access opens it (`wg_access` is not None)."""
+
+
+def readable_wgs(connection: Connection, user_id: UUID | str, wg_ids: list[UUID]) -> dict[UUID, UUID]:
+    """The org of every workgroup of `wg_ids` on which the user holds `wg:read`, exactly as `wg_org` and `can(WG_READ)`
+    per workgroup answer it, in one statement for the workgroups the user's own access opens (`_READERS`); only a known
+    workgroup without it is asked through `can` (the support release of ADR-096 and its first-access record), an
+    unknown one is left out."""
+    if not wg_ids:
+        return {}
+    rows = connection.execute(_READERS, (user_id, list(dict.fromkeys(wg_ids)))).fetchall()
+    found: dict[UUID, UUID] = {}
+    for wg, org, own in rows:
+        if own or can(connection, user_id, WG_READ, wg_id=wg):
+            found[UUID(str(wg))] = UUID(str(org))
+    return found
+
+
 def _known(connection: Connection, org_id: UUID | str | None, wg_id: UUID | str | None) -> bool:
     if wg_id is not None:
         return wg_org(connection, wg_id) is not None
