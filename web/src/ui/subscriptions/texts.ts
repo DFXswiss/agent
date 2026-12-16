@@ -4,8 +4,8 @@
 import { untilLabel } from '../../core/calm/time';
 import {
   ageParts,
-  emailUnknown,
   FULLEST,
+  shownEmail,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
@@ -75,10 +75,9 @@ export function useTexts() {
    *  `rowName` stays the accessible name of its bars, which tells several shared ones apart for a screen reader. */
   const rowTitle = (row: SubscriptionRow): string =>
     row.source === 'shared' && !unverifiable(row) ? sharedText(row) : rowName(row);
-  /** The address of the account a row belongs to as the pages show it: the record's, "e-mail unknown" for an own
-   *  record that opened without one (`emailUnknown`), else null (nothing to say). */
-  const emailText = (row: SubscriptionRow): string | null =>
-    row.email ?? (emailUnknown(row) ? t('subscriptions.email.unknown') : null);
+  /** The address of the account a row belongs to as the pages show it (`shownEmail`): the address its own record
+   *  names, else null - nothing is shown, never a placeholder and never the address of another record. */
+  const emailText = (row: SubscriptionRow): string | null => shownEmail(row);
   /** `rowName` with the address of its account in brackets (`emailText`), as running text names a subscription (the
    *  access of a session, the limits of a subscription, what a subscription needs); the name alone when there is no
    *  address to show or the name is the address. */

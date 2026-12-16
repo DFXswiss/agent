@@ -386,11 +386,49 @@ describe('SubscriptionCard', () => {
     await waitFor(() => expect(screen.queryByTestId(`subcard.${other}`)).toBeNull());
   });
 
-  it('says that the address of a subscription is unknown when its record names none', async () => {
-    await page({ seed: async (hub) => void (await hub.add(A, body({ email: null }), { primary: true })) });
+  it('shows no address and no placeholder when the record names none, also once its login expired', async () => {
+    const other = '0190f000-0000-7000-8000-0000000000c9';
+    await page({
+      seed: async (hub) => {
+        // the primary of a setup token, whose account the provider never names, needing a new login
+        await hub.add(A, body({ email: null }), { primary: true, reading: reading(null, true) });
+        // another of the user's records names an address: it is never shown for the primary
+        await hub.add(other, body({ name: 'Spare' }));
+      },
+    });
     const card = await screen.findByTestId(`subcard.${A}`);
-    expect(within(card).getByTestId('subcard.email')).toHaveTextContent('e-mail unknown');
-    expect(within(card).getByTestId('subcard.email')).toHaveAttribute('data-known', 'no');
+    expect(within(card).getByTestId('subcard.status')).toHaveAttribute('data-status', 'login_needed');
+    expect(within(card).queryByTestId('subcard.email')).toBeNull();
+    expect(card).not.toHaveTextContent('team@example.com');
+    expect(card).not.toHaveTextContent(/e-mail unknown/i);
+    expect(within(screen.getByTestId(`subcard.${other}`)).getByTestId('subcard.email')).toHaveTextContent(
+      'team@example.com',
+    );
+  });
+
+  it('keeps the address of a subscription whose login expired or was refused', async () => {
+    const expired = '0190f000-0000-7000-8000-0000000000ca';
+    await page({
+      seed: async (hub) => {
+        // its login expired: the hub asks for a new one, the record still names its address
+        await hub.add(A, body({ name: 'Team' }), { reading: reading(null, true) });
+        // its renewal was refused: no token any more, the address stays
+        await hub.add(expired, {
+          email: 'night@example.com',
+          kind: 'oauth_login',
+          name: 'Night',
+          relogin: 'renewal_refused',
+        });
+      },
+    });
+    const card = await screen.findByTestId(`subcard.${A}`);
+    expect(within(card).getByTestId('subcard.status')).toHaveAttribute('data-status', 'login_needed');
+    expect(within(card).getByTestId('subcard.email')).toHaveTextContent('team@example.com');
+    // the login stays offered
+    expect(within(card).getByTestId('subcard.login')).toBeVisible();
+    const refused = screen.getByTestId(`subcard.${expired}`);
+    expect(within(refused).getByTestId('subcard.status')).toHaveAttribute('data-status', 'not_logged_in');
+    expect(within(refused).getByTestId('subcard.email')).toHaveTextContent('night@example.com');
   });
 
   it('offers nothing for a subscription not checked yet', async () => {

@@ -334,7 +334,7 @@ function Account({
   // the accessible name of its bars (with the ID of another owner's subscription) and the name its line shows
   const name = rowName(row);
   const shownName = rowTitle(row);
-  // the address of its account, or "e-mail unknown" for an own record that names none
+  // the address its own record names, nothing without one (`shownEmail`)
   const email = emailText(row);
   // a subscription that needs something says since when itself (`NeedLine`), never "old"
   const old = read !== null && now - read > OLD_MS && row.need === null;
@@ -358,11 +358,7 @@ function Account({
         <span className="font-medium">{shownName}</span>
         {/* the address once: an unnamed subscription is named by it already */}
         {email !== null && email !== name && (
-          <span
-            className="text-gray-600"
-            data-testid="subscriptions.account.email"
-            data-known={row.email !== null ? 'yes' : 'no'}
-          >
+          <span className="text-gray-600" data-testid="subscriptions.account.email">
             {' '}
             {email}
           </span>

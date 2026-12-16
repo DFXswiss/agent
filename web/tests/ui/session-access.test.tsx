@@ -257,7 +257,8 @@ type NameCase = [string, Record<string, unknown>, string, boolean];
 
 const NAME_CASES: NameCase[] = [
   ['with the address of its account', { email: SUBSCRIPTION.email, name: 'Team' }, 'Team (claude@example.com)', false],
-  ['saying that its address is unknown', { email: null, name: 'Team' }, 'Team (e-mail unknown)', false],
+  // no address: the name alone, no placeholder
+  ['by its name alone when it names no address', { email: null, name: 'Team' }, 'Team', false],
   // named by its address: the address once, without brackets
   ['by its address when it has no name', { email: SUBSCRIPTION.email }, 'claude@example.com', false],
   // one that does not verify is never named by what it claims: no address to show

@@ -1262,23 +1262,26 @@ describe('the page', () => {
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
   });
 
-  it('names the address of an own record on the landing page, or that it is unknown', async () => {
+  it('names the address of an own record on the landing page, and nothing for one that names none', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions?list=1');
     await waitFor(() => expect(screen.getAllByTestId('subscriptions.row').length).toBeGreaterThan(0));
-    const email = (key: string) =>
-      document.querySelector(`[data-key="${key}"] [data-testid="subscriptions.row.email"]`) as HTMLElement | null;
+    const row = (key: string) => document.querySelector(`[data-key="${key}"]`) as HTMLElement;
+    const email = (key: string) => row(key).querySelector('[data-testid="subscriptions.row.email"]');
     // the row "own sessions" with the address of its account
     await waitFor(() => expect(email(id(2))).toHaveTextContent('claude@example.com'));
-    expect(email(id(2))).toHaveAttribute('data-known', 'yes');
-    // a record that names none says so
-    expect(email(id(4))).toHaveTextContent('e-mail unknown');
-    expect(email(id(4))).toHaveAttribute('data-known', 'no');
+    // Beta needs a login and its record names no address: no placeholder, and never the address of another record
+    // of the same user (every other one names `claude@example.com`)
+    await waitFor(() => expect(row(id(4))).toHaveTextContent('Beta'));
+    expect(row(id(4)).dataset.status).toBe('login_needed');
+    expect(email(id(4))).toBeNull();
+    expect(row(id(4))).not.toHaveTextContent('claude@example.com');
+    expect(document.body).not.toHaveTextContent(/e-mail unknown/i);
     // one that does not verify says nothing of its address
     expect(email(id(7))).toBeNull();
   });
 
-  it('names the address of every opened record, or that it is unknown', async () => {
+  it('names the address of every opened record, and nothing for one that names none', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
     await openedSections();
@@ -1287,10 +1290,11 @@ describe('the page', () => {
     const email = (key: string) => within(account(key)).queryByTestId('subscriptions.account.email');
     // the own subscription with the address of its account
     expect(email(id(2))).toHaveTextContent('claude@example.com');
-    expect(email(id(2))).toHaveAttribute('data-known', 'yes');
-    // a record that names none says so
-    expect(email(id(4))).toHaveTextContent('e-mail unknown');
-    expect(email(id(4))).toHaveAttribute('data-known', 'no');
+    // a record that names none (one needing a login, a setup token): nothing, never another record's address
+    expect(email(id(4))).toBeNull();
+    expect(email(id(3))).toBeNull();
+    expect(within(account(id(4))).getByTestId('subscriptions.account.toggle')).not.toHaveTextContent('@');
+    expect(document.body).not.toHaveTextContent(/e-mail unknown/i);
     // one that does not verify says nothing of its address
     expect(email(id(7))).toBeNull();
   });
@@ -2103,6 +2107,22 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     mount(t, ALL, '/subscriptions/all');
     const category = await openedSection();
     expect(within(category).getByTestId('subscriptions.section.asking')).toHaveTextContent(/^action needed: 2$/);
+  });
+
+  it('keeps the address of a record whose login expired, and shows none for one it cannot open', async () => {
+    const t = await apartWorld(true);
+    mount(t, ALL, '/subscriptions?list=1');
+    const row = (key: string) => document.querySelector(`[data-key="${key}"]`) as HTMLElement | null;
+    // One: its login expired (`token_expired`, a login needed); its record still names its address, which is shown
+    // (once its record opened: while it opens, the row names nothing of it)
+    await waitFor(() => expect(row(id(1))).toHaveTextContent('One'));
+    expect(row(id(1))?.dataset.status).toBe('login_needed');
+    expect(within(row(id(1))!).getByTestId('subscriptions.row.email')).toHaveTextContent('claude@example.com');
+    // the login stays offered
+    expect(within(row(id(1))!).getByTestId('subscriptions.row.login')).toBeEnabled();
+    // Two cannot be opened here: no address, no placeholder
+    expect(within(row(id(2))!).queryByTestId('subscriptions.row.email')).toBeNull();
+    expect(document.body).not.toHaveTextContent(/e-mail unknown/i);
   });
 
   it('lists in "Needs your decision" the subscriptions the hub names, the longest waiting first', async () => {
