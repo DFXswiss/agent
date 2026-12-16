@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import pytest
 
+from agent_hub.errors import HubError
+from agent_hub.workitems import store as workitems
 from agent_hub.workplan import store
 from tests.platform.hub.sprints.support import (
     act,
@@ -214,3 +216,17 @@ def test_the_trigger_keeps_a_previous_release_s_writes_valid(desk: Desk) -> None
     (task,) = in_topic(desk, topic_id, 1)
     with pytest.raises(Exception, match=r"task_sprint_closed|closed or archived"):
         desk.execute("UPDATE hub.task SET sprint_id = %s WHERE id = %s", closed, task)
+
+
+def test_the_trigger_s_refusal_of_a_closed_sprint_is_a_conflict(desk: Desk) -> None:
+    """The guard of last resort: a write the trigger `task_tree_sprint` refuses because its sprint takes no tasks is
+    `409 conflict` with the reason `state` in the error mapping of every writer of a task
+    (`workitems.store.concurrent`), never a failure, and the transaction leaves the task where it was."""
+    board, topic_id = scrum(desk)
+    closed = active(desk, board)
+    ok(act(desk, closed, "complete"))
+    (task,) = in_topic(desk, topic_id, 1)
+    with pytest.raises(HubError) as refused, workitems.concurrent():
+        desk.execute("UPDATE hub.task SET sprint_id = %s WHERE id = %s", closed, task)
+    assert (refused.value.code, refused.value.detail) == ("conflict", {"reason": "state"})
+    assert sprint_id(desk, task) is None
