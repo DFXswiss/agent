@@ -309,7 +309,7 @@ CPU and disk.
   - Notes: ADR-538 §3a, a central executor only (refused on org devices; both or neither): the base URL at which the guests reach its central model relay (`https://…/relay/v1`, named in every grant it issues) and the `host:port` the relay listens on behind the host's TLS front (§10.2a)
 - Name: `ARCHIVE_URL`
   - Default: empty
-  - Notes: ADR-538 §4b point 3, a central executor only (refused on org devices): the `https` URL of its archive channel (printable ASCII, at most 2048 characters, also in test mode), which it reports to the hub in the outbox item `central_channel` (§10.6); the channel itself is a later step
+  - Notes: ADR-538 §4b point 3, a central executor only (refused on org devices): the `https` URL of its archive channel (printable ASCII, at most 2048 characters, also in test mode), which it reports to the hub in the outbox item `central_channel` (§10.6b); the channel itself is a later step
 - Name: `MAC_MDM_COMMAND` / `MAC_OPERATORS`
   - Default: empty / empty
   - Notes: ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`)
