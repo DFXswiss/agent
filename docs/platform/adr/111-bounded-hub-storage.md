@@ -1077,8 +1077,8 @@ The table is append-only (only the function writes it; the writer reads it) and 
 `GET /v1/scopes/{scope_id}/removed-events?task=` (03-api.md section 4.4, read log `read.scope.removed_events`) answers a task's placeholders, and the web's chat and tab "Claude Code" show each where the event stood as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“ / "Entry removed (cleanup 2026-12)".
 A placeholder is the hub's statement, not a signed event: the web shows it like an unverifiable item, never as content.
 
-**Open for the owner.**
-The reading of „heutige Kürzungsgrenze“ as one bound of 8192 bytes of sealed content for all four kinds (option A of the owner question, kept until the owner decides).
+**Confirmed by the owner.**
+The class uses one bound of 8192 bytes of sealed content for all four kinds, the reading of „heutige Kürzungsgrenze“ as option A.
+The owner confirmed it on 2026-12-15 („Keep 8192 bytes (A)“) and again on 2026-12-16 („Die Grössengrenze bleibt A (8192 Byte)“).
 It removes `session.tool` and `workvm.run` events that were within today's (or, for runs, the former) character cap but above 8192 sealed bytes, and it keeps smaller events that still carried content.
-Alternatives: a bound per kind (for example the sealed upper bound of the character cap for `session.tool`, about 148 KB, and a small one for `workvm.run`), or every event of the four kinds of before 2026-12-14 whatever its size.
-A per-kind value replaces the constant in `hub.event_contents_2026_12` and `contents.CAP_BYTES` with a new migration.
+The alternatives were not chosen: a bound per kind (for example the sealed upper bound of the character cap for `session.tool`, about 148 KB, and a small one for `workvm.run`), or every event of the four kinds of before 2026-12-14 whatever its size.
