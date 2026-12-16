@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -28,7 +29,7 @@ import psycopg
 import pytest
 
 from agent_hub.db import migrate
-from agent_hub.sessions import prompts
+from agent_hub.sessions import jobs, prompts
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.tasks.support import Desk
 
@@ -97,9 +98,7 @@ def _task(rng: random.Random, history: History, since: datetime) -> None:
         if rng.random() < 0.25:
             history.refusals.append((task, session, start + timedelta(seconds=rng.randint(0, span))))
         redeliver = rng.choice(task_prompts) if task_prompts and rng.random() < 0.2 else None
-        history.sessions.append(
-            {"id": session, "task": task, "created": start, "state": state, "redeliver": redeliver}
-        )
+        history.sessions.append({"id": session, "task": task, "created": start, "state": state, "redeliver": redeliver})
         latest = end + timedelta(seconds=180)
         history.latest = latest if history.latest is None else max(history.latest, latest)
     for event in task_prompts:
@@ -295,6 +294,36 @@ def test_the_routing_from_the_starts_routes_like_the_full_routing(
         assert _same(writer, history.tasks) == len(history.sessions)
 
 
+@pytest.mark.parametrize("histories", SEEDS[:2], indirect=True)
+def test_the_job_stores_the_starts_of_the_tasks_with_a_live_session(
+    migrated_db: HubDatabase,
+    histories: tuple[random.Random, History],
+    hub_pool: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`prompts.route_starts` walks the tasks with a main session that has not ended in passes of `BATCH`, from its
+    cursor on and around again: after one round every start of these tasks is stored, the other tasks get none, and a
+    second round stores nothing."""
+    _rng, history = histories
+    assert history.latest is not None
+    now = history.latest + timedelta(hours=1)
+    monkeypatch.setattr(jobs, "BATCH", 7)
+    monkeypatch.setattr(jobs._Cursor, "last", jobs._FIRST)
+    context = SimpleNamespace(pool=hub_pool, clock=lambda: now)
+    live = sorted({row["task"] for row in history.sessions if row["state"] not in ("stopped", "failed")})
+    rounds = len(live) // jobs.BATCH + 1
+    stored = sum(jobs.route_starts_pass(context) for _ in range(rounds))
+    assert jobs._Cursor.last == jobs._FIRST
+    with migrated_db.connect(migrated_db.writer_role) as writer:
+        assert stored == len(_starts(writer))
+        assert prompts.record_starts(writer, live, now) == 0
+        others = [task for task in history.tasks if task not in live]
+        tasks = {str(row[0]) for row in writer.execute("SELECT DISTINCT task_id FROM hub.prompt_route_start")}
+        assert tasks.isdisjoint(str(task) for task in others)
+        writer.rollback()
+    assert sum(jobs.route_starts_pass(context) for _ in range(rounds)) == 0
+
+
 def _backfill() -> str:
     """The backfill statement of the migration (the starts after a failed session whose next one takes nothing over)."""
     text = Path(migrate.__file__).with_name("migrations").joinpath(f"{MIGRATION}.sql").read_text(encoding="utf-8")
@@ -347,9 +376,7 @@ def test_the_hub_stores_a_start_after_an_end_that_hands_nothing_on(desk: Desk) -
     third = desk.prompt(desk.scene.writer, task).json()["session_id"]
     assert _start_rows(desk, task) == [second, third]
     with desk.hub.pool.connection() as connection:
-        assert prompts.routing_of(connection, [third]) == {
-            third: prompts.routing(connection, [task])[third]
-        }
+        assert prompts.routing_of(connection, [third]) == {third: prompts.routing(connection, [task])[third]}
 
 
 def test_a_carry_over_is_no_start(desk: Desk) -> None:
@@ -360,9 +387,7 @@ def test_a_carry_over_is_no_start(desk: Desk) -> None:
     desk.prompt(desk.scene.writer, task)
     desk.hub.clock.advance(1)
     desk.transition(first, "stopped")
-    following = desk.rows(
-        "SELECT id FROM hub.session WHERE task_id = %s AND depth = 0 AND id <> %s", task, first
-    )
+    following = desk.rows("SELECT id FROM hub.session WHERE task_id = %s AND depth = 0 AND id <> %s", task, first)
     assert len(following) == 1
     assert _start_rows(desk, task) == []
     with desk.hub.pool.connection() as connection:

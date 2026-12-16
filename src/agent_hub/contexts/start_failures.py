@@ -42,8 +42,8 @@ newer and offered as usual - also to the platform's attempt that pinned the over
 
 from __future__ import annotations
 
-from datetime import datetime
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
