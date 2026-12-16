@@ -92,7 +92,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
-    RELEASE_GATE_FILE: "30eebc7ef286beb69d12bb9501c6b746257c2863b43234a436ec8bd53ed8d9fd",
+    RELEASE_GATE_FILE: "192a840ef61255f6e09b85527d94f72b974881de45c0fa4ae170135bb2632190",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -112,7 +112,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "1fd67507bca8abb19f8cc901b183dc3cef220ec04f34a0686ccded197f24e6fc",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "9e2f1a0f24beb677d8a08b8bc5f0bc9abffdf7f916acc828bf98b596580bbad3",
+    f"{WF}{RELEASE_GATE_FILE}": "1b2eb1f8f43f0ad95e8658a4802d1b84ea87afea884aa289b3d3c5dc3ef9d0da",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -200,6 +200,10 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     # the gate has no group, so no concurrency cancels it: a skipped run of an ordinary comment must not replace a
     # waiting gate run
     GATE_FILE: None,
+    # the release gate has no group either: a superseded run that GitHub cancels would leave a cancelled, red check run
+    # on the newest commit (the owner's words of 2026-12-16: "auf dem neusten commit, da verlange ich grüne ci"); its
+    # script keeps the order itself and a superseded run ends green
+    RELEASE_GATE_FILE: None,
 }
 """Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
 pending run: `cancel-in-progress: false` keeps a release step in progress from being cancelled, while a
@@ -252,23 +256,6 @@ no status context's name: a skipped check run named `release gate` would satisfy
 A record comment on a pull request into
 develop takes a runner for seconds: the script judges the open release pull request again through the API (a stated
 deviation of ADR-902 like the gate's own review comments: it reads, builds nothing)."""
-RELEASE_GATE_GROUP = (
-    "${{ github.workflow }}-${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || "
-    "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
-    "github.head_ref == 'staging' && github.base_ref == 'main') || "
-    "(github.event_name == 'issue_comment' && github.event.issue.pull_request && "
-    "(contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || "
-    "contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 '))) || "
-    "(github.event_name == 'workflow_run' && "
-    "github.event.workflow_run.head_repository.full_name == github.repository && "
-    "github.event.workflow_run.head_branch == 'staging')) && "
-    "(github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'release') || "
-    "format('none-{0}', github.run_id) }}"
-)
-"""The release gate's exact group: the `pull_request` runs of a pull request in `pr-<number>` (the run main's ruleset
-requires; a newer head cancels the older head's run, and no comment or suite run ever cancels it), every other judging
-run in `release` (each judges the open release pull request as it is now, so the newest judges last), every run whose
-job is skipped in a group of its own, so it never cancels a judgement."""
 RELEASE_GATE_FOLLOWS = [
     "platform-static",
     "platform-pr-check",
@@ -322,6 +309,12 @@ TOOLS = re.compile(r"(?:^|[\s;&|(`])(?:npm|npx|node|pip3?|pytest|make|docker|pyt
 """What a control step may not call: a build, a test or a container."""
 STARTS = re.compile(r"gh\s+workflow\s+run|/dispatches\b|gh\s+run\s+rerun|/rerun\b")
 """A step that starts another workflow run."""
+RELEASE_GATE_STARTS = frozenset({f"{RELEASE_GATE_FILE}/gate"})
+"""The one control job that starts workflow runs: the release gate dispatches each heavy suite that has no counted run
+at the newest staging head, once per head (owner's words of 2026-12-16, overriding ADR-863 and ADR-902 for that head:
+"das scheint mir ein fehler zu sein" on suites that wait for a person to start them). Its script is pinned by
+`CONTROL_PINS` and `CONTROL_FILE_PINS`, and `tests/platform/test_release_gate.py` runs it and proves that it dispatches
+only on staging and only what is missing."""
 HEAVY_COMMAND = re.compile(
     r"\bpytest\b|python3?\s+-m\s+pytest|agent_ci_check\.py\s+(?:platform|legacy|web)\b|test:e2e|playwright\s+test"
     r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web(?!-check\b))\S*"
@@ -512,8 +505,6 @@ def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -
         # in its caller's group; one with an automatic trigger next to `workflow_call` needs its own
         if name in LIGHT_FILES:
             want = light_group(data)
-        elif name == RELEASE_GATE_FILE:
-            want = RELEASE_GATE_GROUP
         elif "pull_request" in on or "pull_request_target" in on:
             want = GROUP
         else:
@@ -693,14 +684,13 @@ def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer
     trigger = triggers(data)["pull_request"]
     assert not {"paths", "paths-ignore"} & set(trigger)
     assert "synchronize" in trigger["types"]
+    if name == RELEASE_GATE_FILE:
+        # the release gate has no group (`SERIALIZED_GROUPS`): its script keeps the order of its runs, and a run that
+        # finds a newer judging run ends green instead of being cancelled (`tests/platform/test_release_gate.py`)
+        assert "concurrency" not in data
+        return
     group = _group(data) or ""
-    # the release gate keys every judging run by the constant `release` (each judges the open release pull request as
-    # it is now), which is the same for every commit as well
-    assert (
-        "github.event.pull_request.number" in group
-        or group == normal(light_group(data))
-        or (name == RELEASE_GATE_FILE and group == normal(RELEASE_GATE_GROUP))
-    )
+    assert "github.event.pull_request.number" in group or group == normal(light_group(data))
     assert "github.sha" not in group
     assert "head.sha" not in group
     assert data["concurrency"]["cancel-in-progress"] is True
@@ -1041,8 +1031,10 @@ def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, au
         "github.event_name == 'workflow_dispatch'",
         "github.event_name != 'push'" if automatic == {"push"} else "-",
     )
-    # the gate's dispatch is its purpose, pinned by `_gate_breaches`; every other automatic job starts no run
-    if STARTS.search(run) and not manual_only and kind != "gate":
+    # the gate's dispatch is its purpose, pinned by `_gate_breaches`; the release gate starts the heavy suites of the
+    # newest staging head (owner's words of 2026-12-16, `RELEASE_GATE_STARTS`), its step pinned by `CONTROL_PINS`;
+    # every other automatic job starts no run
+    if STARTS.search(run) and not manual_only and kind != "gate" and where not in RELEASE_GATE_STARTS:
         found.append(f"{where}: a step starts another workflow run")
     if "/.github/workflows/" in uses and not _light_workflow(uses):
         found.append(f"{where}: a step uses the workflow {uses}")

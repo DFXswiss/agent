@@ -137,17 +137,44 @@ So, in every core repository with a release gate:
   is named apart from every status context (`release gate run`), since a skipped check run of a status context's name
   would count for that required status.
 - Each item is a commit status of its own on the head, linked to its deciding run: `release gate / <suite>` per heavy
-  suite (`pending` while not started, with the command that starts it, `pending` while running, `success` when its
-  newest run and every job of it succeeded, `failure` otherwise), `release gate / release review` and
-  `release gate / Cloudflare security review` (`pending` while not recorded, `success` when passed, `failure` on a
-  `fail` record or a blocked entry).
+  suite (`pending` while not started, `pending` while running, `success` when its newest run and every job of it
+  succeeded, `failure` otherwise), `release gate / release review` and `release gate / Cloudflare security review`
+  (`pending` while not recorded, `success` when passed, `failure` on a `fail` record or a blocked entry).
 - The overall `release gate` is `success` only when every item is `success`, `failure` when any item is `failure`,
   else `pending`; it is the status `main` requires.
-- The release pull request's own required run of the gate is green only on `success`, red only on `failure`, and
-  cancels itself while the gate is `pending` (neither green nor red); a person re-runs it once everything is in.
-- The other runs only post statuses, and only those that changed.
+- Every run of the gate posts only the statuses that changed (section 8 for the required run).
 
 The conditions of section 4 are unchanged; only what the gate shows, and when, changes.
+
+### 8. Amendment of 2026-12-16: green CI on the newest commit, the suites start by themselves
+
+The owner's words of 2026-12-16, in order:
+
+- "Der neuere Lauf wartet, statt den älteren abzubrechen, das wäre falsch, veraltete läufe brechen wir ab, aber auf dem neusten commit, da verlange ich grüne ci"
+- "das muss wo immer möglich immer auf github laufen, Minuten auf 0 gilt nur für privat repos"
+- on the gate showing "not started - start by hand" for the four heavy suites and "not recorded yet" for both records: "das scheint mir ein fehler zu sein"
+- on the required run of the release pull request: "c" - the required run always ends green, and the merge into `main` is held by the status `release gate` alone, accepted only from the gate workflow's source GitHub Actions.
+
+Observed: on the staging head 6a6c2fdc the required run of DFXswiss/agent#1434 cancelled itself while the gate was
+`pending` and left the only red check of the commit; on the develop head 52986222 three gate runs that GitHub's
+concurrency cancelled as superseded stood as cancelled checks.
+
+So, overriding ADR-863 and ADR-902 for the newest staging head and the sentences of section 7 they replace:
+
+- The gate starts the heavy suites: every judging run dispatches, on GitHub Actions with the workflow token, each heavy
+  suite that has no counted run at the newest staging head, once per head; a newer head gets its own runs, and the
+  older head's run is cancelled by the newer run of the same suite.
+- The required run of the release pull request judges and posts like every other run and ends green; only a run that
+  breaks ends red.
+  It never cancels itself.
+- No run of the gate is in a shared concurrency group, so GitHub cancels none; the gate's script keeps the order: a
+  run waits for older judging runs, and a run that finds a newer judging run ends green as superseded.
+- The ruleset of `main` requires the status `release gate` from the source GitHub Actions; an admin sets that source.
+  A workflow a branch adds with `statuses: write` posts from the same source, so the status stays forgeable as the
+  gate's header says; "Require workflows to pass" for this file no longer holds the merge by the run's conclusion.
+- A record still needs a comment of a GitHub user of type User with write access whom an admin lists in
+  `A38_RELEASE_RECORDERS`; an App cannot post one, so the platform posts records only through such a listed user
+  account.
 
 ## Consequences
 
