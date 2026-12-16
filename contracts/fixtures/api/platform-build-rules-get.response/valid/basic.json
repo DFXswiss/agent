@@ -4,6 +4,7 @@
       "id": "01a27e33-0000-7000-8000-0000000000c3",
       "version": 1,
       "label": "example-api-beta",
+      "removed": false,
       "rule": {
         "task": "01a27e33-0000-7000-8000-0000000000e1",
         "repo": "example-org/example-api",
@@ -23,6 +24,7 @@
       "id": "01a27e33-0000-7000-8000-0000000000c4",
       "version": 1,
       "label": "example-api-beta",
+      "removed": true,
       "rule": null,
       "created_at": "2026-12-16T10:00:00.000Z",
       "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"

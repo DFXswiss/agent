@@ -997,8 +997,8 @@ class Estate:
             ),
             # a root-signed build rule of the image builds (ADR-538 section 4c): hub-wide, in clear
             (
-                "INSERT INTO hub.build_rule (id, version, label, rule, created_at, sig, stored_at)"
-                " VALUES (%s, 1, 'api-beta', NULL, %s, %s, %s)",
+                "INSERT INTO hub.build_rule (id, version, label, removed, rule, created_at, sig, stored_at)"
+                " VALUES (%s, 1, 'api-beta', true, NULL, %s, %s, %s)",
                 (new_id(), now, secrets.token_bytes(64), now),
             ),
             # the boot key of the org's session and a grant of the central model relay sealed to it (ADR-538 3a)

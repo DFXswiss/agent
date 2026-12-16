@@ -10,7 +10,7 @@
 --
 -- The build rules name no secret: the hub schedules the builds (rule E-88), so it stores them in clear.
 -- `build_rule` holds one version of one rule per row (`agent_hub.central.buildrule`, 04-crypto.md section 4.15i):
--- `rule` the rule's JSON, or NULL once the operator removed it; `sig` the platform root's signature over the fields,
+-- `rule` the rule's JSON, or NULL for a version with `removed`, which ends the rule; `sig` the platform root's signature over the fields,
 -- so neither the hub nor anyone else names what is built or where it is pushed. Appended, never changed or deleted
 -- (E-66); the newest version of a rule counts.
 --
@@ -25,11 +25,13 @@ CREATE TABLE hub.build_rule (
   id         uuid        NOT NULL,
   version    integer     NOT NULL CHECK (version >= 1),
   label      text        NOT NULL CHECK (label ~ '^[A-Za-z0-9._-]+$' AND length(label) <= 64),
+  removed    boolean     NOT NULL,
   rule       jsonb,
   created_at timestamptz NOT NULL,
   sig        bytea       NOT NULL CHECK (octet_length(sig) = 64),
   stored_at  timestamptz NOT NULL,
-  PRIMARY KEY (id, version)
+  PRIMARY KEY (id, version),
+  CHECK (removed = (rule IS NULL))
 );
 
 REVOKE ALL ON hub.build_rule FROM PUBLIC;

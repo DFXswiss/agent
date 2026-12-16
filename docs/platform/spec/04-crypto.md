@@ -1453,8 +1453,9 @@ A runner device hands each row of `runner.github_minted` - the owner and the SHA
 A build rule of the image builds of branch heads, signed by the platform root and stored in clear at the hub, which schedules the builds (rule E-88); it names no secret, so it is no central secret (`agent_hub.central.buildrule`, copied to the runner as `agent_runner.crypto.centralsecrets.buildrule`).
 
 - **Fields.**
-  `{created_at, id, label, rule, version}`: `id` a UUIDv7 of the rule, the same for its versions; `label` the operator's name of it, `[A-Za-z0-9._-]{1,64}`, held by one rule in force at a time; `version` from 1; `created_at` a time of §1.
-  `rule` is `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`, or null for a removed rule; `task` (a UUIDv7) names the repository's fixed task, which the build VM belongs to and is billed to; `app` names the `github_app` and `registry` the `registry_token` central secret (§4.15e).
+  `{created_at, id, label, removed, rule, version}`: `id` a UUIDv7 of the rule, the same for its versions; `label` the operator's name of it, `[A-Za-z0-9._-]{1,64}`, held by one rule in force at a time; `version` from 1; `created_at` a time of §1.
+  `removed` is a boolean: true for the version that ends the rule (`--remove`, ADR-538 §4c point 1), whose `rule` is then null.
+  For every other version `removed` is false and `rule` is `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`; `task` (a UUIDv7) names the repository's fixed task, which the build VM belongs to and is billed to; `app` names the `github_app` and `registry` the `registry_token` central secret (§4.15e).
   Anything else is `header_invalid`.
 - **Signature.**
   Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`, beside the fields as `sig`.

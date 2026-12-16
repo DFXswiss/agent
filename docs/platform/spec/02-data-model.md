@@ -1344,7 +1344,7 @@ the column, so the migration writes no history row) keep every overwritten value
   - Kinds of the image builds: `registry_token` and `github_app` (ADR-538 §4c, hub migration `20261216102453_central_build_records`)
   - Notes: the operator's secrets sealed to the central executors (ADR-538 §5; 04-crypto.md §4.15e): one row per version and recipient, ciphertext only, signed by the root; appended, never changed or deleted (E-66); the newest version of a secret counts (`agent_hub.central.secrets`)
 - Table: `build_rule`
-  - Columns: PK (`id`, `version`), `label`, `rule` jsonb (null: the rule was removed), `created_at`, `sig` bytea (64 bytes), `stored_at`; writer grants SELECT, INSERT (hub migration `20261216102453_central_build_records`)
+  - Columns: PK (`id`, `version`), `label`, `removed` boolean (true: the version that ends the rule), `rule` jsonb (null exactly when `removed`), `created_at`, `sig` bytea (64 bytes), `stored_at`; writer grants SELECT, INSERT (hub migration `20261216102453_central_build_records`)
   - Notes: the operator's build rules of the image builds (ADR-538 §4c; 04-crypto.md §4.15i), in clear because the hub schedules the builds (E-88), each version signed by the root; appended, never changed or deleted (E-66); the newest version of a rule counts (`agent_hub.central.build_rules`)
 - Table: `relay_key`
   - Columns: PK `id` bigserial, `session_id` → `session`, `device_id`, `boot_key` bytea (32 bytes), `reported_at`; writer grants SELECT, INSERT (hub migration `20261212130513_relay_grants`)

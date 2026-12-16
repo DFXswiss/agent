@@ -786,6 +786,7 @@ def put_build_rule(operator: Operator, args: argparse.Namespace, out: TextIO) ->
         "created_at": entry_time(operator.clock()),
         "id": str(own["id"]) if own is not None else uuid7(),
         "label": args.label,
+        "removed": rule is None,
         "rule": rule,
         "version": int(own["version"]) + 1 if own is not None else 1,
     }

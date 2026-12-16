@@ -2568,11 +2568,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", B),
         ("created_at", TS),
     ],
-    # the root-signed build rules of the image builds (ADR-538 section 4c, migration 20261216102453_central_build_records)
+    # the root-signed build rules of the image builds (ADR-538 section 4c,
+    # migration 20261216102453_central_build_records)
     "build_rule": [
         ("id", U),
         ("version", INT),
         ("label", T),
+        ("removed", BOOL),
         ("rule", J),
         ("created_at", TS),
         ("sig", B),

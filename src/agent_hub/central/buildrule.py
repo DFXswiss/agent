@@ -5,11 +5,12 @@ A build rule names no secret, so it is no central secret: it is stored in clear 
 (rule E-88, ADR-1316 P11b), and signed by the platform root, so neither the hub nor anyone else can name what is built
 or where it is pushed. A **build rule item** is one version of one rule:
 
-- fields `{created_at, id, label, rule, version}`: `id` a UUIDv7 of the rule (the same for every version), `label` the
-  operator's name of it (`LABEL_RE`, one rule per label), `version` from 1, `created_at` a time of 04-crypto.md
-  section 1, and `rule` either `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`
-  (`RULE_NAMES`; `task` the repository's fixed task, a UUIDv7, which the build VM belongs to and is billed to) or null
-  once the operator removed the rule;
+- fields `{created_at, id, label, removed, rule, version}`: `id` a UUIDv7 of the rule (the same for every version),
+  `label` the operator's name of it (`LABEL_RE`, one rule per label), `version` from 1, `created_at` a time of
+  04-crypto.md section 1; `removed` is true exactly for the version that ends the rule (ADR-538 section 4c point 1),
+  whose `rule` is null, and false for every other version, whose `rule` is
+  `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}` (`RULE_NAMES`; `task` the
+  repository's fixed task, a UUIDv7, which the build VM belongs to and is billed to);
 - `sig` = Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`.
 
 `rule_refusal` is the one check of a rule's content: the operator CLI applies it before it signs, the hub before it
@@ -35,7 +36,7 @@ from agent_hub.crypto.ids import is_uuid7
 from agent_hub.crypto.keys import ed25519_sign, ed25519_verify_b64u
 
 LABEL_SIG = b"build-rule-sig\x00"
-FIELD_NAMES = frozenset({"created_at", "id", "label", "rule", "version"})
+FIELD_NAMES = frozenset({"created_at", "id", "label", "removed", "rule", "version"})
 ITEM_NAMES = FIELD_NAMES | {"sig"}
 LABEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
@@ -162,7 +163,10 @@ def check_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
         fail("header_invalid")
     if not isinstance(fields["id"], str) or not is_uuid7(fields["id"]) or not _matches(fields["created_at"], TIME_RE):
         fail("header_invalid")
-    if fields["rule"] is not None and not isinstance(fields["rule"], Mapping):
+    removed, rule = fields["removed"], fields["rule"]
+    if not isinstance(removed, bool) or (rule is None) != removed:
+        fail("header_invalid")
+    if rule is not None and not isinstance(rule, Mapping):
         fail("header_invalid")
     return dict(fields)
 

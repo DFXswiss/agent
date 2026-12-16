@@ -257,10 +257,15 @@ Paste the token, press Enter, then Ctrl-D.
 - Check: the command prints `secret registry_token registry-1.docker.io version <n>: <executor id>:stored` for every central executor; a refusal names its code (`secret_invalid`, `body_invalid`, `name_invalid`, `no_central_executor`).
 - Way back: the same command with `--remove` in place of `--file -` (a new version without the token), and the token revoked at the registry.
 
-**2. The GitHub App of the image builds and its key.**
+**2. The GitHub App of the image builds.**
 The builds use a dedicated GitHub App of their own, never the App "agent CI" of the CI controller: its key can read the code of the build rules' repositories and nothing else.
-Create it from a manifest in the organization of the repositories (**Settings → Developer settings → GitHub Apps → New GitHub App**, or `POST https://github.com/organizations/<org>/settings/apps/new` with the manifest) with these repository permissions only: **Contents: Read-only** and **Metadata: Read-only**, no webhook, no event, no other permission.
-Install it with **Only select repositories** on exactly the repositories the build rules name, and on no other.
+An owner of the GitHub organization of the repositories creates it from a manifest (**Settings → Developer settings → GitHub Apps → New GitHub App**, or `POST https://github.com/organizations/<org>/settings/apps/new` with the manifest).
+- Permissions: the repository permissions **Contents: Read-only** and **Metadata: Read-only** only, no organization or account permission, no webhook, no event; installable only on this account.
+- Installation: **Install App** with **Only select repositories**, exactly the repositories the build rules name and no other; a later rule on another repository adds that repository to the installation first.
+- Check: the App's page shows only those two permissions, and its installation lists only those repositories.
+- Way back: remove a repository from the installation (its rules then build nothing), or uninstall and delete the App at GitHub, which ends every key of it.
+
+**3. The key of that App.**
 Generate a private key for the central executor in the App's settings (**Private keys → Generate a private key**); the executor reads only the head and the tarball of a rule's branch with it, through installation tokens narrowed to the rule's repository.
 Never move the key file of a pool device, which stays where it is until the strip deletes it at GitHub (ADR-538 section 6).
 
@@ -271,9 +276,15 @@ agent-hub platform secret --key-file <root key file> --hub <hub> --kind github-a
 
 Paste the key in PEM form, then Ctrl-D, or name the downloaded file with `--file <path>` and delete the file afterwards.
 - Check: `secret github_app <app slug> version <n>: <executor id>:stored`.
-- Way back: the same command with `--remove` in place of `--file`, and the key deleted at GitHub.
+- Way back: the same command with `--remove` in place of `--file`, and the key deleted in the App's settings at GitHub.
 
-**3. A build rule.**
+**4. The hub's read-only App on the rules' repositories.**
+The hub reads the head of every rule's branch with its own read-only GitHub App ([hub-operation.md §2.1](hub-operation.md#21-the-reader-of-the-core-repositories-pull-requests-adr-1137-rule-e-83), ADR-1137), never with the App of step 2.
+An owner of the GitHub organization adds every repository a build rule names to that App's installation (**Settings → GitHub Apps → the hub's App → Configure → Repository access**, **Only select repositories**); it needs no permission beyond the ones it has.
+- Check: the installation lists the repository; once a rule exists, the hub shows the head of the rule's branch, and a repository it cannot read is shown with GitHub's error and builds nothing.
+- Way back: remove the repository from the installation, unless the hub reads it for another reason (a core repository of `docs/a38.md` stays); the rule's builds then stop with GitHub's error until the rule is removed (step 5).
+
+**5. A build rule.**
 
 ```sh
 agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <label> --task <fixed task id> \
@@ -291,7 +302,7 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
   - `task_unknown` (the hub only): the hub knows no task `--task`, the repository's fixed task the build VM belongs to and is billed to.
 - Defaults: `--timeout-seconds` 3600, `--max-bytes` 8 GiB.
 - Check: the command prints `build-rule <label> version <n>: stored`; a refusal prints `refused (<code>)` and ends with exit status 1.
-- Way back: the same command with `--label <label> --remove` and no other option (a new version with `rule` null).
+- Way back: the same command with `--label <label> --remove` and no other option: a new version with `removed`, which ends the rule; the channel tag stays on the last image pushed.
 
 **Check of the whole.**
 `agent-hub platform central` lists the valid central executors; every one of them must appear in the line of each `secret` command.

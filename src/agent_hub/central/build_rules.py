@@ -10,9 +10,9 @@ platform root signs every version, so the hub cannot name what is built or where
   (`buildrule.rule_refusal`) or that conflicts with another rule in force (`buildrule.conflict`, one image and tag
   once, one image from one repository only, one branch of a repository once), or a label another rule in force
   holds (`label_taken`), or whose fixed task the hub does not know (`task_unknown`), is `refused` with its
-  `reason`. Rows are appended and never changed or deleted (E-66); the
-  newest version of a rule counts, and a version with `rule` null removes it. One store at a time takes the hub's lock
-  of the build rules (`LOCK`), so two operators' writes cannot both pass the check across the rules.
+  `reason`. Rows are appended and never changed or deleted (E-66); the newest version of a rule counts, and a version
+  with `removed` (its `rule` null) ends it. One store at a time takes the hub's lock of the build rules (`LOCK`), so
+  two operators' writes cannot both pass the check across the rules.
 - **Listing** (`listing`, `GET /v1/platform/build-rules`, root): the newest version of every rule, removed ones
   included, as the signed items, so the operator CLI renews a rule under its ID and checks across the rules before it
   signs, and anyone can check the root's signature.
@@ -44,12 +44,13 @@ LOCK = 538_0004
 """The transaction lock of the build rules (`store`)."""
 
 NEWEST = (
-    "SELECT DISTINCT ON (id) id, version, label, rule, created_at, sig FROM hub.build_rule ORDER BY id, version DESC"
+    "SELECT DISTINCT ON (id) id, version, label, removed, rule, created_at, sig FROM hub.build_rule"
+    " ORDER BY id, version DESC"
 )
-ROW = "SELECT label, rule, created_at, sig FROM hub.build_rule WHERE id = %s AND version = %s"
+ROW = "SELECT label, removed, rule, sig FROM hub.build_rule WHERE id = %s AND version = %s"
 INSERT = (
-    "INSERT INTO hub.build_rule (id, version, label, rule, created_at, sig, stored_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+    "INSERT INTO hub.build_rule (id, version, label, removed, rule, created_at, sig, stored_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
 )
 
 
@@ -62,9 +63,10 @@ def _item(row: tuple[Any, ...]) -> dict[str, Any]:
         "id": str(row[0]),
         "version": int(row[1]),
         "label": row[2],
-        "rule": row[3],
-        "created_at": _time(cast(datetime, row[4])),
-        "sig": b64u_encode(bytes(row[5])),
+        "removed": bool(row[3]),
+        "rule": row[4],
+        "created_at": _time(cast(datetime, row[5])),
+        "sig": b64u_encode(bytes(row[6])),
     }
 
 
@@ -80,11 +82,11 @@ def _audit(connection: Connection, now: datetime, result: str, version: int) -> 
 
 def _refusal(connection: Connection, checked: Mapping[str, Any], newest: list[dict[str, Any]]) -> str | None:
     """Why a rule in force cannot be stored (module docstring), None when it may."""
-    rule = checked["rule"]
-    if rule is None:
+    if checked["removed"]:
         return None
+    rule = checked["rule"]
     reason = buildrule.rule_refusal(rule, vm_size.ALL_SIZES)
-    others = [item for item in newest if item["id"] != checked["id"] and item["rule"] is not None]
+    others = [item for item in newest if item["id"] != checked["id"] and not item["removed"]]
     if reason is None and any(item["label"] == checked["label"] for item in others):
         reason = LABEL_TAKEN
     if reason is None and connection.execute(TASK, (rule["task"],)).fetchone() is None:
@@ -104,7 +106,8 @@ def store(connection: Connection, root_key: bytes, item: Mapping[str, Any], now:
     current = next((found for found in newest if found["id"] == checked["id"]), None)
     found = connection.execute(ROW, (checked["id"], checked["version"])).fetchone()
     if found is not None:
-        same = (found[0], found[1], bytes(found[3])) == (checked["label"], checked["rule"], b64u_decode(checked["sig"]))
+        stored = (found[0], found[1], found[2], bytes(found[3]))
+        same = stored == (checked["label"], checked["removed"], checked["rule"], b64u_decode(checked["sig"]))
         answer["result"] = KEPT if same else CONFLICT
     elif current is not None and checked["version"] < current["version"]:
         answer["result"] = STALE
@@ -112,8 +115,9 @@ def store(connection: Connection, root_key: bytes, item: Mapping[str, Any], now:
         answer.update({"result": REFUSED, "reason": reason})
     else:
         created = datetime.fromisoformat(checked["created_at"].replace("Z", "+00:00"))
-        rule = None if checked["rule"] is None else Jsonb(checked["rule"])
-        row = (checked["id"], checked["version"], checked["label"], rule, created, b64u_decode(checked["sig"]), now)
+        rule = None if checked["removed"] else Jsonb(checked["rule"])
+        sig = b64u_decode(checked["sig"])
+        row = (checked["id"], checked["version"], checked["label"], checked["removed"], rule, created, sig, now)
         connection.execute(INSERT, row)
         answer["result"] = STORED
     if answer["result"] == STORED:

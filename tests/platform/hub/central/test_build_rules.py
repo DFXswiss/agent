@@ -45,8 +45,9 @@ RULE = {
 
 
 def fields(rule: dict[str, Any] | None = RULE, **over: Any) -> dict[str, Any]:
-    """The fields of a version of the rule; `rule` None is its removal."""
-    found = {"created_at": "2026-12-16T10:00:00.000Z", "id": RULE_ID, "label": "api-beta", "rule": rule, "version": 1}
+    """The fields of a version of the rule; `rule` None is its removal (`removed`)."""
+    found = {"created_at": "2026-12-16T10:00:00.000Z", "id": RULE_ID, "label": "api-beta", "removed": rule is None}
+    found.update({"rule": rule, "version": 1})
     found.update(over)
     return found
 
@@ -132,7 +133,7 @@ def test_the_signature_and_the_form_of_an_item() -> None:
     assert buildrule.verify(root_public(), item) == item
     assert executor_rule.verify(root_public(), item) == item  # the executor verifies with its copy
     removed = signed(None, version=2)
-    assert buildrule.verify(root_public(), removed)["rule"] is None
+    assert (buildrule.verify(root_public(), removed)["removed"], removed["rule"]) == (True, None)
     with pytest.raises(CryptoError) as refused:
         buildrule.verify(root_public(), {**item, "rule": {**RULE, "tag": "stg"}})  # the hub cannot change a rule
     assert refused.value.code == "signature_invalid"
@@ -149,6 +150,9 @@ def test_the_signature_and_the_form_of_an_item() -> None:
         {"id": "x"},
         {"created_at": "now"},
         {"rule": "x"},
+        {"removed": True},  # a removal holds no rule
+        {"rule": None},  # a rule in force holds one
+        {"removed": "no"},
     ):
         with pytest.raises(CryptoError):
             buildrule.sign(root_private_key(), {**fields(), **over})
@@ -208,7 +212,7 @@ def test_the_hub_stores_rules_and_refuses_what_does_not_fit(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection:
         listing = build_rules.listing(connection)["rules"]
         rows = connection.execute("SELECT count(*) FROM hub.build_rule").fetchone()
-    assert [(item["label"], item["version"], item["rule"] is None) for item in listing] == [
+    assert [(item["label"], item["version"], item["removed"]) for item in listing] == [
         ("api-beta", 3, True),
         ("api-beta", 1, False),
         ("api-stg", 1, False),
@@ -283,7 +287,7 @@ def test_the_operator_signs_a_rule_and_removes_it(desk: Desk) -> None:
     assert operator.posted[1]["item"]["rule"]["max_bytes"] == buildrule.MAX_BYTES_DEFAULT
     removing = rule_args(remove=True, **dict.fromkeys(RULE))
     cli.put_build_rule(operator, removing, out)  # type: ignore[arg-type]
-    assert operator.posted[2]["item"]["rule"] is None
+    assert (operator.posted[2]["item"]["removed"], operator.posted[2]["item"]["rule"]) == (True, None)
     assert operator.posted[2]["item"]["version"] == 2  # renewed under the rule's ID
     assert operator.posted[2]["item"]["id"] == operator.posted[0]["item"]["id"]
 

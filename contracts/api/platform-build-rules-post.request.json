@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-build-rules-post.request.json",
   "title": "POST /v1/platform/build-rules request",
-  "description": "One version of a build rule of the image builds, signed by the platform root (03-api.md section 4.16a, ADR-538 section 4c point 1, 04-crypto.md section 4.15i); rule null removes the rule.",
+  "description": "One version of a build rule of the image builds, signed by the platform root (03-api.md section 4.16a, ADR-538 section 4c point 1, 04-crypto.md section 4.15i); removed true (and rule null) ends the rule.",
   "type": "object",
   "properties": {
     "item": {
@@ -89,6 +89,9 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9._-]{1,64}$"
         },
+        "removed": {
+          "type": "boolean"
+        },
         "rule": {
           "oneOf": [
             {
@@ -111,6 +114,7 @@
         "id",
         "version",
         "label",
+        "removed",
         "rule",
         "created_at",
         "sig"

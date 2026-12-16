@@ -48,7 +48,7 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from agent_hub.central import build_rules, minted, relay, renewals, secrets, store, transfers
 from agent_hub.db.pool import transaction
@@ -248,6 +248,7 @@ class BuildRuleItem(Closed):
     id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     version: Annotated[StrictInt, Field(ge=1, le=2**31 - 1)]
     label: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
+    removed: StrictBool
     rule: BuildRuleBody | None
     created_at: Annotated[StrictStr, Field(pattern=TIME_PATTERN)]
     sig: Annotated[StrictStr, Field(pattern=SECRET_SIG_PATTERN)]

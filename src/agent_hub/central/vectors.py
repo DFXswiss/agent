@@ -129,10 +129,11 @@ def build_rules() -> dict[str, Any]:
         "created_at": "2026-12-16T10:00:00.000Z",
         "id": "01a27e33-0000-7000-8000-0000000000c3",
         "label": "example-api-beta",
+        "removed": False,
         "rule": RULE,
         "version": 1,
     }
-    removed = {**fields, "created_at": "2026-12-16T11:00:00.000Z", "rule": None, "version": 2}
+    removed = {**fields, "created_at": "2026-12-16T11:00:00.000Z", "removed": True, "rule": None, "version": 2}
     other = {**RULE, "branch": "staging", "tag": "stg"}
     return {
         "description": (
