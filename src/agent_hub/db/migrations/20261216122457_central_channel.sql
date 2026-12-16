@@ -1,6 +1,6 @@
--- 20261216095355_central_channel: the archive channel addresses of the central executors and the lists of central api 3 (ADR-538 section 4b, step P4)
+-- 20261216122457_central_channel: the archive channel addresses of the central executors and the lists of central api 3 (ADR-538 section 4b, step P4)
 -- requires: 20261212181624_outbox_receipt_relay_key
--- requires: 20261216063512_operation_handover
+-- requires: 20261216122456_operation_handover
 --
 -- Rule E-62, ADR-538 section 4b point 3; 02-data-model.md section 2.7, 03-api.md sections 4.16a and 6.1.
 --

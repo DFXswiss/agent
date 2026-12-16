@@ -1,4 +1,4 @@
--- 20261216063512_operation_handover: the boot key and its signature a registration names with its hand-over (ADR-538 section 4b point 1)
+-- 20261216122456_operation_handover: the boot key and its signature a registration names with its hand-over (ADR-538 section 4b point 1)
 -- requires: 20261216020141_central_transfer
 --
 -- Rule E-62, ADR-538 section 4b point 1; 02-data-model.md section 2.5, 03-api.md section 8.3. A registration that hands
