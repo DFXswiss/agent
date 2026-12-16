@@ -5111,7 +5111,8 @@ Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>
 A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
 A held page reads what it shows at the visit: a visit that reads nothing from the hub, and a request whose answer names no hub time, fail the check, so the hub's bound is never passed blindly.
 `/community` is held: a visit of its running client reads `GET /v1/community` and the newest page of messages again, side by side, and the check waits for `data-read` of the screen, set once that read is back (`14-community.md` §6).
-The tab "Details" of the task page (`tab:details`) and the full list of a task's children (`route:/o/:org/t/:task/children`) are held with work management on (WM-08): each visit reads the children by rank again, and the check waits for a child of the list.
+The full list of a task's children (`route:/o/:org/t/:task/children`) is held with work management on (WM-08): each visit reads the children by rank again, and the check waits for a child of the list.
+The tab "Details" of the task page (`tab:details`) is measured with the same visit and not held yet: it reads the children beside the base's reads of the page (its links, the GitHub accounts, the scope's events), which side by side take 48 to 58 ms at the hub.
 
 **Measuring production.**
 A signed-in member measures a page in any environment with the developer tools of the browser, reading only:

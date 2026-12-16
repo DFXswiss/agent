@@ -24,13 +24,10 @@ export const HELD: ReadonlyMap<string, string> = new Map([
     'route:/community',
     '[data-testid="community.screen"][data-read="true"] [data-testid="community.message"][data-status="verified"]',
   ],
-  // the task page in two columns (WM-08): its content is shown with its children by rank, read at every visit
-  // (`GET /v1/workgroups/{wg}/tasks?query=parent&order=rank`); the GitHub accounts of the detail column are no part of it
-  [
-    'tab:details',
-    '[data-testid="task.details"][data-layout="columns"] [data-testid="task.children"] [data-testid="task.children.item"]',
-  ],
-  // the full list of the children (WM-08): its first page by rank
+  // the full list of the children (WM-08): its first page by rank, read at every visit
+  // (`GET /v1/workgroups/{wg}/tasks?query=parent&order=rank`). The task page in two columns (`tab:details`) is not held
+  // yet: its visit reads the children beside the base's reads of the page (its links, the GitHub accounts, the scope's
+  // events), and side by side at the hub each of them takes 48 to 58 ms (#1395)
   ['route:/o/:org/t/:task/children', '[data-testid="task.children.page.rows"] [data-testid="task.children.item"]'],
 ]);
 

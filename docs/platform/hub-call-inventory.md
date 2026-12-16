@@ -24,7 +24,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 19 rows - 13 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 6 that held in every measured cell.
+- Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
 - Partly measured: 5 rows.
 - Not measured: 374 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
@@ -131,24 +131,16 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 ### V12
 
-- Call: `GET /v1/workgroups/{wg}/tasks`; with `query` (`parent = <task>`) and `order=rank` it is the children of a task, the read of the task page and of its full list (WM-08).
-- Cells over 100 ms: the first requests after the hub started on a freshly restored volume data set: before #1395 1 of the first 1,000 children reads of `limit=10` (112.3 ms), after #1395 2 of them (101.8 and 108.1 ms).
-- All of them fell within the first 30 requests, while the jobs of the started hub ran (22 of the 23 requests over 50 ms of that series were requests 4 to 28).
-- Warm, every request sequential, the epic of the volume data set with 500 stories in a workgroup of 5,000 tasks, 1,000 requests each, before / after #1395: `limit=10` median 16.0 / 15.0 ms, p95 20.3 / 18.9 ms.
-- `limit=200`: median 47.6 / 26.7 ms, p95 56.0 / 32.3 ms, slowest 96.7 / 85.0 ms, 256 / 3 over 50 ms; the next page of 200 by the cursor median 44.2 / 25.9 ms, p95 49.5 / 31.7 ms, 47 / 3 over 50 ms.
-- Cause of the slow page of 200 (EXPLAIN ANALYZE at that volume): the three reads of `hub.pr_link` per row of `TASK_COLUMNS` scan the table, because inside a subquery the planner estimates a task's links as the average over all tasks (1,000 links of two tasks); 25.2 ms of the 200-row statement.
-- Repair of the page: #1395 reads the links once for the page (`agent_hub.sessions.rows.pr_links_join`, the rank page only) and runs the time totals of the per-reader object in one statement instead of re-running the children's sums.
+- Call: `GET /v1/workgroups/{wg}/tasks`; with `query` (`parent = <task>`) and `order=rank` it is the children of a task, the read of the task page (`limit=10`) and of its full list (`limit=200`, WM-08).
+- Cells over 100 ms: warm, a hub started on the settled volume data set, 1,000 sequential requests of `limit=200`: 2 over 100 ms (slowest 116.1 ms), median 30.7 ms, p99 49.4 ms; the next page of 200 by the cursor: 0 over 100 ms (slowest 87.4 ms).
+- `limit=10`, the same hub: median 16.8 ms, p99 36.2 ms, slowest 60.3 ms, 0 over 100 ms; in an earlier settled run 0 of 3,000 over 100 ms for all three reads.
+- The single slow requests are waits on the commit of the request's own write (its nonce) while the work VM's disk flushes: with `synchronous_commit` off, 0 of 3,000 over 100 ms (slowest 88.0 ms); the same waits reached 141.8 ms on `GET /v1/me/github-identities`, a route #1395 does not change.
+- The page of 200 before #1395: median 47.6 ms, 256 of 1,000 over 50 ms; three reads of `hub.pr_link` per row of `TASK_COLUMNS` scanned the table (inside a subquery the planner estimates a task's links as the average over all tasks).
+- That was 25.2 ms of the 200-row statement; #1395 reads the links once for the page (`agent_hub.sessions.rows.pr_links_join`).
+- Requests of 101.8 to 112.3 ms measured earlier were the measurement's own: a series beside the browser's load of the big task's page, and checkpoints forced by the restore's write-ahead log during the series; #1395 settles the volume database before the gate measures (`settle` of `scripts/hub_test_volume_cache.py`).
 - Without `query` (`limit=50`), measured by #1300 (merged 2026-12-15): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
-- Measured: 2026-12-16 by #1395 on a work VM with 16 CPUs, the hub's own timing (`hub.request ... ms=`) of the volume gate's hub; before at head fa208d4 (the hub as on `develop`), after at head c92b6db.
-- Repair: none yet for the first requests after a start; #1395 repaired the 200-row page (above).
-
-### V13
-
-- Call: `GET /v1/me/github-identities`.
-- Cells over 100 ms: warm, 1 of 1,000 sequential requests (104.7 ms) on the volume data set; median 12.8 ms, p95 16.7 ms, p99 24.3 ms; in an earlier series on the same data 0 of 1,000 (median 7.9 ms, slowest 18.3 ms).
-- Inside a page visit beside four other reads (the task page of the volume gate): 31 to 58 ms at the hub, 7.9 ms alone; the task page does not wait for it to show its content.
-- Measured: 2026-12-16 by #1395, as V12; the route is unchanged by #1395.
-- Repair: none yet.
+- Measured: 2026-12-16 by #1395 on a work VM with 16 CPUs, the hub's own timing (`hub.request ... ms=`).
+- Repair: none yet for the commit waits of a request's write; #1395 repaired the 200-row page (above).
 
 ## Held in every measured cell
 
@@ -184,6 +176,12 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 - Call: `GET /v1/orgs/{org}/session-starts`: 1,000 requests, median 31.3 ms, p99 47.4 ms, slowest 50.9 ms.
 - Measured by #1300 (merged 2026-12-15).
+
+### M8
+
+- Call: `GET /v1/me/github-identities` on the volume data set: 1,000 sequential requests, median 12.2 ms, p99 35.5 ms, slowest 61.6 ms, 0 over 100 ms, on the settled volume database.
+- Before the volume database was settled: single requests of 104.7 and 141.8 ms while a checkpoint forced by the restore ran (M7); inside the task page's visit beside four other reads 27 to 58 ms at the hub.
+- Measured: 2026-12-16 by #1395; the route is unchanged by #1395.
 
 ## Partly measured
 
@@ -562,7 +560,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/me/credentials/{kind}` | browser | plain | not measured |
 | PUT | `/v1/me/credentials/{kind}` | browser | plain | not measured |
 | GET | `/v1/me/devices` | browser | plain | not measured |
-| GET | `/v1/me/github-identities` | browser | plain | violation [V13](#v13) |
+| GET | `/v1/me/github-identities` | browser | plain | holds [M8](#m8) |
 | GET | `/v1/me/host` | browser | plain | partly measured [P3](#p3) |
 | PUT | `/v1/me/host` | browser | plain | not measured |
 | POST | `/v1/me/host/answer` | browser | plain | not measured |
