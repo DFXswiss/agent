@@ -9,7 +9,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.centralbuilds import jobs, loop, seams, store
-from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
+from agent_hub.pulls.github_app import GitHubAppError, RateGuard, RestAnswer
 from tests.platform.hub.central.test_central import central_state, certificate, features, post
 from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.credentials.support import Desk
@@ -92,6 +92,7 @@ class App:
     def __init__(self, *answers: Any) -> None:
         self.answers = list(answers)
         self.paths: list[str] = []
+        self.guard = RateGuard(remaining=4999, reset_at=1797440400.0, limit=5000)
 
     async def rest(self, path: str) -> RestAnswer:
         self.paths.append(path)
@@ -102,13 +103,24 @@ class App:
 
 
 def test_the_job_reads_the_heads_and_decides(desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch) -> None:
-    app = App({"commit": {"sha": HEAD}}, GitHubAppError("not_found", 404, message="Branch not found"), {"commit": {}})
+    limited = GitHubAppError("rate_limited", 403, reset_at=1797441000.0, message="API rate limit exceeded")
+    app = App(
+        {"commit": {"sha": HEAD}},
+        GitHubAppError("not_found", 404, message="Branch not found"),
+        limited,
+        {"commit": {}},
+    )
     heads = jobs.Heads(app)  # type: ignore[arg-type]
     monkeypatch.setitem(jobs._state, "heads", heads)
     rules = [store.RuleView(item())]
     assert heads.read(rules) == {RULE_ID: store.Read(HEAD)}
     assert app.paths == ["/repos/example-org/api/branches/develop"]
-    assert heads.read(rules) == {RULE_ID: store.Read(None, "not_found", "Branch not found")}
+    assert heads.read(rules) == {
+        RULE_ID: store.Read(None, "not_found", "Branch not found", 404, 4999, 5000, 1797440400.0)
+    }
+    assert heads.read(rules) == {  # the hold GitHub named is the reset
+        RULE_ID: store.Read(None, "rate_limited", "API rate limit exceeded", 403, 4999, 5000, 1797441000.0)
+    }
     assert heads.read(rules) == {RULE_ID: store.Read(None, "invalid_answer")}
     assert jobs.Heads(None).read(rules) == {RULE_ID: store.Read(None, jobs.NOT_CONFIGURED)}
 

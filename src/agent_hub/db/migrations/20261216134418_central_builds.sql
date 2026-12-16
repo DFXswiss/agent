@@ -9,8 +9,9 @@
 -- archive the executor checks.
 --
 -- `central_build_read` keeps what the hub's read of a rule's branch gave when it differs from the newest row of the rule:
--- the head, or GitHub's code and message of a failed read and of a branch that does not exist, so such a rule is shown
--- with GitHub's error once until it changes (ADR-538 section 4c point 2, ADR-1316 section 4).
+-- the head, or GitHub's code, message and HTTP status of a failed read and of a branch that does not exist, with the
+-- App account's quota as the read left it (remaining, limit, reset), so such a rule is shown with GitHub's error once
+-- until it changes (ADR-538 section 4c point 2, ADR-1316 section 4).
 --
 -- Every change is additive: the previous hub code starts on this schema and never reads or writes the new tables.
 
@@ -45,6 +46,10 @@ CREATE TABLE hub.central_build_read (
   head         text        CHECK (head ~ '^[0-9a-f]{40}$'),
   failure      text        CHECK (failure ~ '^[a-z][a-z0-9_]{0,63}$'),
   failure_text text        CHECK (length(failure_text) <= 200),
+  status       integer     CHECK (status BETWEEN 100 AND 599),
+  quota_remaining integer  CHECK (quota_remaining >= 0),
+  quota_limit  integer     CHECK (quota_limit >= 0),
+  quota_reset  timestamptz,
   at           timestamptz NOT NULL,
   CHECK ((head IS NULL) <> (failure IS NULL))
 );

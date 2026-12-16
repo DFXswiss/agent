@@ -250,7 +250,10 @@ Way back: the setting removed and the runner restarted; the executor stops annou
 Checks after the hub release, each read-only:
 
 1. The job runs: the hub's log shows no error of `centralbuilds.loop`, and while no rule is in force it reads nothing.
-2. A rule's branch is read: the hub's log shows `centralbuilds.read label=<label> head=<sha> failure=None` once per change of the read, and the audit row `central_build.read` carries the same; a failed read names GitHub's code and message (`not_configured` without the hub's read App, `not_found` for a branch the App cannot see or that does not exist), shown once until it changes.
+2. A rule's branch is read: the hub's log shows `centralbuilds.read label=<label> head=<sha> failure=None ...` once per change of the read, and the audit row `central_build.read` carries the label and the head.
+   A failed read shows `head=None`, GitHub's code (`failure=`), HTTP status (`status=`), the App account's quota (`remaining=`, `limit=`, `reset=` in UTC) and GitHub's message (`message=`) in the log line, once until it changes.
+   The audit row `central_build.read` carries the same without the message, and `hub.central_build_read` keeps all of it.
+   The codes: `not_configured` without the hub's read App, `not_found` for a branch the App cannot see or that does not exist, `rate_limited` or `throttled` while the account's quota is spent until `reset`.
 3. A build's states: the audit rows `central_build.state` with the build's ID, the rule's label, the state and its reason, one per state, and the log line `centralbuilds.loop rows=<n>` of every pass that wrote some.
 4. A build that waits names why by its newest row: `waiting` (no executor that announced `central.builds`, reported its channel and holds the rule's `registry_token` and `github_app` records), `placing` (no runner device of the platform with `ci.central_build` and room for the rule's cores), `error` with `unreachable`, `lost` or `executor_lost`.
 

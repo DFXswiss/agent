@@ -3,14 +3,16 @@
 The hub keeps every state of a build as one row of `hub.central_build` (appended, never changed or deleted, E-66) and
 decides each next row in one transaction (`decide`, the job `centralbuilds.loop`, `agent_hub.centralbuilds.jobs`):
 
-1. **Losses.** A running build whose executor no longer serves - not online (`agent_hub.central.store.online`, with
-   the minimum runner version), no valid central executor, no longer announcing `central.builds` or without an archive
-   channel - ends `error` with `executor_lost`; a build whose device is not online while it builds or uploads is `lost`
-   and placed again, at most four times per head.
+1. **Losses** (`_losses`). A running build whose executor is no valid central executor any more
+   (`agent_hub.central.store.is_executor`) or not present (`present`: a live connection with a recent heartbeat, the
+   plain presence rule without the minimum runner version, E-89) ends `error` with `executor_lost`; a build whose
+   device is not present while it builds or uploads is `lost` and placed again, at most four times per head. A
+   running build is never stopped for a feature or a channel its executor no longer announces.
 2. **Heads.** For every rule in force the job read the head of the rule's branch with the hub's read-only App
    (ADR-1137); what the read gave is recorded in `hub.central_build_read` when it differs from the newest record (a
-   failed read with GitHub's code and message, a branch that does not exist as `not_found`), so the rule is shown with
-   GitHub's error once until it changes. A head becomes a build by the rules of `loop.on_head`.
+   failed read with GitHub's code, message and HTTP status and the App account's quota, a branch that does not exist
+   as `not_found`), so the rule is shown with GitHub's error once until it changes (`record_read`). A head becomes a
+   build by the rules of `loop.on_head`.
 3. **Steps.** A waiting build goes to `judge` with the online valid central executor with the smallest device ID that
    announced `central.builds`, reported its archive channel (`seams.channel`) and holds a `registry_token` record named
    by the rule's `registry` and a `github_app` record named by its `app` (the newest version of each, sealed to it;
@@ -20,6 +22,9 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    work, no central executor, the organization's credit not used up), that announced `ci.central_build`, meets the
    minimum runner version and has room for the rule's cores (a free VM slot and 2 GiB of the VM memory budget per
    core). Without one the build waits `placing`.
+5. **Retries.** A step the executor reported `unreachable` is ordered again by the next pass, which raises its attempt
+   (`loop.retry`) and tells the executor; the report itself orders nothing new, so the step repeats only with the
+   hub's poll, and the sixth report ends the build `error` with `unreachable`.
 
 A waiting or placing build of a rule that was removed ends `superseded` with the reason `rule_removed`; a build that
 runs at the executor or the device runs on, and the executor refuses an order of a removed rule (`rule_stale`).
@@ -43,7 +48,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -84,9 +89,13 @@ INSERT = (
     " SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
     " coalesce(max(seq), 0) + 1, %s FROM hub.central_build WHERE id = %s"
 )
-LAST_READ = "SELECT head, failure, failure_text FROM hub.central_build_read WHERE rule_id = %s ORDER BY id DESC LIMIT 1"
+LAST_READ = (
+    "SELECT head, failure, failure_text, status FROM hub.central_build_read WHERE rule_id = %s ORDER BY id DESC LIMIT 1"
+)
 READ_INSERT = (
-    "INSERT INTO hub.central_build_read (rule_id, head, failure, failure_text, at) VALUES (%s, %s, %s, %s, %s)"
+    "INSERT INTO hub.central_build_read"
+    " (rule_id, head, failure, failure_text, status, quota_remaining, quota_limit, quota_reset, at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 HOLDS = (
     "SELECT DISTINCT s.kind, s.name FROM hub.central_secret s"
@@ -130,11 +139,16 @@ class RuleView:
 
 @dataclass(frozen=True)
 class Read:
-    """What the read of a rule's branch gave: its head, or GitHub's code and message."""
+    """What the read of a rule's branch gave: its head, or GitHub's code, message and HTTP status, with the App
+    account's quota as the read left it (`remaining`, `limit`, `reset` in epoch seconds; ADR-1316 section 4)."""
 
     head: str | None
     code: str | None = None
     message: str | None = None
+    status: int | None = None
+    remaining: int | None = None
+    limit: int | None = None
+    reset: float | None = None
 
 
 def _build(row: tuple[Any, ...]) -> loop.Build:
@@ -218,19 +232,36 @@ def lock(connection: Connection) -> None:
 
 
 def record_read(connection: Connection, rule: RuleView, found: Read, now: datetime) -> bool:
-    """Keep what the read gave when it differs from the newest record of the rule (module docstring), with a log line
-    and the audit row `central_build.read` (GitHub's code, its message stays in the table), so a failed read is shown
-    without a query."""
+    """Keep what the read gave when it differs from the newest record of the rule (head, code, message and status; the
+    quota alone makes no new record), with a log line and the audit row `central_build.read`, so a failed read is shown
+    without a query (ADR-1316 section 4): the log line names GitHub's code, status, message and the quota, the audit
+    row the same without the message, which stays in the table (an audit detail carries no text of a third party)."""
     last = connection.execute(LAST_READ, (rule.id,)).fetchone()
-    value = (found.head, found.code, found.message)
+    value = (found.head, found.code, found.message, found.status)
     if last is not None and tuple(last) == value:
         return False
-    connection.execute(READ_INSERT, (rule.id, *value, now))
-    LOG.info("centralbuilds.read label=%s head=%s failure=%s", rule.label, found.head, found.code)
+    reset = None if found.reset is None else datetime.fromtimestamp(found.reset, UTC)
+    connection.execute(READ_INSERT, (rule.id, *value, found.remaining, found.limit, reset, now))
+    shown = None if reset is None else reset.strftime("%Y-%m-%dT%H:%M:%SZ")
+    LOG.info(
+        "centralbuilds.read label=%s head=%s failure=%s status=%s remaining=%s limit=%s reset=%s message=%r",
+        rule.label,
+        found.head,
+        found.code,
+        found.status,
+        found.remaining,
+        found.limit,
+        shown,
+        found.message,
+    )
     detail: dict[str, str | int | bool | None] = {
         "label": rule.label,
         "head": found.head,
         "failure": found.code,
+        "status": found.status,
+        "remaining": found.remaining,
+        "limit": found.limit,
+        "reset": shown,
     }
     append_audit(connection, AuditRow(at=now, actor_kind="hub", action=READ_AUDIT, result="ok", detail=detail))
     return True
@@ -376,9 +407,10 @@ def decide(
         for row in loop.on_head(rule.loop_rule(), found.head, active, last, str(uuid7())):
             builds[rule.id] = changes.add(connection, row, now)
     _advance(connection, rules, builds, executors, now=now, online_seconds=online_seconds, changes=changes)
-    for build in builds.values():
-        if build.step is not None and build.reason == loop.UNREACHABLE and build.executor is not None:
-            changes.told.add(build.executor)  # its step is ordered again at this poll (no hint at the report)
+    for rule_id, build in sorted(builds.items()):
+        again = loop.retry(build)
+        if again is not None:  # step 5: the step reported `unreachable` is ordered again now, not at the report
+            builds[rule_id] = changes.add(connection, again, now)
     if not changes.rows:
         recorder.unchanged()
     return changes

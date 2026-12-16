@@ -173,6 +173,30 @@ def test_a_removal_or_a_new_version_the_executor_was_not_ordered_for_no_longer_b
     assert rules.check(item(label="api-beta4"))["label"] == "api-beta4"
 
 
+def test_a_rule_relabelled_after_its_removal_is_built(tmp_path: Path) -> None:
+    """The same branch, image and tag under a new label after the old label's removal: while the old label is in force
+    the new one conflicts, after a removal the executor was never ordered for it does not, also after a restart."""
+
+    def conflict(rule: Mapping[str, Any], others: list[Mapping[str, Any]]) -> str | None:
+        return "build_rule_conflict" if any(other == rule for other in others) else None
+
+    path = tmp_path / "rules.json"
+    rules = builds.Rules(lambda item: item, path=path, conflict=conflict)
+    rules.listing([item(label="api-beta")])
+    assert rules.check(item(label="api-beta"))["label"] == "api-beta"
+    rules.listing([item(label="api-beta"), item(label="api-develop")])
+    with pytest.raises(builds.Refused, match="build_rule_conflict"):
+        rules.check(item(label="api-develop"))  # the same rule under a new label while api-beta is in force
+    relabelled = [item(2, removed=True, label="api-beta"), item(label="api-develop")]
+    rules.listing(relabelled)
+    assert rules.check(item(label="api-develop"))["rule"] == RULE
+    restarted = builds.Rules(lambda item: item, path=path, conflict=conflict)
+    restarted.listing([item(label="api-beta"), item(label="api-develop")])  # a replay of the old listing
+    assert restarted.check(item(label="api-develop"))["rule"] == RULE  # the kept removal still counts
+    with pytest.raises(builds.Refused, match="rule_stale"):
+        restarted.check(item(label="api-beta"))
+
+
 def test_judge(tmp_path: Path) -> None:
     reads, registry = Reads(), Registry()
     found = steps(tmp_path, reads, registry)

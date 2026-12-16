@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/central_build.read.json",
   "title": "audit detail central_build.read",
-  "description": "detail of audit rows with action central_build.read: the hub's read of a build rule's branch gave another result than the read before (ADR-538 section 4c point 2, agent_hub.centralbuilds.store.record_read): the rule's label and the head, or GitHub's code (failure, for example not_found or not_configured; its message stays in hub.central_build_read). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action central_build.read: the hub's read of a build rule's branch gave another result than the read before (ADR-538 section 4c point 2, ADR-1316 section 4, agent_hub.centralbuilds.store.record_read): the rule's label and the head, or GitHub's code (failure, for example not_found, not_configured or rate_limited) and HTTP status with the App account's quota as the read left it (remaining, limit, reset in UTC); GitHub's message is in the hub's log line and in hub.central_build_read, not here. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "label": {
@@ -30,12 +30,61 @@
           "type": "null"
         }
       ]
+    },
+    "status": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "remaining": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "limit": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reset": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "label",
     "head",
-    "failure"
+    "failure",
+    "status",
+    "remaining",
+    "limit",
+    "reset"
   ],
   "additionalProperties": false
 }

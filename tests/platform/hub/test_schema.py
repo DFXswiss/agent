@@ -2606,6 +2606,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("head", T),
         ("failure", T),
         ("failure_text", T),
+        ("status", INT),
+        ("quota_remaining", INT),
+        ("quota_limit", INT),
+        ("quota_reset", TS),
         ("at", TS),
     ],
     "platform_key_wrap": [

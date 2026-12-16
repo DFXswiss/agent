@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -165,12 +165,34 @@ def test_a_failed_read_is_shown_once_until_it_changes(
     desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
 ) -> None:
     with records(executor, *BOTH) as connection:
-        for _ in range(2):
-            _decide(desk, connection, {RULE_ID: store.Read(None, store.NOT_FOUND, "Branch not found")})
+        reset = 1797440400.0  # 2026-12-16T17:00:00Z
+        for remaining in (4999, 4998):  # the quota alone makes no new record
+            failed = store.Read(None, store.NOT_FOUND, "Branch not found", 404, remaining, 5000, reset)
+            _decide(desk, connection, {RULE_ID: failed})
         _decide(desk, connection, {})  # a rule the pass did not read
-        reads = connection.execute("SELECT head, failure, failure_text FROM hub.central_build_read").fetchall()
-        assert [tuple(row) for row in reads] == [(None, "not_found", "Branch not found")]
+        _decide(desk, connection, {RULE_ID: store.Read(None, store.NOT_FOUND, "Branch not found")})  # no status
+        reads = connection.execute(
+            "SELECT head, failure, failure_text, status, quota_remaining, quota_limit, quota_reset"
+            " FROM hub.central_build_read ORDER BY id"
+        ).fetchall()
+        at = datetime.fromtimestamp(reset, UTC)
+        assert [tuple(row) for row in reads] == [
+            (None, "not_found", "Branch not found", 404, 4999, 5000, at),
+            (None, "not_found", "Branch not found", None, None, None, None),
+        ]
         assert _rows(connection) == []
+        details = connection.execute(
+            "SELECT detail FROM hub.audit WHERE action = 'central_build.read' ORDER BY seq"
+        ).fetchall()
+        assert details[0][0] == {
+            "label": "api-beta",
+            "head": None,
+            "failure": "not_found",
+            "status": 404,
+            "remaining": 4999,
+            "limit": 5000,
+            "reset": "2026-12-16T17:00:00Z",
+        }
 
 
 def test_the_steps_the_placement_and_the_reports(
@@ -385,15 +407,29 @@ def test_an_unanswered_step_is_ordered_again_at_the_next_poll(
     with records(executor, *BOTH) as connection:
         _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
         [order] = store.executor_orders(connection, UUID(executor.id))
-        now = desk.hub.clock()
-        store.step_report(
-            connection, UUID(executor.id), order["build_id"], step="judge", outcome="unreachable", reason=None, now=now
-        )
+        now, me = desk.hub.clock(), UUID(executor.id)
+
+        def unreachable() -> str:
+            return str(
+                store.step_report(
+                    connection, me, order["build_id"], step="judge", outcome="unreachable", reason=None, now=now
+                )["state"]
+            )
+
+        assert unreachable() == loop.JUDGE
+        assert unreachable() == loop.JUDGE  # the same report again writes nothing
+        [same] = store.executor_orders(connection, me)
+        assert (same["step"], same["attempt"]) == ("judge", 0)  # the report alone orders nothing new
         changes = _decide(desk, connection, {})
-        assert changes.rows == 0
-        assert changes.told == {executor.id}  # told at the poll, the step's attempt 1
-        [again] = store.executor_orders(connection, UUID(executor.id))
+        assert (changes.rows, changes.told) == (1, {executor.id})  # the poll orders attempt 1
+        [again] = store.executor_orders(connection, me)
         assert (again["step"], again["attempt"]) == ("judge", 1)
+        assert _decide(desk, connection, {}).rows == 0  # attempt 1 waits for its report
+        for attempt in range(2, loop.MAX_RETRIES + 1):
+            unreachable()
+            _decide(desk, connection, {})
+            assert store.executor_orders(connection, me)[0]["attempt"] == attempt
+        assert unreachable() == loop.ERROR  # the report after the fifth repeat ends it
         reads = connection.execute(
             "SELECT detail FROM hub.audit WHERE action = 'central_build.read' ORDER BY seq"
         ).fetchall()

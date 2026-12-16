@@ -16,8 +16,9 @@ and what happened, without a database, so every rule of the section is one funct
 - `on_step` - the executor reported a step: `judge` ends `unchanged` or `retagged`, or goes on to `fetch`; `fetch`
   goes on to `placing`; `publish` takes the image archive (`received`, then `publish`) and ends `published` or
   `failed`. `head_moved` ends any step `superseded`; `unreachable` (a GitHub or registry call that did not answer)
-  keeps the step, which the hub orders again, at most `MAX_RETRIES` times per head, then ends it `error`; `error` ends
-  it with the executor's reason.
+  keeps the step with that reason and orders nothing new; `error` ends it with the executor's reason.
+- `retry` - the job's next pass orders a step reported `unreachable` again (its next attempt), at most `MAX_RETRIES`
+  times per head; the report after the last one ends the build `error` with `unreachable`.
 - `place` - a build `placing` is placed on a runner device (`building`), at most `MAX_PLACEMENTS` times per head.
 - `on_device` - the device reported `built` (with the archive's size and SHA-256: `upload`, the executor takes the
   archive) or `failed` with its reason (`exit`, `timeout`, `oversized`).
@@ -175,7 +176,7 @@ def on_step(build: Build, step: str, outcome: str, reason: str | None = None) ->
     if outcome == UNREACHABLE:
         if build.retries >= MAX_RETRIES:  # the sixth: the step was ordered again five times
             return replace(build, state=ERROR, reason=UNREACHABLE)
-        return replace(build, retries=build.retries + 1, reason=UNREACHABLE)
+        return None if build.reason == UNREACHABLE else replace(build, reason=UNREACHABLE)  # `retry` orders it again
     if outcome == "error":
         return ended(build, ERROR, reason)
     if step == "publish" and outcome == "received" and build.state == UPLOAD:
@@ -184,6 +185,14 @@ def on_step(build: Build, step: str, outcome: str, reason: str | None = None) ->
         return ended(build, FAILED, reason)
     found = NEXT.get((step, outcome))
     return None if found is None else replace(build, state=found, reason=None)
+
+
+def retry(build: Build) -> Build | None:
+    """The job's pass orders a step the executor reported `unreachable` again: its next attempt (module docstring);
+    None for every other build. The report alone orders nothing new, so the step repeats only with the hub's poll."""
+    if build.step is None or build.reason != UNREACHABLE:
+        return None
+    return replace(build, retries=build.retries + 1, reason=None)
 
 
 def place(build: Build, device: str) -> Build | None:
