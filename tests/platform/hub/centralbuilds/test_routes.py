@@ -69,11 +69,10 @@ def test_the_executor_reports_its_steps(desk: Desk, executor: Actor) -> None:
 def test_the_device_reports_its_build(desk: Desk, executor: Actor) -> None:
     runner: Actor = desk.fleet.platform_device()[0]
     features(desk, runner, store.DEVICE_FEATURE)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        _fixed_task(connection)  # the loop places a build only while its fixed task has owners (`store._advance`)
     build = _waiting(desk, executor, state=loop.BUILDING, device=runner.id)
     client = desk.client(runner)
-    assert client.get("/v1/device/state").json()["central_builds"] == []  # no fixed task the hub holds: nobody bears it
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        _fixed_task(connection)
     state = client.get("/v1/device/state").json()
     assert [(order["build_id"], order["session_id"]) for order in state["central_builds"]] == [(build, SESSION_ID)]
     assert "central_builds" not in desk.client(executor).get("/v1/device/state").json()
@@ -154,6 +153,26 @@ def test_the_job_runs_one_pass(desk: Desk, executor: Actor, monkeypatch: pytest.
     assert told == [UUID(executor.id)]
     monkeypatch.setattr(seams, "rules", lambda connection: [])
     assert jobs.run(Context()) == 0
+
+
+def test_the_jobs_pass_ends_a_build_without_an_owner_instead_of_placing_it(
+    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole pass (`jobs.run`): a fetched build whose fixed task has no main session is not placed on a device that
+    would never see its order, it ends `error` with `no_owner`."""
+    monkeypatch.setattr(jobs, "hint", lambda device, kind: None)
+    monkeypatch.setitem(jobs._state, "heads", jobs.Heads(App({"commit": {"sha": HEAD}})))  # type: ignore[arg-type]
+    build = _waiting(desk, executor, state=loop.PLACING)
+
+    class Context:
+        pool = desk.hub.pool
+        config = desk.hub.config
+        clock = staticmethod(desk.hub.clock)
+
+    assert jobs.run(Context()) == 1
+    with desk.hub.pool.connection() as connection:
+        ended = store.newest(connection, [RULE_ID])[RULE_ID]
+    assert (ended.id, ended.state, ended.reason, ended.device) == (build, loop.ERROR, store.NO_OWNER, None)
 
 
 def test_no_root_key_runs_nothing(desk: Desk) -> None:

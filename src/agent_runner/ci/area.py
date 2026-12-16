@@ -754,8 +754,10 @@ class Area:
         """A central image build without a repository (module docstring, **central build**; ADR-538 section 4c point
         3): the head archive `head` (a file of the device's spool) unpacked into a fresh CI VM of scope `ci` billed to
         `owner`, the platform's fixed command for `sha` with the order's cores and time limit, the OCI archive copied to
-        `image` with at most `max_bytes` bytes. Runs to its end and answers the ended check; the VM is deleted on every
-        path, and a build without its archive leaves no file at `image`."""
+        `image` with at most `max_bytes` bytes. Runs to its end and answers the ended check. The VM is deleted on every
+        path: at the build's end, and when the caller is cancelled (the hub no longer orders the build, the daemon
+        stops) the build's task is cancelled and awaited, so its `_finish` deletes the VM before the cancel goes on; a
+        build without its archive leaves no file at `image`."""
         await bulkio.run(image.unlink, missing_ok=True)  # a former attempt's archive: the copy creates it anew
         found = Check(
             "ck-" + secrets.token_hex(6),
@@ -769,8 +771,14 @@ class Area:
         self.checks[found.check_id] = found
         self.log(f"runner.ci central_build_started check_id={found.check_id} task_id={owner.task_id}")
         self._start(found)
-        assert found.task is not None  # `_start` made it
-        await asyncio.wait({found.task})  # its end in every way, also a cancelled task (`_settled`)
+        task = found.task
+        assert task is not None  # `_start` made it
+        try:
+            await asyncio.wait({task})  # its end in every way, also a cancelled task (`_settled`)
+        except asyncio.CancelledError:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)  # `_finish` deleted the VM (shielded in `_run`)
+            raise
         return found
 
     async def _check(

@@ -31,8 +31,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.quiet import quiet
 
 BASE = os.environ.get("E87_BASE") == "1"
 RULES = int(os.environ.get("E87_RULES", "20"))
@@ -162,7 +164,9 @@ def _figures(name: str, seconds: list[float]) -> None:
 
 
 @pytest.mark.timing
-def test_the_device_state_with_the_builds_holds_the_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_device_state_with_the_builds_holds_the_bound(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
     online(desk, executor)
@@ -173,6 +177,7 @@ def test_the_device_state_with_the_builds_holds_the_bound(desk: Desk, monkeypatc
         features(desk, executor, "central.builds")
         features(desk, runner, "ci.central_build")
         _builds(desk, executor, runner, monkeypatch)
+    quiet(migrated_db, "hub.audit", "hub.central_build", "hub.session", "hub.task")  # the seeds' work before the timing
     stack = desk.hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)

@@ -16,6 +16,8 @@ newest desired state (`device_step`, reconcile step 75):
 - **upload**: the device sends the image archive to the executor over its archive channel (`seams.upload_image`, kind
   `ci_image`) in a task of its own; a placement counts as uploaded only once that succeeded, and a failed upload is
   sent again by the next pass. The executor confirms the complete upload to the hub.
+- **no longer ordered** (`_forget`): a placement the newest desired state no longer names is cancelled - its build's VM
+  is deleted, its upload stops -, its kept outcome is forgotten and its archives leave the spool.
 
 The order names the task with its organization, workgroup and main session, the cores and the limits, never the
 repository, branch, image or tag. The build itself is the CI area's build without a repository (`build`,
@@ -86,15 +88,18 @@ async def build(context: Any, order: Mapping[str, Any], head: Path) -> Built:
     if workvms is None:
         return Built("failed", reason=ERROR)
     area = Area(workvms, _no_audit, lambda text: _line(context, text))
-    found = await area.build_head(
-        owner_of(order),
-        str(order["head"]),
-        cpus=int(order["cpus"]),
-        timeout_seconds=int(order["timeout_seconds"]),
-        max_bytes=int(order["max_bytes"]),
-        head=head,
-        image=head.parent / f"{order['build_id']}.image",
-    )
+    try:
+        found = await area.build_head(
+            owner_of(order),
+            str(order["head"]),
+            cpus=int(order["cpus"]),
+            timeout_seconds=int(order["timeout_seconds"]),
+            max_bytes=int(order["max_bytes"]),
+            head=head,
+            image=head.parent / f"{order['build_id']}.image",
+        )
+    finally:
+        await area.close()  # the throwaway area holds no check any more, also after a cancel
     if found.image is not None and found.image_target is not None:
         size, digest = int(found.image["bytes"]), str(found.image["sha256"])
         return Built("built", found.image_target, size, digest, workvm_id=found.workvm_id)
@@ -223,6 +228,25 @@ def _settled(kept: State) -> None:
                 task.exception()  # retrieved: an upload that failed is sent again
 
 
+async def _forget(kept: State, spool: Path, ordered: set[Key]) -> None:
+    """Drop every placement the hub no longer orders on this device (lost and placed elsewhere, `executor_lost`, an
+    ended build): its build or upload is cancelled and awaited (the build's VM goes with it, `Area.build_head`), its
+    kept outcome and upload mark are forgotten, and the head and image archive of its build leave the spool unless
+    another ordered placement of the same build is on this device."""
+    gone = {key for key in (*kept.tasks, *kept.outcomes, *kept.uploaded) if key not in ordered}
+    tasks = [kept.tasks.pop(key) for key in sorted(gone) if key in kept.tasks]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    builds = {build_id for build_id, _placement in ordered}
+    for key in gone:
+        kept.outcomes.pop(key, None)
+        kept.uploaded.discard(key)
+        if key[0] not in builds:
+            for suffix in (".head", ".image"):
+                (spool / f"{key[0]}{suffix}").unlink(missing_ok=True)
+
+
 async def device_step(run: Run) -> None:
     """The pass (module docstring)."""
     context, desired = run.context, run.desired
@@ -233,6 +257,7 @@ async def device_step(run: Run) -> None:
     spool = Path(context.config.home) / SPOOL
     spool.mkdir(mode=0o700, exist_ok=True)
     _settled(kept)
+    await _forget(kept, spool, {(str(order["build_id"]), int(order["placement"])) for order in orders})
     for order in orders:
         key = (str(order["build_id"]), int(order["placement"]))
         if order["state"] == "building":
