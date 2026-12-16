@@ -25,7 +25,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 524 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 27 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 13 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside; #1397 adds [M22](#m22), [M23](#m23) and [M24](#m24)).
+- Measured per request: 27 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 13 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 became the violation [V16](#v16) (#1447); #1397 adds [M22](#m22), [M23](#m23) and [M24](#m24)).
 - Partly measured: 6 rows.
 - Not measured: 370 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
@@ -346,7 +346,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The children of a task, measured by #1395 as #1393 (WM-07) measures, each of its three points checked for this call:
   - The hub is the served one (`agent_hub serve` of `scripts/hub_test_server.py`, `agent_hub.cli.build_server`), so its start ends with `freeze_start_heap` (ADR-1300); in the nine series with a probe of the garbage collector in the hub process, every full collection over 10 ms fell into the start (up to 40 ms, the last the one `freeze_start_heap` runs) and none into the series.
   - The times are the hub's own (`hub.request ... ms=` of `agent_hub.http.timing`, around the app's ASGI stack), not a test client's.
-  - The statistics after the restore: `settle` runs `VACUUM (ANALYZE)` as the superuser of the test cluster, which PostgreSQL does not skip for a table of another owner (the tables belong to the database's owner role, the hub connects as its writer role); in the measured database all 84 tables of schema hub with rows carried a `last_analyze`, and `pg_stats` held the columns of `hub.pr_link`.
+  - The statistics after the restore: the measurement ran `VACUUM (ANALYZE)` and `CHECKPOINT` before its series, the steady state of a production database, which has its statistics from autovacuum and no bulk load just before.
+  - It ran them as the superuser of the test cluster, which PostgreSQL does not skip for a table of another owner (the tables belong to the database's owner role, the hub connects as its writer role); in the measured database all 84 tables of schema hub with rows carried a `last_analyze`, and `pg_stats` held the columns of `hub.pr_link`.
 - Each series is the first use of the call after a hub start on the restored, settled volume data set of #1395's volume lane (an epic with 500 stories in a workgroup of 5,000 tasks), 1,000 sequential requests from a browser of the volume lane, the first request counted; work VM with 16 CPUs, 2026-12-16.
 - The page of 200 (`limit=200`), eight series: 0 over 100 ms in six; one over 100 ms (232.0 ms) in one series and one (115.9 ms) in another; the first requests 34.5 to 42.9 ms; medians 26.4 to 34.0 ms, p99 37.7 to 51.7 ms.
 - The next page of 200 by the cursor, three series (each after the first page of the hub's start, 37.6 to 40.6 ms): 0, 0 and 1 over 100 ms (126.0 ms); medians 27.9 to 32.5 ms.
@@ -357,7 +358,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Control, the same method on `GET /v1/me/github-identities` (a route #1447 does not change), three series: 0 of 3,000 over 100 ms, the first requests 62.5 to 86.2 ms, medians 7.3 to 9.2 ms; a route of 8 ms absorbs such a stall, a read of 30 ms does not always.
 - The page of 200 before #1447: median 47.6 ms, 256 of 1,000 over 50 ms; three reads of `hub.pr_link` per row of `TASK_COLUMNS` scanned the table (inside a subquery the planner estimates a task's links as the average over all tasks).
 - That was 25.2 ms of the 200-row statement; #1447 reads the links once for the page (`agent_hub.sessions.rows.pr_links_join`).
-- Requests of 101.8 to 112.3 ms measured earlier were the measurement's own: a series beside the browser's load of the big task's page, and checkpoints forced by the restore's write-ahead log during the series; #1447 settles the volume database before the gate measures (`settle` of `scripts/hub_test_volume_cache.py`).
+- Requests of 101.8 to 112.3 ms measured earlier were the measurement's own: a series beside the browser's load of the big task's page, and checkpoints forced by the restore's write-ahead log during the series; the series above ran on the settled database.
 - Measured: 2026-12-16 by #1395 (WM-08), the series above, on the statement #1447 carries.
 - Not known: whether its requests over 100 ms are the code or the machine (none of its statements over 100 ms, the time grew inside and outside the database at once, a stall of the work VM beside one of them); a run on a dedicated runner decides.
 - Repair: none yet; #1447 makes the page of 200 faster (median 47.6 ms before, 26.4 to 34.0 ms after).
