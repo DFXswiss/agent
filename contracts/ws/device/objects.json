@@ -400,9 +400,6 @@
           "$ref": "#/$defs/hint_github_events"
         },
         {
-          "$ref": "#/$defs/hint_repo_overview"
-        },
-        {
           "$ref": "#/$defs/hint_fix_order_now"
         }
       ]
@@ -474,20 +471,6 @@
         "capacity",
         "sessions",
         "vms"
-      ],
-      "additionalProperties": false
-    },
-    "hint_repo_overview": {
-      "type": "object",
-      "description": "The watched list of the repository overview changed: read GET /v1/device/repo-overview (ADR-1035; the reader of an organization)",
-      "properties": {
-        "type": {
-          "type": "string",
-          "const": "repo_overview"
-        }
-      },
-      "required": [
-        "type"
       ],
       "additionalProperties": false
     },

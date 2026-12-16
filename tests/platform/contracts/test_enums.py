@@ -583,6 +583,9 @@ ADR1164_AUDIT = "org.ai_value_settings"
 """ADR-1164 (contracts/changes/AI-VALUE.md): the prices per subscription tier or the tiers of subscriptions changed."""
 REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
 """ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
+REPO_READER_REMOVED_AUDIT = "read.device.repo_overview"
+"""ADR-1137 section 9 (contracts/changes/ADR-1035.md, "Removal of the device reader"): the route of this read is gone,
+and the action stays so the audit rows stored while it existed keep a known action."""
 PULL_IGNORE_AUDIT = "pull_ignore.add pull_ignore.remove"
 """ADR-1035 amendment 1 as ADR-1137 re-keys it (contracts/changes/ADR-1035.md): a member ignores a pull request of a
 core repository in their own reads or no longer does."""
