@@ -43,6 +43,8 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Volume: 4,072,203 audit rows, 2,060,960 transitions, 1,007,500 prompt events, 8,680 sessions in 620 tasks.
 - Measured: 2026-12-16, by #1341 at its final code (head 517dbfd); KONZEPT part D, row "Die Routen des Routings der Prompts nach Pull Request #1190".
 - Repair: none yet; #1341 (merged 2026-12-16) repaired the warm cell (296 ms before).
+- Changed by #1384 (open on 2026-12-16): the section `central` of `central.api` 3 adds the lists `checks` and `redeliveries` for a central executor and `transfers` for a device that announced `central.handover` (`agent_hub.central.device_state`), three statements on partial indexes of `hub.central_transfer` and one of `hub.central_channel`, each at most 500 rows.
+- Its figures are not measured yet: they come from the timing test `tests/platform/hub/operations/test_central_transfers_timing.py` of #1384 on the build host, at one million operations, and are entered here when it has run.
 
 ### V2
 
@@ -52,6 +54,8 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Volume: as V1; the `move_after_turn` cell at 4,010,980 audit rows and 7,824 sessions in 902 tasks.
 - Measured: 2026-12-16 by #1341 (head 517dbfd); the `move_after_turn` cell 2026-12-15 by #1190 (head 422a84d, merged 2026-12-15); KONZEPT part D, same row as V1.
 - Repair: none yet.
+- Changed by #1384 (open on 2026-12-16): the new item `central_channel {url, at}` of a central executor, appended to `hub.central_channel` after the role check `agent_hub.central.store.is_executor`; no other item changes.
+- Its figures are not measured yet: they come from the timing test of #1384 named in V1, on the build host, and are entered here when it has run.
 
 ### V3
 
@@ -286,6 +290,8 @@ A search of the routes the app is built from found no other route with a body li
 
 Every route of the hub, one row per route and method (`HEAD` of a `GET` left out), as `python scripts/hub_routes.py` prints them, with the state described in [How it is kept](#how-it-is-kept).
 Auth is the route's auth class, kind the kind the hub's request timing gives its requests.
+`POST /v1/device/central-checks/route` is changed by #1384 (open on 2026-12-16): its answer names `channel`, the executor's newest archive channel address, read by the statement `channel.NEWEST` on the index (`executor_id`, `id` DESC) of `hub.central_channel`.
+Its row stays `not measured` until the timing test of #1384 named in [V1](#v1) has run on the build host; then it gets an entry here with its figures.
 
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
