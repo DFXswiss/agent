@@ -150,8 +150,11 @@ def _wip(connection: Connection, board: dict[str, Any]) -> dict[str, int]:
     return {str(column): int(count) for column, count in found}
 
 
-def _rows(connection: Connection, user: UUID, ids: Sequence[UUID]) -> tuple[list[dict[str, Any]], list[Any]]:
-    """The task rows of `ids` in that order, with their attention, and the per-reader parts beside them."""
+def _rows(
+    connection: Connection, user: UUID, ids: Sequence[UUID], options: reader.Reading
+) -> tuple[list[dict[str, Any]], list[Any]]:
+    """The task rows of `ids` in that order, with their attention, and the per-reader parts beside them for the
+    reader's options of the request (`agent_hub.tasks.reader.Reading`)."""
     if not ids:
         return [], []
     found = {
@@ -161,7 +164,7 @@ def _rows(connection: Connection, user: UUID, ids: Sequence[UUID]) -> tuple[list
         ).fetchall()
     }
     tasks = with_attention(connection, [rows.task_row_json(found[task]) for task in ids])
-    return tasks, reader.readers(connection, user, list(ids))
+    return tasks, reader.readers(connection, user, list(ids), options)
 
 
 def _board(connection: Connection, user: UUID, org: UUID, ref: store.BoardRef) -> tuple[dict[str, Any], list[UUID]]:
@@ -170,10 +173,17 @@ def _board(connection: Connection, user: UUID, org: UUID, ref: store.BoardRef) -
 
 
 def view(
-    connection: Connection, user: UUID, org: UUID, ref: store.BoardRef, *, lane: str | None, where: Any
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    ref: store.BoardRef,
+    *,
+    lane: str | None,
+    where: Any,
+    options: reader.Reading,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/view` (module docstring). `where` answers the query's condition for the
-    workgroups the caller reads (called once)."""
+    workgroups the caller reads (called once); `options` are the reader's of the request (`tz`) for `readers`."""
     board, readable = _board(connection, user, org, ref)
     asked = Asked(check_lane(board["swimlane"], lane), where(readable))
     cards, params = _cards(board, readable, asked)
@@ -193,7 +203,7 @@ def view(
         lanes, total = _lanes(connection, board, cards, params, after=None, limit=LANES)
         wip = _wip(connection, board)
     ids = [task for _column, task in first]
-    tasks, readers = _rows(connection, user, ids)
+    tasks, readers = _rows(connection, user, ids, options)
     by_id = {task["task_id"]: task for task in tasks}
     per_column: dict[str, list[dict[str, Any]]] = {}
     for column, task in first:
@@ -313,10 +323,11 @@ def column_cards(
     where: Any,
     cursor: str | None,
     limit: int,
+    options: reader.Reading,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards`: the cards of one live column by rank, a page after
     the card `cursor` names (`_card_cursor`), with `total`, the column's count under the same filters (`404 not_found`
-    for a column the board does not show)."""
+    for a column the board does not show), and `readers` for the reader's options of the request."""
     board, readable = _board(connection, user, org, ref)
     if column not in {found["column_id"] for found in board["columns"] if found["archived_at"] is None}:
         raise HubError("not_found")
@@ -334,7 +345,7 @@ def column_cards(
             (*params, column, *(() if after is None else (after,)), limit + 1),
         ).fetchall()
     shown = found[:limit]
-    tasks, readers = _rows(connection, user, [task for task, _rank in shown])
+    tasks, readers = _rows(connection, user, [task for task, _rank in shown], options)
     more = len(found) > limit
     return {
         "tasks": tasks,

@@ -18,8 +18,11 @@ it holds in clear). That part is the query parameter `query` of `GET /v1/workgro
 
 A value is what the field's kind takes (`QueryField.kind`): an ID in canonical form (`id`, `user`), a task - its ID
 or `{"number": n}`, the number of the handle `#n` in the organization of the row - (`task`), a code of the field's
-closed list (`code`), an integer (`number`), and for a time (`time`) a calendar day `YYYY-MM-DD`, an instant in the
-API's time form, `{"duration": "-7d"}` (now moved by the duration) or a function of the reader's day. A function is
+closed list (`code`), an integer (`number`), for a time (`time`) a calendar day `YYYY-MM-DD`, an instant in the
+API's time form, `{"duration": "-7d"}` (now moved by the duration) or a function of the reader's day, and for a day
+(`day`, a calendar day the task holds without a time zone) the same values but an instant: a calendar day is compared
+as it is, now moved by a duration and a function of the reader's day by their day in the request's time zone. A
+function is
 `{"fn": <name>, "args": [...]}` and answers one value; a list function answers a list and stands only after `in` and
 `not_in` (`QueryFunction`).
 
@@ -89,7 +92,9 @@ Connection = psycopg.Connection[Any]
 QUERY_FIELDS = ExtensionPoint("query_fields", "FIELDS")
 QUERY_FUNCTIONS = ExtensionPoint("query_fields", "FUNCTIONS")
 ID, USER, TASK, CODE, NUMBER, TIME, DURATION = "id", "user", "task", "code", "number", "time", "duration"
-FIELD_KINDS = (ID, USER, TASK, CODE, NUMBER, TIME)
+DAY = "day"
+"""A calendar day without a time zone (ADR-906 section 5, WM-09: the start and the due date of a task)."""
+FIELD_KINDS = (ID, USER, TASK, CODE, NUMBER, TIME, DAY)
 ARGUMENT_KINDS = (DURATION, TASK, CODE, USER)
 """What an argument of a function is: a duration, a task (its ID or the number of its handle), a code of the
 function's closed list, or a person - a user ID, or a function that answers a person and is given no arguments
@@ -151,7 +156,7 @@ class QueryField:
     """One field of the query language that the hub evaluates (module docstring)."""
 
     kind: str
-    """`id`, `user`, `task`, `code`, `number` or `time`."""
+    """`id`, `user`, `task`, `code`, `number`, `time` or `day`."""
     sql: str
     """The expression of its value over `hub.task t` (and over the alias of `derived`)."""
     codes: tuple[str, ...] = ()
@@ -227,7 +232,7 @@ def _check_field(name: object, entry: object) -> None:
         and "%" not in source[1]
     ):
         raise RegistryError(f"query_fields.py FIELDS: {name} has a derived source out of form")
-    if entry.order and (source is not None or not (entry.kind in (NUMBER, TIME) or entry.ranked)):
+    if entry.order and (source is not None or not (entry.kind in (NUMBER, TIME, DAY) or entry.ranked)):
         raise RegistryError(f"query_fields.py FIELDS: {name} cannot order the list")
     if entry.group and (source is not None or entry.kind not in (ID, USER, CODE)):
         raise RegistryError(f"query_fields.py FIELDS: {name} cannot group a count")
@@ -285,12 +290,14 @@ def functions() -> dict[str, QueryFunction]:
 
 
 def operators(entry: QueryField) -> list[str]:
-    """The operators a field takes: every field equality and the question for an empty value; a number, a time and a
-    ranked code also the four comparisons; every field but a time also lists (a day is a range, not a value)."""
+    """The operators a field takes: every field equality and the question for an empty value; a number, a time, a day
+    and a ranked code also the four comparisons; every field but a time and a day also lists (a day of a time is a
+    range, not a value, and a day field takes the values of a time - the custom field of type date of a client
+    neither)."""
     found = [EQ, NE]
-    if entry.kind in (NUMBER, TIME) or entry.ranked:
+    if entry.kind in (NUMBER, TIME, DAY) or entry.ranked:
         found += ORDERED
-    if entry.kind != TIME:
+    if entry.kind not in (TIME, DAY):
         found += [IN, NOT_IN]
     return [*found, EMPTY, NOT_EMPTY]
 
@@ -504,10 +511,19 @@ def _time(raw: object, pointer: str) -> Any:
     return instant
 
 
+def _day(raw: object, pointer: str) -> Any:
+    """A value of a day field: a time value that is no instant - a day field holds days (the client's custom field of
+    type date takes no instant either)."""
+    found = _time(raw, pointer)
+    if isinstance(found, datetime):
+        raise _invalid(pointer)
+    return found
+
+
 def _value(raw: object, entry: QueryField, pointer: str) -> Any:
     """One value of a clause for the field's kind (module docstring)."""
-    if entry.kind == TIME:
-        return _time(raw, pointer)
+    if entry.kind in (TIME, DAY):
+        return _time(raw, pointer) if entry.kind == TIME else _day(raw, pointer)
     if entry.kind == TASK:
         return _task(raw, pointer)
     if entry.kind == NUMBER:
@@ -657,6 +673,22 @@ def _time_sql(column: str, op: str, operand: Any, reader: Reader) -> tuple[str, 
     return f"{column} {sign} %s", [bound]
 
 
+def day_of(operand: Any, reader: Reader) -> date:
+    """The calendar day an operand of a day field names for the reader: a day as it is, now moved by a duration and a
+    function of the reader's day by the day of their instant in the request's time zone."""
+    if isinstance(operand, Day):
+        return operand.day
+    return _instant(operand, reader).astimezone(reader.zone).date()
+
+
+_SIGNS = {EQ: "=", NE: "<>", LT: "<", LE: "<=", GT: ">", GE: ">="}
+
+
+def _day_sql(column: str, op: str, operand: Any, reader: Reader) -> tuple[str, list[Any]]:
+    """A day the task holds against the day an operand names (`day_of`): a plain comparison of two days."""
+    return f"{column} {_SIGNS[op]} %s", [day_of(operand, reader)]
+
+
 def accepted_codes(entry: QueryField, op: str, named: Sequence[str]) -> list[str]:
     """The codes of the field a clause accepts: the named ones, the others, or those on one side of the named one."""
     if op in (EQ, IN):
@@ -737,8 +769,9 @@ def _leaf_sql(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
     if entry.kind == TASK:
         sql, params = _task_sql(cast(Sequence[TaskRef], leaf.operands))
         return (f"NOT ({sql})" if leaf.op in (NE, NOT_IN) else sql), params
-    if entry.kind == TIME:
-        return _time_sql(entry.sql, leaf.op, leaf.operands[0], reader)
+    if entry.kind in (TIME, DAY):
+        compared = _time_sql if entry.kind == TIME else _day_sql
+        return compared(entry.sql, leaf.op, leaf.operands[0], reader)
     return _plain_sql(leaf, reader)
 
 
@@ -798,6 +831,8 @@ def _order_keys(order: Sequence[tuple[str, bool]]) -> list[tuple[str, bool, str]
         if entry.kind == TIME:
             # in the resolution of the API: within one millisecond the task ID orders, as a client orders its rows
             keys.append((f"date_trunc('milliseconds', {entry.sql})", descending, "time"))
+        elif entry.kind == DAY:
+            keys.append((entry.sql, descending, "day"))
         else:
             keys.append((_rank_sql(entry) if entry.kind == CODE else entry.sql, descending, "number"))
     return keys
@@ -815,8 +850,17 @@ CURSOR_MAX = 256
 keys, each with its flag - is shorter, and a text of this length cannot nest deeper than the JSON reader goes."""
 
 
+def _cursor_value(value: Any) -> Any:
+    """A key value in a cursor: a time as microseconds since the epoch, a day as its ordinal, the rest as it is."""
+    if isinstance(value, datetime):
+        return (value - EPOCH) // timedelta(microseconds=1)
+    if isinstance(value, date):
+        return value.toordinal()
+    return value
+
+
 def _encode_cursor(order: Sequence[tuple[str, bool]], values: Sequence[Any], task: UUID) -> str:
-    found = [(value - EPOCH) // timedelta(microseconds=1) if isinstance(value, datetime) else value for value in values]
+    found = [_cursor_value(value) for value in values]
     return b64u_encode(canonical({"id": str(task), "k": found, "o": _signature(order)}))
 
 
@@ -840,9 +884,14 @@ def _cursor_parts(data: object, forms: Sequence[str]) -> tuple[list[Any], UUID]:
             values.append(None)
         elif type(value) is not int:
             raise ValueError("not a number")
-        else:
+        elif form == "time":
             # a time out of the range of the calendar is an `OverflowError`
-            values.append(EPOCH + timedelta(microseconds=value) if form == "time" else value)
+            values.append(EPOCH + timedelta(microseconds=value))
+        elif form == "day":
+            # an ordinal outside the calendar is a `ValueError` (below 1) or an `OverflowError`
+            values.append(date.fromordinal(value))
+        else:
+            values.append(value)
     # a text that is no ID is a `ValueError`; an ID in another writing does not survive the comparison of the caller
     return values, UUID(task)
 
