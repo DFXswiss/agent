@@ -1,8 +1,9 @@
 // Settings section "Credentials" (06-web.md section 8.2, ADR-010, ADR-011): the stored credentials (list with version
 // and "Delete"), the Anthropic API key, the Claude subscription (relay or mailbox automation, `LoginFlow.tsx`) and the
-// mailbox of the automation. For an expired subscription token the one control of the login reads "Log in again";
-// `?renew=1` (`RENEW_PARAM`) opens the login at once. All records are encrypted and opened in the browser under the user's `CK`
-// (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own section (WEB-09).
+// mailbox of the automation. For an expired subscription token the one control of the login reads "Log in
+// again"; `?renew=1` (`RENEW_PARAM`) opens the login at once. All records are encrypted and opened in the browser
+// under the user's `CK` (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own
+// section (WEB-09).
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { MULTI_AGENT } from '../../../../core/credentials/central';
@@ -26,6 +27,9 @@ import { Mailbox } from './Mailbox';
 import { ModelAccess } from './ModelAccess';
 import { ProgramSubscription } from './ProgramSubscription';
 import '../../../../core/i18n/lazy/credentials';
+
+/** How often the section reads the time again: an expiry it shows turns into "Expired" within this. */
+export const CLOCK_MS = 10_000;
 
 export function CredentialsSection() {
   const { app } = useAppEnv();
@@ -83,7 +87,8 @@ export function CredentialsSection() {
     next.delete(RENEW_PARAM);
     void navigate({ search: next.toString(), hash: location.hash }, { replace: true });
   }, [wanted, location.search, location.hash, navigate]);
-  const now = useNow(false);
+  // one clock of the section, shared with the list: a token that ends while the page is open shows as ended
+  const now = useNow(true, CLOCK_MS);
   const done = useCallback(
     (email: string | null) => {
       setLogging(false);
@@ -124,7 +129,7 @@ export function CredentialsSection() {
           {t('credentials.load-failed', { reason: reason(refreshError) })}
         </p>
       )}
-      <CredentialList entries={entries} onChanged={load} />
+      <CredentialList entries={entries} onChanged={load} now={now} />
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
       <div className="flex flex-col gap-2" data-testid="claude">
         <h3 className="font-semibold">{t('credentials.claude.title')}</h3>

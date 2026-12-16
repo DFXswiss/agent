@@ -12,7 +12,6 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import type { CredentialEntry } from '../../../../core/store/slices/credentials';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
-import { useNow } from '../../../countdown/useNow';
 import { useAppEnv } from '../../../shell/context';
 import { pagePath, sectionAnchor } from '../../pages';
 import { useReason } from '../github/reason';
@@ -141,9 +140,12 @@ function SubscriptionOrigin({
 export function CredentialList({
   entries,
   onChanged,
+  now,
 }: {
   readonly entries: readonly CredentialEntry[];
   readonly onChanged: () => void;
+  /** The section's running clock (ms): an expiry turns into "Expired" while the page is open. */
+  readonly now: number;
 }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -161,7 +163,6 @@ export function CredentialList({
   const [deleting, setDeleting] = useState<CredentialKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const now = useNow(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const confirm = async (kind: CredentialKind) => {
     setBusy(true);
