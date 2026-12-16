@@ -52,7 +52,8 @@
 // Without an unlocked identity the step is the normal sign-in (`unauthorized`; the page sends the user to the login
 // and back). Any refusal ends with its code; the page offers to try again. A wait that ends without what the page waited
 // for ends with `unavailable` and `detail.stop` (`STOPS`, `stopOf`): the hub answered, but the session's keys or its
-// claim did not come in time, the claim failed, the confirmation outlasted the pairing, or the hub names another
+// claim did not come in time, the claim failed, the confirmation outlasted the pairing (`expired`), this browser's own
+// steps after the hub accepted the confirmation did not end in time (`unfinished`), or the hub names another
 // orchestrator meanwhile; the page says which
 // (never "the platform is not reachable", which stays for requests that got no answer).
 import { parseTime } from '../encoding/time';
