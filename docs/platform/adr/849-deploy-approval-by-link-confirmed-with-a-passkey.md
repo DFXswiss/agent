@@ -96,7 +96,7 @@ Since the correction of 2026-12-14 of [ADR-758](758-three-environments-each-foll
 This decision does not change that text; whether that gate also lists approval passkeys is a change of those texts for the owner, named as a follow-up in the pull request of this rework.
 
 ### 3. The mailbox in the hub and the device API (wire format, version 1)
-All formats here are exact; a device client and the hub implement them from this section and the vector cases of `agent_hub.deploy.vectors` (written to `contracts/vectors/deploy-mailbox.json` from step 2 on).
+All formats here are exact; a device client and the hub implement them from this section and the vector cases of `agent_hub.deploy.vectors` (written to `contracts/vectors/deploy-mailbox.json` from step 5 on).
 `P` is the domain prefix `agent.dfx.swiss/v1/` of [04-crypto.md](../spec/04-crypto.md) §1; b64u is base64url without padding, strictly decoded; canonical JSON is that of 04-crypto.md §1.
 
 #### 3.1 Keys of a target
@@ -293,10 +293,10 @@ Each step is one pull request, small enough for one worker, with its tests:
 2. **Signature format** (section 1): the passkey part of `agent_hub.deploy.sshsig` and `web/src/core/deploy/sshsig.ts`.
    Tests build a software-key assertion, wrap it, verify it with `ssh-keygen -Y verify` and count keys as `deploy_gate.py` does, and show that two keys of one person count two, the same key twice one.
    Both implementations build the recorded assertion `contracts/vectors/deploy/passkey.json` byte for byte.
-   The section `deploy-mailbox` is registered and its vectors file written in the first step that runs with a work VM, because the file is generated, not written by hand.
+   The section `deploy-mailbox` is registered and its generated vectors file written with step 5, which builds the device API on it.
 3. **Approval passkeys** (section 5).
 4. **Deploy targets** (section 4).
-5. **Mailbox and device API** (section 3) with its hub migration.
+5. **Mailbox and device API** (section 3) with its hub migration, and the section `deploy-mailbox` with its generated vectors file `contracts/vectors/deploy-mailbox.json`.
 6. **Approval page** (section 7), with an end-to-end test using the Chromium virtual authenticator, a phone-sized viewport included.
 7. **`agent-platform deploy pending` and `deploy sign`**.
 8. **Notification** (section 7).

@@ -34,7 +34,6 @@ export interface Approval {
   point: Uint8Array;
   application: string;
   origin: string;
-  namespace?: string;
 }
 
 function u32(value: number): Uint8Array<ArrayBuffer> {
@@ -134,10 +133,12 @@ function armor(blob: Uint8Array): string {
   return `-----BEGIN SSH SIGNATURE-----\n${lines.join('\n')}\n-----END SSH SIGNATURE-----\n`;
 }
 
-/** The armored SSHSIG of one assertion over `signedData(message)`, unchanged in every byte, after verifying it. */
+/**
+ * The armored SSHSIG of one assertion over `signedData(message)`, unchanged in every byte, after verifying it.
+ * Production only (ADR-849 Q5): the namespace is always `dfx-deploy-prd`.
+ */
 export async function wrapAssertion(approval: Approval, assertion: Assertion): Promise<string> {
   const { message, point, application, origin } = approval;
-  const namespace = approval.namespace ?? NS_PRD;
   const keyBlob = skKeyBlob(point, application);
   const data = assertion.authenticatorData;
   if (data.length !== AUTH_DATA_BYTES || !equalBytes(data.subarray(0, 32), await sha256(utf8(application)))) {
@@ -146,7 +147,7 @@ export async function wrapAssertion(approval: Approval, assertion: Assertion): P
   const flags = data[32]!;
   if (!(flags & FLAG_UP) || !(flags & FLAG_UV) || flags & (FLAG_AT | FLAG_ED)) fail('header_invalid');
   if (!isAscii(origin) || origin.includes('"')) fail('header_invalid');
-  checkClientData(assertion.clientDataJSON, await signedData(message, namespace), origin);
+  checkClientData(assertion.clientDataJSON, await signedData(message), origin);
   const scalars = derScalars(assertion.signature);
   if (scalars === null) fail('header_invalid');
   const [r, s] = scalars;
@@ -160,6 +161,6 @@ export async function wrapAssertion(approval: Approval, assertion: Assertion): P
     string(assertion.clientDataJSON),
     string(new Uint8Array(0)),
   );
-  const head = concat(utf8('SSHSIG'), u32(1), string(keyBlob), string(namespace), string(''));
+  const head = concat(utf8('SSHSIG'), u32(1), string(keyBlob), string(NS_PRD), string(''));
   return armor(concat(head, string('sha512'), string(inner)));
 }

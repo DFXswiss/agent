@@ -208,7 +208,8 @@ def test_an_assertion_for_another_challenge_rp_or_form_is_not_wrapped() -> None:
     longer = replace(good, authenticator_data=good.authenticator_data + b"\x00")
     bad_der = replace(good, der_signature=b"\x30\x00")
     zero_r = replace(good, der_signature=encode_dss_signature(0, 1))
-    for assertion in (foreign_rp, longer, bad_der, zero_r):
+    deep = replace(good, client_data_json=DEEP)
+    for assertion in (foreign_rp, longer, bad_der, zero_r, deep):
         assert _code(functools.partial(wrap, assertion, point)) == "header_invalid"
 
 
@@ -238,13 +239,16 @@ def _mp(value: int) -> bytes:
 
 
 def _inner(
-    *, rs: bytes | None = None, origin: bytes = b"", ext: bytes = b"", kind: bytes = b"", tail: bytes = b""
+    *, rs: bytes | None = None, origin: bytes = b"", ext: bytes = b"", kind: bytes = b"", client: bytes = b""
 ) -> bytes:
     """The inner webauthn-sk signature of the shared vector, with one field replaced."""
     sig = sshsig.parse_webauthn(sshsig.parse(sshsig.blob_of_armored(VECTOR["armored"])).signature)
     pair = _mp(sig.r) + _mp(sig.s) if rs is None else rs
     head = _s(kind or sshsig.WEBAUTHN_SK) + _s(pair) + bytes([sig.flags]) + sig.counter
-    return head + _s(origin or ORIGIN.encode("ascii")) + _s(sig.client_data) + _s(ext) + tail
+    return head + _s(origin or ORIGIN.encode("ascii")) + _s(client or sig.client_data) + _s(ext)
+
+
+DEEP = sshsig.client_data_prefix(sshsig.signed_data(TEXT, sshsig.NS_PRD), ORIGIN) + b',"a":' + b"[" * 100_000
 
 
 def _outer(inner: bytes, *, namespace: bytes = b"dfx-deploy-prd", hash_alg: bytes = b"sha512") -> bytes:
@@ -269,7 +273,8 @@ def test_the_shared_vector_reassembles_and_verifies() -> None:
         (_outer(_inner(origin=b"https://other.example")), "signature_invalid"),
         (_outer(_inner(ext=b"\x00")), "signature_invalid"),
         (_outer(_inner(kind=b"sk-ecdsa-sha2-nistp256@openssh.com")), "header_invalid"),
-        (_outer(_inner(tail=b"\x00")), "header_invalid"),
+        (_outer(_inner() + b"\x00"), "header_invalid"),
+        (_outer(_inner(client=DEEP)), "signature_invalid"),
         (_outer(_s(sshsig.WEBAUTHN_SK) + _s(b"")), "header_invalid"),
         (_outer(_inner(rs=_mp(1) + _mp(1) + b"\x00")), "header_invalid"),
         (_outer(_inner(rs=_s(b"") + _mp(1))), "header_invalid"),
@@ -285,6 +290,7 @@ def test_the_shared_vector_reassembles_and_verifies() -> None:
         "extensions",
         "plain_sk_signature",
         "trailing_bytes",
+        "client_data_nested_too_deep",
         "truncated_after_rs",
         "rs_trailing_bytes",
         "r_empty",

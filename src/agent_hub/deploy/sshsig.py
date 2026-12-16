@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
-from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.crypto.encoding import b64u_encode, is_printable_ascii
 from agent_hub.crypto.errors import fail
 from agent_hub.crypto.keys import P256_ORDER, ed25519_public_raw, ed25519_sign, ed25519_verify, p256_verify_raw
 
@@ -225,6 +225,7 @@ FLAG_UP = 0x01
 FLAG_UV = 0x04
 FLAG_AT = 0x40
 FLAG_ED = 0x80
+RP_ID_HASH_BYTES = 32
 AUTH_DATA_BYTES = 37
 """rpIdHash (32), flags (1) and counter (4): an assertion without attested data and without extensions."""
 PRINCIPAL_PLACEHOLDER = "<principal>"
@@ -245,7 +246,7 @@ class Webauthn:
 
 def sk_key_blob(point: bytes, application: str) -> bytes:
     """The public key blob of an approval passkey: its 65-byte uncompressed P-256 point and the RP ID."""
-    if len(point) != 65 or point[0] != 0x04 or not application or not application.isascii():
+    if len(point) != 65 or point[0] != 0x04 or not application or not is_printable_ascii(application):
         fail("header_invalid")
     return _string(SK_ECDSA) + _string(NISTP256) + _string(point) + _string(application.encode("ascii"))
 
@@ -288,7 +289,7 @@ def _check_assertion(flags: int, client_data: bytes, challenge: bytes, origin: s
     parsed: object = None
     try:
         parsed = json.loads(client_data)
-    except ValueError:
+    except (ValueError, RecursionError):
         parsed = None
     if not isinstance(parsed, dict) or parsed.get("crossOrigin") is True:
         fail(code)
@@ -303,14 +304,17 @@ def wrap_assertion(
     authenticator_data: bytes,
     client_data_json: bytes,
     der_signature: bytes,
-    namespace: str = NS_PRD,
 ) -> str:
-    """The armored SSHSIG of one WebAuthn assertion over `signed_data(message, namespace)`, unchanged in every byte."""
+    """The armored SSHSIG of one WebAuthn assertion over `signed_data(message, NS_PRD)`, unchanged in every byte.
+
+    Production only (ADR-849 Q5): the namespace is always `dfx-deploy-prd`.
+    """
     key_blob = sk_key_blob(point, application)
-    if len(authenticator_data) != AUTH_DATA_BYTES or authenticator_data[:32] != _sha256(application.encode("ascii")):
+    rp_id_hash = authenticator_data[:RP_ID_HASH_BYTES]
+    if len(authenticator_data) != AUTH_DATA_BYTES or rp_id_hash != _sha256(application.encode("ascii")):
         fail("header_invalid")
-    flags = authenticator_data[32]
-    _check_assertion(flags, client_data_json, signed_data(message, namespace), origin, "header_invalid")
+    flags = authenticator_data[RP_ID_HASH_BYTES]
+    _check_assertion(flags, client_data_json, signed_data(message, NS_PRD), origin, "header_invalid")
     rs: tuple[int, int] | None
     try:
         rs = decode_dss_signature(der_signature)
@@ -322,12 +326,12 @@ def wrap_assertion(
         _string(WEBAUTHN_SK),
         _string(_mpint(rs[0]) + _mpint(rs[1])),
         bytes([flags]),
-        authenticator_data[33:37],
+        authenticator_data[RP_ID_HASH_BYTES + 1 : AUTH_DATA_BYTES],
         _string(origin.encode("ascii")),
         _string(client_data_json),
         _string(b""),
     ]
-    head = [MAGIC, struct.pack(">I", VERSION), _string(key_blob), _string(namespace.encode("ascii")), _string(b"")]
+    head = [MAGIC, struct.pack(">I", VERSION), _string(key_blob), _string(NS_PRD.encode("ascii")), _string(b"")]
     return armor(b"".join([*head, _string(b"sha512"), _string(b"".join(inner))]))
 
 
@@ -349,19 +353,17 @@ def parse_webauthn(signature: bytes) -> Webauthn:
     return Webauthn(_scalar(r_raw), _scalar(s_raw), flags, counter, origin, client_data, extensions)
 
 
-def verify_webauthn(
-    blob: bytes, message: bytes, *, point: bytes, application: str, origin: str, namespace: str = NS_PRD
-) -> None:
+def verify_webauthn(blob: bytes, message: bytes, *, point: bytes, application: str, origin: str) -> None:
     """Verify a wrapped passkey approval over `message` as OpenSSH does, plus user verification and the origin.
 
     The signed bytes are `SHA-256(application) || flags || counter || SHA-256(clientDataJSON)` under the passkey's
-    P-256 key; the gate reads the same fields (T2).
+    P-256 key; the gate reads the same fields (T2). Production only: the namespace must be `dfx-deploy-prd`.
     """
     sig = parse(blob)
-    if sig.public_key != sk_key_blob(point, application) or sig.namespace != namespace or sig.hash_alg not in HASHES:
+    if sig.public_key != sk_key_blob(point, application) or sig.namespace != NS_PRD or sig.hash_alg not in HASHES:
         fail("signature_invalid")
     inner = parse_webauthn(sig.signature)
-    challenge = signed_data(message, namespace, sig.hash_alg)
+    challenge = signed_data(message, NS_PRD, sig.hash_alg)
     _check_assertion(inner.flags, inner.client_data, challenge, origin, "signature_invalid")
     if inner.origin != origin.encode("ascii") or inner.extensions:
         fail("signature_invalid")

@@ -76,13 +76,11 @@ describe('deploy approval passkey format', () => {
     );
   });
 
-  it('wraps a fresh assertion, also with the namespace named', async () => {
+  it('wraps a fresh assertion', async () => {
     const key = await authenticator();
     const { assertion } = await key.assert();
     const armored = await sshsig.wrapAssertion(key.approval, assertion);
     expect(armored.startsWith('-----BEGIN SSH SIGNATURE-----\n')).toBe(true);
-    const named = await sshsig.wrapAssertion({ ...key.approval, namespace: sshsig.NS_PRD }, assertion);
-    expect(named).toBe(armored);
   });
 
   it('wraps an assertion whose r needs a leading zero', async () => {
