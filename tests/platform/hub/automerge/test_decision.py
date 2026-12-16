@@ -569,6 +569,23 @@ def test_a_link_set_on_merges_only_a_head_in_a_class(checkpoints: Checkpoints) -
     assert (last["event"], "change_class" in last, "class_reason" in last) == ("merged", False, False)
 
 
+def test_a_merge_after_a_head_in_no_class_keeps_no_class_reason(checkpoints: Checkpoints) -> None:
+    """ADR-1276: `class_reason` is set only while the row waits `not_eligible`. An attempt reported `outdated` while
+    the next head is in no class (`not_eligible: no_class`), then the merge of that earlier attempt: the merged row
+    keeps no class reason (Review 1 at edd7744)."""
+    desk = checkpoints.outbox.desk
+    by_default(checkpoints)
+    attempt = ordered(checkpoints)
+    newer = facts(change_class="none", head_key=NEW_HEAD, facts_key=OTHER_FACTS)
+    [waiting] = decided(checkpoints, merge_item(newer, outcome(attempt, "outdated")))
+    assert (waiting["state"], waiting["reason"]) == ("waiting", "not_eligible")
+    assert desk.rows("SELECT class_reason FROM hub.auto_merge_state") == [("no_class",)]
+    [merged] = decided(checkpoints, merge_item(None, outcome(attempt, "merged")))
+    assert merged == {"state": "merged", "reason": None, "attempt": None}
+    assert desk.rows("SELECT state, reason, class_reason FROM hub.auto_merge_state") == [("merged", None, None)]
+    assert "class_reason" not in shown(checkpoints)
+
+
 def test_off_on_the_pull_request_wins_over_the_mode_and_the_class(checkpoints: Checkpoints) -> None:
     """ADR-1276 section 1: a link set `off` is no candidate, whatever its task's mode or its class say."""
     task, _session = scene(checkpoints)

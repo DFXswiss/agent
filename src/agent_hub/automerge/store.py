@@ -808,6 +808,9 @@ def _tell(decision: Decision, attempted: str | None) -> dict[str, Any] | None:
 
 
 def _write(connection: Connection, key: Key, before: State | None, after: State | None, now: datetime) -> None:
+    if after is not None and after.reason != NOT_ELIGIBLE and after.class_reason is not None:
+        # the column is set only while the row waits `not_eligible` (ADR-1276), also after an outcome moved it on
+        after = replace(after, class_reason=None)
     if after is None or (before is not None and before.values() == after.values()):
         return
     connection.execute(

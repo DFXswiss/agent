@@ -1236,8 +1236,12 @@ conflict, the merge criteria).
 Since the owner decision of 2026-12-14 it is on by default: the hub merges every finished pull request into `develop`
 by itself (Review 1 and Review 2 without defects on the head, the checks green, no conflict, a valid pull request
 text), with the method the base allows, and tells the task's session when it merged and why a finished one cannot be
-merged; a person keeps one pull request out with `pr auto-merge ... off` (`inherit` and `on` take it back; the
-working mode `auto_merge`, `task create --auto-merge`, adds nothing more).
+merged; a person keeps one pull request out with `pr auto-merge ... off`.
+Since the owner's rule of 2026-12-15 (ADR-1276) it merges only a head in a class that changes nothing in production -
+today tests only - and the class is read only for a pull request left `inherit` while the task's working mode
+`auto_merge` (`task create --auto-merge`) is off: one set `on`, or of a task with the mode, waits; `pr show` prints
+`Auto-merge: waiting - not_eligible: <class_reason>` (`no_class`, `not_asked`, `unread`), a person merges such a pull
+request, and the session is not told of it.
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
