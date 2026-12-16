@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-central-checks-route.response.json",
+  "title": "POST /v1/device/central-checks/route response",
+  "description": "The central executor the hub named for the operation and recorded with its ID (03-api.md section 4.16a): `executor_id` and `seq`, the executor's certification whose device key the guest seals to; both null when no executor serves the session now or the type needs no credential, and the device registers the operation without hand-over. `channel`, the URL of the executor's archive channel as routing metadata, is null while the executor reported none.",
+  "type": "object",
+  "properties": {
+    "executor_id": {
+      "oneOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "seq": {
+      "oneOf": [
+        {
+          "$ref": "../common.json#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "channel": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^https://[!-~]+$",
+          "maxLength": 2048
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "executor_id",
+    "seq",
+    "channel"
+  ],
+  "additionalProperties": false
+}

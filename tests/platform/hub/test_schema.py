@@ -2506,6 +2506,30 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("confirmed_by", U),
         ("outcome", T),
     ],
+    # the routes and the record of the transfer relay of handed-over operations, metadata only (ADR-538 section 4b,
+    # migration 20261216020141_central_transfer)
+    "central_route": [
+        ("id", BI),
+        ("operation_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("type", T),
+        ("executor_id", U),
+        ("executor_seq", BI),
+        ("routed_at", TS),
+    ],
+    "central_transfer": [
+        ("id", BI),
+        ("operation_id", U),
+        ("session_id", U),
+        ("step", T),
+        ("kind", T),
+        ("device_id", U),
+        ("executor_id", U),
+        ("boot_key", B),
+        ("boot_sig", B),
+        ("at", TS),
+    ],
     # the central model relay: the boot keys runners reported and the grants of the central executors (ADR-538
     # section 3a, migration 20261212130513_relay_grants), and the operator's secrets sealed to the executors (section
     # 5, migration 20261212130514_central_secrets)
@@ -2851,6 +2875,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
     "renewal_handover": ("id",),  # ADR-538 section 6, step P2 (20261211140635_renewal_handover)
     "minted_handover": ("id",),  # ADR-538 section 6, step P4 (20261215193222_minted_handover)
+    "central_route": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
+    "central_transfer": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
     # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
     "central_secret": ("id", "version", "device_id"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
@@ -3834,11 +3860,19 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # monitor, its runs, hits and wakes are kept when the mode goes off, its check versions and tellings are
             # append-only (E-66; ADR-940, migration 20261211141501_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in ("central_certificate", "relay_key", "relay_grant", "central_secret"):
+        elif table in (
+            "central_certificate",
+            "relay_key",
+            "relay_grant",
+            "central_secret",
+            "central_route",
+            "central_transfer",
+        ):
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
             # migration 20261210111730_central_executor); the same for the boot keys and grants of the central model
-            # relay (section 3a, migration 20261212130513_relay_grants) and every version of a central secret (section
-            # 5, migration 20261212130514_central_secrets)
+            # relay (section 3a, migration 20261212130513_relay_grants), every version of a central secret (section
+            # 5, migration 20261212130514_central_secrets) and the routes and the record of the transfer relay
+            # (section 4b, migration 20261216020141_central_transfer)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)

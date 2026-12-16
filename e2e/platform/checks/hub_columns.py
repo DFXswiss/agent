@@ -127,6 +127,10 @@ renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor
   confirmed_by:uuid outcome:code
 minted_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number owner_id:uuid ref:code
   sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time confirmed_by:uuid outcome:code
+central_route: operations | id:number operation_id:uuid session_id:uuid device_id:uuid type:code executor_id:uuid
+  executor_seq:number routed_at:time
+central_transfer: operations | id:number operation_id:uuid session_id:uuid step:code kind:code device_id:uuid
+  executor_id:uuid boot_key:bytes boot_sig:bytes at:time
 ceremony: auth | id:uuid kind:code challenge:bytes user_id:uuid@ids invite_id:code@logs hub_value:bytes
   created_at:time expires_at:time used_at:time pairing_id:uuid@agents
 community_epoch: community | epoch:number key_check:bytes created_by:uuid created_at:time

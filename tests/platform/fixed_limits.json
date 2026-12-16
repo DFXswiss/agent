@@ -4103,6 +4103,10 @@
   "contracts/api/device-minted-handovers-post.request.json": {
    "/properties/items/maxItems": "answer"
   },
+  "contracts/api/device-central-checks-post.request.json": {
+   "/$defs/central_item/properties/keys/maxItems": "answer",
+   "/$defs/central_items/maxItems": "answer"
+  },
   "contracts/audit/minted_handover.put.json": {
    "/properties/executors/maximum": "answer"
   },

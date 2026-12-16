@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-central-checks-post.request.json",
+  "title": "POST /v1/device/central-checks request",
+  "description": "The pre-check request of a handed-over session (03-api.md section 4.16a, ADR-538 section 4b points 2 and 5): the operation and its items (04-crypto.md section 4.15g) - exactly one of kind params, sealed by the guest, and at most one of kind gitstate, sealed by the session's runner - each sealed once under a data key whose one key entry names the executor and certification of the operation's route. The hub keeps the items only in its memory (the transfer relay) and checks their form and size, never their content; the body stays within the default limit of 1 MiB.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "items": {
+      "$ref": "#/$defs/central_items"
+    }
+  },
+  "required": [
+    "operation_id",
+    "items"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "central_items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "$ref": "#/$defs/central_item"
+      }
+    },
+    "central_item": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "params",
+                "gitstate"
+              ]
+            },
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "sender": {
+              "enum": [
+                "guest",
+                "runner"
+              ]
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "kind",
+            "operation_id",
+            "sender",
+            "session_id",
+            "v"
+          ],
+          "additionalProperties": false
+        },
+        "content": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "minLength": 2,
+          "maxLength": 262144,
+          "description": "nonce(12) and AES-256-GCM of the body under the item's data key, at most 256 KiB as it travels (the encoded text); a gitstate item above that bound seals only its transfer envelope, and its content goes up over the archive channel (04-crypto.md section 4.15g, agent_runner.central.handover)"
+        },
+        "keys": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "description": "exactly one entry before step P5: the data key sealed to the executor the route named",
+          "items": {
+            "type": "object",
+            "properties": {
+              "device": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "seq": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "sealed": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "minLength": 43,
+                "maxLength": 1024
+              }
+            },
+            "required": [
+              "device",
+              "seq",
+              "sealed"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "fields",
+        "content",
+        "keys"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

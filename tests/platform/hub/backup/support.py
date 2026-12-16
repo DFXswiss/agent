@@ -967,6 +967,18 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, %s, %s)",
                 (new_id(), self.session, device.id, bytes(range(32)), secrets.token_bytes(96), now),
             ),
+            # the route of a handed-over operation of the org's session and a request for its re-delivery, metadata
+            # of the transfer relay (ADR-538 section 4b)
+            (
+                "INSERT INTO hub.central_route (operation_id, session_id, device_id, type, executor_id, executor_seq,"
+                " routed_at) VALUES (%s, %s, %s, 'github.commit', %s, 2, %s)",
+                (new_id(), self.session, device.id, device.id, now),
+            ),
+            (
+                "INSERT INTO hub.central_transfer (operation_id, session_id, step, kind, device_id, executor_id,"
+                " boot_key, boot_sig, at) VALUES (%s, %s, 'redeliver', NULL, %s, %s, %s, %s, %s)",
+                (new_id(), self.session, device.id, device.id, bytes(range(32)), secrets.token_bytes(64), now),
+            ),
             # a pending renewal handed to a central executor (ADR-538 section 6): hub-wide like the certificates
             (
                 "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
