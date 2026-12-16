@@ -36,8 +36,10 @@ review facts at the merged head (`reviews`, ADR-1153; the hub keeps the first, u
 on which an agent still worked then (an agent the merge notice woke) was left `agent` until the device's next report,
 which never came when that device was gone. Every minute the job applies the rule again to each open task whose pull
 requests all ended, on which no session runs or starts, whose attention record is the overview's "No agent", which
-nobody reopened since its last outcome arrived and that has no open obligation of a merge - each in its own
-transaction, at most `RECONCILE_MAX` per pass.
+nobody reopened since its last outcome arrived, that has no open obligation of a merge and no merge that waits for its
+review facts - each in its own transaction, at most `RECONCILE_MAX` per pass. It complements `attention.recheck`
+(`pending_reports`), which re-checks only the tasks whose agent reported them done (`agent_done`).
+A device that reports the outcome the hub booked from the watch brings GitHub's time of it (`_record`).
 
 **The rule** (`complete_if_done`, and `complete_all` for every task of the request after its items, under the task
 locks, with the work every task needs done once for all of them - ADR-1191): the system books a task as completed when
@@ -272,8 +274,9 @@ def _store(connection: Connection, link: tuple[UUID, int, str], outcome: str, at
 
 
 _OUTCOMES = (
-    "SELECT l.wg_id, l.epoch, l.tag, l.outcome FROM hub.pr_link l JOIN unnest(%s::uuid[], %s::int[], %s::text[])"
-    " AS k(wg_id, epoch, tag) ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
+    "SELECT l.wg_id, l.epoch, l.tag, l.outcome, l.outcome_at, l.outcome_seen_at FROM hub.pr_link l"
+    " JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id, epoch, tag)"
+    " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
 )
 _STORE_ALL = (
     "UPDATE hub.pr_link l SET outcome = k.outcome, outcome_at = k.at, outcome_seen_at = k.seen"
@@ -288,19 +291,26 @@ def _record(
     """Store the outcome of each item on its link, in the order given, as `_store` stores one after the other (their
     tasks are locked): the audit row of each change (module docstring). Two statements for the whole page (ADR-1191):
     the kept outcomes are read once, each item changes its link when its outcome differs from the one before it, and
-    the last change of each link is written."""
+    the last change of each link is written. The same final outcome at another time - the hub booked it from the watch
+    at its own time of the read (`settle_watched`) - takes GitHub's time of the item, unaudited (the outcome did not
+    change) and keeping the time the hub first saw it (`outcome_seen_at`)."""
     keys = [(scope[1], item.epoch, item.tag) for item, scope in found]
     arrays = ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys])
-    current = {(row[0], int(row[1]), str(row[2])): row[3] for row in connection.execute(_OUTCOMES, arrays).fetchall()}
+    current: dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]] = {
+        (row[0], int(row[1]), str(row[2])): (row[3], row[4], row[5])
+        for row in connection.execute(_OUTCOMES, arrays).fetchall()
+    }
     written: dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]] = {}
     audited = []
     for (item, scope), key in zip(found, keys, strict=True):
         final = item.outcome in FINAL_OUTCOMES
         outcome = item.outcome if final else None
-        if current[key] == outcome:  # every found item's link exists (`_links`)
+        kept, at, seen = current[key]  # every found item's link exists (`_links`)
+        if kept == outcome:
+            if final and at != item.at:  # GitHub's time replaces the hub's time of the watch's read
+                current[key] = written[key] = (outcome, item.at, seen)
             continue
-        current[key] = outcome
-        written[key] = (outcome, item.at if final else None, now if final else None)
+        current[key] = written[key] = (outcome, item.at if final else None, now if final else None)
         audited.append(_audited(device, item, scope, now))
     if written:
         rows = [(*key, *values) for key, values in written.items()]
@@ -804,11 +814,14 @@ _ENDED = (
     " AND r.at >= (SELECT max(m.outcome_seen_at) FROM hub.pr_link m WHERE m.task_id = t.id"
     " AND m.session_id IS NOT NULL))"
     f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
+    f" AND NOT {obligations.facts_pending('t.id')}"
     " ORDER BY t.id LIMIT %(limit)s"
 )
 """The open tasks the rule may book now (module docstring, "Reconciliation"): every pull request they opened ended, no
 session runs or starts, their attention record is the overview's "No agent", nobody reopened them since their last
-outcome arrived and no obligation of a merge is open - the steps `complete_all` decides again under the task's lock."""
+outcome arrived, no obligation of a merge is open and no merge waits for its review facts (the device's report that
+brings them applies the rule itself) - the steps `complete_all` decides again under the task's lock. So a task the rule
+cannot book now is no candidate, and no such task holds a place of the pass."""
 
 
 def pulls_ended(connection: Connection, limit: int = RECONCILE_MAX) -> list[UUID]:

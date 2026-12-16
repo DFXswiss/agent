@@ -25,7 +25,7 @@ from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import post as device_link
-from tests.platform.hub.contexts.test_pr_outcomes import answer, idle, task_row
+from tests.platform.hub.contexts.test_pr_outcomes import MERGED_AT, answer, idle, task_row
 from tests.platform.hub.contexts.test_pr_outcomes import item as outcome
 from tests.platform.hub.contexts.test_pr_outcomes import report as outcomes
 from tests.platform.hub.contexts.test_pr_watch import checkpoints_wg, item, report
@@ -133,12 +133,16 @@ def test_a_merge_its_device_does_not_report_is_booked_from_the_watch(checkpoints
     assert desk.rows("SELECT outcome FROM hub.pr_link WHERE tag = %s", TAG) == [("merged",)]
     assert [(row[0], row[3]) for row in audit_rows(desk, "pr.outcome")] == [("hub", {"epoch": 1, "outcome": "merged"})]
     assert task_row(checkpoints, task)["state"] == "idle"  # waits for the review facts
-    assert candidates(checkpoints) == [UUID(task)]
-    assert jobs.pulls_done(context) == 0  # still waits for them
+    assert candidates(checkpoints) == []  # the device's report brings them and applies the rule itself
+    assert jobs.pulls_done(context) == 0
     merged = {**outcome(session), "reviews": NONE}
     status, body = outcomes(checkpoints, merged)
     assert (status, body["items"][0]["task"]) == (200, {"task_id": task, "state": "completed"})
     assert closed_by_system(checkpoints, task)
+    # GitHub's time of the merge replaced the hub's time of the watch's read, without a second `pr.outcome`
+    [close] = audit_rows(desk, "task.close")
+    assert (close[3]["outcome"], close[3]["at"]) == ("merged", MERGED_AT)
+    assert len(audit_rows(desk, "pr.outcome")) == 1
     # a pull request closed without a merge
     second, other = checkpoints.outbox.session()
     assert device_link(checkpoints, other, tag=OTHER, sealed=sealed(second, f"device:{other}", tag=OTHER))[0] == 200

@@ -467,6 +467,8 @@ all ended, or its own agent; NULL while it is open and for a task closed before 
 `pr_link.outcome` text NULL
 (`merged`, `closed`), `pr_link.outcome_at` (GitHub's time of it) and `pr_link.outcome_seen_at` (the hub's time of the
 device's report) record what became of a pull request a task opened (check `pr_link_outcome`: all three or none).
+An outcome the hub booked from the conflict watch before the device reported it has the hub's time of the watch's read
+as `outcome_at` and the hub's time of the booking as `outcome_seen_at`, until the device's report brings GitHub's time.
 The hub serves `outcome` and `outcome_at` on every link row and counts a task's links on its row (`pr_links`, and
 `pr_open` = those whose `outcome` is NULL; contracts/changes/PR-LINKS.md); nothing of it is stored twice.
 
