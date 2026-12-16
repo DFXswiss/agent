@@ -41,6 +41,7 @@ import psycopg
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.attention.store import with_attention
 from agent_hub.boards import store
+from agent_hub.clock import system_clock
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
@@ -281,10 +282,14 @@ def _view_figures(
 
 
 def _rows(
-    connection: Connection, user: UUID, ids: Sequence[UUID], options: reader.Reading
+    connection: Connection, user: UUID, ids: Sequence[UUID], options: reader.Reading | None = None
 ) -> tuple[list[dict[str, Any]], list[Any]]:
     """The task rows of `ids` in that order, with their attention, and the per-reader parts beside them for the
-    reader's options of the request (`agent_hub.tasks.reader.Reading`)."""
+    reader's options of the request (`agent_hub.tasks.reader.Reading`). Without options the reader's day is the UTC day
+    of the system clock, as for a request that names no `tz`; the board's routes always pass the request's options,
+    other readers of a page of cards (the sprint views of WM-07) keep their call of three arguments."""
+    if options is None:
+        options = reader.reading(None, system_clock())
     if not ids:
         return [], []
     # the figures of the cards' links read once for the page (`rows.pr_links_join`, as the rank page of the task list)

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from agent_hub.boards import view as board_view
 from agent_hub.tasks import reader
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.dates.support import capture, dates, fields, ok, refusal, set_clock, topic, typed_task
@@ -125,6 +126,21 @@ def test_yesterday_today_tomorrow_and_the_states_that_are_never_overdue(desk: De
     assert [overdue[tasks[due]] for due in ("2026-11-20", "2026-11-21", "2026-11-22")] == [True, False, False]
     assert overdue[plain] is False
     assert overdue[done] is False
+
+
+def test_a_page_of_cards_read_without_options_is_read_for_the_utc_day(desk: Desk) -> None:
+    # `boards.view._rows` with three arguments (the sprint views of WM-07 read a page of cards so): the reader's day
+    # is the UTC day of the system clock, as for a request without `tz`
+    late = capture(desk)
+    ok(dates(desk, late, due_date="2000-01-01"))
+    due = capture(desk)
+    ok(dates(desk, due, due_date="2999-12-31"))
+    ids = [UUID(late), UUID(due)]
+    with desk.hub.pool.connection() as connection:
+        tasks, readers = board_view._rows(connection, UUID(desk.scene.reader.id), ids)
+        assert board_view._rows(connection, UUID(desk.scene.reader.id), []) == ([], [])
+    assert [row["task_id"] for row in tasks] == [late, due]
+    assert [(item["task_id"], item["overdue"]) for item in readers] == [(late, True), (due, False)]
 
 
 def test_a_reopened_task_is_overdue_again(desk: Desk) -> None:
