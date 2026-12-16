@@ -21,7 +21,7 @@ def _labelled() -> set[tuple[str, str]]:
         if isinstance(route, APIWebSocketRoute):
             found.add(("GET", route.path))
         elif isinstance(route, APIRoute):
-            found |= {(method, route.path) for method in route.methods}
+            found |= {(method, route.path) for method in route.methods or ()}
     return found
 
 
