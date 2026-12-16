@@ -63,10 +63,30 @@ CURSOR_MAX = 256
 LANE_SQL = {
     "assignee": "t.assignee_id::text",
     "urgency": "t.urgency",
-    "epic": "(SELECT CASE WHEN hub.task_level(p.issue_type, p.type_id) = 'epic' THEN p.id ELSE p.parent_id END"
-    " FROM hub.task p WHERE p.id = t.parent_id)::text",
+    "epic": "(CASE WHEN p.issue_type = 'epic' OR (p.issue_type = 'custom'"
+    " AND p.type_id IN (SELECT o.id FROM hub.issue_type o WHERE o.level = 'epic'))"
+    " THEN p.id ELSE p.parent_id END)::text",
 }
-"""The key of a card's lane per swimlane (`none`: no lanes)."""
+"""The key of a card's lane per swimlane (`none`: no lanes). The epic's is read from the card's parent `p`
+(`LANE_JOIN`): the parent itself where it is of level epic, else the parent's parent -
+`hub.task_level(p.issue_type, p.type_id) = 'epic'` written out, so the planner reads the own types once instead of
+calling the function for every card (E-87)."""
+LANE_JOIN = {"epic": " LEFT JOIN hub.task p ON p.id = t.parent_id"}
+"""The join a swimlane's key needs (`LANE_SQL`)."""
+STATUS_KEY = (
+    "CASE WHEN t.status_id IS NULL THEN t.status WHEN m.status_id IS NOT NULL THEN COALESCE(m.key, t.status)"
+    " ELSE hub.board_status_key(t.topic_id, t.status_id, t.status) END"
+)
+"""The status a task `t` of the board's topic stands in: `hub.board_status_key(t.topic_id, t.status_id, t.status)`,
+with the function evaluated once per status of the organization (`STATUS_MAP`, joined as `m`) instead of once per task -
+the function's sub-selects keep the planner from inlining it, and per task it took 165 to 224 ms per statement over a
+topic of 30,000 tasks (E-87). Without a status ID the function answers the category; a status ID the map does not hold
+is answered by the function itself, so the value is the function's for every task."""
+STATUS_MAP = (
+    " LEFT JOIN (SELECT s.id AS status_id, hub.board_status_key(%s, s.id, NULL) AS key FROM hub.workflow_status s"
+    " WHERE s.org_id = %s) m ON m.status_id = t.status_id"
+)
+"""The statuses of the board's organization with the key each stands in for the board's topic (`STATUS_KEY`)."""
 
 
 @dataclass(frozen=True)
@@ -115,39 +135,100 @@ def _keys(board: dict[str, Any]) -> tuple[list[str], list[str]]:
     return columns, keys
 
 
-def _cards(board: dict[str, Any], readable: Sequence[UUID], asked: Asked) -> tuple[str, list[Any]]:
+def _cards(board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: Asked) -> tuple[str, list[Any]]:
     """The statement of the board's cards (`id`, `rank`, `column_id`, `lane`, `category`) under the request's
     filters."""
     columns, keys = _keys(board)
     lane = LANE_SQL.get(board["swimlane"], "NULL::text")
     clauses = ["t.topic_id = %s", "t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
-    params: list[Any] = [columns, keys, board["topic_id"], list(readable), *asked.where[1]]
+    params: list[Any] = [
+        board["topic_id"],
+        org,
+        columns,
+        keys,
+        board["topic_id"],
+        list(readable),
+        *asked.where[1],
+    ]
     if asked.lane == NO_VALUE:
         clauses.append(f"{lane} IS NULL")
     elif asked.lane is not None:
         clauses.append(f"{lane} = %s")
         params.append(asked.lane)
     sql = (
-        f"SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category FROM hub.task t"
-        " JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key)"
-        " ON k.key = hub.board_status_key(t.topic_id, t.status_id, t.status)"
+        f"SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category FROM hub.task t{STATUS_MAP}"
+        f" JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key) ON k.key = {STATUS_KEY}"
+        f"{LANE_JOIN.get(board['swimlane'], '')}"
         f" WHERE {' AND '.join(clauses)}"
     )
     return sql, params
 
 
-def _wip(connection: Connection, board: dict[str, Any]) -> dict[str, int]:
-    """The WIP count of each live column (column ID -> number): the hub's over all tasks of the board's topic in the
-    column, in every workgroup and without the request's filters - the same for every reader of the board, the
-    exception of a bound that ADR-906 section 12, invariant 2 names for it. It tells a number, never a task."""
+ViewFigures = tuple[dict[str, int], list[tuple[str, str]], dict[str, int], list[dict[str, Any]], int, dict[str, int]]
+"""`(counts per column, first cards as (column, task) by column and rank, counts per category, the first lanes, the
+number of lanes, WIP counts per column)` of a view."""
+
+
+def _view_figures(
+    connection: Connection, board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: Asked
+) -> ViewFigures:
+    """Every figure of the view from one read of the topic's tasks (E-87): the tasks of the board's topic with their
+    column, lane and category, and `shown` - in a workgroup the caller reads, under the request's query and lane
+    (the cards of `_cards`). The WIP count of a column is over all of them - every workgroup, without the request's
+    filters, the same for every reader of the board, the exception of a bound that ADR-906 section 12, invariant 2
+    names for it; it tells a number, never a task. Every other figure is over the shown ones only, the lanes in the
+    order of `_lanes`: the figures six statements answered before, from one scan of the topic instead of six."""
     columns, keys = _keys(board)
+    lane = LANE_SQL.get(board["swimlane"], "NULL::text")
+    shown = ["t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
+    shown_params: list[Any] = [list(readable), *asked.where[1]]
+    if asked.lane == NO_VALUE:
+        shown.append(f"{lane} IS NULL")
+    elif asked.lane is not None:
+        shown.append(f"{lane} = %s")
+        shown_params.append(asked.lane)
     found = connection.execute(
-        "SELECT k.column_id, count(*) FROM hub.task t JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key)"
-        " ON k.key = hub.board_status_key(t.topic_id, t.status_id, t.status) WHERE t.topic_id = %s"
-        " GROUP BY k.column_id",
-        (columns, keys, board["topic_id"]),
-    ).fetchall()
-    return {str(column): int(count) for column, count in found}
+        f"WITH c AS MATERIALIZED (SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category,"
+        f" ({' AND '.join(shown)}) AS shown FROM hub.task t{STATUS_MAP}"
+        f" JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key) ON k.key = {STATUS_KEY}"
+        f"{LANE_JOIN.get(board['swimlane'], '')} WHERE t.topic_id = %s),"
+        " v AS (SELECT * FROM c WHERE shown),"
+        " g AS (SELECT lane, count(*) AS n FROM v GROUP BY lane)"
+        " SELECT (SELECT COALESCE(jsonb_object_agg(column_id, n), '{}')"
+        " FROM (SELECT column_id, count(*) AS n FROM v GROUP BY column_id) x),"
+        " (SELECT COALESCE(jsonb_agg(jsonb_build_array(f.column_id, f.id) ORDER BY f.column_id, f.rank), '[]')"
+        " FROM unnest(%s::text[]) AS live(column_id) CROSS JOIN LATERAL (SELECT v.column_id, v.id, v.rank FROM v"
+        " WHERE v.column_id = live.column_id ORDER BY v.rank LIMIT %s) f),"
+        " (SELECT COALESCE(jsonb_object_agg(category, n), '{}')"
+        " FROM (SELECT category, count(*) AS n FROM v GROUP BY category) x),"
+        " (SELECT COALESCE(jsonb_agg(jsonb_build_array(lane, n) ORDER BY (lane IS NULL), n DESC, lane), '[]')"
+        " FROM (SELECT lane, n FROM g ORDER BY (lane IS NULL), n DESC, lane LIMIT %s) x),"
+        " (SELECT count(*) FROM g),"
+        " (SELECT COALESCE(jsonb_object_agg(column_id, n), '{}')"
+        " FROM (SELECT column_id, count(*) AS n FROM c GROUP BY column_id) x)",
+        (
+            *shown_params,
+            board["topic_id"],
+            org,
+            columns,
+            keys,
+            board["topic_id"],
+            list(dict.fromkeys(columns)),
+            CARDS,
+            LANES,
+        ),
+    ).fetchone()
+    counts, first, categories, lane_rows, total, wip = cast(tuple[Any, ...], found)
+    if board["swimlane"] == store.NO_LANE:
+        lane_rows, total = [], 0
+    return (
+        {str(key): int(value) for key, value in counts.items()},
+        [(str(column), str(task)) for column, task in first],
+        {str(key): int(value) for key, value in categories.items()},
+        [{"key": NO_VALUE if key is None else key, "count": int(count)} for key, count in lane_rows],
+        int(total),
+        {str(key): int(value) for key, value in wip.items()},
+    )
 
 
 def _rows(
@@ -157,10 +238,14 @@ def _rows(
     reader's options of the request (`agent_hub.tasks.reader.Reading`)."""
     if not ids:
         return [], []
+    # the figures of the cards' links read once for the page (`rows.pr_links_join`, as the rank page of the task list)
     found = {
         row[0]: row
         for row in connection.execute(
-            f"SELECT {rows.TASK_COLUMNS} FROM hub.task t WHERE t.id = ANY(%s::uuid[])", (list(ids),)
+            "WITH page AS MATERIALIZED (SELECT DISTINCT unnest(%s::uuid[]) AS id)"
+            f" SELECT {rows.task_columns('pl')} FROM page JOIN hub.task t ON t.id = page.id"
+            f" {rows.pr_links_join('page', 'pl')}",
+            (list(ids),),
         ).fetchall()
     }
     tasks = with_attention(connection, [rows.task_row_json(found[task]) for task in ids])
@@ -186,23 +271,9 @@ def view(
     workgroups the caller reads (called once); `options` are the reader's of the request (`tz`) for `readers`."""
     board, readable = _board(connection, user, org, ref)
     asked = Asked(check_lane(board["swimlane"], lane), where(readable))
-    cards, params = _cards(board, readable, asked)
     with task_query.bounded(connection, True):
-        counts = dict(
-            connection.execute(f"SELECT column_id, count(*) FROM ({cards}) c GROUP BY column_id", params).fetchall()
-        )
-        first = connection.execute(
-            f"SELECT column_id, id FROM (SELECT column_id, id, rank, row_number() OVER"
-            f" (PARTITION BY column_id ORDER BY rank) AS place FROM ({cards}) c) f WHERE place <= %s"
-            " ORDER BY column_id, rank",
-            (*params, CARDS),
-        ).fetchall()
-        categories = dict(
-            connection.execute(f"SELECT category, count(*) FROM ({cards}) c GROUP BY category", params).fetchall()
-        )
-        lanes, total = _lanes(connection, board, cards, params, after=None, limit=LANES)
-        wip = _wip(connection, board)
-    ids = [task for _column, task in first]
+        counts, first, categories, lanes, total, wip = _view_figures(connection, board, org, readable, asked)
+    ids = [UUID(task) for _column, task in first]
     tasks, readers = _rows(connection, user, ids, options)
     by_id = {task["task_id"]: task for task in tasks}
     per_column: dict[str, list[dict[str, Any]]] = {}
@@ -333,7 +404,7 @@ def column_cards(
         raise HubError("not_found")
     asked = Asked(check_lane(board["swimlane"], lane), where(readable))
     after = None if cursor is None else _card_cursor(connection, org, readable, cursor)
-    cards, params = _cards(board, readable, asked)
+    cards, params = _cards(board, org, readable, asked)
     with task_query.bounded(connection, True):
         total = cast(
             tuple[int],
@@ -363,7 +434,7 @@ def lanes(
     board, readable = _board(connection, user, org, ref)
     asked = Asked(None, where(readable))
     after = None if cursor is None else _lane_cursor(cursor)
-    cards, params = _cards(board, readable, asked)
+    cards, params = _cards(board, org, readable, asked)
     with task_query.bounded(connection, True):
         found, total = _lanes(connection, board, cards, params, after=after, limit=limit + 1)
     shown = found[:limit]
