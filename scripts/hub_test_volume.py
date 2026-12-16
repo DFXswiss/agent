@@ -142,6 +142,7 @@ COUNTS: dict[str, int] = {
     "value_usage_sessions": 40,
     "value_usage_foreign": 8,
     "core_pulls": 120,
+    "children": 500,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -163,7 +164,9 @@ subscriptions that served the organization in (about 1.27 million rows, as in pr
 sessions of the volume org in every five-minute slot of the last `value_usage_days` days and `value_usage_foreign`
 sessions of another organization; the shared subscriptions get none, so "Who used how much" keeps its data.
 `core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
-glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred."""
+glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
+`children`: the children of the big task, made an epic (work management, WM-08): the hub's bound of children per parent,
+so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page."""
 FLEET_ONLINE = 3
 """How many of the further devices of the fleet are online (the volume device itself stays offline)."""
 FLEET_SAMPLE_SECONDS = 20.0
@@ -547,6 +550,8 @@ class Seeder:
         lap("ai value usage")
         self.core_pulls(org, tasks[0], counts["core_pulls"])
         lap("core pulls")
+        self.children(tasks[0], tasks[100 : 100 + counts["children"]])
+        lap("children")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -1379,6 +1384,17 @@ class Seeder:
                         (task, start + timedelta(minutes=index)) for index, task in enumerate(tasks[2 : 2 + count])
                     )
                 ],
+            )
+
+    def children(self, parent: str, children: Sequence[str]) -> None:
+        """`parent` an epic and `children` its stories (work management, WM-08; `children` of `COUNTS`): rows written
+        directly like the tasks themselves, through the hub's triggers, which check the tree (`task_tree`: one level
+        above, one workgroup) and gave every task its rank on insert."""
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.execute("UPDATE hub.task SET issue_type = 'epic' WHERE id = %s", (parent,))
+            cursor.executemany(
+                "UPDATE hub.task SET issue_type = 'story', parent_id = %s WHERE id = %s",
+                [(parent, child) for child in children],
             )
 
     def core_pulls(self, org: Org, task: str, count: int) -> None:

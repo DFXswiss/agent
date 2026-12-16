@@ -23,7 +23,7 @@ const moves = (over: Record<string, unknown> = {}) => ({
   status_id: null,
   transitions: [
     { transition_id: TR_REVIEW, to_status_id: STATUS, category: 'inProgress', blocked_by: [] },
-    { transition_id: 't-begun', to_status_id: null, category: 'inProgress', blocked_by: [] },
+    { transition_id: null, to_status_id: null, category: 'inProgress', blocked_by: [] },
     {
       transition_id: 't-done',
       to_status_id: DONE,
@@ -292,9 +292,7 @@ describe('a move that needs a resolution', () => {
     expect(screen.queryByTestId('task.status.resolution')).toBeNull();
     await waitFor(() => expect(button()).toHaveFocus());
     // the names of the resolutions are pulled for a reader of the organization's names
-    expect(t.client.of(`GET /v1/scopes/${t.org}/events`).some((call) => call.target.includes('resolution'))).toBe(
-      true,
-    );
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`).some((call) => call.target.includes('resolution'))).toBe(true);
   });
 
   it('closes on Cancel and on Escape, the focus back on the button', async () => {
@@ -328,6 +326,19 @@ describe('a move that needs a resolution', () => {
     fireEvent.click(screen.getByTestId('task.status.resolution.retry'));
     expect(await screen.findAllByTestId('task.status.resolution.option')).toHaveLength(1);
     expect(t.client.of(`GET /v1/orgs/${t.org}/resolutions`)).toHaveLength(2);
+  });
+
+  it('asks for the resolutions also when their names cannot be pulled', async () => {
+    const { t, row } = await world();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/resolutions`, () => ({ resolutions: [{ resolution_id: 'r9' }] }));
+    mountWork(t, <StatusButton row={row} writer />);
+    await openMenu();
+    fireEvent.click(items()[3]!);
+    const [option] = await screen.findAllByTestId('task.status.resolution.option');
+    expect(option!.closest('label')).toHaveTextContent('Resolution 1');
   });
 
   it('names a resolution neutrally for a reader without the organization key, and pulls no names', async () => {

@@ -107,7 +107,11 @@ describe('the resolution of a key', () => {
     // the current holder does not know number 9; the former one does
     client.on(`GET /v1/orgs/${ORG}/topics/${TOPIC}/keys/9`, () => ({ task_id: 'task-9', current: false }));
     // OPS is a former prefix of the topic that answered: the key is a former one (WM-08 says so in the link form)
-    expect(await resolveKey({ client }, ORG, found, 'OPS', 9)).toEqual({ status: 'found', task: 'task-9', former: true });
+    expect(await resolveKey({ client }, ORG, found, 'OPS', 9)).toEqual({
+      status: 'found',
+      task: 'task-9',
+      former: true,
+    });
     expect(client.calls.map((call) => call.target)).toEqual([
       `/v1/orgs/${ORG}/topics/${OTHER_TOPIC}/keys/9`,
       `/v1/orgs/${ORG}/topics/${TOPIC}/keys/9`,

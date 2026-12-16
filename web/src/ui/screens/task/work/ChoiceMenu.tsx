@@ -41,7 +41,7 @@ export function ChoiceMenu({
   const count = 'list' in choices ? choices.list.length : -1;
   useEffect(() => {
     if (!open) return;
-    const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])];
+    const items = [...menu.current!.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
     (items.find((item) => item.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
   }, [open, count]);
   const close = (focus: boolean) => {

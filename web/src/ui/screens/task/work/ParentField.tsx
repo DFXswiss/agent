@@ -20,8 +20,9 @@ import { sendErrorCode } from '../../../../core/tasks/send';
 import { queryPage } from '../../../../core/work/children';
 import { taskWords } from '../../../../core/work/label';
 import type { Level } from '../../../../core/work/codes';
-import type { WorkRow } from '../../../../core/work/naming';
+import { ownTypeId, type WorkRow } from '../../../../core/work/naming';
 import {
+  levelIn,
   levelOf,
   PARENT_LEVEL,
   PARENT_PAGE,
@@ -36,7 +37,7 @@ import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { PendingMark } from '../../../work/DragDrop';
 import { useOwnType } from '../../../work/hooks';
-import { TaskKey, useTaskLabel } from '../../../work/TaskName';
+import { TaskKey } from '../../../work/TaskName';
 import { useRowInfo, useTitle, useTitles } from '../../tasks/hooks';
 import { DetailItem, RefusedNote, refusedText, Said, useTaskWords } from './parts';
 import { useFieldWrite } from './useFieldWrite';
@@ -159,12 +160,10 @@ function Picker({
     app.store,
   );
   useTitles(numberRows);
-  const own = (candidate: WorkRow) =>
-    levelOf(candidate, candidate.issue_type === 'custom' ? (types[candidate.type_id ?? ''] ?? null) : null);
   const words = text.trim().toLowerCase();
   const candidates: readonly TaskRow[] =
     lookup.status === 'found'
-      ? lookup.row.wg_id === row.wg_id && lookup.row.task_id !== row.task_id && own(lookup.row) === level
+      ? lookup.row.wg_id === row.wg_id && lookup.row.task_id !== row.task_id && levelIn(lookup.row, types) === level
         ? [lookup.row]
         : []
       : number !== null
@@ -306,7 +305,7 @@ const noRow = (): null => null;
 export function ParentField({ row, writer }: { readonly row: WorkRow; readonly writer: boolean }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const own = useOwnType(row.org_id, row.issue_type === 'custom' ? (row.type_id ?? null) : null);
+  const own = useOwnType(row.org_id, ownTypeId(row));
   const level = levelOf(row, own);
   const above = PARENT_LEVEL[level];
   const parentId = row.parent_id ?? null;
@@ -328,7 +327,6 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
   }, [app, picking, row.org_id]);
   const button = useRef<HTMLButtonElement>(null);
   const task = useTaskWords(row);
-  const label = useTaskLabel(row);
   const { pending, refused, said, write, dismiss } = useFieldWrite(row);
   if (above === null) {
     return (
@@ -380,11 +378,7 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
           className="min-h-11 rounded border border-theme-border px-3 text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-disabled:cursor-progress"
           aria-expanded={picking}
           aria-disabled={pending || undefined}
-          aria-label={
-            label === null || label.kind === 'none'
-              ? t('work.page.parent.change')
-              : `${t('work.page.parent.change')} – ${label.text}`
-          }
+          aria-label={`${t('work.page.parent.change')} – ${task}`}
           onClick={() => {
             if (!pending) setPicking((was) => !was);
           }}

@@ -102,6 +102,12 @@ export function typeLabel(row: WorkRow, own: OwnType | null, names: WorkNames | 
   return { icon, builtIn, name, color: own?.color ?? null, level };
 }
 
+/** The own type a row names (`custom` with `type_id`), null for a built-in type or a row without one (WM-08). */
+export function ownTypeId(row: TaskRow): string | null {
+  const work = row as WorkRow;
+  return work.issue_type === 'custom' && typeof work.type_id === 'string' ? work.type_id : null;
+}
+
 /** Whether a row carries the work fields (the hub serves work management and answered them). */
 export const hasWorkFields = (row: TaskRow): row is WorkRow =>
   (row as WorkRow).issue_type !== undefined || (row as WorkRow).key !== undefined;

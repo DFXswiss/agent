@@ -5,14 +5,18 @@ import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { CHILDREN_SHOWN, childrenQuery, loadChildren, queryPage, rankTask } from '../../../src/core/work/children';
 import { resolveKey } from '../../../src/core/work/keys';
-import {
-  loadResolutionNames,
-  RESOLUTION_KIND,
-  selectMoveNames,
-  selectWorkNames,
-} from '../../../src/core/work/names';
+import { loadResolutionNames, RESOLUTION_KIND, selectMoveNames, selectWorkNames } from '../../../src/core/work/names';
 import { defaultOffer, loadOffer, OFFER_MAX, parseOffer, withHeld } from '../../../src/core/work/offer';
-import { levelOf, PARENT_LEVEL, parentQuery, typedKey, typedNumber } from '../../../src/core/work/parents';
+import {
+  levelIn,
+  levelOf,
+  ownOf,
+  PARENT_LEVEL,
+  parentQuery,
+  typedKey,
+  typedNumber,
+} from '../../../src/core/work/parents';
+import { ownTypeId } from '../../../src/core/work/naming';
 import { loadResolutions, parseResolutions, RESOLUTIONS_MAX } from '../../../src/core/work/resolutions';
 import { ownTypes } from '../../../src/core/work/types';
 import type { OwnType } from '../../../src/core/store/slices/work';
@@ -165,6 +169,15 @@ describe('the parents a task may take', () => {
     expect(levelOf(row({ issue_type: 'custom', type_id: 'x' }), null)).toBe('standard');
     expect(levelOf(row({ issue_type: 'custom' }), { level: 'odd', icon: 'task', color: null })).toBe('standard');
     expect(PARENT_LEVEL).toEqual({ epic: null, standard: 'epic', subtask: 'standard' });
+    // the own type a row names, among the organization's own types
+    expect(ownTypeId(row({ issue_type: 'custom', type_id: 'e1' }))).toBe('e1');
+    expect(ownTypeId(row({ issue_type: 'custom', type_id: null }))).toBeNull();
+    expect(ownTypeId(row({ issue_type: 'task', type_id: 'e1' }))).toBeNull();
+    expect(ownOf(own, 'e1')).toBe(own.e1);
+    expect(ownOf(own, 'unknown')).toBeNull();
+    expect(ownOf(own, null)).toBeNull();
+    expect(levelIn(row({ issue_type: 'custom', type_id: 'e1' }), own)).toBe('epic');
+    expect(levelIn(row({ issue_type: 'bug' }), own)).toBe('standard');
   });
 
   it('asks the hub for the tasks one level above other than the task, with a number where one is typed', () => {
@@ -246,7 +259,10 @@ describe('the types a topic offers', () => {
     for (const out of [
       null,
       { topic: { listed: 'yes', types: [] } },
-      topic(true, Array.from({ length: OFFER_MAX + 1 }, () => ({ issue_type: 'task', type_id: null, hidden: false }))),
+      topic(
+        true,
+        Array.from({ length: OFFER_MAX + 1 }, () => ({ issue_type: 'task', type_id: null, hidden: false })),
+      ),
       topic(true, [null]),
       topic(true, [{ issue_type: 'odd', hidden: false }]),
       topic(true, [{ issue_type: 'task', hidden: 'no' }]),

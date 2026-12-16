@@ -24,7 +24,6 @@ export function useFieldWrite(row: TaskRow) {
   const [said, say] = useSaid();
   /** Writes `fields`; `control` is the control the write came from, which keeps the focus. */
   const write = async (fields: WorkFields, words: WriteWords, control: () => HTMLElement | null) => {
-    if (pending) return;
     setRefused(null);
     setPending(true);
     say(words.pending);

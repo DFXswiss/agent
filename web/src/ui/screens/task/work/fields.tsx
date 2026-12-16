@@ -11,7 +11,8 @@
 //   reader without the organization key), as a value that can be copied.
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { COLORS, type ColorName, isColorName, isIssueType } from '../../../../core/work/codes';
-import { type TypeLabel, typeLabel, type WorkRow } from '../../../../core/work/naming';
+import { ownTypeId, type TypeLabel, typeLabel, type WorkRow } from '../../../../core/work/naming';
+import { ownOf } from '../../../../core/work/parents';
 import { loadOffer, type Offered, withHeld } from '../../../../core/work/offer';
 import { orgSealed } from '../../../../core/work/names';
 import { loadTypes } from '../../../../core/work/types';
@@ -49,7 +50,7 @@ export function TypeField({ row, writer }: { readonly row: WorkRow; readonly wri
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const names = useWorkNames(row.org_id);
-  const own = useOwnType(row.org_id, row.issue_type === 'custom' ? (row.type_id ?? null) : null);
+  const own = useOwnType(row.org_id, ownTypeId(row));
   const type = typeLabel(row, own, names);
   const task = useTaskWords(row);
   const member = useStore(orgSealed(row.org_id), app.store);
@@ -81,14 +82,10 @@ export function TypeField({ row, writer }: { readonly row: WorkRow; readonly wri
   const { pending, refused, said, write, dismiss } = useFieldWrite(row);
   const held: Offered = {
     issue_type: isIssueType(row.issue_type) ? row.issue_type : 'task',
-    type_id: row.issue_type === 'custom' ? (row.type_id ?? null) : null,
+    type_id: ownTypeId(row),
   };
   const labelOf = (item: Offered): TypeLabel =>
-    typeLabel(
-      { ...row, issue_type: item.issue_type, type_id: item.type_id },
-      item.type_id === null ? null : (types.types[item.type_id] ?? null),
-      names,
-    );
+    typeLabel({ ...row, issue_type: item.issue_type, type_id: item.type_id }, ownOf(types.types, item.type_id), names);
   const choices = Array.isArray(offer)
     ? {
         list: withHeld(offer, held).map((item): Choice => ({
@@ -174,7 +171,8 @@ function EpicColour({ row, writer }: { readonly row: WorkRow; readonly writer: b
   const group = useRef<HTMLDivElement>(null);
   // the control a choice came from keeps the focus; after a dismissal the colour the hub holds takes it
   const chosen = useRef<string>(color);
-  const control = (name: string) => group.current?.querySelector<HTMLElement>(`[data-color="${name}"]`) ?? null;
+  // the group is mounted whenever a choice can be made (a writer's)
+  const control = (name: string) => group.current!.querySelector<HTMLElement>(`[data-color="${name}"]`);
   const swatch = (name: ColorName) => (
     <span
       className={`inline-block h-4 w-4 shrink-0 rounded-full border border-theme-border-strong ${COLOR_SURFACE[name]}`}
@@ -249,7 +247,7 @@ function EpicColour({ row, writer }: { readonly row: WorkRow; readonly writer: b
 /** The epic of the task - its colour on an epic, its epic's badge on any other task (module comment). */
 export function EpicField({ row, writer }: { readonly row: WorkRow; readonly writer: boolean }) {
   const { t } = useI18n();
-  const own = useOwnType(row.org_id, row.issue_type === 'custom' ? (row.type_id ?? null) : null);
+  const own = useOwnType(row.org_id, ownTypeId(row));
   const level = typeLabel(row, own, null).level;
   if (level === 'epic') return <EpicColour row={row} writer={writer} />;
   return (

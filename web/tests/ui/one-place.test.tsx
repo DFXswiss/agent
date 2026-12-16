@@ -34,6 +34,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/notifications': 'the bell of the header and the bottom bar',
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
   '/o/:org/t/:task/pulls': 'the full list of the pull requests of the task at a glance, below its task page',
+  '/o/:org/t/:task/children':
+    'the full list of the children of a task (work management, WM-08), below its task page: "Show all {n} children"',
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
@@ -69,6 +71,11 @@ const VIEWS: Readonly<Record<string, string>> = {
   // calculator, what the public hub route answers, on the page `/offers` only
   VmOffers: 'src/ui/screens/offers/OffersScreen.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // WM-08 (ADR-906 section 10): the tab "Details" in two columns - the children of a task with their progress and the
+  // detail column, on that tab only; the full list of the children is its sub-page
+  TaskChildren: 'src/ui/screens/task/work/WorkDetails.tsx',
+  DetailColumn: 'src/ui/screens/task/work/WorkDetails.tsx',
+  ChildrenPage: 'src/ui/screens/task/work/ChildrenScreen.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
@@ -261,6 +268,21 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'continue): on an entry of the situation view of the start page, and in the head of the task page where the ' +
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
+  },
+  // WM-08: one child of a task (`screens/task/work/TaskChildren.tsx`)
+  ChildRow: {
+    modules: ['src/ui/screens/task/work/ChildrenScreen.tsx', 'src/ui/screens/task/work/TaskChildren.tsx'],
+    reason:
+      'the tab "Details" shows the first ten children of a task by rank, its sub-page `/o/:org/t/:task/children` ' +
+      'all of them (ADR-796: the overview is the beginning of the list, not a second form of it)',
+  },
+  // WM-08: the status of a task with the moves the hub answers (`screens/task/work/StatusButton.tsx`)
+  StatusButton: {
+    modules: ['src/ui/screens/task/TaskFields.tsx', 'src/ui/screens/task/work/WorkDetails.tsx'],
+    reason:
+      'the one status of a task: in the fields panel above every tab but "Details", and in the detail column of ' +
+      'the tab "Details", which shows the panel without it - never both at once (the status choice of the panel ' +
+      'before work management)',
   },
   // TASK-GLANCE: one pull request of the task at a glance (`screens/task/glance/GlancePulls.tsx`)
   PullCard: {
@@ -661,6 +683,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/pulls': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
+  },
+  // every child of a task by rank (WM-08): the tab "Details" shows the first ten
+  '/o/:org/t/:task/children': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/work/ChildrenScreen.tsx',
   },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {

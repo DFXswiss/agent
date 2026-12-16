@@ -12,7 +12,7 @@ import { EpicField, KeyField, TypeField } from '../../../src/ui/screens/task/wor
 import { EMPTY_DIRECTORY } from '../../../src/core/tasks/directory';
 import { OWN_TYPE, putSealed, sealed, TOPIC } from '../../core/work/fixtures';
 import { mountWork, workWorld } from '../work/world';
-import { held, named, stored, TASK, titled, withoutOrgKey } from './kit';
+import { held, named, stored, TASK, withoutOrgKey } from './kit';
 
 afterEach(() => {
   cleanup();
@@ -245,7 +245,9 @@ describe('the epic and its colour', () => {
     fireEvent.click(buttons[6]!);
     expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)).toHaveLength(1);
     await act(async () => answer.resolve({ task: { ...row, color: 'blue' } }));
-    await waitFor(() => expect(screen.getByTestId('task.color.live')).toHaveTextContent('#9 Fix the login is now Blue.'));
+    await waitFor(() =>
+      expect(screen.getByTestId('task.color.live')).toHaveTextContent('#9 Fix the login is now Blue.'),
+    );
     expect(buttons[5]).toHaveFocus();
   });
 
@@ -263,6 +265,16 @@ describe('the epic and its colour', () => {
     expect(refused).toHaveTextContent('#9 Fix the login was not changed: the hub did not take the value.');
     fireEvent.click(within(refused).getByTestId('task.color.refused.dismiss'));
     expect(buttons[1]).toHaveFocus();
+  });
+
+  it('says a refusal of the colour in the words of a change made meanwhile', async () => {
+    const { t, row } = await world({ issue_type: 'epic', color: 'red' });
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      throw new HubError('conflict', 409, { reason: 'hierarchy' });
+    });
+    mountWork(t, <EpicField row={row} writer />);
+    fireEvent.click(screen.getAllByTestId('task.color.choice')[2]!);
+    expect(await screen.findByTestId('task.color.refused')).toHaveTextContent('it changed meanwhile');
   });
 
   it('shows a reader the colour in words, and an epic of an own type its colour too', async () => {
@@ -322,15 +334,33 @@ describe('the detail column', () => {
     expect(screen.getByTestId('task.detail.person')).toHaveTextContent('Nobody');
     expect(screen.getByTestId('task.detail.urgency')).toHaveTextContent('Urgent');
     expect(screen.getByTestId('task.detail.github-org')).toHaveTextContent('–');
+    cleanup();
+    // a task whose sealed fields are not read: none of them
+    mountWork(t, <DetailColumn row={{ ...row, task_id: 'unread' }} writer={false} directory={EMPTY_DIRECTORY} />);
+    expect(screen.getByTestId('task.detail.github-repo')).toHaveTextContent('–');
     expect(screen.getByTestId('task.detail.created-by')).toBeInTheDocument();
   });
 
   it('names the person with the avatar, the topic, no topic, and the GitHub fields of the sealed meta', async () => {
     const { t, row } = await world({ assignee_id: null, topic_id: null, urgency: 'odd' });
-    titled(t, TASK, 'Fix the login');
-    const view = mountWork(t, <DetailColumn row={{ ...row, assignee_id: t.me.id }} writer={false} directory={EMPTY_DIRECTORY} />);
+    putSealed(t.store, t.wg, [
+      {
+        ...sealed(t.wg, 500, 'task.meta', 'unused', {
+          title: 'Fix the login',
+          github_org: 'acme',
+          github_repo: 'acme/web',
+        }),
+        header: { id: 'e500', kind: 'task.meta', task: TASK, author: t.me.id },
+      },
+    ]);
+    const view = mountWork(
+      t,
+      <DetailColumn row={{ ...row, assignee_id: t.me.id }} writer={false} directory={EMPTY_DIRECTORY} />,
+    );
     expect(screen.getByTestId('task.detail.person.avatar')).toBeInTheDocument();
     expect(screen.getByTestId('task.detail.topic')).toHaveTextContent('No topic');
+    expect(screen.getByTestId('task.detail.github-org')).toHaveTextContent('acme');
+    expect(screen.getByTestId('task.detail.github-repo')).toHaveTextContent('acme/web');
     expect(screen.getByRole('img', { name: /Priority/ })).toBeInTheDocument();
     view.unmount();
     mountWork(t, <DetailColumn row={{ ...row, topic_id: TOPIC }} writer={false} directory={EMPTY_DIRECTORY} />);

@@ -17,7 +17,7 @@ import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { Directory } from '../../../../core/tasks/directory';
 import { sendErrorCode } from '../../../../core/tasks/send';
 import { type Anchor, CHILDREN_SHOWN, loadChildren, rankTask } from '../../../../core/work/children';
-import type { WorkRow } from '../../../../core/work/naming';
+import { ownTypeId, type WorkRow } from '../../../../core/work/naming';
 import { levelOf } from '../../../../core/work/parents';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -132,7 +132,7 @@ export function TaskChildren({
   const { app } = useAppEnv();
   const { t, error, locale } = useI18n();
   const id = useId();
-  const own = useOwnType(row.org_id, row.issue_type === 'custom' ? (row.type_id ?? null) : null);
+  const own = useOwnType(row.org_id, ownTypeId(row));
   const level = levelOf(row, own);
   const reader = useReader(row.task_id);
   const counts = reader.status === 'ready' ? (reader.reader.children ?? null) : null;

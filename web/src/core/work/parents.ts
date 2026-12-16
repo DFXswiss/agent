@@ -10,7 +10,7 @@
 import type { OwnType } from '../store/slices/work';
 import type { TaskRow } from '../store/slices/tasks';
 import { BUILT_IN_LEVEL, type BuiltInType, isIssueType, isLevel, type Level } from './codes';
-import type { WorkRow } from './naming';
+import { ownTypeId, type WorkRow } from './naming';
 
 /** Tasks one page of candidates reads. */
 export const PARENT_PAGE = 50;
@@ -23,6 +23,14 @@ export const PARENT_LEVEL: Readonly<Record<Level, Level | null>> = {
   standard: 'epic',
   subtask: 'standard',
 };
+
+/** The own type `id` among `types`, null for none (no own type, or one not read). */
+export const ownOf = (types: Readonly<Record<string, OwnType>>, id: string | null): OwnType | null =>
+  id === null ? null : (types[id] ?? null);
+
+/** The level of `row` with the organization's own types `types` (`levelOf`). */
+export const levelIn = (row: TaskRow, types: Readonly<Record<string, OwnType>>): Level =>
+  levelOf(row, ownOf(types, ownTypeId(row)));
 
 /** The level of `row` (a task without a type is a Task; an own type not read yet counts as standard). */
 export function levelOf(row: TaskRow, own: OwnType | null): Level {

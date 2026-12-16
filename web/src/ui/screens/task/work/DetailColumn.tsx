@@ -10,7 +10,6 @@ import { useMemo } from 'react';
 import { selectMeta, EMPTY_META, taskAssignee, taskTopic, taskUrgency } from '../../../../core/tasks/tickets';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { Directory } from '../../../../core/tasks/directory';
-import { isUrgencyCode } from '../../../../core/work/codes';
 import type { WorkRow } from '../../../../core/work/naming';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -74,7 +73,7 @@ function UrgencySection({ row }: DetailSectionProps) {
   const urgency = taskUrgency(row);
   return (
     <DetailItem label={t('tickets.field.urgency')} testId="task.detail.urgency">
-      <PriorityIcon urgency={isUrgencyCode(urgency) ? urgency : 'normal'} testId="task.detail.urgency.icon" />
+      <PriorityIcon urgency={urgency} testId="task.detail.urgency.icon" />
       <span>{t(`tickets.urgency.${urgency}`)}</span>
     </DetailItem>
   );

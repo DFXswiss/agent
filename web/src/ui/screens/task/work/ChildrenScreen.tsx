@@ -13,9 +13,8 @@ import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { StoreState } from '../../../../core/store/store';
 import { loadTask, sendErrorCode } from '../../../../core/tasks/send';
 import { CHILDREN_PAGE, loadChildren } from '../../../../core/work/children';
-import { selectTaskLabel } from '../../../../core/work/label';
+import { taskWords } from '../../../../core/work/label';
 import { rowCategory } from '../../../../core/work/naming';
-import { selectTitle } from '../../../../core/tasks/directory';
 import { FullListPage, type SortDef } from '../../../calm/FullListPage';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -23,6 +22,7 @@ import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
 import { LoadError } from '../../errors/pages';
 import { useDirectory, useOrgView, useTitles } from '../../tasks/hooks';
+import { useWorkNames } from '../../../work/hooks';
 import { ChildRow } from './TaskChildren';
 import { useTaskWords } from './parts';
 import '../../../../core/i18n/lazy/tasks';
@@ -47,12 +47,8 @@ function textsOf(rows: readonly TaskRow[]): (state: StoreState) => ReadonlyMap<s
   let last: ReadonlyMap<string, string> | null = null;
   return (state) => {
     const texts = new Map<string, string>();
-    for (const child of rows) {
-      const label = selectTaskLabel(child)(state);
-      const title = selectTitle(child.wg_id, child.task_id, child.title_event_id)(state);
-      const key = label === null || label.kind === 'none' ? '' : label.text;
-      texts.set(child.task_id, `${key} ${title.status === 'verified' ? title.text : ''}`);
-    }
+    // the key (or handle) before the title, as every place names a task (`taskWords`)
+    for (const child of rows) texts.set(child.task_id, taskWords(state, child, ''));
     if (last !== null && last.size === texts.size && [...texts].every(([id, text]) => last!.get(id) === text)) {
       return last;
     }
@@ -88,6 +84,8 @@ function ChildrenPage({ row }: { readonly row: TaskRow }) {
     app.store,
   );
   useTitles(rows);
+  // the key prefixes the search texts name (a link opened directly pulls them here)
+  useWorkNames(row.org_id);
   // the search text of a child: its key (or handle) and its title, as the store holds them
   const selectTexts = useMemo(() => textsOf(rows), [rows]);
   const textOf = useStore(selectTexts, app.store);
@@ -116,7 +114,7 @@ function ChildrenPage({ row }: { readonly row: TaskRow }) {
       items={rows}
       getKey={keyOf}
       Row={Row}
-      text={(child) => textOf.get(child.task_id) ?? ''}
+      text={(child) => textOf.get(child.task_id)!}
       sorts={sorts}
       ready={read.ids.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}

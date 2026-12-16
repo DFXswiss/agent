@@ -118,6 +118,6 @@ export function DetailItem({
 /** Gives `node` the focus where it is mounted and the focus is nowhere else of use (on the body or inside `root`). */
 export function focusBack(node: HTMLElement | null, root: HTMLElement | null = null): void {
   const active = document.activeElement;
-  if (node === null) return;
-  if (active === null || active === document.body || (root !== null && root.contains(active))) node.focus();
+  const lost = active === document.body || (root !== null && root.contains(active));
+  if (node !== null && lost) node.focus();
 }

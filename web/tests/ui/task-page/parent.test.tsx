@@ -143,6 +143,14 @@ describe('the parent picker', () => {
     await waitFor(() =>
       expect(screen.getByTestId('task.parent.status')).toHaveTextContent('No task one level above matches.'),
     );
+    // a failed read of a number: no candidate
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.change(search(), { target: { value: '6' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.status')).toHaveTextContent('No task one level above matches.'),
+    );
   });
 
   it('finds the parent by its key through the hub, and says a key of no task, of another level or a former one', async () => {
@@ -212,7 +220,9 @@ describe('the parent picker', () => {
     fireEvent.click(screen.getByTestId('task.parent.further'));
     await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('2 tasks one level above'));
     // the cursor of the page before
-    expect(new URL(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target, 'https://x').searchParams.get('before')).toBe('c1');
+    expect(
+      new URL(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target, 'https://x').searchParams.get('before'),
+    ).toBe('c1');
     for (let more = 2; more < PARENT_PAGES; more += 1) {
       fireEvent.click(screen.getByTestId('task.parent.further'));
       await waitFor(() =>
@@ -241,7 +251,9 @@ describe('the parent picker', () => {
     fireEvent.click(screen.getByTestId('task.parent.remove'));
     expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({ parent_id: null });
     const refused = await screen.findByTestId('task.parent.refused');
-    expect(refused).toHaveTextContent('The parent of #9 Fix the login was not removed: a sub-task always has a parent.');
+    expect(refused).toHaveTextContent(
+      'The parent of #9 Fix the login was not removed: a sub-task always has a parent.',
+    );
     fireEvent.click(within(refused).getByTestId('task.parent.refused.dismiss'));
     expect(change()).toHaveFocus();
     view.unmount();
@@ -293,6 +305,6 @@ describe('the parent picker', () => {
         ],
       });
     });
-    expect(change()).toHaveAccessibleName('Change the parent – #9');
+    expect(change()).toHaveAccessibleName('Change the parent – #9 Fix the login');
   });
 });
