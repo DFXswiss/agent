@@ -442,8 +442,10 @@ function VmTotal({ device }: { readonly device: FleetDevice }) {
   );
 }
 
-/** The work the device carries now, as the hub counts it: its active sessions and the VMs they run in; a dash where
- *  the hub sent none (an older hub), never a zero it did not count. */
+/** The work the device carries now, as the hub counts it: the occupying sessions of its active agent VMs, and its
+ *  active VMs - those agent VMs and its running work VMs, which run no session of their own, so the two figures stand
+ *  side by side and neither is a part of the other; a dash where the hub sent none (an older hub), never a zero it did
+ *  not count. */
 function ActiveWork({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   const units = useUnits();

@@ -3694,10 +3694,10 @@ all still shown, in these places:
   per group; a row value, not a summary figure), a notice (unreachable, the capacity-low badge, "n VMs set aside") and CPU and memory as bars
   of the hub's shares.
   Below the figure online stands the hub's `summary.paused` as "n paused for new sessions".
-  The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "in n active VMs".
+  The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
   The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
   Beside online or offline a row says "Paused" for a device with a `pause`.
-  Each row also shows its active work, the hub's `active` as "n sessions" and "in n active VMs", and a dash where the hub sent none.
+  Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent · 4 reserve · 2 stopped".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
   A click on a column orders the rows (a number with the most first, a second click turns it).

@@ -239,7 +239,7 @@ describe('platform overview: the landing page', () => {
     expect(figure('online')).toHaveTextContent(/^Online11 paused for new sessions$/);
     expect(within(figure('online')).getByText('1')).toHaveAttribute('data-tone', 'warn');
     // the work the devices carry now, apart from the inventory of every VM
-    expect(figure('active')).toHaveTextContent(/^Active sessions3in 2 active VMs$/);
+    expect(figure('active')).toHaveTextContent(/^Active sessions32 active VMs$/);
     expect(figure('vms')).toHaveTextContent(/^VMs in total5with reserve, stopped and set aside$/);
     expect(figure('attention')).toHaveTextContent('VMs that need attention1');
     expect(within(figure('attention')).getByText('1')).toHaveAttribute('data-tone', 'bad');
@@ -263,7 +263,7 @@ describe('platform overview: the landing page', () => {
     expect(within(studio).queryByTestId('platform-fleet.device.paused')).toBeNull();
     expect(studio).toHaveAttribute('data-paused', 'false');
     // its active work apart from its inventory, which keeps every group the hub counts
-    expect(within(studio).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^3 sessionsin 2 active VMs$/);
+    expect(within(studio).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^3 sessions2 active VMs$/);
     expect(within(studio).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '5');
     expect(within(studio).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
       /^2 agent · 1 reserve · 1 work · 1 set aside$/,
@@ -292,7 +292,7 @@ describe('platform overview: the landing page', () => {
     expect(within(other).getByTestId('platform-fleet.device.paused')).toHaveTextContent(/^Paused$/);
     expect(within(other).getByTestId('platform-fleet.device.paused')).toHaveAttribute('data-tone', 'warn');
     expect(other).toHaveAttribute('data-paused', 'true');
-    expect(within(other).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^0 sessionsin 0 active VMs$/);
+    expect(within(other).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^0 sessions0 active VMs$/);
     expect(within(other).getByTestId('platform-fleet.device.online')).toHaveTextContent(/^Offline$/);
     expect(within(other).getByTestId('platform-fleet.device.online')).toHaveAttribute('data-tone', 'bad');
     expect(within(other).getByTestId('platform-fleet.device.state')).toHaveTextContent('Waiting for certification');
@@ -1301,8 +1301,9 @@ describe('platform overview: devices of one model and their work', () => {
         deviceJson({
           device_id: THIRD,
           name_hint: 'Mac mini M4',
-          group_counts: { ...NO_GROUPS, pool: 6 },
-          active: { sessions: 0, vms: 0 },
+          group_counts: { ...NO_GROUPS, pool: 6, work: 1 },
+          // its one running work VM is active work: a work VM runs no session of its own
+          active: { sessions: 0, vms: 1 },
           pause: PAUSE,
         }),
         deviceJson({ device_id: FOURTH, name_hint: undefined, online: false, latest: null, stale: true }),
@@ -1354,7 +1355,7 @@ describe('platform overview: devices of one model and their work', () => {
     mount(w, at, '/platform/fleet');
     await waitFor(() => expect(devices()).toHaveLength(4));
     // the owner's case: the first device holds 8 VMs, but only one carries work
-    expect(figure('active')).toHaveTextContent(/^Active sessions7in 4 active VMs$/);
+    expect(figure('active')).toHaveTextContent(/^Active sessions74 active VMs$/);
     expect(figure('vms')).toHaveTextContent(/^VMs in total17/);
     expect(figure('online')).toHaveTextContent(/^Online31 paused for new sessions$/);
     const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
@@ -1363,12 +1364,11 @@ describe('platform overview: devices of one model and their work', () => {
       /^1 agent · 4 reserve · 2 stopped · 1 set aside$/,
     );
     expect(within(row(DEVICE)).getByTestId('platform-fleet.device.active')).toHaveTextContent(
-      /^2 sessionsin 1 active VM$/,
+      /^2 sessions1 active VM$/,
     );
-    // a pool of six VMs is no work
-    expect(within(row(THIRD)).getByTestId('platform-fleet.device.active')).toHaveTextContent(
-      /^0 sessionsin 0 active VMs$/,
-    );
+    // a pool of six VMs is no work; its running work VM is, and it runs no session: the two figures stand apart
+    expect(within(row(THIRD)).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^0 sessions1 active VM$/);
+    expect(within(row(THIRD)).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '7');
     expect(within(row(THIRD)).getByTestId('platform-fleet.device.online')).toHaveTextContent(/^Online$/);
     expect(within(row(THIRD)).getByTestId('platform-fleet.device.paused')).toHaveTextContent(/^Paused$/);
     // a device of an older hub: its work is not known, never zero
@@ -1437,12 +1437,12 @@ describe('platform overview: devices of one model and their work', () => {
     w.client.on(GET, () => model(w));
     mount(w, at, '/platform/fleet', {}, 'de');
     await waitFor(() => expect(devices()).toHaveLength(4));
-    expect(figure('active')).toHaveTextContent(/^Aktive Sessions7in 4 aktiven VMs$/);
+    expect(figure('active')).toHaveTextContent(/^Aktive Sessions74 aktive VMs$/);
     expect(figure('vms')).toHaveTextContent(/^VMs insgesamt17mit Reserve, gestoppten und beiseitegestellten$/);
     expect(figure('online')).toHaveTextContent(/^Online31 für neue Sessions pausiert$/);
     expect(link(FOURTH)).toHaveTextContent(/^Gerät ohne lesbaren Namen · …0017$/);
     const row = devices().find((item) => item.dataset.device === DEVICE)!;
-    expect(within(row).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^2 Sessionsin 1 aktiven VM$/);
+    expect(within(row).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^2 Sessions1 aktive VM$/);
     expect(within(row).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
       /^1 Agent · 4 Reserve · 2 gestoppt · 1 beiseitegestellt$/,
     );
