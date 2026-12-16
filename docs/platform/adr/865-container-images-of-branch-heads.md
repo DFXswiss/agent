@@ -15,6 +15,7 @@ section 5 no longer applies - no registry token and no build rule is set up on a
 able to run on any device.
 No new build is set up until the CI controller and the publishing have left the devices
 (package P4 of ADR-538); sections 4 and 5 describe what is built until then.
+**Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c** (pull request #1396): the build rules, the registry token and the registry calls are central records and calls of the central executor, the hub orders the build VM on any runner device, and the archives travel over the archive channel; the build command and the checks of the archive of this decision stay.
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-36](../KONZEPT.md#e-36), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
