@@ -5584,7 +5584,8 @@ The runner's part of the operation protocol of ADR-538 §4b; the formats are 04-
 It applies to a platform device only (devices of an organization: ADR-538 §6, D-538-1).
 It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold for every session.
 The central executor's side is built in `agent_runner.central.operations` (part 3 of P4) and not wired yet, since no reconcile step calls it: it answers the pre-checks of `central.checks`, delivers a result and its git metadata answer sealed and signed with its own copies, posts a result whose post failed again from its copy, and serves `central.redeliveries` from them.
-Until the execution of a handed-over operation follows, it answers every pre-check without a central pre-check of its type `rejected` with `upstream_error`, keeps its copies only in the daemon's memory, and refuses what needs the archive channel; the execution part adds its reconcile step, after the persistent table of the copies.
+Until the execution of a handed-over operation follows, it answers every pre-check without a central pre-check of its type `rejected` with `upstream_error` and refuses what needs the archive channel; the execution part adds its reconcile step.
+It keeps its copies and the items of its pre-checks sealed in its store (`runner.central_kept_copy`, `runner.central_kept_params`, 02-data-model.md §4), so a restart loses none of them; a copy goes 30 minutes after the hub no longer lists its operation, the items 30 minutes after they came.
 
 - **Which session.**
   The runner hands a session's credential operations over only while its guest reported a boot key (`runner.session.boot_key`) and runs the guest change `ADR-538-P4-transfer`, and only towards a hub with `limits.api` 6, which it then announces `central.handover` to.
