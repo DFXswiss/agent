@@ -1,11 +1,6 @@
 {
-  "ceiling": 2,
+  "ceiling": 1,
   "steps": {
     "monitor": "P4"
-  },
-  "routes": {
-    "agent_runner.monitor.notices": {
-      "/v1/device/monitor/notices/{}": "P4"
-    }
   }
 }

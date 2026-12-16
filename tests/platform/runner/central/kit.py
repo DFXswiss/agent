@@ -100,3 +100,45 @@ class HandoverHub:
 
         self.hub.route = route  # type: ignore[method-assign]
         return self
+
+
+MINTED = "/v1/device/minted-handovers"
+MINTED_CONFIRM = f"{MINTED}/confirm"
+
+
+@dataclass
+class MintedHub:
+    """`POST /v1/device/minted-handovers` and its confirmation (03-api.md section 4.16a, step P4), installed on a rig
+    hub; requests and answers are held against their contracts."""
+
+    hub: CredHub
+    answer: Json | tuple[int, Json] = field(
+        default_factory=lambda: {"handed": True, "confirmed": False, "outcome": None}
+    )
+    confirm_answer: tuple[int, Json] = (200, {})
+    posts: list[Json] = field(default_factory=list)
+    confirms: list[Json] = field(default_factory=list)
+    down: bool = False
+
+    def install(self) -> MintedHub:
+        original = self.hub.route
+
+        def route(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+            if method == "POST" and target in (MINTED, MINTED_CONFIRM) and self.down:
+                raise HubTransportError("hub_unreachable")
+            if method == "POST" and target == MINTED:
+                self.hub.check("api/device-minted-handovers-post.request.json", body)
+                self.posts.append(body)
+                if isinstance(self.answer, tuple):
+                    return self.answer
+                self.hub.check("api/device-minted-handovers-post.response.json", self.answer)
+                return 200, dict(self.answer)
+            if method == "POST" and target == MINTED_CONFIRM:
+                self.hub.check("api/device-minted-handovers-confirm.request.json", body)
+                self.confirms.append(body)
+                return self.confirm_answer
+            found: tuple[int, dict[str, Any]] = original(method, target, body)
+            return found
+
+        self.hub.route = route  # type: ignore[method-assign]
+        return self

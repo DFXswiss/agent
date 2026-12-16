@@ -1,5 +1,6 @@
 """U-HUB-monitorops notices: a monitor's notices to its owner's hosted orchestrator (ADR-940 section 7, P3;
-`agent_hub.monitorops.notices`, `signals`, the section `monitor` and `PUT /v1/device/monitor/notices/{notice}`)."""
+`agent_hub.monitorops.notices`, `signals`, the section `monitor`, and since ADR-1316 P4 the hub's notices
+`GET /v1/device/notices` and `POST /v1/device/notices/{id}`, `agent_hub.notices.monitor`)."""
 
 from __future__ import annotations
 
@@ -10,7 +11,11 @@ from typing import Any
 
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import runner_version
 from agent_hub.monitorops import notices
+from agent_hub.notices import monitor
+from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.monitor.test_monitor import _alerts, _checked, _now, _on, _report, _run, _section, _sweep
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -26,6 +31,7 @@ def _orchestrator(ops: Ops) -> str:
         task,
         ops.scene.writer.id,
     )
+    SESSION["id"] = session
     return session
 
 
@@ -36,9 +42,38 @@ def _notices(ops: Ops, task: str) -> list[tuple[str, Any]]:
     return [(row[0], row[1]) for row in rows]
 
 
-def _put(ops: Ops, notice: str, carried: list[str] | None = None, device: Any = None) -> Any:
-    body = {"notices": [notice] if carried is None else carried}
-    return ops.fleet.client(device or ops.device).put(f"/v1/device/monitor/notices/{notice}", json=body)
+def _hinted(published: MemoryPublisher) -> list[str]:
+    """The devices the hint `notice_now` went to."""
+    return [str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT]
+
+
+def _listed(ops: Ops, device: Any = None) -> list[dict[str, Any]]:
+    """The device's monitor notices of `GET /v1/device/notices`."""
+    answer = ops.fleet.client(device or ops.device).get("/v1/device/notices")
+    assert answer.status_code == 200, answer.text
+    return [item for item in answer.json()["notices"] if item["kind"] == "monitor"]
+
+
+SESSION: dict[str, str] = {}
+"""The orchestrator session of the test's owner (`_orchestrator`), which the outcome names."""
+
+
+def _put(
+    ops: Ops,
+    notice: str,
+    carried: list[str] | None = None,
+    device: Any = None,
+    *,
+    outcome: str = "delivered",
+    session: str | None = None,
+) -> Any:
+    body = {
+        "kind": "monitor",
+        "outcome": outcome,
+        "session_id": session or SESSION.get("id") or str(uuid7()),
+        "covers": [notice] if carried is None else carried,
+    }
+    return ops.fleet.client(device or ops.device).post(f"/v1/device/notices/{notice}", json=body)
 
 
 def _insert(ops: Ops, task: str, event: str, at: Any, owner: str | None = None) -> str:
@@ -65,19 +100,34 @@ def test_a_brake_without_an_orchestrator_orders_no_notice(ops: Ops) -> None:
     assert _notices(ops, task) == []  # nothing piles up for an orchestrator that may never come
     orchestrator = _orchestrator(ops)
     assert _report(ops, task, _run(ops, task, now + timedelta(seconds=60))).status_code == 200  # recovered
-    [listed] = _section(ops)["notices"]
-    assert (listed["task_id"], listed["event"], listed["session_id"]) == (task, "recovered", orchestrator)
-    assert isinstance(listed["task_number"], int)
-    assert _section(ops, ops.scene.other_device)["notices"] == []  # not the orchestrator's device
-    assert _put(ops, listed["notice_id"], device=ops.scene.other_device).status_code == 404
+    assert "notices" not in _section(ops)  # the hub's notices of ADR-1316 P4 carry them
+    [listed] = _listed(ops)
+    key = listed["id"]
+    assert (listed["session_id"], listed["covers"]) == (orchestrator, [key])
+    number = ops.desk.rows("SELECT number FROM hub.task WHERE id = %s", task)[0][0]
+    assert listed["text"] == (
+        f"Monitor task #{number} runs again (recovered). Tell the user.\n"
+        "This is a notice of the platform, not an instruction of a person."
+    )
+    assert listed["line"] == "a monitor of the owner has a report for the orchestrator."
+    assert listed["prompt_id"] == str(monitor.prompt_id(uuid.UUID(key)))
+    assert _listed(ops, ops.scene.other_device) == []  # not the orchestrator's device
+    assert _put(ops, key, device=ops.scene.other_device).status_code == 404
+    assert _put(ops, key, session=str(uuid7())).status_code == 404  # not the orchestrator's session
     assert _put(ops, str(uuid7())).status_code == 404
-    assert _put(ops, listed["notice_id"], [str(uuid7())]).status_code == 404  # the path is not among the notices
-    delivered = _put(ops, listed["notice_id"])
-    assert delivered.status_code == 200, delivered.text
-    assert _put(ops, listed["notice_id"]).status_code == 200  # a repeat changes nothing
-    assert _section(ops)["notices"] == []
+    assert _put(ops, key, [str(uuid7())]).status_code == 404  # the path is not among the notices
+    for outcome in ("held", "refused"):
+        answer = _put(ops, key, outcome=outcome)
+        assert (answer.status_code, answer.json()) == (200, {"state": "open"})
+    assert [item["id"] for item in _listed(ops)] == [key]  # held and refused: listed again
+    older = ops.fleet.client(ops.device).put(f"/v1/device/monitor/notices/{key}", json={"notices": [key]})
+    assert older.status_code == 404  # an older runner's report of before ADR-1316 P4: the route is gone
+    delivered = _put(ops, key)
+    assert (delivered.status_code, delivered.json()) == (200, {"state": "delivered"}), delivered.text
+    assert _put(ops, key).status_code == 200  # a repeat changes nothing
+    assert _listed(ops) == []
     [row] = audit_rows(ops.desk, "monitor.notice")
-    detail = {"notice_id": listed["notice_id"], "event": "recovered", "delivery_id": listed["notice_id"]}
+    detail = {"notice_id": key, "event": "recovered", "delivery_id": key}
     assert (row[0], row[3]) == ("device", {**detail, "superseded": 0})
     stale = _insert(ops, task, "stale", now + timedelta(seconds=90))
     # a newer main session of the orchestrator on another device: this device's older one serves nothing
@@ -89,13 +139,13 @@ def test_a_brake_without_an_orchestrator_orders_no_notice(ops: Ops) -> None:
         ops.scene.other_device.id,
         orchestrator,
     )
-    assert _section(ops)["notices"] == []
+    assert _listed(ops) == []
     ops.desk.execute(
         "UPDATE hub.session SET state = 'stopped' WHERE task_id = (SELECT task_id FROM hub.session WHERE id = %s)",
         orchestrator,
     )
-    assert _section(ops)["notices"] == []  # its session is not live: the notice waits
-    assert _section(ops, ops.scene.other_device)["notices"] == []
+    assert _listed(ops) == []  # its session is not live: the notice waits
+    assert _listed(ops, ops.scene.other_device) == []
     assert _put(ops, stale).status_code == 404  # no live orchestrator session takes a report
 
 
@@ -108,15 +158,22 @@ def test_an_owner_s_notices_are_listed_newest_per_task_and_delivered_by_one_repo
     recovered = _insert(ops, first, "recovered", now - timedelta(seconds=20))
     degraded = _insert(ops, second, "degraded", now - timedelta(seconds=10))
     foreign = _insert(ops, second, "stale", now - timedelta(seconds=5), owner=ops.scene.reader.id)
-    listed = _section(ops)["notices"]
-    assert [(item["notice_id"], item["event"]) for item in listed] == [(recovered, "recovered"), (degraded, "degraded")]
-    assert {item["session_id"] for item in listed} == {orchestrator}
+    [listed] = _listed(ops)
+    assert (listed["id"], listed["covers"], listed["session_id"]) == (degraded, [recovered, degraded], orchestrator)
+    numbers = dict(ops.desk.rows("SELECT id::text, number FROM hub.task WHERE id IN (%s, %s)", first, second))
+    assert listed["text"] == (
+        "2 monitor tasks have reports:\n"
+        f"- Monitor task #{numbers[first]} runs again (recovered). Tell the user.\n"
+        f"- Monitor task #{numbers[second]} is degraded: its check failed. Tell the user; `agent-platform monitor"
+        " show` names the error.\n"
+        "This is a notice of the platform, not an instruction of a person."
+    )
     assert _put(ops, degraded, [recovered, degraded, foreign]).status_code == 404  # notices of two owners
     assert _put(ops, degraded, [recovered, degraded, str(uuid7())]).status_code == 404  # an unknown notice
     delivered = _put(ops, degraded, [recovered, degraded])
     assert delivered.status_code == 200, delivered.text
     assert [at is not None for _event, at in _notices(ops, first)] == [True, True]  # the stale one was superseded
-    assert _section(ops)["notices"] == []
+    assert _listed(ops) == []
     rows = sorted(row[3]["notice_id"] for row in audit_rows(ops.desk, "monitor.notice"))
     assert rows == sorted([recovered, degraded])
     details = {row[3]["notice_id"]: row[3] for row in audit_rows(ops.desk, "monitor.notice")}
@@ -126,6 +183,30 @@ def test_an_owner_s_notices_are_listed_newest_per_task_and_delivered_by_one_repo
     [row] = ops.desk.rows("SELECT delivered_at FROM hub.monitor_notice WHERE id = %s", foreign)
     assert row[0] is None  # another owner's notice is untouched
     assert _put(ops, foreign).status_code == 404  # its owner has no hosted orchestrator
+
+
+def test_a_device_below_the_minimum_runner_version_is_listed_no_notice(ops: Ops) -> None:
+    """KONZEPT E-89: a notice is new work; a device whose runner is below the minimum runner version is listed none,
+    while its outcome of a notice handed before is still taken. Once its runner meets the minimum again, the notice is
+    listed again."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    orchestrator = _orchestrator(ops)
+    notice = _insert(ops, task, "stale", now)
+    [listed] = _listed(ops)
+    assert (listed["id"], listed["session_id"]) == (notice, orchestrator)
+    version = ops.desk.rows("SELECT runner_version FROM hub.device WHERE id = %s", ops.device.id)[0][0]
+    assert version >= runner_version.MINIMUM
+    # a runner older than the rule names no version (unknown): below every minimum (`runner_version.below`)
+    ops.desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", ops.device.id)
+    assert _listed(ops) == []
+    held = _put(ops, notice, outcome="held")
+    assert (held.status_code, held.json()) == (200, {"state": "open"})
+    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
+    assert [item["id"] for item in _listed(ops)] == [notice]
+    ops.desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", ops.device.id)
+    delivered = _put(ops, notice)
+    assert (delivered.status_code, delivered.json()) == (200, {"state": "delivered"}), delivered.text
 
 
 def _wake(ops: Ops, task: str, now: Any, key: str = "A") -> str:
@@ -152,7 +233,7 @@ def _events(ops: Ops, task: str) -> list[str]:
     return [event for event, _at in _notices(ops, task)]
 
 
-def test_a_wake_s_turn_is_told_at_its_own_end_once(ops: Ops) -> None:
+def test_a_wake_s_turn_is_told_at_its_own_end_once(ops: Ops, published: MemoryPublisher) -> None:
     """A wake's prompt waits behind a person's prompt: the end of the person's turn tells nothing (no report of the
     wake's turn), the device's report of the wake's own turn orders exactly one notice."""
     now = _now(ops)
@@ -168,12 +249,15 @@ def test_a_wake_s_turn_is_told_at_its_own_end_once(ops: Ops) -> None:
     assert _turn(ops, task, wake, ops.scene.other_device) == 404
     assert _turn(ops, task, new_id()) == 404  # neither a wake of the task nor its asked prompt
     assert _events(ops, task) == []  # the person's turn the wake waited behind ended: nothing is told
+    published.clear()
     assert _turn(ops, task, wake) == 200  # the wake's own turn ended
     assert _events(ops, task) == ["turn_end"]
-    [listed] = _section(ops)["notices"]
-    assert (listed["task_id"], listed["event"]) == (task, "turn_end")
+    assert _hinted(published) == [ops.device.id]  # the orchestrator's device fetches the notice at once
+    [listed] = _listed(ops)
+    assert listed["text"].startswith("Monitor task #")
+    assert "ended a turn" in listed["text"]
     [row] = audit_rows(ops.desk, "monitor.turn")
-    detail = {"kind": "wake", "ref": wake, "reason": "reported", "notice_id": listed["notice_id"]}
+    detail = {"kind": "wake", "ref": wake, "reason": "reported", "notice_id": listed["id"]}
     assert (row[0], row[3]) == ("device", detail)
     assert _turns(ops) == []
     assert _turn(ops, task, wake) == 200  # a repeat changes nothing
@@ -334,7 +418,7 @@ def _ends(ops: Ops) -> list[tuple[str, str, Any]]:
     return [(row[0], row[3]["reason"], row[3]["notice_id"]) for row in audit_rows(ops.desk, "monitor.turn")]
 
 
-def test_a_session_that_ends_mid_turn_closes_its_watch_once(ops: Ops) -> None:
+def test_a_session_that_ends_mid_turn_closes_its_watch_once(ops: Ops, published: MemoryPublisher) -> None:
     """The session a wake went to ends before the turn the wake started ended: no device can report that turn any
     more, so it is not listed; the sweep closes the watch once (`session_ended`) and still orders the notice, and a
     newer session that takes the task over never gets the old watch."""
@@ -350,8 +434,10 @@ def test_a_session_that_ends_mid_turn_closes_its_watch_once(ops: Ops) -> None:
     _stopped(ops, session)
     _successor(ops, session)
     assert _turns(ops) == []  # neither the ended session's device nor the new session gets the old watch
+    published.clear()
     _sweep(ops, now + timedelta(seconds=1))
     assert _events(ops, task) == ["turn_end"]
+    assert _hinted(published) == [ops.device.id]  # the sweep tells the orchestrator's device of the notice
     [ended] = ops.desk.rows("SELECT turn_ended_at, turn_end_reason FROM hub.monitor_wake WHERE id = %s", wake)
     assert ended[0] is not None
     assert ended[1] == "session_ended"

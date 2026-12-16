@@ -123,7 +123,9 @@ differently on the same tip was never told.
    without `auto_merge` is read and reported exactly as before. A link this device cannot open (step 1) whose item
    carries `auto_merge` carries nothing out and reads nothing: its `checking` report carries the oldest outcome the hub
    has not taken, after the attempt the item names (`attempt` or `pending_attempt`) was recorded `outdated` when this
-   device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too.
+   device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too. Its requests are the
+   background work `automerge.KIND`, never the round's `keeper` or `other` (`_auto_merge`); an attempt is
+   `automerge.ATTEMPT_KIND` in the read lane (`automerge` module docstring, "Consumer").
    Three more orders of the answer (owner decision of 2026-12-14): `ready` marks a finished draft ready for review
    with the merge account (`automerge.ready`, only while the head is the ordered one and it is still a draft),
    `dispatch` starts the CI gate of a head without light checks with the merge account (`automerge.dispatch`, only
@@ -1495,12 +1497,17 @@ def _target(link: Link) -> automerge.Target:
 
 async def _auto_merge(env: SessionEnv, link: Link) -> dict[str, Any]:
     """The `auto_merge` of an auto-merge candidate's report item (`automerge.item`: an attempt the assignment orders
-    carried out, the outcome the hub has not taken); attempt null when the device's own records fail."""
+    carried out, the outcome the hub has not taken); attempt null when the device's own records fail. Its
+    requests are the type of work `automerge.KIND` (background work, counted as its own consumer; `automerge`
+    module docstring, "Consumer")."""
+    caller = quota.CALLER.set((automerge.KIND, link.session_id))
     try:
         return await automerge.item(env, _target(link), link.auto_merge)
     except Exception as exc:  # this link's auto-merge only
         _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
         return {"attempt": None}
+    finally:
+        quota.CALLER.reset(caller)
 
 
 def _field(value: object, key: str) -> object:
