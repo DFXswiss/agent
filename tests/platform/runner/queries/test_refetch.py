@@ -63,6 +63,27 @@ def refetches(k: RKit) -> list[str]:
     return [t for t in k.env.hub.targets("/v1/device/pull") if "kinds=" in t and "heads=true" not in t]
 
 
+def test_an_event_of_the_task_that_fails_its_checks_is_left_out(rig: Rig) -> None:
+    """The hub narrows the read to the task (`task`, ADR-538 section 6a); an event of the task it answers that fails
+    the checks (here the signature of another event) is left out of the read, never kept."""
+
+    async def body(k: RKit) -> None:
+        k.events.prompt(TASK, "one")  # 1
+        k.events.prompt(TASK, "two")  # 2
+        await k.pull()
+        await wipe_reads(k, TASK)
+        events = k.env.world.events[WG]
+        donor = next(sealed for seq, sealed in events if seq == 1)
+        forged = next(i for i, (seq, _sealed) in enumerate(events) if seq == 2)
+        events[forged] = (2, {**events[forged][1], "sig": donor["sig"]})
+        kinds = projection.MESSAGE_KINDS
+        found = await refetch.fetch(k.env.context, org_id=ORG, scope_id=WG, task_id=TASK, kinds=kinds)
+        assert [row.scope_seq for row in found] == [1]
+        assert len(refetches(k)) == 1
+
+    run(rig, body)
+
+
 def test_the_reads_of_a_wiped_task_ask_the_hub_again_and_keep_nothing(rig: Rig) -> None:
     async def body(k: RKit) -> None:
         reader = await k.session(1, task=TASK_B)

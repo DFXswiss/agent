@@ -7,21 +7,13 @@ against the hub double, whose pull names the scope's present position (`World.he
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
-from collections.abc import AsyncIterator
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
-import pytest
-
-from agent_runner.inbox.pull import FetchFailed
+from agent_runner.crypto.ids import uuid7
 from agent_runner.operations import settings
-from agent_runner.prompts import deliver
-from agent_runner.prompts.deliver import Deliverer, Routing
 
 from ..reconcile.rig import Rig, pid, seal
-from .kit import run
+from .kit import run, setup
 from .test_first_prompt_orders import TASK2, WG2, scene
 
 HISTORY = 300
@@ -74,39 +66,58 @@ def test_a_prompt_a_setting_and_a_withdrawal_made_around_the_join_reach_a_new_de
     run(rig, body)
 
 
-def test_a_prompt_fetch_that_fails_refuses_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`Deliverer._fetch` says a fetch that fails (`route_fetch_failed`) and `_unverified` then refuses nothing for it,
-    though the cursor passed its position; without a context there is no inbox to ask."""
-    lines: list[str] = []
-    refused: list[str] = []
-    routing = Routing(task_id=TASK2, session_id="s1", scope_id=WG2, scope_seq=7, event_id="e1")
+def test_a_deliverer_without_a_daemon_context_fetches_nothing(rig: Rig) -> None:
+    """A deliverer whose environment has no daemon context has no inbox to ask: a routed prompt the device has not
+    pulled is not fetched and waits as before (`route_waiting`)."""
 
-    class Down:
-        async def fetch(self, *_args: Any, **_kwargs: Any) -> int:
-            raise FetchFailed("unavailable")
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        pk.deliverer.env.context = None
+        event_id = uuid7()
+        await pk.route(sid, 5, event_id)
+        said = "\n".join(pk.lines)
+        assert f"route_waiting session_id={sid} event_id={event_id}" in said
+        assert "route_fetch_failed" not in said
+        assert not [t for t in env.hub.targets("/v1/device/pull") if "kinds=prompt&limit=1" in t]
+        assert await pk.rows() == {}
 
-    @contextlib.asynccontextmanager
-    async def transaction() -> AsyncIterator[None]:
-        yield None
+    run(rig, body)
 
-    async def cursors(_conn: Any, scopes: list[str]) -> dict[str, int]:
-        return dict.fromkeys(scopes, 9)
 
-    async def reject(_conn: Any, _code: str, event_id: str, _session_id: str) -> None:
-        refused.append(event_id)
+def test_a_prompt_whose_fetch_fails_is_not_refused_and_comes_again(rig: Rig) -> None:
+    """The hub does not answer the fetch of a routed prompt below the position: the routing is said
+    (`route_fetch_failed`) and refuses nothing, though the cursor passed the prompt; the session starts without it, and
+    a later round fetches and delivers it."""
 
-    monkeypatch.setattr(deliver, "inbox_for", lambda _context: Down())
-    monkeypatch.setattr(deliver, "load_cursors", cursors)
-    fake = cast(Any, SimpleNamespace(env=SimpleNamespace(context=object(), transaction=transaction)))
-    fake.line, fake.reject = lines.append, reject
+    async def body(env: Any) -> None:
+        env.world.heads = True
+        sc = await scene(env)
+        spec = sc.spec
+        for seq in range(1, 50):
+            other = seal(spec, "alice", "prompt", scope_id=WG2, lh=sc.n, label=f"old{seq}", task=pid(f"task/o{seq}"))
+            env.world.add_event(WG2, seq, other)
+        first = sc.prompt(50, "first")
+        original = env.hub.route
+        down = [True]
 
-    async def body() -> None:
-        failed = await Deliverer._fetch(fake, [routing])
-        assert failed == {"e1"}
-        assert lines == [f"route_fetch_failed session_id=s1 event_id=e1 scope={WG2} seq=7 error=unavailable"]
-        await Deliverer._unverified(fake, [routing], failed)
-        assert refused == []
-        fake.env.context = None
-        assert await Deliverer._fetch(fake, [routing]) == set()
+        def route(method: str, target: str, body: Any) -> Any:
+            if down[0] and f"cursor={WG2}:49&kinds=prompt&limit=1" in target:
+                return 503, {"error": "unavailable"}
+            return original(method, target, body)
 
-    asyncio.run(body())
+        env.hub.route = route
+        sc.assign_with_wrap()
+        await sc.reconcile()
+        request = await sc.start()
+        await sc.rounds()
+        said = "\n".join(sc.pk.lines)
+        assert "route_fetch_failed session_id=" in said
+        assert f"event_id={first} scope={WG2} seq=50 error=" in said
+        assert "initial_prompt" not in request
+        assert "refused" not in (await sc.pk.rows()).values()
+        down[0] = False
+        await sc.rounds()
+        assert sc.delivered(request) == [first]
+
+    run(rig, body)

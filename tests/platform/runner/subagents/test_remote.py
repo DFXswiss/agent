@@ -9,12 +9,10 @@ device and handed to the real inbox consumer (`remote.keep`), as the inbox hands
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import dataclasses
-from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
@@ -2132,33 +2130,32 @@ def test_the_listings_of_the_device_state() -> None:
     ) == {"b": []}
 
 
-def test_params_whose_fetch_fails_are_said_and_not_taken(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`Remote._params` (ADR-538 section 6a): an instruction's `operation.params` this device does not hold and cannot
-    fetch now is said (`params_fetch_failed`) and stays missing, so the wait of `_late` bounds it as before."""
-    from agent_runner.inbox import pull as inbox_pull  # noqa: PLC0415
+def test_params_whose_fetch_fails_are_said_and_not_taken(rig: Rig) -> None:
+    """ADR-538 section 6a: this device began the workgroup's scope at a position above the listed instruction, does
+    not hold its `operation.params` and the hub does not answer the fetch by its operation: it is said
+    (`params_fetch_failed`), nothing starts, and the wait of `_late` bounds it as before."""
 
-    lines: list[str] = []
-    asked: list[tuple[str, str | None]] = []
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        child, request = uuid7(), uuid7()
+        prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
+        async with env.pool.connection() as conn:
+            await conn.execute("INSERT INTO runner.inbox_start (scope_id, start_seq) VALUES (%s, 1000)", (WG,))
+        original = env.hub.route
 
-    class Down:
-        async def fetch(self, scope_id: str, _kinds: Any, *, ref: str | None = None) -> int:
-            asked.append((scope_id, ref))
-            raise inbox_pull.FetchFailed("unavailable")
+        def down(method: str, target: str, body: Any) -> Any:
+            if target.startswith("/v1/device/pull") and f"ref={request}" in target:
+                return 503, {"error": "unavailable"}
+            return original(method, target, body)
 
-    @contextlib.asynccontextmanager
-    async def session(_db: Any) -> AsyncIterator[None]:
-        yield None
+        env.hub.route = down
+        await found.controller.reconcile(placed_state(found, child, prompts), Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert [t for t in env.hub.targets("/v1/device/pull") if f"ref={request}" in t]
+        assert any(
+            f"remote params_fetch_failed child_session_id={child} operation_id={request} error=" in line
+            for line in found.lines
+        )
+        assert await env.rows("SELECT id FROM runner.session WHERE id = %s", child) == []
 
-    async def missing(*_args: Any, **_kwargs: Any) -> None:
-        return None
-
-    monkeypatch.setattr(remote, "store_session", session)
-    monkeypatch.setattr(remote, "params", missing)
-    monkeypatch.setattr(inbox_pull, "inbox_for", lambda _context: Down())
-    fake = cast(Any, SimpleNamespace(env=SimpleNamespace(db=None, storage_key=b"", context=object())))
-    fake.line = lines.append
-    item = cast(Any, SimpleNamespace(session_id="child", wg_id=WG))
-    prompt = remote.ChildPrompt(operation_id="op1", params_event_id="ev1", triggered_by=None)
-    assert asyncio.run(remote.Remote._params(fake, item, prompt, parent_id="parent")) is None
-    assert asked == [(WG, "op1")]
-    assert lines == ["params_fetch_failed child_session_id=child operation_id=op1 error=unavailable"]
+    run(rig, body)
