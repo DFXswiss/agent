@@ -5841,7 +5841,7 @@ covers that.
 - Module: `src/agent_runner/queries/analysis_api.py`
   - Items: CT-41
 - Module: `src/agent_runner/queries/ci.py`
-  - Items: CT-39
+  - Items: none - verifies and opens the task's `ci.check` events the hub answers and passes them on in the hub's order, without grouping or ranking (format, transport)
 - Module: `src/agent_runner/queries/common.py`
   - Items: CT-38, CT-41
 - Module: `src/agent_runner/queries/consumers.py`

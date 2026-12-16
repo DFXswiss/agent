@@ -483,7 +483,7 @@ agent-platform task ci --task <task_id> --run <run> [--limit 100] [--before <nex
 
 A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
 The `ended` row of `ci.job` in `audit` names the check as `check_id`: pass it to `--job`.
-A session of the task reads the same with its platform tool `get_task` and `ci: true` (or `ci_check`).
+A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_before`), newest first and not grouped into runs.
 Who may read the task reads its CI.
 
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).

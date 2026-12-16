@@ -24,9 +24,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 520 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
+- Measured per request: 19 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 that held in every measured cell.
 - Partly measured: 5 rows.
-- Not measured: 376 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -168,6 +168,13 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
 - Measured by #1300 (merged 2026-12-15).
+
+### M8
+
+- Call: `GET /v1/device/tasks/{task}/ci` (`limit=50`, newest page) of a task with 42,001 events, 2,001 of them `ci.check`, in a workgroup scope of 442,001 events, warm, on a work VM with PostgreSQL 16.
+- The route through the in-process test client: 30 requests, median 8.5 ms, p95 10.4 ms, slowest 26.4 ms; 0 over 100 ms.
+- Its statement (`agent_hub.device.ci.task_checks`): newest page median 2.7 ms, p95 3.2 ms, slowest 3.4 ms, an older page median 2.6 ms, slowest 3.2 ms, 50 each; the plan is a bitmap AND of `event_kind_ref` and `event_task` with a top-N sort, 669 buffers.
+- Measured: 2026-12-16 by #1420, which adds the route.
 
 ## Partly measured
 
@@ -485,7 +492,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/device/subscriptions/{id}` | device | plain | not measured |
 | PUT | `/v1/device/subscriptions/{id}` | device | plain | not measured |
 | GET | `/v1/device/tasks/{task}` | device | plain | not measured |
-| GET | `/v1/device/tasks/{task}/ci` | device | plain | not measured |
+| GET | `/v1/device/tasks/{task}/ci` | device | plain | holds [M8](#m8) |
 | PUT | `/v1/device/tasks/{task}/modes/{mode}` | device | plain | not measured |
 | PUT | `/v1/device/tasks/{task}/modes/{mode}/driver` | device | plain | not measured |
 | PUT | `/v1/device/tasks/{task}/monitor/check` | device | plain | not measured |

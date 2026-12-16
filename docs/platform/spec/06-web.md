@@ -3275,10 +3275,11 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
   ended for a log stored before 2026-12-12 (the log viewer of §5.2, text only, one page at a time);
   a check since then names only the size of its output and says "Full log not kept by the hub" (§5.4a).
-  A red check (`failed`, `timed_out`, `error`) whose event carries `tail` shows it folded below "Why it failed (last 8
-  KiB of the output)" / "Warum es fehlschlug (letzte 8 KiB der Ausgabe)": the last 8 KiB of its output with secrets
-  masked by the runner, as text in a `<pre>` with its check ID (`FailureTail`, `data-testid="ci.check.tail"`; ADR-080
-  clarification of 2026-12-16); an event without the field shows nothing of it.
+  A red check (`failed`, `timed_out`, `error`) whose event carries `tail` shows it in a closed `Disclosure` "Why it
+  failed (last 8 KiB of the output)" / "Warum es fehlschlug (letzte 8 KiB der Ausgabe)": the last 8 KiB of its output
+  with secrets masked by the runner, as text in a `<pre>`, and its check ID only behind the copy control of
+  `NameWithId` (C9) (`FailureTail`, `data-testid="ci.check.tail"`; ADR-080 clarification of 2026-12-16); an event
+  without the field shows nothing of it.
   There is no live log: a running check shows "After
   the end".
   An ended check that names its job (`job_id`) also offers the job's memory and CPU timeline below its row

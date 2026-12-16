@@ -1878,9 +1878,7 @@
    "MAX_STEP": "integer"
   },
   "src/agent_runner/queries/ci.py": {
-   "CHECKS_MAX": "answer",
    "PAGES_MAX": "page",
-   "RUNS_MAX": "answer",
    "TAIL_MAX": "size"
   },
   "src/agent_runner/queries/common.py": {
@@ -1905,6 +1903,9 @@
   },
   "src/agent_runner/queries/tools/get_operation.py": {
    "MAX_WAIT_S": "time"
+  },
+  "src/agent_runner/queries/tools/get_task.py": {
+   "MAX_SEQ": "integer"
   },
   "src/agent_runner/queries/tools/get_task_messages.py": {
    "DEFAULT_LIMIT": "page",
@@ -4139,10 +4140,9 @@
    "/$defs/output_workvm_status/properties/workvm/anyOf/0/properties/disk_gib/maximum": "integer",
    "/$defs/output_workvm_status/properties/workvm/anyOf/0/properties/memory_mib/maximum": "size",
    "/$defs/rpc_id/anyOf/1/maximum": "integer",
-   "/$defs/task_ci/properties/runs/items/properties/checks/maxItems": "answer",
-   "/$defs/task_ci/properties/runs/items/properties/number/maximum": "integer",
-   "/$defs/task_ci/properties/runs/maxItems": "answer",
+   "/$defs/task_ci/properties/events/maxItems": "page",
    "/$defs/task_ci_check/properties/exit_code/anyOf/0/maximum": "integer",
+   "/$defs/task_ci_check/properties/number/maximum": "integer",
    "/$defs/workvm_queue_position/anyOf/0/maximum": "integer",
    "/$defs/workvm_status_mac/properties/cpus/maximum": "integer",
    "/$defs/workvm_status_mac/properties/disk_gib/maximum": "integer",

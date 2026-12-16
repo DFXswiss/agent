@@ -4985,8 +4985,8 @@ Integers reject booleans.
   - Arguments: `{state?,limit?≤100,before?,workgroup_id?}`
   - Result: tasks of the own workgroup (`workgroup_id` may name only it; another one is `forbidden`, ADR-636) `[{id,title,state,owner_id,created_at,last_activity_at}]`
 - Tool: `get_task`
-  - Arguments: `{task_id,ci?,ci_check?}`
-  - Result: `{id,title,state,owner_id,created_at,sessions:[{id,state,depth,parent_session_id}],operations:[{id,type,state}],ci?}` – a task of a readable workgroup (the hub's task row names it), any other is `not_found`; `ci` (only with `ci` true or a `ci_check`): the newest CI runs, each check's state and masked failure tail (`agent_runner.queries.ci`)
+  - Arguments: `{task_id,ci?,ci_check?,ci_before?}`
+  - Result: `{id,title,state,owner_id,created_at,sessions:[{id,state,depth,parent_session_id}],operations:[{id,type,state}],ci?}` – a task of a readable workgroup (the hub's task row names it), any other is `not_found`; `ci` (only with one of the `ci` arguments): `{events,next_before,unverified}`, the task's `ci.check` events newest first with the masked failure tail (`agent_runner.queries.ci`)
 - Tool: `get_task_messages`
   - Arguments: `{task_id,after?,limit?≤200}`
   - Result: chat items `[{seq,kind:"prompt"|"output",author_id,ts,text}]` of a task of a readable workgroup

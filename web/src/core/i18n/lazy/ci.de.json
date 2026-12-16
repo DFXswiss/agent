@@ -51,6 +51,6 @@
   "log.none": "Kein Log",
   "tail.open": "Warum es fehlschlug (letzte 8 KiB der Ausgabe)",
   "tail.note": "Geheimnisse maskiert. Der Rest der Ausgabe ging mit der VM der Prüfung.",
-  "tail.note.check": "Geheimnisse maskiert. Der Rest der Ausgabe ging mit der VM der Prüfung. Prüfung {check}.",
+  "tail.check": "Log-Referenz der Prüfung",
   "duration": "{seconds} s"
 }

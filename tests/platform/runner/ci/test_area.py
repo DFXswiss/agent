@@ -1532,16 +1532,16 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
         "exit_code": None,
         "summary": None,
         "log": None,
-        "tail": None,
     }
-    assert (running["check_id"], running["ended_at"], running["log"], running["exit_code"], running["tail"]) == (
+    assert (running["check_id"], running["ended_at"], running["log"], running["exit_code"]) == (
         check_id,
         None,
         None,
         None,
-        None,
     )
-    assert passed["tail"] is None  # a check that passed keeps no tail (owner decision of 2026-12-16)
+    # a check without a failure tail names none: the field is left out, as an event of an earlier runner
+    assert "tail" not in running
+    assert "tail" not in passed  # a check that passed keeps no tail (owner decision of 2026-12-16)
     assert TIME.fullmatch(running["started_at"])
     assert passed["check_id"] == check_id
     assert passed["job_id"] is not None
@@ -1565,7 +1565,8 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
 
 FAILING_TAIL = (
     b"x" * 40000
-    + b"\nFAIL src/example.spec.ts\nexport GITHUB_TOKEN=ghp_" + b"a" * 36
+    + b"\nFAIL src/example.spec.ts\nexport GITHUB_TOKEN=ghp_"
+    + b"a" * 36
     + b"\nTests: 1 failed, 41 passed, 42 total\n"
 )
 

@@ -281,7 +281,7 @@ describe('task tab CI', () => {
     expect(screen.queryByTestId('ci.check.tail')).toBeNull(); // an event of a runner before the tail
   });
 
-  it('shows the masked failure tail of a red check as text only, folded, with its check ID', async () => {
+  it('shows the masked failure tail of a red check as text only, closed until opened, its ID behind a copy control', async () => {
     const w = await logWorld();
     show(w.t);
     const tail = '<script>alert(1)</script>\nFAIL src/example.spec.ts\nTOKEN=[masked]\nTests: 1 failed\n';
@@ -305,15 +305,25 @@ describe('task tab CI', () => {
     );
     const row = (name: string) => screen.getAllByTestId('ci.check').find((node) => node.dataset.check === name)!;
     const shown = within(row('red')).getByTestId('ci.check.tail');
-    expect(shown.tagName).toBe('DETAILS');
-    expect(shown).not.toHaveAttribute('open');
-    expect(shown).toHaveTextContent('Why it failed (last 8 KiB of the output)');
-    expect(shown).toHaveTextContent(`Check ${CHECK_ID}`);
+    // the calm building block, closed until asked for (ADR-796); nothing of the output is built before
+    expect(shown).toHaveAttribute('data-open', 'false');
+    expect(within(shown).getByTestId('ci.check.tail.toggle')).toHaveTextContent(
+      'Why it failed (last 8 KiB of the output)',
+    );
+    expect(within(shown).queryByTestId('ci.check.tail.text')).toBeNull();
+    fireEvent.click(within(shown).getByTestId('ci.check.tail.toggle'));
     const text = within(shown).getByTestId('ci.check.tail.text');
     expect(text.textContent).toBe(tail);
     expect(text.querySelector('script')).toBeNull();
-    expect(within(row('lost')).getByTestId('ci.check.tail')).toHaveTextContent('Secrets masked.');
-    expect(within(row('lost')).getByTestId('ci.check.tail')).not.toHaveTextContent('Check ck-');
+    expect(shown).toHaveTextContent('Secrets masked.');
+    // the check ID only behind the copy control (C9), never as text on the page
+    expect(within(shown).getByTestId('ci.check.tail.id')).toHaveTextContent('Log reference of the check');
+    expect(within(shown).getByTestId('calm.copy-id')).toBeInTheDocument();
+    expect(shown).not.toHaveTextContent(CHECK_ID);
+    const lost = within(row('lost')).getByTestId('ci.check.tail');
+    fireEvent.click(within(lost).getByTestId('ci.check.tail.toggle'));
+    expect(within(lost).getByTestId('ci.check.tail.text').textContent).toBe('killed\n');
+    expect(within(lost).queryByTestId('ci.check.tail.id')).toBeNull(); // no check ID: no copy control
     expect(within(row('green')).queryByTestId('ci.check.tail')).toBeNull();
   });
 

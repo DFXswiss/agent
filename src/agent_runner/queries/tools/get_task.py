@@ -1,12 +1,13 @@
-"""`get_task {task_id, ci?, ci_check?}` (03-api.md section 8.1, ADR-089): one task of a workgroup the session may read -
-the hub's task row names it - with its sessions and operations (`GET /v1/device/tasks/{task}`) and the title of its
-verified `task.meta` event of that workgroup's scope. A task of any other workgroup is `not_found`, like an unknown one.
-Workgroup level.
+"""`get_task {task_id, ci?, ci_check?, ci_before?}` (03-api.md section 8.1, ADR-089): one task of a workgroup the
+session may read - the hub's task row names it - with its sessions and operations (`GET /v1/device/tasks/{task}`) and
+the title of its verified `task.meta` event of that workgroup's scope. A task of any other workgroup is `not_found`,
+like an unknown one. Workgroup level.
 
-With `ci: true` the answer adds `ci`: the task's newest runs of the platform's own CI with each check's state, exit
-code, job, log reference and, for a red check, its masked failure tail (`queries.ci`, ADR-080 clarification of
-2026-12-16); `ci_check` (`ck-<12 hex>`, the `check_id` of a `ci.job` audit row) narrows it to that one check. Without
-either the answer is as before, so a guest of an older version never sees the field.
+With `ci: true` the answer adds `ci`: one page of the task's newest `ci.check` events of the platform's own CI, newest
+first, each with its run, state, exit code, job, log reference and, for a red check, its masked failure tail
+(`queries.ci`, ADR-080 clarification of 2026-12-16); `ci_before` (its `next_before`) reads the older page, and
+`ci_check` (`ck-<12 hex>`, the `check_id` of a `ci.job` audit row) keeps that one check. Without any of them the answer
+is as before, so a guest of an older version never sees the field.
 """
 
 from __future__ import annotations
@@ -17,12 +18,17 @@ from agent_runner.queries import ci, common
 from agent_runner.queries.tools.list_tasks import title
 from agent_runner.subagents.extensions import QueryCall, QueryOutcome
 
+MAX_SEQ = 2**53 - 1
+
 
 async def get_task(call: QueryCall) -> QueryOutcome:
     async def read() -> QueryOutcome:
-        found_args = common.arguments(call, frozenset({"task_id", "ci", "ci_check"}), frozenset({"task_id"}))
+        found_args = common.arguments(
+            call, frozenset({"task_id", "ci", "ci_check", "ci_before"}), frozenset({"task_id"})
+        )
         task_id = common.uuid_argument(found_args, "task_id")
         wanted, check_id = found_args.get("ci", False), found_args.get("ci_check")
+        before = common.integer(found_args, "ci_before", 1, MAX_SEQ, 1) if "ci_before" in found_args else None
         if type(wanted) is not bool or (
             check_id is not None and (not isinstance(check_id, str) or ci.CHECK_ID_RE.fullmatch(check_id) is None)
         ):
@@ -40,8 +46,8 @@ async def get_task(call: QueryCall) -> QueryOutcome:
             "sessions": detail.sessions,
             "operations": detail.operations,
         }
-        if wanted or check_id is not None:
-            result["ci"] = await ci.checks(call, scope, task_id, row.wg_id, check_id)
+        if wanted or check_id is not None or before is not None:
+            result["ci"] = await ci.checks(call, scope, task_id, row.wg_id, check_id=check_id, before=before)
         return common.ok(result, 1, target_kind="task", target_id=task_id, read_wg_id=row.wg_id)
 
     return await common.answered(read)

@@ -67,8 +67,12 @@
         },
         "ci_check": {
           "type": "string",
-          "description": "the check_id (ck-<12 hex>) of one check, for example the log reference of a ci.job audit row: ci holds that check alone",
+          "description": "the check_id (ck-<12 hex>) of one check, for example the log reference of a ci.job audit row: ci holds that check's events alone",
           "pattern": "^ck-[0-9a-f]{12}$"
+        },
+        "ci_before": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "next_before of ci: the older ci.check events of the task"
         }
       },
       "required": [
@@ -782,7 +786,7 @@
           "maxItems": 10000
         },
         "ci": {
-          "description": "only with the input ci or ci_check: the task's newest runs of the platform's own CI (agent_runner.queries.ci; ADR-080 clarification of 2026-12-16)",
+          "description": "only with the input ci, ci_check or ci_before: one page of the task's ci.check events of the platform's own CI, newest first (agent_runner.queries.ci; ADR-080 clarification of 2026-12-16)",
           "$ref": "#/$defs/task_ci"
         }
       },
@@ -800,64 +804,25 @@
     "task_ci": {
       "type": "object",
       "properties": {
-        "runs": {
+        "events": {
           "type": "array",
-          "description": "newest first, at most 5: one head of a pull request as the CI controller followed it",
+          "description": "the task's ci.check events of one page, newest first, in the hub's order; with ci_check only those of that check",
           "items": {
-            "type": "object",
-            "properties": {
-              "run": {
-                "$ref": "../common.json#/$defs/uuid"
-              },
-              "repo": {
-                "type": "string",
-                "description": "the repository as owner/name",
-                "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
-              },
-              "number": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 2147483647
-              },
-              "sha": {
-                "type": "string",
-                "description": "the head commit",
-                "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
-              },
-              "queued_at": {
-                "$ref": "../common.json#/$defs/time"
-              },
-              "state": {
-                "type": "string",
-                "description": "failed as soon as one check is red, passed when every check passed, else running",
-                "enum": [
-                  "failed",
-                  "running",
-                  "passed"
-                ]
-              },
-              "checks": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/task_ci_check"
-                },
-                "minItems": 0,
-                "maxItems": 20
-              }
-            },
-            "required": [
-              "run",
-              "repo",
-              "number",
-              "sha",
-              "queued_at",
-              "state",
-              "checks"
-            ],
-            "additionalProperties": false
+            "$ref": "#/$defs/task_ci_check"
           },
           "minItems": 0,
-          "maxItems": 5
+          "maxItems": 200
+        },
+        "next_before": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ci_before of the next older page; null without one"
         },
         "unverified": {
           "$ref": "../common.json#/$defs/count",
@@ -865,15 +830,39 @@
         }
       },
       "required": [
-        "runs",
+        "events",
+        "next_before",
         "unverified"
       ],
       "additionalProperties": false
     },
     "task_ci_check": {
       "type": "object",
-      "description": "the newest state of one check of a run, as its ci.check event names it (events/objects.json#/$defs/body_ci_check)",
+      "description": "one ci.check event of the task, as its body names it (events/objects.json#/$defs/body_ci_check), with its run and position",
       "properties": {
+        "seq": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "the event's position in the workgroup scope"
+        },
+        "run": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the run: one head of a pull request as the CI controller followed it"
+        },
+        "repo": {
+          "type": "string",
+          "description": "the repository as owner/name",
+          "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "sha": {
+          "type": "string",
+          "description": "the head commit",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
         "check": {
           "type": "string",
           "description": "the name of the check in .agent/ci.json (status context agent/<name>)",
@@ -992,6 +981,11 @@
         }
       },
       "required": [
+        "seq",
+        "run",
+        "repo",
+        "number",
+        "sha",
         "check",
         "state",
         "reason",

@@ -1160,15 +1160,13 @@ class Area:
         """The facts of a reported check (`report`): the area's own record of it; the job ID only with a log reference
         (the job had output). An open check has no duration yet (a report is not repeated while it runs)."""
         if found is None:
-            return dict.fromkeys(
-                ("check_id", "job_id", "started_at", "duration_ms", "exit_code", "summary", "log", "tail")
-            )
+            return dict.fromkeys(("check_id", "job_id", "started_at", "duration_ms", "exit_code", "summary", "log"))
         started = found.started
         if not final:
             return {"check_id": found.check_id, "started_at": started} | dict.fromkeys(
-                ("job_id", "duration_ms", "exit_code", "summary", "log", "tail")
+                ("job_id", "duration_ms", "exit_code", "summary", "log")
             )
-        return {
+        facts = {
             "check_id": found.check_id,
             "job_id": found.job_id if found.log is not None else None,
             "started_at": started,
@@ -1176,8 +1174,10 @@ class Area:
             "exit_code": found.exit_code,
             "summary": found.summary,
             "log": found.log,
-            "tail": found.tail,
         }
+        # the failure tail only where there is one (ADR-080, 2026-12-16): an event without it keeps the form a reader
+        # of an earlier version takes, which refuses an unknown field
+        return facts if found.tail is None else facts | {"tail": found.tail}
 
     async def close(self) -> None:
         """Stop the checks (daemon shutdown): each deletes its VM; the rest goes with the work VM reconciliation."""

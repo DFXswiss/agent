@@ -2,22 +2,21 @@
 2026-12-16).
 
 A session reads why a platform check of its task's pull requests failed - the same facts a person reads on the task's
-tab CI: per run (one head as the CI controller followed it) each check's latest state, reason, exit code, duration,
-test counts, job, log reference and, for a red check, the masked failure tail its `ci.check` event carries. Who may
-read the task (`common.known_task`, ADR-089) reads its CI; the hub gives the events only to a device of the task's
-workgroup (`GET /v1/device/tasks/{task}/ci`, `agent_hub.device.ci`), and this device opens them itself.
+tab CI: each state of each check, with reason, exit code, duration, test counts, job, log reference (`check_id`) and,
+for a red check, the masked failure tail its `ci.check` event carries. Who may read the task (`common.known_task`,
+ADR-089) reads its CI; the hub gives the events only to a device of the task's workgroup
+(`GET /v1/device/tasks/{task}/ci`, `agent_hub.device.ci`), and this device opens them itself.
 
-- `checks(call, scope, task_id, wg_id, check_id)`: the task's newest `ci.check` events from the hub, page by page
-  newest first (`PAGE` events a page), each verified like a pulled event (`refetch.verified`: scope, header, log, the
-  author's right) and opened with the workgroup key (`projection.open_body`); an event that does not verify or open,
-  or whose body does not have the contract's form (`body_of`), is left out and counted (`unverified`). Without
-  `check_id` the first page decides: its newest `RUNS_MAX` runs, newest first. With `check_id` (`ck-<12 hex>`, the log
-  reference of a `ci.job` audit row) the pages are read until that check's run is found, at most `PAGES_MAX`; the
-  answer is that run with that check alone, or no run.
-- A run lists each check once, its newest event (by scope position) in the order the checks were first reported, at
-  most `CHECKS_MAX` (the limit of `.agent/ci.json`); a body of another head than the run's first one is left out (a
-  run is one head), as the web does (`web/src/core/ci/checks.ts`). `state` of a run is `failed` as soon as one check
-  is red, `passed` when every check passed, else `running`.
+The device decides nothing here (KONZEPT E-76): it verifies and opens what the hub answers and passes it on in the
+hub's order, newest first, one event per entry with its run (`ref`) and scope position. It groups nothing, ranks
+nothing and derives no state of a run; the reader does that, as the tab CI does in the browser.
+
+- `checks(call, scope, task_id, wg_id, check_id, before)`: one page of the task's newest `ci.check` events below
+  `before` (`PAGE` a page), each verified like a pulled event (`refetch.verified`: scope, header, log, the author's
+  right) and opened with the workgroup key (`projection.open_body`); an event that does not verify or open, or whose
+  body does not have the contract's form (`body_of`), is left out and counted (`unverified`). `next_before` names the
+  older ones. With `check_id` (`ck-<12 hex>`, the log reference of a `ci.job` audit row) only the events of that check
+  are passed on, and the pages are read on until one of them is found, at most `PAGES_MAX`.
 - A hub that cannot be reached, or answers out of contract, refuses the read `unavailable`; a hub of an older version
   without the route (`404`) as well, never an empty list that would read as "no CI".
 """
@@ -39,14 +38,14 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 KIND = "ci.check"
-PAGE = 50
+PAGE = 20
 PAGES_MAX = 10
-RUNS_MAX = 5
-CHECKS_MAX = 20
 CHECK_ID_RE = re.compile(r"^ck-[0-9a-f]{12}$")
 STATES = frozenset({"held", "queued", "running", "passed", "failed", "timed_out", "cancelled", "error", "superseded"})
-OPEN = frozenset({"held", "queued", "running"})
 FIELDS = (
+    "repo",
+    "number",
+    "sha",
     "check",
     "state",
     "reason",
@@ -60,7 +59,6 @@ FIELDS = (
     "summary",
     "log",
 )
-HEAD = ("repo", "number", "sha")
 TAIL_MAX = 8192
 _REPO_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 _SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -73,8 +71,9 @@ def _count(value: object, high: int, low: int = 0) -> bool:
 
 def body_of(body: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """The opened `ci.check` body when it has the contract's form in the fields this read passes on
-    (`events/objects.json#/$defs/body_ci_check`; `tail` absent from an event of an older runner), else None."""
-    if body is None or any(name not in body for name in (*HEAD, *FIELDS)):
+    (`events/objects.json#/$defs/body_ci_check`; `tail` absent from an event of an older runner or of a check without
+    one: null), else None."""
+    if body is None or any(name not in body for name in FIELDS):
         return None
     tail = body.get("tail")
     valid = (
@@ -94,13 +93,7 @@ def body_of(body: Mapping[str, Any] | None) -> dict[str, Any] | None:
     )
     if not valid:
         return None
-    return {**{name: body[name] for name in (*HEAD, *FIELDS)}, "tail": tail}
-
-
-def _run_state(checks: list[dict[str, Any]]) -> str:
-    if any(check["state"] not in OPEN and check["state"] != "passed" for check in checks):
-        return "failed"
-    return "passed" if checks and all(check["state"] == "passed" for check in checks) else "running"
+    return {**{name: body[name] for name in FIELDS}, "tail": tail}
 
 
 async def _page(context: Any, task_id: str, before: int | None) -> tuple[list[Any], int | None]:
@@ -121,37 +114,13 @@ async def _page(context: Any, task_id: str, before: int | None) -> tuple[list[An
     return items, following
 
 
-def _runs(found: list[tuple[int, str, dict[str, Any]]]) -> list[dict[str, Any]]:
-    """The runs of the opened events `(scope position, run, body)`, newest first (module docstring)."""
-    runs: dict[str, dict[str, Any]] = {}
-    for seq, run, body in sorted(found, key=lambda row: row[0]):
-        known = runs.get(run)
-        if known is None:
-            known = runs[run] = {"head": body, "newest": seq, "checks": {}}
-        if tuple(body[name] for name in HEAD) != tuple(known["head"][name] for name in HEAD):
-            continue  # a run is one head
-        if body["check"] in known["checks"] or len(known["checks"]) < CHECKS_MAX:
-            known["checks"][body["check"]] = {name: value for name, value in body.items() if name not in HEAD}
-            known["newest"] = seq
-    ordered = sorted(runs.items(), key=lambda item: item[1]["newest"], reverse=True)
-    return [
-        {
-            "run": run,
-            **{name: value["head"][name] for name in HEAD},
-            "queued_at": value["head"]["queued_at"],
-            "state": _run_state(list(value["checks"].values())),
-            "checks": list(value["checks"].values()),
-        }
-        for run, value in ordered
-    ]
-
-
-async def checks(call: Any, scope: ReadScope, task_id: str, wg_id: str, check_id: str | None) -> dict[str, Any]:
-    """The `ci` of `get_task` (module docstring)."""
+async def checks(
+    call: Any, scope: ReadScope, task_id: str, wg_id: str, *, check_id: str | None, before: int | None
+) -> dict[str, Any]:
+    """The `ci` of `get_task` (module docstring): `{events, next_before, unverified}`."""
     book = book_for(call.context)
-    found: list[tuple[int, str, dict[str, Any]]] = []
+    found: list[dict[str, Any]] = []
     unverified = 0
-    before: int | None = None
     for _ in range(1 if check_id is None else PAGES_MAX):
         items, before = await _page(call.context, task_id, before)
         kept = [
@@ -167,16 +136,12 @@ async def checks(call: Any, scope: ReadScope, task_id: str, wg_id: str, check_id
         ]
         unverified += len(items) - len(kept)
         async with common.store(call.context) as (conn, key):
-            for stored in kept:
+            for stored in sorted(kept, key=lambda row: row.scope_seq, reverse=True):  # the hub's order, newest first
                 body = body_of(await projection.open_body(conn, key, stored))
                 if body is None:
                     unverified += 1
-                    continue
-                found.append((stored.scope_seq, str(stored.ref), body))
-        if check_id is not None and any(body["check_id"] == check_id for _seq, _run, body in found):
+                elif check_id is None or body["check_id"] == check_id:
+                    found.append({"seq": stored.scope_seq, "run": stored.ref, **body})
+        if found or before is None:
             break
-        if before is None:
-            break
-    if check_id is not None:  # that check alone, also an earlier attempt of a check that ran again in its run
-        found = [row for row in found if row[2]["check_id"] == check_id]
-    return {"runs": _runs(found)[:RUNS_MAX], "unverified": unverified}
+    return {"events": found, "next_before": before, "unverified": unverified}

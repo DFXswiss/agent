@@ -26,6 +26,8 @@ import { requestErrorCode } from '../../../core/requests/client';
 import { useSummaryText } from '../../chat-items/test.run';
 import { useSeconds } from '../../countdown/parts';
 import { useStore } from '../../hooks/useStore';
+import { Disclosure } from '../../calm/Disclosure';
+import { NameWithId } from '../../calm/NameWithId';
 import { useI18n } from '../../i18n';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { OpenLog } from '../../logs/LogView';
@@ -107,24 +109,23 @@ function CheckRow({ run, check }: { readonly run: CiRun; readonly check: CiCheck
 
 /**
  * The failure tail of a red check (ADR-080 clarification of 2026-12-16): the last 8 KiB of its output, secrets masked
- * by the runner, folded until opened; text only, so nothing of the output becomes markup. The check ID is the log
- * reference of its `ci.job` audit row and of `agent-platform task ci --job`.
+ * by the runner, closed until opened (`Disclosure`, ADR-796); text only, so nothing of the output becomes markup. The
+ * check ID - the log reference of its `ci.job` audit row and of `agent-platform task ci --job` - is never on the page,
+ * only behind the copy control (`NameWithId`, C9).
  */
 function FailureTail({ tail, checkId }: { readonly tail: string; readonly checkId: string | null }) {
   const { t } = useI18n();
   return (
-    <details className="mt-1" data-testid="ci.check.tail">
-      <summary className="min-h-11 cursor-pointer text-sm text-blue-800 underline">{t('ci.tail.open')}</summary>
-      <p className="text-xs text-gray-600">
-        {checkId === null ? t('ci.tail.note') : t('ci.tail.note.check', { check: checkId })}
-      </p>
+    <Disclosure summary={t('ci.tail.open')} testId="ci.check.tail">
+      <p className="text-xs text-gray-600">{t('ci.tail.note')}</p>
+      {checkId !== null && <NameWithId name={t('ci.tail.check')} id={checkId} testId="ci.check.tail.id" />}
       <pre
         className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-50 p-2 font-mono text-xs"
         data-testid="ci.check.tail.text"
       >
         {tail}
       </pre>
-    </details>
+    </Disclosure>
   );
 }
 

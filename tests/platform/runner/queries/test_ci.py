@@ -1,7 +1,8 @@
-"""U-RUN-queries-ci: `get_task` with `ci` and `ci_check` (`agent_runner.queries.ci`; ADR-080 clarification of
-2026-12-16). The session reads the platform's CI checks of its task - newest runs first, each check's newest state with
-its failure tail - from the hub's `GET /v1/device/tasks/{task}/ci`, verified and opened by this device; a hub that
-cannot answer refuses the read. Every answer is checked against `contracts/mcp/tools/get_task.output.json`."""
+"""U-RUN-queries-ci: `get_task` with `ci`, `ci_check` and `ci_before` (`agent_runner.queries.ci`; ADR-080 clarification
+of 2026-12-16). The session reads the platform's CI checks of its task - the task's `ci.check` events newest first, with
+the failure tail of a red check - from the hub's `GET /v1/device/tasks/{task}/ci`, verified and opened by this device
+and passed on in the hub's order; a hub that cannot answer refuses the read. Every answer is checked against
+`contracts/mcp/tools/get_task.output.json`."""
 
 from __future__ import annotations
 
@@ -55,45 +56,56 @@ def check(k: RKit, run_id: str, found: dict[str, Any], task: str = TASK) -> str:
     return k.events.add(DEVICE, "ci.check", found, task=task, ref=run_id, session=SESSION)
 
 
-def test_get_task_with_ci_names_the_runs_and_the_failure_tail(rig: Rig) -> None:
+def test_get_task_with_ci_passes_the_events_on_in_the_hub_s_order(rig: Rig) -> None:
+    """The device groups nothing and ranks nothing (KONZEPT E-76): every opened event of the task, newest first, with
+    its run and position; an event off the contract is left out and counted."""
+
     async def run_body(k: RKit) -> None:
         sid = await k.session(1)
         k.hub.tasks = [task_row(TASK, n=1), task_row(TASK_B)]
         check(k, RUN_A, body("checks", "running", check_id="ck-00000000000a"))
         check(k, RUN_A, body("checks", "failed", check_id="ck-00000000000a"))
-        check(k, RUN_A, body("lint", "passed", check_id="ck-00000000000b"))
-        check(k, RUN_A, body("lint", "passed", sha=SHA_B))  # another head in the same run: left out
+        older = {
+            key: value for key, value in body("lint", "passed", check_id="ck-00000000000b").items() if key != "tail"
+        }
+        check(k, RUN_A, older)  # an event without the field: tail null
         check(k, RUN_B, body("checks", "passed", sha=SHA_B, check_id="ck-00000000000c"))
-        check(k, RUN_B, body("checks", "failed", sha=SHA_B), task=TASK_B)  # another task's check
+        check(k, RUN_B, body("checks", "failed", sha=SHA_B), task=TASK_B)  # another task's check: not asked for
         k.events.add(DEVICE, "ci.check", {"broken": True}, task=TASK, ref=RUN_B, session=SESSION)  # counted
         plain = await k.ok(sid, "get_task", {"task_id": TASK})
         assert "ci" not in plain  # without the input the answer is as before
         found = (await k.ok(sid, "get_task", {"task_id": TASK, "ci": True}))["ci"]
-        assert found["unverified"] == 1
-        assert [(r["run"], r["sha"], r["state"]) for r in found["runs"]] == [
-            (RUN_B, SHA_B, "passed"),
-            (RUN_A, SHA_A, "failed"),
+        assert (found["unverified"], found["next_before"]) == (1, None)
+        assert [(e["run"], e["check"], e["state"], e["tail"]) for e in found["events"]] == [
+            (RUN_B, "checks", "passed", None),
+            (RUN_A, "lint", "passed", None),
+            (RUN_A, "checks", "failed", TAIL),
+            (RUN_A, "checks", "running", None),
         ]
-        first = found["runs"][1]
-        assert [(c["check"], c["state"], c["exit_code"]) for c in first["checks"]] == [
-            ("checks", "failed", 1),
-            ("lint", "passed", 0),
-        ]
-        assert first["checks"][0]["tail"] == TAIL
-        assert first["checks"][1]["tail"] is None
+        seqs = [e["seq"] for e in found["events"]]
+        assert seqs == sorted(seqs, reverse=True)
         assert k.hub.queries[-1] == f"/v1/device/tasks/{TASK}/ci?limit={ci.PAGE}"
         one = (await k.ok(sid, "get_task", {"task_id": TASK, "ci_check": "ck-00000000000a"}))["ci"]
-        assert [[c["check_id"] for c in r["checks"]] for r in one["runs"]] == [["ck-00000000000a"]]
-        assert one["runs"][0]["checks"][0]["state"] == "failed"
+        assert [(e["check_id"], e["state"]) for e in one["events"]] == [
+            ("ck-00000000000a", "failed"),
+            ("ck-00000000000a", "running"),
+        ]
         none = (await k.ok(sid, "get_task", {"task_id": TASK, "ci_check": "ck-0000000000ff"}))["ci"]
-        assert none["runs"] == []
-        for wrong in ({"ci": "yes"}, {"ci_check": "ck-1"}, {"ci_check": 5}):
+        assert none["events"] == []
+        wrongs: tuple[dict[str, Any], ...] = (
+            {"ci": "yes"},
+            {"ci_check": "ck-1"},
+            {"ci_check": 5},
+            {"ci_before": 0},
+            {"ci_before": "5"},
+        )
+        for wrong in wrongs:
             assert await k.error(sid, "get_task", {"task_id": TASK, **wrong}) == "params_invalid"
 
     run(rig, run_body)
 
 
-def test_a_named_check_is_looked_for_page_by_page(rig: Rig) -> None:
+def test_the_older_pages_and_a_named_check_further_back(rig: Rig) -> None:
     async def run_body(k: RKit) -> None:
         sid = await k.session(1)
         k.hub.tasks = [task_row(TASK, n=1)]
@@ -101,11 +113,31 @@ def test_a_named_check_is_looked_for_page_by_page(rig: Rig) -> None:
         for n in range(ci.PAGE + 1):  # a later run whose events fill more than a page
             check(k, RUN_B, body(f"c{n}", "passed", sha=SHA_B, check_id=f"ck-{n:012x}"))
         newest = (await k.ok(sid, "get_task", {"task_id": TASK, "ci": True}))["ci"]
-        assert [r["run"] for r in newest["runs"]] == [RUN_B]  # one page: the older run is not on it
-        assert len(newest["runs"][0]["checks"]) == ci.CHECKS_MAX
+        assert len(newest["events"]) == ci.PAGE
+        assert {e["run"] for e in newest["events"]} == {RUN_B}  # one page: the older run is not on it
+        assert newest["next_before"] is not None
+        rest = (await k.ok(sid, "get_task", {"task_id": TASK, "ci_before": newest["next_before"]}))["ci"]
+        assert [e["run"] for e in rest["events"]] == [RUN_B, RUN_A]
+        assert rest["next_before"] is None
         found = (await k.ok(sid, "get_task", {"task_id": TASK, "ci_check": "ck-0000000000a1"}))["ci"]
-        assert [r["run"] for r in found["runs"]] == [RUN_A]
+        assert [e["run"] for e in found["events"]] == [RUN_A]
         assert "before=" in k.hub.queries[-1]
+
+    run(rig, run_body)
+
+
+def test_a_named_check_is_looked_for_at_most_pages_max_pages(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ci, "PAGES_MAX", 1)
+
+    async def run_body(k: RKit) -> None:
+        sid = await k.session(1)
+        k.hub.tasks = [task_row(TASK, n=1)]
+        check(k, RUN_A, body("checks", "failed", check_id="ck-0000000000a1"))
+        for n in range(ci.PAGE):
+            check(k, RUN_B, body(f"c{n}", "passed", sha=SHA_B, check_id=f"ck-{n:012x}"))
+        found = (await k.ok(sid, "get_task", {"task_id": TASK, "ci_check": "ck-0000000000a1"}))["ci"]
+        assert found["events"] == []
+        assert found["next_before"] is not None  # the older pages remain: ci_before reads on
 
     run(rig, run_body)
 
@@ -122,7 +154,8 @@ def test_a_hub_that_cannot_answer_refuses_the_read(rig: Rig) -> None:
         k.hub.raw[path] = (200, {"events": "x", "more": False, "next_before": None})
         assert await k.error(sid, "get_task", {"task_id": TASK, "ci": True}) == "unavailable"
         del k.hub.raw[path]
-        assert (await k.ok(sid, "get_task", {"task_id": TASK, "ci": True}))["ci"] == {"runs": [], "unverified": 0}
+        empty = (await k.ok(sid, "get_task", {"task_id": TASK, "ci": True}))["ci"]
+        assert empty == {"events": [], "next_before": None, "unverified": 0}
 
     run(rig, run_body)
 
@@ -152,10 +185,3 @@ def test_a_device_that_is_not_enrolled_refuses_the_read() -> None:
     with pytest.raises(ReadRefused) as refused:
         asyncio.run(ci._page(SimpleNamespace(identity=None), TASK, None))
     assert refused.value is device_api.HUB_UNAVAILABLE
-
-
-def test_the_state_of_a_run() -> None:
-    assert ci._run_state([]) == "running"
-    assert ci._run_state([{"state": "passed"}, {"state": "running"}]) == "running"
-    assert ci._run_state([{"state": "passed"}, {"state": "superseded"}]) == "failed"
-    assert ci._run_state([{"state": "passed"}]) == "passed"
