@@ -9,8 +9,9 @@ input. The guest checks what it can see before it forwards a call, so the sessio
 - ``size`` named at all: ``size names are gone: <name>``;
 - ``cpus`` that is no size on offer (a boolean is no integer): ``cores not offered: <v>``.
 
-A missing ``cpus`` is not refused here: the runner reads the resource declaration of the command's script, which the
-guest does not see, and refuses an implicit start without both (``cores missing``). The checked calls are the
+A missing ``cpus`` is not refused at all: the runner reads the resource declaration of the command's script, which the
+guest does not see, and a request or implicit start without both gets 1 core, the default the hub names (KONZEPT E-84
+point 2, owner decision of 2026-12-15). The checked calls are the
 operations ``workvm.request`` and ``test.run`` (``request_operation``) and the tools ``workvm_exec`` and
 ``workvm_browse`` (``mcp.McpServer.call``, before the input schema, so a wrong size never reads as ``params_invalid``).
 """

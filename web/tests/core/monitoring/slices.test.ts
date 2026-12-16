@@ -389,7 +389,18 @@ describe('monitoring slice', () => {
       vi.advanceTimersByTime(every);
       await vi.waitFor(() => expect(reads()).toBe(3));
       plain();
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      // in a page its visibility decides: a hidden one reads nothing, a visible one reads again
+      vi.stubGlobal('document', { visibilityState: 'hidden' });
+      const paged = pollCharts(t.context, [[request]], every);
+      vi.advanceTimersByTime(every);
+      expect(reads()).toBe(3);
+      vi.stubGlobal('document', { visibilityState: 'visible' });
+      vi.advanceTimersByTime(every);
+      await vi.waitFor(() => expect(reads()).toBe(4));
+      paged();
     } finally {
+      vi.unstubAllGlobals();
       vi.useRealTimers();
     }
   });
@@ -547,8 +558,30 @@ describe('audit slice', () => {
     expect(verifyState(t.store.getState().audit, ORG)).toEqual({
       status: 'ready',
       code: null,
-      result: { ok: true, head, checkpoint: null },
+      result: { ok: true, state: null, head, checkpoint: null, stored: null },
       at: T0,
+    });
+    // the stored verification of the hub's job (ADR-1191), as the hub sent it
+    const stored = {
+      verified: { seq: 3, hash: 'b'.repeat(64), at: '2026-11-21T12:00:00.000Z' },
+      unverified: 1,
+      broken_seq: null,
+      swept: { started_at: '2026-11-21T11:00:00.000Z', seq: 2 },
+    };
+    t.client.on(`GET /v1/orgs/${ORG}/audit/verify`, () => ({
+      ok: true,
+      state: 'pending',
+      head,
+      checkpoint: null,
+      ...stored,
+    }));
+    await verifyAudit(t.context, ORG);
+    expect(verifyState(t.store.getState().audit, ORG).result?.state).toBe('pending');
+    expect(verifyState(t.store.getState().audit, ORG).result?.stored).toEqual({
+      verified: stored.verified,
+      unverified: 1,
+      brokenSeq: null,
+      swept: { startedAt: '2026-11-21T11:00:00.000Z', seq: 2 },
     });
     t.client.on(`GET /v1/orgs/${ORG}/audit/verify`, () => {
       throw new HubError('forbidden', 403);

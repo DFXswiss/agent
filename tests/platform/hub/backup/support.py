@@ -551,6 +551,18 @@ class Estate:
                 (new_id(), now, now + timedelta(minutes=5), org, self.session, device.id, now),
             ),
             (
+                # the session held by its task's urgency while the organization's free quota was low (ADR-1148)
+                "INSERT INTO hub.urgency_hold (id, session_id, task_id, org_id, urgency, threshold, variant,"
+                " free_percent, measured_at, held_at) VALUES (%s, %s, %s, %s, 'normal', 6, 'general', 5.5, %s, %s)",
+                (new_id(), self.session, self.task, org, now, now),
+            ),
+            (
+                # the organization's figure as the hub last computed it for that hold (ADR-1148 section 7)
+                "INSERT INTO hub.urgency_figure (org_id, variant, free_percent, measured_at, computed_at)"
+                " VALUES (%s, 'general', 5.5, %s, %s)",
+                (org, now, now),
+            ),
+            (
                 "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib,"
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",
@@ -956,6 +968,21 @@ class Estate:
                     now,
                 ),
             ),
+            # a minted GitHub token handed to a central executor (ADR-538 section 6, step P4): alike
+            (
+                "INSERT INTO hub.minted_handover (id, device_id, executor_id, executor_seq, owner_id, ref, sealed, sig,"
+                " created_at) VALUES (%s, %s, %s, 2, %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    device.id,
+                    device.id,
+                    writer.id,
+                    secrets.token_hex(32),
+                    secrets.token_bytes(80),
+                    secrets.token_bytes(64),
+                    now,
+                ),
+            ),
             ("UPDATE hub.metric_rollup_cursor SET received_through = %s", (now,)),
             (
                 "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis,"
@@ -1014,8 +1041,30 @@ class Estate:
                 # the capacity a VM reserved for the session at the market price of the migration, and the session's
                 # egress (ADR-477 section 7)
                 "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
-                " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000), (%s, %s, 'session', 'egress', 4, 4096)",
-                (self.session, self.session, str(self.session)),
+                " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000), (%s, %s, 'session', 'egress', 4, 4096),"
+                " (%s, 'wvm-0000c1c1', 'ci', 'vcpu', 1, 60000)",
+                (self.session, self.session, str(self.session), self.session),
+            ),
+            # the hours of the runner usage and a CI VM the session reserved (migration
+            # 20261215132200_runner_usage_hour)
+            (
+                "INSERT INTO hub.runner_usage_hour (wg_id, ts, owner_id, kind, core_seconds)"
+                " SELECT wg_id, '2026-11-21T12:00:00Z', owner_id, 'ci', 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.runner_usage_hour_kind (wg_id, ts, kind, core_seconds)"
+                " SELECT wg_id, '2026-11-21T12:00:00Z', 'ci', 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.runner_usage_person_day (wg_id, day, owner_id, core_seconds)"
+                " SELECT wg_id, '2026-11-21', owner_id, 12.25 FROM hub.session WHERE id = %s",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.ci_vm (vm_id, session_id, recorded_at) VALUES ('wvm-0000c1c1', %s, %s)",
+                (self.session, now),
             ),
             (
                 # the computed costs of the session per UTC hour (ADR-1010 section 4)

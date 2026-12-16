@@ -48,8 +48,13 @@ def _now(keys: Keys) -> datetime:
 
 
 def _placed(keys: Keys, device: Actor | None = None) -> tuple[str, Order]:
-    """A session that runs `OPUS` on `device` whose order a runner carries out, decided now."""
+    """A session that runs `OPUS` on `device` whose order a runner carries out, decided now. Its task is `urgent`, so
+    the hold by urgency (ADR-1148) stays out of these cases: a deferred subscription counts 0 % in the organization's
+    figure, which would hold a task of a lower urgency."""
     session = _session(keys, device, model_id=OPUS)
+    keys.execute(
+        "UPDATE hub.task SET urgency = 'urgent' WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)", session
+    )
     order = _decide(keys, session, _now(keys), applied=True)
     assert order is not None
     return session, order

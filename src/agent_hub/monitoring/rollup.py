@@ -57,6 +57,15 @@ in the same way the pass recomputes, for every device and step length of `DEVICE
 touches (`STEP_FILL`) - the device's averaged CPU and memory by the chart's own expression over the 5-minute rollups of
 the step - and back-fills the history (`backfill_steps`, `metric_rollup_cursor.steps_before`, steps of
 `STEPS_SECONDS`). No job deletes such a row.
+
+The hours of the hourly charts of the used device capacity (`runner_usage_hour`, migration
+`20261215132200_runner_usage_hour`, read by `agent_hub.monitoring.runner_hours`): after the runner usage, the pass
+recomputes every UTC hour a received sample or a newly recorded CI VM touches (`TOUCHED_HOURS`, `HOURS_FILL`) - per
+workgroup, owner and kind (`HOUR_KINDS`: a session, a work VM, a CI VM that `hub.ci_vm` names) the core-seconds of the
+5-minute rollups, their sums per workgroup, hour and kind (`runner_usage_hour_kind`) and per workgroup, UTC day and
+person (`runner_usage_person_day`) - and back-fills the history the same way (`backfill_hours`, `RANGE_HOURS`,
+`metric_rollup_cursor.hours_before`), never below the bound of `runner_usage_entity`. A key an hour no longer holds
+keeps its row with 0; no job deletes such a row.
 """
 
 from __future__ import annotations
@@ -573,6 +582,149 @@ def backfill_usage(connection: Connection, now: datetime) -> int:
     return int(written)
 
 
+HOUR_SECONDS = 3600
+"""The hour of `runner_usage_hour` (UTC, a multiple of 3600 s since the epoch): the bar of the hourly charts."""
+_HOUR = f"to_timestamp(floor(extract(epoch FROM {{ts}}) / {HOUR_SECONDS}) * {HOUR_SECONDS})"
+HOUR_KINDS = ("session", "workvm", "ci")
+"""The kinds of `runner_usage_hour`: a session (a "Claude session"), a work VM (an "Ubuntu VM") and a CI VM - a work VM
+that `hub.ci_vm` names with the session it counts for (migration `20261215132200_runner_usage_hour`)."""
+_HOUR_KIND = (
+    "CASE WHEN r.entity_kind = 'session' THEN 'session'"
+    # by its ID and its session: a later work VM that draws the random ID of a former CI VM stays a work VM
+    " WHEN EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = r.entity_id AND c.session_id = u.session_id) THEN 'ci'"
+    " ELSE 'workvm' END"
+)
+_HOUR_SUMS = (
+    "SELECT u.wg_id, {hour} AS ts, u.owner_id, " + _HOUR_KIND + " AS kind,"
+    f" sum({_COARSE_TERM['cpu_core_seconds']}) AS core_seconds"
+    " FROM {rows} JOIN hub.runner_usage_entity u ON u.entity_kind = r.entity_kind AND u.entity_id = r.entity_id"
+    " WHERE r.entity_kind = ANY(%(kinds)s) AND r.cpu_ratio_avg IS NOT NULL{where} GROUP BY 1, 2, 3, 4"
+)
+"""Per workgroup, hour, owner and kind the core-seconds of the 5-minute rollups `r` of `{rows}` that hold a CPU value
+(the term of `COARSE_TERMS`, so the hours of a two-hour bucket add up to its row of `runner_usage_2h`), each entity with
+its owner and workgroup from `runner_usage_entity`."""
+_HOUR_UPSERT = " ON CONFLICT (wg_id, ts, owner_id, kind) DO UPDATE SET core_seconds = EXCLUDED.core_seconds"
+CI_VMS_FILL = (
+    "INSERT INTO hub.ci_vm (vm_id, session_id) SELECT DISTINCT r.vm_id, r.session_id"
+    " FROM hub.reservation_counter r WHERE r.vm_kind = 'ci'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = r.vm_id AND c.session_id = r.session_id)"
+    " ON CONFLICT (vm_id, session_id) DO NOTHING"
+)
+"""Add the CI VMs `reservation_counter` names that `hub.ci_vm` does not know yet (by the partial index
+`reservation_counter_ci`), by VM ID and session - a later CI VM of another session that drew the random ID of an earlier
+one is a CI VM of its own -, each with `recorded_at` the start of this pass: the runner
+samples a CI VM as a work VM, and only its `runtime` items, which the counter adds up, name it a CI VM. Before
+`HOURS_FILL`, whose `TOUCHED_HOURS` then recomputes every hour of the new CI VMs' rollups."""
+_SINCE_CURSOR = "(SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1) - make_interval(secs => %(late)s)"
+TOUCHED_HOURS = (
+    "SELECT DISTINCT "
+    + _HOUR.format(ts="ts")
+    + f" AS hour FROM hub.metric_sample WHERE entity_kind = ANY(%(kinds)s) AND received_at > {_SINCE_CURSOR}"
+    " UNION SELECT DISTINCT "
+    + _HOUR.format(ts="r.ts")
+    + " FROM hub.ci_vm c JOIN hub.metric_rollup r ON r.entity_kind = 'workvm' AND r.entity_id = c.vm_id"
+    f" WHERE c.recorded_at > {_SINCE_CURSOR}"
+)
+"""The hours the pass recomputes: those of the samples received since the cursor (the rule of `ROLLUP`), and every hour
+of the 5-minute rollups of a CI VM recorded since then (`hub.ci_vm.recorded_at`), so a CI VM whose first `runtime` item
+arrives after its samples moves to CI however late it arrives."""
+RANGE_HOURS = (
+    "SELECT generate_series(%(since)s::timestamptz, %(before)s::timestamptz - interval '1 hour',"
+    " interval '1 hour') AS hour"
+)
+"""The hours of `[since, before)` (both hour starts): the back-fill."""
+
+
+def hours_statement(touched: str, *, kept: bool) -> str:
+    """Recompute per workgroup, owner and kind the hours `touched` names (after `USAGE_ENTITY_FILL`): a key of such an
+    hour the sums no longer hold (an entity that left it, a work VM known as a CI VM since) keeps its row with 0 (no row
+    is deleted, E-66); with `kept`, a row older than the rollup retention keeps its sums, as `COARSE_FILL` keeps its
+    rows."""
+    sums = _HOUR_SUMS.format(
+        hour="t.hour",
+        rows="touched t JOIN hub.metric_rollup r ON r.ts >= t.hour"
+        f" AND r.ts < t.hour + make_interval(secs => {HOUR_SECONDS})",
+        where="",
+    )
+    return (
+        f"WITH touched AS ({touched}), sums AS ({sums}),"
+        " stale AS (SELECT h.wg_id, h.ts, h.owner_id, h.kind, 0::numeric AS core_seconds FROM hub.runner_usage_hour h"
+        " JOIN touched t ON h.ts = t.hour WHERE NOT EXISTS (SELECT 1 FROM sums s WHERE s.wg_id = h.wg_id"
+        " AND s.ts = h.ts AND s.owner_id = h.owner_id AND s.kind = h.kind))"
+        " INSERT INTO hub.runner_usage_hour (wg_id, ts, owner_id, kind, core_seconds)"
+        " SELECT wg_id, ts, owner_id, kind, core_seconds FROM sums"
+        f" UNION ALL SELECT wg_id, ts, owner_id, kind, core_seconds FROM stale{_HOUR_UPSERT}"
+        + (" WHERE hub.runner_usage_hour.ts >= %(kept)s" if kept else "")
+    )
+
+
+def kinds_statement(touched: str) -> str:
+    """Recompute `runner_usage_hour_kind` for the hours `touched` names from every row of `runner_usage_hour` of each
+    such hour (after `hours_statement`; a key kept with 0 there adds 0 here, so no kind row goes stale)."""
+    return (
+        "INSERT INTO hub.runner_usage_hour_kind (wg_id, ts, kind, core_seconds)"
+        f" SELECT h.wg_id, h.ts, h.kind, sum(h.core_seconds) FROM hub.runner_usage_hour h WHERE h.ts IN ({touched})"
+        " GROUP BY h.wg_id, h.ts, h.kind"
+        " ON CONFLICT (wg_id, ts, kind) DO UPDATE SET core_seconds = EXCLUDED.core_seconds"
+    )
+
+
+def person_days_statement(touched: str) -> str:
+    """Recompute `runner_usage_person_day` for the UTC days of the hours `touched` names from every row of
+    `runner_usage_hour` of each such day (a day partly before a back-fill step is recomputed again by the next one)."""
+    day = "date_trunc('day', t.hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
+    return (
+        f"WITH d AS (SELECT DISTINCT {day} AS day FROM ({touched}) t)"
+        " INSERT INTO hub.runner_usage_person_day (wg_id, day, owner_id, core_seconds)"
+        " SELECT h.wg_id, (d.day AT TIME ZONE 'UTC')::date, h.owner_id, sum(h.core_seconds) FROM d"
+        " JOIN hub.runner_usage_hour h ON h.ts >= d.day AND h.ts < d.day + interval '1 day'"
+        " GROUP BY h.wg_id, d.day, h.owner_id"
+        " ON CONFLICT (wg_id, day, owner_id) DO UPDATE SET core_seconds = EXCLUDED.core_seconds"
+    )
+
+
+HOURS_FILL = hours_statement(TOUCHED_HOURS, kept=True)
+HOUR_KINDS_FILL = kinds_statement(TOUCHED_HOURS)
+PERSON_DAYS_FILL = person_days_statement(TOUCHED_HOURS)
+HOURS_RANGE = hours_statement(RANGE_HOURS, kept=False)
+HOUR_KINDS_RANGE = kinds_statement(RANGE_HOURS)
+PERSON_DAYS_RANGE = person_days_statement(RANGE_HOURS)
+
+
+def hour_start(moment: datetime) -> datetime:
+    """The start of the UTC hour that holds `moment`."""
+    seconds = int(moment.timestamp() // HOUR_SECONDS) * HOUR_SECONDS
+    return datetime.fromtimestamp(seconds, UTC)
+
+
+def backfill_hours(connection: Connection, now: datetime) -> int:
+    """One back-fill step of `runner_usage_hour` (the caller holds the cursor row), as `backfill_usage`: the hours of
+    `COARSE_BACKFILL` before `hours_before` (at first the end of the hour holding `now`), down to the oldest 5-minute
+    rollup of a session or work VM, never below the bound `runner_usage_entity` is complete from (`usage_before`: it
+    waits for it there); how many rows it wrote."""
+    found = connection.execute(
+        "SELECT hours_before, usage_before FROM hub.metric_rollup_cursor WHERE id = 1"
+    ).fetchone()
+    stored, complete = cast(tuple[datetime | None, datetime | None], found)
+    before = stored or hour_start(now) + timedelta(seconds=HOUR_SECONDS)
+    if before <= NEVER or complete is None or complete >= before:
+        return 0
+    kinds = list(TOTAL_KINDS)
+    oldest = connection.execute(
+        "SELECT min(ts) FROM hub.metric_rollup WHERE entity_kind = ANY(%s) AND ts < %s", (kinds, before)
+    ).fetchone()
+    written = 0
+    since = NEVER
+    if cast(tuple[datetime | None], oldest)[0] is not None:
+        since = max(before - COARSE_BACKFILL, hour_start(cast(tuple[datetime], oldest)[0]), complete)
+        params = {"kinds": kinds, "since": since, "before": before}
+        written = connection.execute(HOURS_RANGE, params).rowcount
+        written += connection.execute(HOUR_KINDS_RANGE, params).rowcount
+        written += connection.execute(PERSON_DAYS_RANGE, params).rowcount
+    connection.execute("UPDATE hub.metric_rollup_cursor SET hours_before = %s WHERE id = 1", (since,))
+    return int(written)
+
+
 def steps_start(moment: datetime) -> datetime:
     """The start of the longest device step that holds `moment` (UTC)."""
     seconds = int(moment.timestamp() // STEPS_SECONDS) * STEPS_SECONDS
@@ -642,6 +794,8 @@ class RollupPass:
     steps_backfilled: int = 0
     usage: int = 0
     usage_backfilled: int = 0
+    hours: int = 0
+    hours_backfilled: int = 0
 
 
 def fold(connection: Connection, through: datetime) -> int:
@@ -712,6 +866,13 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         ).rowcount
         usage += connection.execute(USAGE_DAYS_FILL, {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS)}).rowcount
         usage_backfilled = backfill_usage(connection, now)
+        # the hours of the hourly charts, after the entities whose person and workgroup they take
+        hours_params = {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS), "kept": now - ROLLUP_RETENTION}
+        hours = connection.execute(CI_VMS_FILL).rowcount
+        hours += connection.execute(HOURS_FILL, hours_params).rowcount
+        hours += connection.execute(HOUR_KINDS_FILL, hours_params).rowcount
+        hours += connection.execute(PERSON_DAYS_FILL, hours_params).rowcount
+        hours_backfilled = backfill_hours(connection, now)
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
         # the totals take the final buckets; the prune keeps the raw samples of every bucket not yet folded, which
         # name a work VM's session
@@ -730,4 +891,6 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         steps_backfilled=steps_backfilled,
         usage=int(usage),
         usage_backfilled=usage_backfilled,
+        hours=int(hours),
+        hours_backfilled=hours_backfilled,
     )

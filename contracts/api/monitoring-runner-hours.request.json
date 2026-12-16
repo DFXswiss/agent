@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/monitoring-runner-hours.request.json",
+  "title": "GET /v1/monitoring/runner-hours request",
+  "description": "query parameters: the organization and the range of the hourly charts of the used device capacity, the ranges of GET /v1/monitoring/capacity (08-monitoring.md section 6.3a, ADR-1291); only while the feature start_device_capacity is on",
+  "type": "object",
+  "properties": {
+    "org": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "range": {
+      "type": "string",
+      "enum": [
+        "1h",
+        "5h",
+        "24h",
+        "7d",
+        "30d",
+        "90d"
+      ]
+    }
+  },
+  "required": [
+    "org",
+    "range"
+  ],
+  "additionalProperties": false
+}

@@ -7,6 +7,7 @@ score on macOS), [ADR-760](760-one-presentation-of-a-device.md) (the RAM a devic
 stuck no longer needs the gate `AGENT_HUB_CAPACITY_MOVE`, decision 4), and, by decision 4,
 [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md) and
 [ADR-087](087-device-failure.md) where they say only ADR-631 moves a running task and only with the gate on
+Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the gate `AGENT_HUB_CAPACITY_MOVE` is removed, so ADR-631 always runs beside this rule, and a start on a full device moves from 60 s on (decisions 5 and 6).
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
@@ -48,7 +49,7 @@ What the code shows (proven):
 4. **The hub** gets the queue in every heartbeat (`vms_queued`, `memory_queued_mib`) and every device sample
    (VM-QUEUE: each request's task, size, since and reason).
    ADR-910 keeps new sessions off a strained device; ADR-631
-   moves a running task only with `AGENT_HUB_CAPACITY_MOVE=1`, which is off in production.
+   moved a running task only with `AGENT_HUB_CAPACITY_MOVE=1`, which was off in production when this was decided (the switch is removed since ADR-1284).
    A work VM starts only on its
    session's device (ADR-910).
 5. **The 900 s** is `WORKVM_QUEUE_SECONDS`: a request leaves the reported queue with `timeout` (`retry_after` 961 s)
@@ -114,8 +115,9 @@ owner's operational check after a release still asks for `ok`.
 ### 3. What the hub already had
 
 The device already reports the queue with every request's task, size, age and reason (VM-QUEUE), and the hub already
-decides with it: ADR-910 keeps new sessions off a strained device, ADR-631 moves tasks off a short device behind the
-gate `AGENT_HUB_CAPACITY_MOVE`, which is off in production.
+decides with it: ADR-910 keeps new sessions off a strained device, ADR-631 moved tasks off a short device behind the
+gate `AGENT_HUB_CAPACITY_MOVE`, which was off in production when this was decided (removed since ADR-1284: the moves
+are always on).
 No smaller size is offered: the standard size is the
 smallest.
 On a device that is really full - every request standard, nothing ends - decision 1 cannot start the head
@@ -241,6 +243,8 @@ the move of decision 4 in the hub.
 - **A work VM on another device**: rejected in ADR-910.
 - **Switching `AGENT_HUB_CAPACITY_MOVE` on**: moves tasks for every slow start of 60 s on a short device, hands test
   runs and CI checks and routes children across devices - the owner's switch per environment (ADR-910); decision 4
-  takes only the case the owner named.
+  took only the case the owner named.
+  Overtaken by ADR-1284 (2026-12-15): the switch is removed and the moves of ADR-631 are always on (no test run or CI
+  check is handed since the ADR-631 addendum of 2026-12-12).
 - **A new attention reason on the task card instead of the audit row**: needs the attention enum, the web's and the
   agent tool's texts; the audit row is visible today, and the move itself already shows on the task page.

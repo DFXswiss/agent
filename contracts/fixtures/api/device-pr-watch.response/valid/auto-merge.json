@@ -31,7 +31,8 @@
           "facts_key": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFQ",
           "merge_method": "merge"
         },
-        "finished": true
+        "finished": true,
+        "read_errors": true
       }
     }
   ],

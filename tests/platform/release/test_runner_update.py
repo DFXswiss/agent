@@ -45,7 +45,7 @@ import stat
 import sys
 import tarfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -144,6 +144,12 @@ class FakeDevice:
         self.bootouts: list[float] = []
         """The clock time of every `launchctl bootout`."""
         self.image_rc = {"image": 0, "workvm": 0}
+        self.image_output: dict[str, tuple[str, str]] = {}
+        """An image command (`image`, `workvm`) -> the stdout and stderr it prints."""
+        self.image_side: dict[str, Callable[[], None]] = {}
+        """An image command (`image`, `workvm`) -> what else happens on the device while it builds."""
+        self.mounts: set[Path] = set()
+        """The paths where a file system is mounted (`System.mounted`)."""
         self.diff_rc = 1
         self.fail: dict[str, int] = {}
         """A command word (`fetch`, `cp`, `mv`, `bootstrap`, …) -> the return code it gives once."""
@@ -260,6 +266,7 @@ class FakeDevice:
             machine=lambda: self.machine,
             system_name=lambda: "Darwin",
             host_tools=self.tools,
+            mounted=lambda path: path in self.mounts,
         )
 
     def fetch(self, url: str, limit: int) -> bytes:
@@ -514,7 +521,9 @@ class FakeDevice:
             if self.drain_state == "busy":
                 fact.update(executing=1, types="test.run")
             return ru.Done(1 if self.drain_state == "busy" else 0, document(True, fact))
-        return ru.Done(self.image_rc[args[0]])
+        if args[0] in self.image_side:
+            self.image_side[args[0]]()
+        return ru.Done(self.image_rc[args[0]], *self.image_output.get(args[0], ("", "")))
 
 
 @pytest.fixture
@@ -874,6 +883,91 @@ def test_a_device_without_work_vms_installs_and_builds_none(device: FakeDevice) 
     assert main(device, "all", "--commit", OTHER) == 0
     assert device.installs == []
     assert "release.host workvm=not_installed claude=current program=current" in stripped(device)
+
+
+def test_a_device_installed_without_the_quota_setting_still_has_work_vms(device: FakeDevice) -> None:
+    """The volume of the slot homes is mounted but the daemon's settings lack the quota (the daemon serves work VMs
+    without it): the release builds the work image and names the missing quota red instead of passing the installation
+    by as `not_installed` release after release."""
+    with_workvms(device, "")
+    device.mounts.add(ru.WORKVM_HOME)
+    (device.base / ru.BUILT).write_text(json.dumps({"golden": OLD}), encoding="utf-8")  # never built by a release
+    (device.base / ru.WORKVM_INSTALLED).unlink()  # never installed by a release
+    assert main(device, "all", "--commit", NEW) == 4
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=build workvm=build host=do" in stripped(device)
+    assert any(call[-3:] == ["workvm", "image", "build"] for call in device.calls)
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": NEW, "workvm": NEW}
+    assert device.installs == []  # no quota is guessed
+    assert "release.host workvm=quota_missing claude=current program=current" in stripped(device)
+    assert device.lines[-1] == "release.red phase=all reason=workvm_quota_missing exit=4"
+    # with the quota set the next release installs it again
+    with_workvms(device)
+    device.lines.clear()
+    device.changes = {"runner": True, "golden": False, "workvm": False}
+    assert main(device, "all", "--commit", OTHER) == 0
+    assert device.installs == [["workvm", "install", "--runner-account", "runner", "--quota-gib", "400"]]
+    assert "release.host workvm=installed claude=current program=current" in stripped(device)
+
+
+def test_a_failed_image_build_stays_the_red_line_when_the_quota_is_missing_too(device: FakeDevice) -> None:
+    """The host parts still run after the failed build and name the missing quota, but the build's failure is the red
+    line (`images_and_host`)."""
+    with_workvms(device, "")
+    device.mounts.add(ru.WORKVM_HOME)
+    (device.base / ru.WORKVM_INSTALLED).unlink()
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.image_rc["image"] = 1
+    assert main(device, "images", "--commit", NEW) == 4
+    assert "release.host workvm=quota_missing claude=current program=current" in stripped(device)
+    assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
+
+
+def test_a_host_part_red_after_a_failed_image_build_is_named_on_its_own_line(device: FakeDevice) -> None:
+    with_workvms(device)
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.image_rc["image"] = 1
+    device.workvm_rc = 1
+    assert main(device, "images", "--commit", NEW) == 4
+    assert device.lines[-2:] == [
+        "release.host state=red reason=workvm_install",
+        "release.red phase=images reason=image_golden_failed exit=4",
+    ]
+
+
+def test_a_host_red_of_another_exit_code_after_a_failed_image_build_is_the_red_line(device: FakeDevice) -> None:
+    """The golden build fails and, while it ran, `current` was turned to a target that names no release: `host` ends
+    red `current_invalid` (exit 1) through the real `active`, and that red - not the build's exit 4 - is the red line
+    (`images_and_host`). `current` must break during the build: broken before the run, `plan` is red first."""
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.image_rc["image"] = 1
+
+    def break_current() -> None:
+        current = device.base / "current"
+        current.unlink()
+        current.symlink_to(device.base / "not-a-release")
+
+    device.image_side["image"] = break_current
+    assert main(device, "images", "--commit", NEW) == ru.EXIT_RED
+    assert "release.images.golden state=failed" in stripped(device)
+    assert device.lines[-1] == f"release.red phase=images reason=current_invalid exit={ru.EXIT_RED}"
+    assert not any(line.startswith("release.host ") for line in device.lines)
+
+
+def test_mounted_reads_the_device_of_a_path_and_its_parent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert ru.System().mounted(Path("/dev"))  # a file system of its own on Linux and macOS
+    assert not ru.mounted(tmp_path)
+    assert not ru.mounted(tmp_path / "missing")
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        raise PermissionError(str(self))
+
+    monkeypatch.setattr(Path, "stat", stat)
+    with pytest.raises(ru.Red) as raised:
+        ru.mounted(tmp_path)
+    assert raised.value.reason == "workvm_volume_unreadable"
 
 
 @pytest.mark.parametrize(
@@ -1826,6 +1920,27 @@ def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDev
     assert device.plans[-1][-7:] == expected
     assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": OTHER, "workvm": OLD}
     assert "release.images.workvm state=unchanged" in stripped(device)
+
+
+def test_a_failed_image_build_prints_the_tail_of_its_own_output(device: FakeDevice) -> None:
+    """A build refused before its first Lima step writes no image.log: its own output is the only trace of why."""
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.image_rc["image"] = 1
+    stdout = "".join(f"image.step step={index}\n" for index in range(45)) + "\n"
+    device.image_output["image"] = (stdout, "error: image_busy\x1b[0m täst " + "x" * 500 + "\n")
+    assert main(device, "images", "--commit", NEW) == 4
+    start = device.lines.index(next(line for line in device.lines if line.startswith("release.images.golden state=")))
+    shown = device.lines[start + 1 : start + 1 + ru.OUTPUT_LINES]
+    # the last 40 non-empty lines, stdout before stderr, each one printable line of at most 400 characters
+    assert shown[:2] == [
+        "release.images.golden.output image.step step=6",
+        "release.images.golden.output image.step step=7",
+    ]
+    assert shown[-1] == "release.images.golden.output " + ("error: image_busy?[0m t?st " + "x" * 500)[: ru.OUTPUT_WIDTH]
+    assert len(shown) == ru.OUTPUT_LINES
+    assert all(line.startswith("release.images.golden.output ") for line in shown)
+    assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
 
 
 # -- prepare ----------------------------------------------------------------------------------------------------

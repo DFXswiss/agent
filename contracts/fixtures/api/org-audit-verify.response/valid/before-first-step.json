@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "state": "pending",
+  "head": {
+    "seq": 120,
+    "hash": "abababababababababababababababababababababababababababababababab"
+  },
+  "checkpoint": null,
+  "verified": {
+    "seq": 0,
+    "hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "at": null
+  },
+  "unverified": 120,
+  "broken_seq": null,
+  "swept": null
+}

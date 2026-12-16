@@ -662,6 +662,14 @@
       "group": "platform"
     },
     {
+      "action": "minted_handover.put",
+      "group": "platform"
+    },
+    {
+      "action": "minted_handover.confirm",
+      "group": "platform"
+    },
+    {
       "action": "read.device.credential",
       "group": "read"
     },
@@ -807,6 +815,10 @@
     },
     {
       "action": "read.monitoring.capacity",
+      "group": "read"
+    },
+    {
+      "action": "read.monitoring.runner_hours",
       "group": "read"
     },
     {
@@ -1023,6 +1035,10 @@
     },
     {
       "action": "read.device.fix_orders",
+      "group": "read"
+    },
+    {
+      "action": "read.device.notices",
       "group": "read"
     },
     {
@@ -1367,6 +1383,14 @@
     },
     {
       "action": "session.recovery_exhausted",
+      "group": "session"
+    },
+    {
+      "action": "session.urgency_held",
+      "group": "session"
+    },
+    {
+      "action": "session.urgency_released",
       "group": "session"
     },
     {

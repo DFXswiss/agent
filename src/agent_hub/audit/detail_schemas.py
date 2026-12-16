@@ -222,6 +222,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_fixed",
                         "combination_unavailable",
                         "vm_size_invalid",
+                        "backup_unhealthy",
                     ],
                 }
             ],
@@ -1456,6 +1457,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["link", "task_id", "session_id"],
     },
+    "minted_handover.confirm": {
+        "properties": {
+            "owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "sender": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "outcome": [{"type": "string", "enum": ["kept", "refused"]}],
+        },
+        "required": ["owner", "sender", "outcome"],
+    },
+    "minted_handover.put": {
+        "properties": {
+            "owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "executors": [{"type": "integer", "minimum": 1, "maximum": 8}],
+        },
+        "required": ["owner", "executors"],
+    },
     "model.provider_outside_allowlist": {
         "properties": {
             "provider": [{"type": "string", "pattern": "^[ -~]+$", "minLength": 1, "maxLength": 64}],
@@ -1634,6 +1656,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_duplicate",
                         "vm_size_invalid",
                         "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -1703,6 +1726,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_duplicate",
                         "vm_size_invalid",
                         "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -1772,6 +1796,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_duplicate",
                         "vm_size_invalid",
                         "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -1841,6 +1866,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_duplicate",
                         "vm_size_invalid",
                         "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -1910,6 +1936,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_duplicate",
                         "vm_size_invalid",
                         "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -1979,6 +2006,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_duplicate",
                         "vm_size_invalid",
                         "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -2048,6 +2076,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_duplicate",
                         "vm_size_invalid",
                         "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -2117,6 +2146,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_duplicate",
                         "vm_size_invalid",
                         "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -2186,6 +2216,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_duplicate",
                         "vm_size_invalid",
                         "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -2365,6 +2396,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_fixed",
                         "combination_unavailable",
                         "vm_size_invalid",
+                        "backup_unhealthy",
                     ],
                 }
             ],
@@ -2533,6 +2565,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "enum": [
                         "workgroup_off",
                         "no_merge_account",
+                        "read_throttled",
+                        "read_failed",
+                        "not_tied",
+                        "not_core",
+                        "not_read_yet",
                         "unread",
                         "closed",
                         "draft",
@@ -2568,6 +2605,29 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
                 {"type": "null"},
             ],
+            "read_source": [{"type": "string", "enum": ["hub", "device"]}],
+            "read_code": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}],
+            "read_status": [{"type": "integer", "minimum": 100, "maximum": 599}],
+            "read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "read_remaining": [{"type": "integer", "minimum": 0}],
+            "read_reset_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "read_reconcile_seconds": [{"type": "integer", "enum": [60, 300]}],
             "open": [{"type": "boolean"}],
             "draft": [{"type": "boolean"}],
             "fork": [{"type": "boolean"}],
@@ -2707,6 +2767,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
+    "read.device.notices": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
@@ -2770,6 +2831,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.monitoring.capacity": {"properties": {}, "required": []},
     "read.monitoring.job": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
+    "read.monitoring.runner_hours": {"properties": {}, "required": []},
     "read.monitoring.runner_usage": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.monitors": {"properties": {}, "required": []},
@@ -3603,6 +3665,28 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "model_id": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
         },
         "required": ["reason", "model_access", "model_id"],
+    },
+    "session.urgency_held": {
+        "properties": {
+            "urgency": [{"type": "string", "enum": ["low", "normal", "high"]}],
+            "threshold": [{"type": "integer", "minimum": 1, "maximum": 100}],
+            "variant": [{"type": "string", "enum": ["general", "fable"]}],
+            "free_percent": [{"type": "string", "pattern": "^(100|[1-9]?[0-9])\\.[0-9]{2}$"}],
+        },
+        "required": ["urgency", "threshold", "variant", "free_percent"],
+    },
+    "session.urgency_released": {
+        "properties": {
+            "cause": [
+                {
+                    "type": "string",
+                    "enum": ["figure", "urgency", "no_figure", "switch_off", "access", "quota_wait", "ended"],
+                }
+            ],
+            "free_percent": [{"type": "string", "pattern": "^(100|[1-9]?[0-9])\\.[0-9]{2}$"}, {"type": "null"}],
+            "held_seconds": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["cause", "free_percent", "held_seconds"],
     },
     "session.vm_assigning": {
         "properties": {

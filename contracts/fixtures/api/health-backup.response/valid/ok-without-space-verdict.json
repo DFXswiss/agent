@@ -1,0 +1,9 @@
+{
+  "status": "ok",
+  "reasons": [
+    "space_unknown"
+  ],
+  "last_success_at": "2026-12-15T02:10:04.000Z",
+  "last_dump_at": null,
+  "generations_fit": null
+}

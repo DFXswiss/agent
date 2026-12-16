@@ -39,8 +39,10 @@ def _child(ops: Ops, session: str, profile: str | None = None, **options: Any) -
 def test_without_a_profile_every_type_is_accepted(ops: Ops) -> None:
     _task, session = ops.session()
     # person.request needs its request (tests/platform/hub/operations/test_person_request.py, ADR-351), a milestone
-    # type its clear field and answers its work (tests/platform/hub/operations/test_milestones.py, ADR-1049)
-    asking = {SUBAGENT, "human.question", "human.approval", "person.request"}
+    # type its clear field and answers its work (tests/platform/hub/operations/test_milestones.py, ADR-1049), and
+    # github.workflow_dispatch its `dispatch_pull`, without which the hub refuses it `params_invalid`
+    # (tests/platform/hub/operations/test_dispatch.py, ADR-1259 section 3)
+    asking = {SUBAGENT, "human.question", "human.approval", "person.request", "github.workflow_dispatch"}
     for op_type in sorted(OPERATION_TYPES - asking - MILESTONE_TYPES):
         _operation, answer = ops.decide(session, op_type)
         assert answer == {"state": "accepted"}, op_type

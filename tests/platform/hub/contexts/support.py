@@ -30,7 +30,8 @@ NO_AUTO_MERGE = {
     "refusals": 0,
     "updated_at": None,
 }
-"""The auto-merge of a link nothing wants or whose pull request or task ended (ADR-695 section 10 point 7)."""
+"""The auto-merge of a link nothing wants or whose pull request or task ended (ADR-695 section 10 point 7); `detail`
+is present only with a reason without facts (ADR-1316 P5)."""
 DEFAULT_AUTO_MERGE = {**NO_AUTO_MERGE, "state": "waiting", "reason": "no_merge_account"}
 """The auto-merge of a link nobody set of an open task in a workgroup that names no merge account: every link is a
 candidate by default (owner decision of 2026-12-14), and the merge account of ADR-695 D4 holds it."""
@@ -233,10 +234,11 @@ def rounds_within(
     rounds: int = 3,
 ) -> list[float]:
     """The `percentile` (50: the median) in ms of `runs` calls of `read` after `warmup`, per round, until a round is
-    within `budget_ms` (at most `rounds`; the last entry is the round that decides). CI runs the platform suites on four
-    workers at once (`-n 4`, `.github/workflows/platform-runner.yml`) and has no serial lane, so a round slowed by the
-    other workers is measured again: a slow route misses the budget in every round, a busy machine not in all of them.
-    The budget of each round is unchanged."""
+    within `budget_ms` (at most `rounds`; the last entry is the round that decides). CI runs the tests marked `timing`
+    one at a time on a runner of their own (`-n 0`, job `timing` of `.github/workflows/platform-runner.yml`), and a
+    local `make platform-ci` runs them beside other workers; a round slowed by another process of the machine is
+    measured again: a slow route misses the budget in every round, a busy machine not in all of them. The budget of
+    each round is unchanged."""
     found: list[float] = []
     for _ in range(rounds):
         for _ in range(warmup):

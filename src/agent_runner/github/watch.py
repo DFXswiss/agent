@@ -123,7 +123,9 @@ differently on the same tip was never told.
    without `auto_merge` is read and reported exactly as before. A link this device cannot open (step 1) whose item
    carries `auto_merge` carries nothing out and reads nothing: its `checking` report carries the oldest outcome the hub
    has not taken, after the attempt the item names (`attempt` or `pending_attempt`) was recorded `outdated` when this
-   device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too.
+   device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too. Its requests are the
+   background work `automerge.KIND`, never the round's `keeper` or `other` (`_auto_merge`); an attempt is
+   `automerge.ATTEMPT_KIND` in the read lane (`automerge` module docstring, "Consumer").
    Three more orders of the answer (owner decision of 2026-12-14): `ready` marks a finished draft ready for review
    with the merge account (`automerge.ready`, only while the head is the ordered one and it is still a draft),
    `dispatch` starts the CI gate of a head without light checks with the merge account (`automerge.dispatch`, only
@@ -1503,12 +1505,16 @@ def _target(link: Link) -> automerge.Target:
 async def _auto_merge(env: SessionEnv, link: Link) -> dict[str, Any]:
     """The `auto_merge` of an auto-merge candidate's report item (`automerge.item`: an attempt the assignment orders
     carried out, the facts of the head, the outcome the hub has not taken); facts and attempt null when the device's
-    own records fail."""
+    own records fail. Its requests are the type of work `automerge.KIND` (background work, counted as its own consumer;
+    `automerge` module docstring, "Consumer")."""
+    caller = quota.CALLER.set((automerge.KIND, link.session_id))
     try:
         return await automerge.item(env, _target(link), link.auto_merge, memory(env.context).heads)
     except Exception as exc:  # this link's auto-merge only: nothing merges without facts
         _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
         return {"facts": None, "attempt": None}
+    finally:
+        quota.CALLER.reset(caller)
 
 
 def _field(value: object, key: str) -> object:
@@ -1531,8 +1537,9 @@ async def answered(
     and what the answer tells the task (`tell`) is handed to the link's session as a notice of the platform
     (`_told`, with the `deliverer` of the round) - with the device's own notice of a start GitHub refused because the
     repository has no such workflow (`automerge.NO_WORKFLOW`), of a start that failed otherwise
-    (`automerge.NOT_DISPATCHED`) and of a draft it could not mark ready (`automerge.NOT_READY`); the hub's `readied` is
-    handed only when the device marked the draft ready in this round."""
+    (`automerge.NOT_DISPATCHED`), of a draft it could not mark ready (`automerge.NOT_READY`) and of one its Ready rule
+    refused (`automerge.READY_REFUSED`, ADR-1298); the hub's `readied` is handed only when the device marked the draft
+    ready in this round."""
     sent = {key: item for item in items if (key := _notice_key(item)) is not None}
     merging = {link.report_key: link for link in links if link.merging and not link.local_only}
     taken: list[str] = []
@@ -1571,9 +1578,9 @@ async def _carried_orders(
     env: SessionEnv, orders: list[tuple[Link, Any]], carry: Any, tells: list[tuple[Link, object]]
 ) -> set[tuple[str, int, str]]:
     """Carry out each order of one kind (`automerge.ready`, `automerge.dispatch`) with its link's order; a link whose
-    order is out of form carries out nothing. The device's own notices of a failed call (`automerge.NOT_READY`,
-    `automerge.NO_WORKFLOW`, `automerge.NOT_DISPATCHED`) are added to `tells`; the report keys of the links whose order
-    went through are returned."""
+    order is out of form carries out nothing. The device's own notices of a failed call or a refusal of its Ready rule
+    (`automerge.NOT_READY`, `automerge.READY_REFUSED`, `automerge.NO_WORKFLOW`, `automerge.NOT_DISPATCHED`) are added
+    to `tells`; the report keys of the links whose order went through are returned."""
     done: set[tuple[str, int, str]] = set()
     for link, wanted in orders:
         order = automerge.order_of(link.auto_merge)

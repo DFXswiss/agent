@@ -37,10 +37,12 @@ from agent_runner.github import (
     migration_numbers,
     ops,
     pull_update,
+    ready_rule,
+    ready_shapes,
     review_rule,
 )
 from agent_runner.github.a38 import Transient
-from agent_runner.github.client import GitHubError
+from agent_runner.github.client import GitHubError, RateGate
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.settings import MergeCriteria, WorkgroupSettings
 from agent_runner.orgs.db import session as store_session
@@ -58,6 +60,8 @@ SESSION = "01930005-0000-7000-8000-00000000000c"
 IDENTITY = "01930005-0000-7000-8000-00000000000d"
 OWNER = "01930005-0000-7000-8000-00000000000e"
 TAG = "t" * 43
+NOW_S = 1_765_825_000.0
+"""The wall clock of the fake GitHub client (2025-12-15T18:56:40Z)."""
 WORKGROUP_KEY = bytes(range(32))
 KEYS = automerge.keys_of(WORKGROUP_KEY)
 GUARD = "github-actions[bot]"
@@ -96,8 +100,11 @@ class FakeClient:
     def __init__(self, routes: dict[tuple[str, str], Any] | None = None) -> None:
         self.routes = dict(routes or {})
         self.calls: list[tuple[str, str, Any]] = []
+        self.permits: list[frozenset[str]] = []  # the Ready permit each GraphQL call went out under (ADR-1298)
         self.bot_id: int | None = None
         self.company_app: str | None = None
+        self.gate = RateGate()  # the budgets of GitHub's last answers (`automerge.read_error_of`)
+        self.wall = lambda: NOW_S
 
     def _found(self, key: tuple[str, str]) -> Any:
         found = self.routes.get(key)
@@ -116,6 +123,7 @@ class FakeClient:
     async def graphql(self, query: str, variables: dict[str, Any]) -> Any:
         """A GraphQL mutation (`GRAPHQL` route): recorded with its variables."""
         self.calls.append(("GRAPHQL", query, variables))
+        self.permits.append(ready_shapes.PERMIT.get())
         return self._found(("GRAPHQL", "")) or {}
 
     async def items(self, path: str, *, key: str | None = None, max_pages: int = 100, query: Any = None) -> list[Any]:
@@ -2138,6 +2146,7 @@ class Merger:
         self.migration: str | None = None
         self.migrations: list[tuple[str, frozenset[str]]] = []
         self.leaving: BaseException | None = None
+        self.checked: list[tuple[str, int, str]] = []  # the Ready rule's calls of `ready` (`readier`, ADR-1298)
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         @asynccontextmanager
@@ -2308,12 +2317,12 @@ def test_the_round_of_a_lost_answer_reports_no_outcome_of_it(
     async def outcome_of(env: Any, target: Any, order: Any, *, unsettled: str | None = None) -> None:
         asked.append(unsettled)
 
-    async def facts_of(*_: Any) -> None:
-        return None
+    async def read_none(*_: Any) -> tuple[None, None]:
+        return None, None
 
     monkeypatch.setattr(automerge, "carry_out", carry_out)
     monkeypatch.setattr(automerge, "outcome_of", outcome_of)
-    monkeypatch.setattr(automerge, "facts_of", facts_of)
+    monkeypatch.setattr(automerge, "facts_read", read_none)
     attempt = {"id": ATTEMPT_ID, "head_key": ATTEMPT.head_key, "facts_key": ATTEMPT.facts_key, "merge_method": "merge"}
     raw = {
         "identity_id": IDENTITY,
@@ -2792,11 +2801,11 @@ def test_the_report_item_carries_out_the_ordered_attempt_then_reads_the_facts(
     merger.install(monkeypatch)
     reads: list[str] = []
 
-    async def facts_of(env: Any, target: Any, order: Any) -> automerge.Read | None:
+    async def read_passing(env: Any, target: Any, order: Any) -> tuple[automerge.Read | None, None]:
         reads.append(order.identity_id)
-        return read_as()
+        return read_as(), None
 
-    monkeypatch.setattr(automerge, "facts_of", facts_of)
+    monkeypatch.setattr(automerge, "facts_read", read_passing)
     raw = order_json(
         attempt={
             "id": ATTEMPT_ID,
@@ -2837,11 +2846,11 @@ def test_a_pending_outcome_without_an_order_is_reported_and_nothing_merges(
     merger.install(monkeypatch)
     reads: list[str] = []
 
-    async def facts_of(env: Any, target: Any, order: Any) -> automerge.Read | None:
+    async def read_failing(env: Any, target: Any, order: Any) -> tuple[automerge.Read | None, None]:
         reads.append(order.identity_id)
-        return None  # the facts cannot be read
+        return None, None  # the facts cannot be read, no cause named
 
-    monkeypatch.setattr(automerge, "facts_of", facts_of)
+    monkeypatch.setattr(automerge, "facts_read", read_failing)
     raw = order_json(identity_id=identity)
 
     async def body(env: Any) -> None:
@@ -2865,11 +2874,11 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> tuple[Merger, list[Any]]:
     merger.install(monkeypatch)
     reads: list[Any] = []
 
-    async def facts_of(env: Any, target: Any, order: Any) -> automerge.Read | None:
+    async def read_passing(env: Any, target: Any, order: Any) -> tuple[automerge.Read | None, None]:
         reads.append(order.identity_id)
-        return read_as()
+        return read_as(), None
 
-    monkeypatch.setattr(automerge, "facts_of", facts_of)
+    monkeypatch.setattr(automerge, "facts_read", read_passing)
     return merger, reads
 
 
@@ -3085,6 +3094,92 @@ def test_the_facts_are_read_with_the_merge_account_and_any_failure_is_none(monke
         assert lines == [f"runner.github auto_merge unread session_id={SESSION} error=Unread"]
 
     asyncio.run(body())
+
+
+RESET_S = 1_765_826_581.0
+"""GitHub's `x-ratelimit-reset` in the tests of `read_error_of` (2025-12-15T19:23:01Z)."""
+
+
+def budgets(**found: tuple[int | None, float | None, float]) -> RateGate:
+    """A rate gate whose resources hold `(remaining, reset, blocked_until)`."""
+    gate = RateGate()
+    for name, (remaining, reset, blocked) in found.items():
+        budget = gate.budget(name)
+        budget.remaining, budget.reset, budget.blocked_until = remaining, reset, blocked
+    return gate
+
+
+@pytest.mark.parametrize(
+    ("error", "gate", "expected"),
+    [
+        # the incident: the shared installation's primary limit, GitHub's 403 with no points left
+        (
+            GitHubError("rate_limited", status=403),
+            budgets(core=(0, RESET_S, RESET_S)),
+            {"code": "rate_limited", "status": 403, "remaining": 0, "reset_at": "2025-12-15T19:23:01.000Z"},
+        ),
+        # a secondary limit of the GraphQL budget: GitHub's 429, the resource whose gate is closed now
+        (
+            GitHubError("rate_limited", status=429),
+            budgets(core=(4000, RESET_S, 0.0), graphql=(12, RESET_S, NOW_S + 60)),
+            {"code": "rate_limited", "status": 429, "remaining": 12, "reset_at": "2025-12-15T19:23:01.000Z"},
+        ),
+        # a 5xx: the budget of `core`, no gate closed
+        (
+            GitHubError("server_error", status=502),
+            budgets(core=(4200, RESET_S, 0.0)),
+            {"code": "server_error", "status": 502, "remaining": 4200, "reset_at": "2025-12-15T19:23:01.000Z"},
+        ),
+        # GitHub never answered: no status, no budget seen
+        (GitHubError("unreachable"), budgets(), {"code": "unreachable"}),
+        # values out of the contract's form are left out
+        (GitHubError("invalid_response", status=0), budgets(core=(-1, 0.0, 0.0)), {"code": "invalid_response"}),
+        (ValueError("x"), budgets(), {"code": "other"}),
+    ],
+    ids=["403-rate-limit", "429", "5xx", "unreachable", "out-of-form", "other"],
+)
+def test_a_failed_read_of_the_facts_names_what_the_device_saw(
+    error: BaseException, gate: RateGate, expected: dict[str, Any]
+) -> None:
+    """ADR-1316 P5, Review 1 of #1319: the device reports its own state of a failed read of the facts - its client's
+    code, GitHub's status and the budget of GitHub's last answer - and decides nothing (`read_error_of`)."""
+    client: Any = SimpleNamespace(gate=gate, wall=lambda: NOW_S)
+    assert automerge.read_error_of(error, client) == expected
+
+
+def test_a_read_without_the_merge_accounts_client_names_only_its_code() -> None:
+    assert automerge.read_error_of(ops.NotConnected(), None) == {"code": "not_connected"}
+    assert automerge.read_error_of(GitHubError("forbidden", status=403), None) == {"code": "forbidden", "status": 403}
+
+
+def test_the_report_carries_why_the_facts_failed_only_to_a_hub_that_takes_it(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`item`: a failed read of the facts reports `read_error` (`facts_read`) only for an assignment with
+    `read_errors`; to a hub before ADR-1316 P5, whose contract has no such field, the report stays as it was."""
+    merger = Merger()
+    merger.install(monkeypatch)
+    merger.client.gate = budgets(core=(0, RESET_S, RESET_S))
+
+    async def read_facts(client: Any, **_: Any) -> Any:
+        raise GitHubError("rate_limited", status=403)
+
+    monkeypatch.setattr(automerge, "read_facts", read_facts)
+    monkeypatch.setattr(merge, "gate_of", lambda *_: None)  # no gated repository on this device
+    failed = {"code": "rate_limited", "status": 403, "remaining": 0, "reset_at": "2025-12-15T19:23:01.000Z"}
+
+    async def body(env: Any) -> None:
+        env.desired = {"limits": {"api": 5, "release_bases": ["staging", "main"], "release_heads": ["develop"]}}
+        assert await automerge.item(env, TARGET, order_json(read_errors=True)) == {
+            "facts": None,
+            "attempt": None,
+            "read_error": failed,
+        }
+        assert await automerge.item(env, TARGET, order_json()) == {"facts": None, "attempt": None}
+        assert automerge.order_of(order_json(read_errors=True)) == replace(ORDER, read_errors=True)
+        assert automerge.order_of(order_json(read_errors=False)) is None  # the contract knows only `true`
+
+    with_env(store_dsn, body)
 
 
 # --- the pull request text (owner decision of 2026-12-14, ADR-702 amendment) ----------------------------------------
@@ -3992,11 +4087,22 @@ READY = {"head_key": HEAD_KEY}
 NODE = "PR_kwDOAbc123"
 
 
-def readier(monkeypatch: pytest.MonkeyPatch, answer: Any = None, **pull: Any) -> Merger:
+def readier(monkeypatch: pytest.MonkeyPatch, answer: Any = None, *, refuse: str | None = None, **pull: Any) -> Merger:
+    """The merge account's client of a draft whose Ready rule (ADR-1298) passes, or refuses with `refuse`; the rule's
+    reads are its own tests' (`test_ready_rule`), here it records the pull request and head it was asked for
+    (`Merger.checked`), and the client records the permit each mutation went out under (`FakeClient.permits`)."""
     merger = Merger()
     merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(**{"draft": True, "node_id": NODE, **pull})
     merger.client.routes[("GRAPHQL", "")] = answer
     merger.install(monkeypatch)
+
+    async def check(_client: Any, repo: str, number: int, found: Any) -> ready_rule.Permit:
+        merger.checked.append((repo, number, found["head"]["sha"]))
+        if refuse is not None:
+            raise ready_rule.Denied(refuse)
+        return ready_rule.Permit(found["node_id"], repo, number, ready_rule._SEAL)
+
+    monkeypatch.setattr(ready_rule, "check", check)
     return merger
 
 
@@ -4013,8 +4119,45 @@ def test_a_finished_draft_is_marked_ready_for_the_ordered_head(monkeypatch: pyte
     assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is True
     assert merger.opened == [(automerge.READY_TYPE, ())]
     assert mutations(merger) == [(pull_update.TO_READY, {"id": NODE})]
+    # the device's own Ready rule passed for exactly the head it read, and the mutation went out under its permit
+    assert merger.checked == [(REPO, 5, HEAD)]
+    assert merger.client.permits == [frozenset({NODE, ready_shapes.pull_key(REPO, 5)})]
+    assert ready_shapes.PERMIT.get() == frozenset()
     assert app.WANTED[automerge.READY_TYPE] == {**app.META, "pull_requests": "write", "contents": "write"}
     assert any("readied" in line for line in lines)
+
+
+@pytest.mark.parametrize("code", ["review1_missing", "review2_defects", "review_head_mismatch", "guard_owns_ready"])
+def test_the_ready_rule_refuses_the_hubs_order_without_both_reviews_of_the_head(
+    monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    """ADR-1298 after the merge of ADR-695's Ready step: the hub's order is no permit. The device runs its own Ready
+    rule on the head it read and sends nothing when it refuses; the task is told `ready_refused` with the rule's code,
+    not the merge account's rights (`not_ready`)."""
+    lines: list[str] = []
+    env: Any = SimpleNamespace(log=lines.append)
+    merger = readier(monkeypatch, refuse=code)
+    told: list[dict[str, Any]] = []
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY, told)) is False
+    assert merger.checked == [(REPO, 5, HEAD)]
+    assert mutations(merger) == []
+    assert told == [
+        {"event": automerge.READY_REFUSED, "reason": None, "code": f"ready_rule={code}", "head_key": HEAD_KEY}
+    ]
+    assert any(f"ready_refused session_id={TARGET.session_id} code={code}" in line for line in lines)
+    text = automerge.tell_text(told[0], REPO, 5, HEAD)
+    assert text is not None
+    assert f"refused it (ready_rule={code}, ADR-1298)" in text
+    assert HEAD in text
+    # without `told` (its default): still nothing sent, the refusal only in the log
+    quiet_lines: list[str] = []
+    quiet = readier(monkeypatch, refuse=code)
+    env = SimpleNamespace(log=quiet_lines.append)
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is False
+    assert quiet.checked == [(REPO, 5, HEAD)]
+    assert mutations(quiet) == []
+    assert any(f"ready_refused session_id={TARGET.session_id} code={code}" in line for line in quiet_lines)
+    assert not any("readied" in line for line in quiet_lines)
 
 
 @pytest.mark.parametrize(
@@ -4037,6 +4180,7 @@ def test_a_moved_head_a_draft_no_more_or_a_failed_call_marks_nothing(monkeypatch
     merger = readier(monkeypatch)
     assert asyncio.run(automerge.ready(env, TARGET, ORDER, moved)) is False
     assert mutations(merger) == []
+    assert merger.checked == []  # the rule is not asked for a head that moved
     assert any("ready_moved" in line for line in lines)
     ready_already = readier(monkeypatch, draft=False)  # a person marked it ready meanwhile
     assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is False
@@ -4125,6 +4269,15 @@ def test_a_tell_out_of_form_has_no_notice(tell: Any) -> None:
     assert automerge.tell_text(tell, REPO, 5, HEAD) is None
 
 
+@pytest.mark.parametrize("reason", ["read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"])
+def test_a_reason_without_facts_has_no_notice_on_the_device(reason: str) -> None:
+    """ADR-1316 P5, Review 1 of #1319: the device writes no notice of why the hub has no facts (no coordination on the
+    device, E-88); it has no text for such a reason and ignores it, as every device before. The session reads the
+    reason in the link's views now and from the hub-written notice of ADR-1316 P4 later."""
+    tell = {"event": "waiting", "reason": reason, "code": None, "head_key": None, "detail": {"source": "device"}}
+    assert automerge.tell_text(tell, REPO, 5, None) is None
+
+
 def test_every_reason_the_hub_tells_has_a_text() -> None:
     """The texts cover the reasons of the hub's `agent_hub.automerge.store.TOLD`, pinned here (the device does not
     import the hub)."""
@@ -4150,4 +4303,5 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
         automerge.NO_WORKFLOW,
         automerge.NOT_DISPATCHED,
         automerge.NOT_READY,
+        automerge.READY_REFUSED,
     }

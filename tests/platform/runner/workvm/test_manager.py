@@ -29,7 +29,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
-from agent_runner.workvm import firewall, image, jobs, records, sync
+from agent_runner.workvm import firewall, image, jobs, records, resources, sync, testrun
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
@@ -1675,15 +1675,13 @@ def test_guest_texts() -> None:
 @pytest.mark.parametrize(
     ("params", "reason"),
     [
-        ({}, "cores missing"),
-        ({"scope": "session"}, "cores missing"),
         ({"cpus": 0}, "cores not offered: 0"),
         ({"cpus": 13}, "cores not offered: 13"),
         ({"size": "large"}, "size names are gone: large"),
     ],
 )
-def test_a_request_without_valid_cores_is_vm_size_invalid(world: World, params: dict[str, Any], reason: str) -> None:
-    """Every request names the cores of its VM (no default size, `vm_size`); nothing starts otherwise."""
+def test_a_request_with_an_invalid_size_is_vm_size_invalid(world: World, params: dict[str, Any], reason: str) -> None:
+    """A size that is no size of the table, or a size name, is refused at once (`vm_size`); nothing starts."""
 
     async def body(vms: WorkVms) -> OperationFailed:
         with pytest.raises(OperationFailed) as caught:
@@ -1713,17 +1711,15 @@ def test_every_size_the_device_gives_is_started_with_twice_its_cores_in_ram(worl
 @pytest.mark.parametrize(
     ("cores", "reason"),
     [
-        ({}, "cores missing"),
         ({"cpus": 0}, "cores not offered: 0"),
         ({"cpus": 13}, "cores not offered: 13"),
         ({"size": "standard"}, "size names are gone: standard"),
     ],
 )
-def test_a_call_that_must_start_a_vm_names_its_cores(
+def test_a_call_that_must_start_a_vm_with_an_invalid_size_is_refused(
     world: World, tool: str, arguments: dict[str, Any], cores: dict[str, Any], reason: str
 ) -> None:
-    """D8 of the sizes in cores: an implicit start without `cpus` and without a declaration starts nothing - the tool
-    error `vm_size_invalid`, never a silent default size."""
+    """An implicit start with an invalid size starts nothing - the tool error `vm_size_invalid` at once."""
 
     async def body(vms: WorkVms) -> CallFailed:
         with pytest.raises(CallFailed) as caught:
@@ -1735,6 +1731,136 @@ def test_a_call_that_must_start_a_vm_names_its_cores(
     assert (failed.error, failed.message) == ("params_invalid", f"{vm_size.SENTENCE} {reason}.")
     assert manager_module.TOOL_SIZE_ERROR == "params_invalid"
     assert rows(world) == []
+    assert world.started == []
+
+
+def sized_guest(world: World) -> None:
+    """The session's VM (`kit.VM_ID`) runs a guest with the contract change of the cores (`guest_features.VM_CPUS`)."""
+    guest_version(world, "1.0.0")
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        conn.execute("UPDATE runner.golden SET guest_changes = %s WHERE version = 'g1'", (["ADR-1085-vm-cpus"],))
+
+
+def hub_names(vms: WorkVms, cpus: int | None = 1) -> None:
+    """The device state names `default_cpus` (`cpus`; None: an older hub that names none)."""
+    vms.deps.default_cpus = lambda: cpus
+
+
+@pytest.mark.parametrize(("requested", "hub", "expected"), [(None, 1, 1), (4, 1, 4), (None, None, None)])
+def test_a_test_run_without_a_size_gets_the_hubs_default_through_the_real_test_runs(
+    world: World, monkeypatch: pytest.MonkeyPatch, requested: int | None, hub: int | None, expected: int | None
+) -> None:
+    """`test.run` without `cpus` and without a declaration (KONZEPT E-84 point 2), through a real `TestRuns` over a real
+    `WorkVms` and its `deps.default_cpus`: the hub's default of 1 core (2 GiB); named cores win; while the hub names
+    no default a visible refusal with `DEFAULT_MISSING`."""
+
+    async def declared(*_args: Any) -> None:
+        return None  # the command's script declares nothing
+
+    monkeypatch.setattr(resources, "declared", declared)
+
+    async def body(vms: WorkVms) -> Any:
+        hub_names(vms, hub)
+        store = testrun.Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log)
+        runs = testrun.TestRuns(workvms=vms, store=store, poll_seconds=0.0)
+        try:
+            return await runs._choice(Path("export.tar"), {"kind": "unit", "command": "true"}, requested)
+        except OperationFailed as failed:
+            return failed
+
+    found = world.run(body)
+    if expected is None:
+        assert isinstance(found, OperationFailed)
+        assert (found.code, found.message) == (vm_size.CODE, vm_size.message(vm_size.DEFAULT_MISSING))
+    else:
+        assert isinstance(found, resources.Choice)
+        assert (found.cpus, found.memory_mib) == (expected, expected * 2048)
+
+
+GUESTS = pytest.mark.parametrize("current", [True, False], ids=["current-guest", "older-guest"])
+"""Every case for a guest with the cores (`ADR-1085-vm-cpus`) and for one without them: the default is the same."""
+
+
+def guest_of(world: World, current: bool) -> None:
+    if current:
+        sized_guest(world)
+    else:
+        guest_version(world, "0.40.0")
+
+
+@GUESTS
+@pytest.mark.parametrize("scope", [{}, {"scope": "session"}])
+def test_a_request_without_a_size_gets_one_core(world: World, scope: dict[str, Any], current: bool) -> None:
+    """KONZEPT E-84 point 2 (owner decision of 2026-12-15, "wenn man nichts mitgibt bekommt man 1 Kern"): a request
+    that names no size gets the default the hub names in the device state (`default_cpus`), for every guest; the runner
+    chooses no size itself."""
+    guest_of(world, current)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        hub_names(vms, 1)
+        return await vms.request(session(), scope)
+
+    result = world.run(body)
+    assert (result["cpus"], result["memory_mib"]) == (1, 2048)
+
+
+def test_without_the_hubs_default_a_request_without_a_size_fails_visibly(world: World) -> None:
+    """An older hub names no `default_cpus`: the request is refused with the reason, nothing starts."""
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        hub_names(vms, None)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {})
+        return caught.value
+
+    failed = world.run(body)
+    assert (failed.code, failed.message) == ("vm_size_invalid", vm_size.message(vm_size.DEFAULT_MISSING))
+    assert rows(world) == []
+
+
+def test_the_default_never_replaces_a_vm_of_the_scope(world: World) -> None:
+    """The default is no request for more cores: a VM the scope has stays as it is (here one of 2 cores)."""
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any]]:
+        hub_names(vms, 4)  # a default above the VM's cores: still no replacement
+        first = await request(vms, {"cpus": 2})
+        return first, await vms.request(session(), {})
+
+    first, again = world.run(body)
+    assert (again["workvm_id"], again["cpus"], again["created"]) == (first["workvm_id"], 2, False)
+    assert len(rows(world)) == 1
+
+
+@GUESTS
+def test_a_call_without_a_size_starts_one_core(world: World, current: bool) -> None:
+    """The implicit start of `workvm_exec` without `cpus` and without a declaration starts a VM of the hub's default
+    (1 core), for every guest."""
+    guest_of(world, current)
+
+    async def body(vms: WorkVms) -> Any:
+        hub_names(vms, 1)
+        return await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+
+    result = world.run(body)
+    assert result["state"] == "running"
+    [sets] = world.sets.values()
+    assert sets[:2] == [".cpus=1", '.memory="2GiB"']
+
+
+@pytest.mark.parametrize(("hub", "max_cpus"), [(4, 2), (None, 8)])
+def test_a_start_without_a_size_it_can_have_is_told_so(world: World, hub: int | None, max_cpus: int) -> None:
+    """A device whose largest work VM is below the hub's default, or a hub that names none, refuses the start with its
+    sentence (`params_invalid`, which every guest reads); nothing starts."""
+
+    async def body(vms: WorkVms) -> CallFailed:
+        hub_names(vms, hub)
+        vms.deps.settings = replace(vms.deps.settings, max_cpus=max_cpus)
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+        return caught.value
+
+    failed = world.run(body)
+    assert failed.error == "params_invalid"
     assert world.started == []
 
 
@@ -1767,6 +1893,8 @@ def test_without_an_event_writer_nothing_is_written() -> None:
     identity = manager_module.Identity("o", "w", "t", "s")
     emitted: Any = deps.emit(identity, "workvm.state", {})
     assert asyncio.run(emitted) is None
+    known: Any = deps.base_disk_gib("wp-t-wimg-1")
+    assert asyncio.run(known) == 0  # no base known: the clone reads it from Lima
 
 
 def test_a_session_of_another_task_never_reaches_the_task_vm(world: World) -> None:
@@ -2770,7 +2898,8 @@ def test_a_work_vm_whose_disk_the_device_cannot_promise_does_not_start(world: Wo
     (`Deps.disk_room_gib`): a work VM of 4 cores needs 60 GiB of that room, with or without a quota of its own."""
     room: list[int | None] = [59]
 
-    async def disk_room() -> int | None:
+    async def disk_room(pool_gib: int) -> int | None:
+        assert pool_gib == vm_size.disk_gib(4)  # no base known: a pool entry holds the disk of the pool's cores
         return room[0]
 
     async def body(vms: WorkVms) -> list[bool]:

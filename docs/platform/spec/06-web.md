@@ -257,6 +257,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all`
   - Screen: its full list: every open pull request of the workgroup with search, the filters age, responsible person, state and auto-merge and three orders (§5.6)
   - Right: wg:read (link, fix: wg:write)
+- Route: `/o/:org/pulls/people` and `/o/:org/w/:wg/pulls/people`
+  - Screen: every responsible person of the open pull requests older than 24 hours of the workgroup with the hub's numbers, search and two orders (§5.6, PR-STALE-BY-PERSON)
+  - Right: wg:read
 - Route: `/o/:org/pulls/obligations` and `/o/:org/w/:wg/pulls/obligations`
   - Screen: the merged pull requests of the workgroup whose reviews or fixes are pending, with search (§5.6, ADR-1153 decision 8)
   - Right: wg:read (fix: wg:write)
@@ -317,6 +320,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: user
 - Route: `/subscriptions`
   - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796)
+  - Screen: right below the header and the state of the load, above the hub's figures, the line of the urgency rule while its switch is on (ADR-1148).
   - Right: user
 - Route: `/subscriptions/all`
   - Screen: its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754)
@@ -775,11 +779,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - Tile: `stuck`
     - English: Stuck
     - Deutsch: Steckt fest
-    - Counter: records: `open_stuck`: `blocked` except `quota_wait` (what somebody must push; its restart is HOT-51's); cards "Failed"
+    - Counter: records: `open_stuck`: `blocked` except `quota_wait` and `urgency_hold` (what somebody must push; its restart is HOT-51's); cards "Failed"
   - Tile: `paused`
     - English: Paused
     - Deutsch: Pausiert
     - Counter: records: `open_paused`: `blocked/quota_wait` – waits for model quota and continues by itself; cards "Paused"
+    - Counter: `open_paused` also counts `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
   - Tile: `result`
     - English: Result ready
     - Deutsch: Ergebnis liegt vor
@@ -844,6 +849,18 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   in the hub's order in the open, so the action is not hunted for, the next ten of them behind its own closed line "Show
   the other waiting ones (n)" (`?waiting=1`) and, when more ask, "Show all {n}" beside that line; a further subscription that holds no token yet is in the closed list,
   with its "Log in now".
+  While the switch `urgency_quota_pause` is on, one line right below the page's header and the state of the load, above the login and the figures (`SubscriptionsScreen`).
+  It names how many tasks the urgency rule holds now in the workgroups the user reads, per organization that holds any there, and the thresholds ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7, `urgency_holds` of the summary; `ui/subscriptions/UrgencyHolds.tsx`).
+  The count matches the tile "Paused" it links to: a task of a workgroup the user does not read is in neither.
+  For example: "Tasks paused by their urgency now, in the workgroups you read: DFX: 3 · Labs: 1 – A task pauses while its organization's free subscription quota is below 10 % (urgency low), 6 % (normal) or 3 % (high); urgent tasks never pause." /
+  "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben in den Arbeitsgruppen, die du liest: DFX: 3 · Labs: 1 – Eine Aufgabe pausiert, solange das freie Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; dringende Aufgaben pausieren nie."
+  Without an organization that holds a task the count reads "none" / "keine".
+  The organizations stand in the hub's order, the most held first.
+  The line names at most ten organizations (C3 of §12.3c); with more, the disclosure "{n} more – show" / "{n} weitere – anzeigen" below it (`calm/Disclosure.tsx`, `{n}` the number of the rest) opens the organizations after the first ten in place, in the same form.
+  Each organization stands once on the page, also with the disclosure open (§12.3b).
+  Each count is a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`), the one place of that list (E-61, `one-place.test.tsx`); that tile also holds the tasks that wait for model quota.
+  The page shows no total over the organizations (the hub names none, and the client adds nothing up) and no figure of an organization; the counts and the thresholds are the hub's, and every number is formatted by locale.
+  While the switch is off the line is not shown.
   The page may exceed C2 (ADR-796 §8 point 6); to keep it
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
@@ -1266,11 +1283,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `failed`
     - English: Failed
     - Deutsch: Fehlgeschlagen
-    - When (the hub's record): every `blocked` record except `quota_wait`
+    - When (the hub's record): every `blocked` record except `quota_wait` and `urgency_hold`
   - State: `paused`
     - English: Paused
     - Deutsch: Pausiert
     - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
+    - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
   - State: `closed`
     - English: Closed
     - Deutsch: Abgeschlossen
@@ -1314,7 +1332,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   `session_failed`, `guest_error`, `device_unreachable`, `no_capacity` offer "Try again" (a follow-up prompt starts a
   new main session); `device_failed` ("Interrupted – the computer failed" / "Unterbrochen – der Rechner ist
   ausgefallen", `blocked`, ADR-087) offers nothing: the task moves by itself, also one pinned to the failed computer (rule E-78
-  point 6); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
+  point 6); only a failed computer interrupts a task - a device whose runner is below the minimum version (KONZEPT E-89)
+  interrupts nothing, it ends resting sessions with the same code `device_failed`, whose session and operation texts name both triggers; `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
@@ -1323,6 +1342,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
+  `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes.
+  Its reason in plain words: "Paused by its urgency – the organization's free subscription quota is low" / "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp" (`attention.reason.urgency_hold`).
+  Its next step (the hub's `next_action` `urgency`) is no control but one sentence (`attention.urgency.hint`, `ui/screens/home/Actions.tsx`): "The task continues by itself once the organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes." /
+  "Die Aufgabe geht von selbst weiter, sobald das freie Abo-Kontingent der Organisation wieder die Schwelle ihrer Dringlichkeit erreicht und die Pause mindestens 15 Minuten gedauert hat."
+  Its second sentence, as conditional as the task's line (§5.1c): "A higher urgency on the task lifts the pause at once when the quota reaches its threshold, and “Urgent” always does." / "Eine höhere Dringlichkeit in der Aufgabe hebt die Pause sofort auf, wenn das Kontingent ihre Schwelle erreicht, „Dringend“ immer."
+  The urgency is raised in the task's fields (§5.2b), which the entry's title opens; a raise whose new threshold the figure reaches at that moment, and always a raise to `urgent`, releases the task at once; a figure that reaches the threshold only later releases it after the minimum hold (ADR-1148 §3).
   Users without write access see the entry without controls.
 - **New task**: right below the overview stands the one control "New task" (`home.new`, `?new=1`), which opens the
   composer of §4.1 in a compact form (context line with the workgroup selector and the prompt field); it stands open
@@ -1347,6 +1372,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The summary stands in its inline form in one compact row with the range and "Preview" of the chart (`home.netfree.chart.head`, wrapping where the width ends), whose controls keep their 44 px.
   The chart stands in its compact form: no milestones "When free again – without further use", and the control "Data table" out of sight (`sr-only`) until it has the keyboard focus or the table is open.
   So the page opens with six figures (C14): the figure of net free and five situations; the open total is the sentence beside the heading, as on the situation view, not a figure of the summary.
+
+  While the feature `start_device_capacity` is on as well (and `device_capacity_charts`, [ADR-1291](../adr/1291-device-capacity-on-the-start-page.md); the owner, 2026-12-15: „das sind die 2 wichtigsten Kernmarken“), the page names its two parts by headings of level 2 and shows the devices between the chart and the overview of the tasks.
+  The heading "Subscriptions: net free" (`home.netfree.heading`) stands above item 2.
+  After item 3 stands the part `home.devices`: the heading "Devices: net free" (`home.devices.heading`) with the link "Open monitoring" to `/o/:org/monitoring` (`home.devices.link`), the chart "Net free over time" of the devices and below it the two hourly charts of the used device capacity.
+  Each is the component of the monitoring page (§9.1) with its read, its range switch and its range in the address, open.
+  The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
 
   The page reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range), and the counters of the situation view (`GET /v1/me/attention/summary`), and nothing more.
   The components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
@@ -1552,6 +1583,7 @@ workgroup uploads nothing again and re-sends the identical prompt.
   (category `interrupted`, ADR-087) – `device_failed` ("Interrupted: the device failed – the task continues once the
   device is back or another suitable device can take it over"); no action: it moves by itself, also when a
   device was chosen for it (rule E-78 point 6).
+  Only a failed device interrupts; a device below the minimum runner version (KONZEPT E-89) interrupts no task, its successor waits with `device_outdated` (category `waiting_for_device`).
 - The task header and the sessions tab name device and VM of the running session ("on <device> · vm-…").
 - `working` reached: panel collapses into a one-line summary "Ready in 4.2 s" (kept in the chat timeline).
 - `failed`: error from the catalog (`state_reason`) and "Retry" (sends the same prompt as a follow-up, §5.2).
@@ -2145,18 +2177,19 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
   - Shown (en / de): warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}.
     The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", without an action (rule E-78 point 6: it moves by itself, also when pinned to the failed device)
 - Field: `failover_of` without `cut: true` and without `model_outdated: true`
-  - Shown (en / de): muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)"
+  - Shown (en / de): muted line "Continued after a device failure or a runner below the minimum version (from the last saved checkpoint)" / "Nach einem Geräteausfall oder einem Runner unter der Mindestversion fortgesetzt (Stand des letzten gesicherten Checkpoints)": the device failed, or it runs a runner below the minimum version (KONZEPT E-89)
 - Field: `failover_of` with `cut: true` (ADR-631 §6 step 4)
   - Shown (en / de): no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it
 - Field: `failover_of` with `model_outdated: true` (ADR-641 §2 as amended 2026-12-12)
   - Shown (en / de): no device failure line: muted line (`task.model-outdated`) "Continued on a device that runs the chosen model – the previous device could not run it, so its start there was ended" / "Auf einem Gerät fortgesetzt, das das gewählte Modell ausführt – das vorige Gerät konnte es nicht ausführen, darum wurde der Start dort beendet"
 
-The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed" / "Wegen
-Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
-error code).
+The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed or runs a runner
+below the minimum version" / "Abgebrochen, weil das Gerät ausgefallen ist oder mit einem Runner unter der
+Mindestversion läuft"; the error catalog has `device_failed` (session end reason, scheduling reason, operation error
+code), naming both triggers: the device failed or runs a runner below the minimum version (KONZEPT E-89, which reuses the
+code, so an older guest needs no new text).
 
-**A move off a device short of room** (ADR-631 §9; the hub asks for a move only with `AGENT_HUB_CAPACITY_MOVE=1`,
-or without it for a task whose work VM start is stuck (ADR-953 decision 4), and writes the row at its end, also for a session released before the gate went off).
+**A move off a device short of room** (ADR-631 §9, and for a task whose work VM start is stuck ADR-953 decision 4; always, no gate since ADR-1284; the hub writes the row at the move's end).
 No step before a move: the person is not asked.
 Afterwards `TaskMoveNote`, below the device failure notice, shows the
 newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
@@ -2207,6 +2240,21 @@ A session the platform continued after its access was renewed (cause `renewed`, 
 a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei".
 It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the task cannot be read, nothing is shown.
+
+Beside it the task page shows the hold of the urgency rule ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7; `urgency_hold` of `GET /v1/tasks/{task}`, read at the same moments, on a change of the task's urgency or record and on a `session` frame of its main session) in one line (`ui/screens/task/UrgencyHoldLine.tsx`, catalog `model`, keys `urgency.hold*`):
+"Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05); the threshold of this urgency is 6%." /
+"Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation liegt bei 4,5 % (Stand 14:05); die Schwelle dieser Dringlichkeit ist 6 %."
+A second sentence follows on the same line: "It continues by itself once the figure is at 6% or above and the pause has lasted at least 15 minutes; a higher urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does." /
+"Die Aufgabe geht von selbst weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „Dringend“ immer."
+The hub sends that `session` frame with every hold that begins or ends: it is the moment for a hold the attention record does not show, under an open question (shown above the hold before and after) or for a session held while idle (it stays `suspended`); as the frame's row and newest transition stay the same, the store counts the frames per session (`sessionFrames`).
+The urgency is the word of the ticket field, the figure is the hub's `figure.free_percent` with the time of `figure.measured_at`, and the threshold is the hub's, each formatted by locale.
+The hub's urgency and threshold are the task's current ones, the threshold that decides the release, also after the urgency was lowered or raised during the hold; the line never says that the figure is below the threshold, because a hold stands for its minimum time also at the threshold or above.
+"At once" is the raise itself: the hub ends the hold when the person raises the urgency to one whose threshold the figure reaches at that moment (ADR-1148 §3 point 3); a figure that reaches the threshold only later ends the hold after its minimum time, and a lowering never ends it.
+The words of the quota follow the variant of the hold: "free subscription quota" / "freie Abo-Kontingent" for `general`, the catalog's word of the other variant (`urgency.quota.fable`) for it.
+Without a figure the first sentence reads "Paused by its urgency “Normal”: the organization's free subscription quota is not measured right now; the threshold of this urgency is 6%." / "Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %."
+Without a hold, and while the switch `urgency_quota_pause` (`src/agent_hub/features.json`) is off and the field is absent, nothing is shown.
+Besides the moments of the model switch's line, the line reads the task again when the task's urgency changes (the live `task` frame: a raise that leaves the hold standing changes its threshold, not a state) and when its attention record changes (the live `attention` frame: a hold that ends, also of a session held while idle).
+There is no timer, and a failed read keeps what is shown.
 
 ### 5.1d Monitors (`/monitors`, `/monitors/all`, [ADR-940](../adr/940-monitor-mode.md) §8)
 
@@ -2914,7 +2962,8 @@ Logs stored before open as described.
 A work VM that starts implicitly (`workvm.state` `starting`) counts down like an
 open `workvm.request`; a stopped one (paused session) reads "stopped – starts again on the next use".
 A run whose own last event still says running while its operation is `failed` with `device_failed` is shown
-cancelled with "Reason: the device failed" / "Grund: Gerät ausgefallen" (the hub cannot write the encrypted run
+cancelled with "Reason: the device failed or runs a runner below the minimum version" / "Grund: Gerät ausgefallen oder
+Runner unter der Mindestversion" (KONZEPT E-89; the hub cannot write the encrypted run
 event; the operation state wins, ADR-087 §5).
 An ended test run and an ended `workvm.run` job of a work VM (not of a dedicated Mac, which records none) offer their
 memory timeline (JOB-TIMELINE, 08-monitoring.md §4.1) on their chat card, where the session page shows its runs
@@ -3160,6 +3209,12 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The last one says "should be 0" and is in the bad tone while any (contracts/changes/PR-AGE-RESPONSIBLE.md).
   The figures are the hub's `counts` over every open link (the first page of `GET …/pr-links?state=open`), each a link to the full list with that filter set (`?age=stale` for the last).
   The client counts nothing itself (rule E-58): from a hub before `counts` the figures are "–".
+  While the hub sends `stale_people` (the feature `pulls_stale_by_person`, contracts/changes/PR-STALE-BY-PERSON.md) and any pull request is older than 24 hours, "By responsible person" stands directly below the figures, closed until asked for (C6; `?people=1` opens it, `ui/screens/pulls/StalePeople.tsx`).
+  Opened, it is a compact table of the first ten persons with the number of their open pull requests older than 24 hours, in the hub's order (the most first); the numbers of all persons add up to the figure.
+  When there are more than ten persons, "Show all {n}" leads to the sub-page `.../pulls/people` (`PullsPeopleScreen`, C3/C4).
+  A person is named as the rows name them, never by an ID, and leads to the full list filtered to their pull requests older than 24 hours (`?age=stale&person=<user>`).
+  The sub-page `.../pulls/people` is the sub-page shell (`FullListPage`, list `pulls.people`) with every person of the hub's `stale_people` as sent, a search over the names and the orders "Most first" (the hub's order) and "By name" (`?sort=name`).
+  An empty `stale_people` makes it say that no person has an open pull request older than 24 hours; without `stale_people` (the feature off, an older hub) it says that the breakdown is not available and leads back to the pull requests, and states nothing about the persons.
   While the hub has a further page the way on is "Show all pull requests" without a number.
   The rows stand in the order "needs action first": a kept conflict, then past the bound, a stopped auto-merge, a link without a known state, the clean ones and the ended ones, the hub's order (newest first) within each; the order reads only the hub's fields, so it never moves while the rows read their state.
   "Merged, reviews or fixes pending" stands below the list and leads to the sub-page `.../pulls/obligations` (ADR-1153 decision 8): a merged pull request is no open one, so the open list never holds it, and that sub-page reads the hub's own list of the links whose merge obligation is open (`GET …/pr-links?state=obligation`).
@@ -3174,7 +3229,12 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   After a link or an unlink on the page it reads the hub's figures anew (the first page of one row); the client computes no figure.
   Every pull request has one responsible person, the same concept as a task's (`core/pulls/person.ts`, `core/tasks/people.ts`).
   It is the person a member set for the link by hand (`assignee_id`), else the task's `assignee_id`, else the signed opener of the task; "nobody" only when it can never be known.
-  While "Responsible" is set the page reads the task rows and openers of every loaded link, so the filter takes every loaded row.
+  The hub's rule, while it sends the person of each row, takes the task's `owner_id` (an agent read as its user) in place of the signed opener and always names a person.
+  While the hub sends the person of each row (`person_id`, PR-STALE-BY-PERSON) the row shows that person and "Responsible" filters by it, so a row, the filter and the table of the landing page agree; the client then applies no rule of its own to the row.
+  While the hub has the feature `pulls_stale_by_person` on every row has a person, so "Responsible" offers no "nobody".
+  Such a row shows the hub's person as of the read of its list; a change of the person of its task shows there only when the list is read again, while a change of the link's own person on the page takes the answer's `person_id` at once.
+  While "Responsible" is set the page reads the task rows and openers of every loaded link without such a person, so the filter takes every loaded row.
+  While the hub sends `stale_people`, the page reads the hub's figures anew after a change of the person by hand (`refreshCounts`); without them it reads nothing more, because the counts do not change with a person.
   A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions.
   The second line holds the task, the responsible person, the age, the migration check in one sentence, the review verdict, the auto-merge line and "Details".
   The age reads "Opened …" for a pull request a session opened and "Linked …" for one a person linked, with "Older than 24 h" in the warning tone where the hub says so.
@@ -3197,7 +3257,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   `pulls.link.close`, `pulls.link.task.search`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
   `.rows`); PR-AGE-RESPONSIBLE: `pulls.age` (`data-at`, `data-stale`; `.time`, `.stale`), `pulls.person`
   (`data-person`: a user, `pending` or `unresolvable`; `data-own`), `pulls.person.change`, `pulls.person.select`,
-  `pulls.person.saved`, `pulls.person.error`; ADR-650:
+  `pulls.person.saved`, `pulls.person.error`; PR-STALE-BY-PERSON: `pulls.stale.people`
+  (`.toggle`, `.panel`, `.overview` with `.show-all`, `.table`, `.link` with `data-person`), `pulls.people` (`.title`, `.back`, `.count`,
+  `.sort`, `.rows`, `.row` with `data-person`, `.link`, `.number`, `.none`, `.empty`, `.unavailable` with `.back`);
+  ADR-650:
   `pulls.involved.open`, `pulls.involved` (`pulls.involved.task` with `data-task`, `pulls.involved.own`,
   `pulls.involved.task-link`, `pulls.involved.line`, `pulls.involved.none` with `data-older`,
   `pulls.involved.truncated`, `pulls.involved.unverified`), `pulls.involved.loading`, `pulls.involved.error`,
@@ -3555,6 +3618,9 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   rotation job unassigns it).
   Members who are no admins see nothing of it.
 - Rename (admin, `device.profile`).
+- **Runner below the minimum version (KONZEPT E-89).**
+  The card of a device whose `runner_version` the hub judged `below_minimum_version` shows a red badge with the running and the expected version, "Runner below the minimum version (runs 1, needs 2) – gets no new work" / "Runner unter der Mindestversion (läuft 1, braucht 2) – bekommt keine neuen Aufträge" (an unknown running version: "runs an older runner" / "läuft ein älterer Runner").
+  A device that meets the minimum, a malformed value or an older hub without the field shows nothing; the client judges nothing itself.
 - **Names of devices without a label.**
   The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
@@ -4339,6 +4405,10 @@ the client shows nothing of this section and sends no `handling`.
   "Show all n" leads to the full list `/o/:org/monitoring/runner-usage` (windowed list `monitoring.runners`, search by name, order "used most" or by name, the range kept in the address, a link back to the opened chart).
   View type of the UI health report: `monitoring.runners`.
   The client computes no figure: core hours are the hub's core-seconds shown in hours.
+- Used device capacity per hour (`08-monitoring.md` §6.3a, feature `start_device_capacity`, ADR-1291): while the switch is on, the page shows below the two charts "Used device capacity per hour", closed until asked for like them (`hours`, its range `hours_range`).
+  Opened, one range switch (as above) and two stacked bar charts of `GET /v1/monitoring/runner-hours`, one bar per UTC hour in core hours: "Per hour by person" (each person named by the member list, "you" for oneself; beyond four people the three who used most and "n further people") and "Per hour by kind" ("Claude sessions", "Ubuntu VMs", "CI").
+  No figure of their own stands above them (C14); the tooltip and the data table name each part and the hub's total of the hour; an hour the hub has not computed yet is a gap, and one sentence names from when the hours are complete.
+  The same component stands open on the start page of net free (§4.0, ADR-1291).
 
 ### 9.2 Audit
 
@@ -4348,6 +4418,10 @@ the client shows nothing of this section and sends no `handling`.
   name, action, result, target names (decrypted where available), link to the referenced event.
   Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.
+  The result shows what the hub's job `audit.verify` stored (ADR-1191), from the answer's fields only.
+  Its statement is the hub's `state`, each with its catalog text and colour: `intact` (the chain is intact), `pending` (no broken row found so far, not every row verified yet), `broken` (the chain is broken) and `broken_row` (broken at the row of `broken_seq`).
+  An answer without `state` (an older hub) shows what `ok` says, as before.
+  Below that it shows the last verified row with the time of `verified.at`, the number of rows not verified yet, and the newest complete re-check from row 1 (`swept`) or that there was none yet.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the

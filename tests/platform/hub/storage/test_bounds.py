@@ -48,7 +48,11 @@ def test_each_archive_names_how_its_rows_go() -> None:
     expected = {
         "context_object_removed": ["never removed"],
         "attachment_object_removed": ["never removed"],
-        "context_chunk_removed": ["the class checkpoint-superseded (#1127)", emptied],
+        "context_chunk_removed": [
+            "the class checkpoint-superseded (#1127)",
+            "checkpoint-oversized-archive and log-archive",
+            emptied,
+        ],
         "metric_sample_removed": ["the classes sample-archive and sample-unrolled-expired (#1127)", emptied],
         "attachment_chunk_removed": [f"removed only {emptied}; no class removes them"],
         "metric_rollup_removed": [f"removed only {emptied}; no class removes them"],

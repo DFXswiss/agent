@@ -72,12 +72,18 @@ def test_the_agent_reads_and_changes_the_account_like_its_user(browser: FakeBrow
     assert client.get("/v1/me").json() == session.get("/v1/me").json()
     settings = {"model_access": "auto", "model_id": None, "locale": "de"}
     # `theme` and `work_notifications` (every preference on by default): the hub of the tests has work management
-    # switched on (WM-04, WM-16a)
+    # switched on (WM-04, WM-16a), and `conflict_fixes` with the feature `auto_fix_conflicts` (ADR-1088 section 8)
     stored = {
         **settings,
         "fallback": {"own_to_dfx": False, "operator_to_platform": True},
         "theme": "system",
-        "work_notifications": {"assigned": True, "changed": True, "mentioned": True, "status": True},
+        "work_notifications": {
+            "assigned": True,
+            "changed": True,
+            "conflict_fixes": True,
+            "mentioned": True,
+            "status": True,
+        },
     }
     assert client.put("/v1/me/settings", json=settings).json() == stored
     assert session.get("/v1/me").json()["settings"] == stored

@@ -1,0 +1,8 @@
+{
+  "ceiling": 1,
+  "routes": {
+    "agent_runner.github.automerge": {
+      "/v1/device/auto-merge-attempts": "P6"
+    }
+  }
+}

@@ -1093,7 +1093,7 @@ session has not ended).
 the task's agent exactly as the web shows it - the hub derives it (`agent_state`: `working`, `result` ready, a
 `question` for a person, waiting for the `merge`, waiting for the `assigned` person, `starting`, `failed`, `paused`,
 `closed`, `none` started; null while the hub has sent no attention record) -, the record's next step (`next_action`:
-`answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, or null), the step of a
+`answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a
 task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`), the
 number of its linked pull requests and of those without an outcome the platform knows (`pr_links`, `pr_open`: an open
 pull request, or one nobody reported, such as a person's link) and the task's `last_change` (the hub's
@@ -1192,6 +1192,7 @@ first.
 
 ```sh
 agent-platform pr list --wg <wg_id>                    # the open ones with the kept state, at once; or --task, --org; --all, --fresh (slow: asks a device)
+agent-platform pr list --wg <wg_id> --by-person        # the open ones older than 24 h per responsible person, as the platform counts them; or --org
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
@@ -1287,6 +1288,15 @@ ADR-386): use `--fresh` to see them for a pull request whose kept state is curre
 `no_device`, `timeout`).
 `pr link` never moves a pull request that is linked already: it reports the task it belongs
 to (`created: false`).
+`pr list --by-person` answers, per workgroup, `stale` (the open pull requests older than 24 hours) and `people`: each
+responsible person (`person_id`, `name` as the member directory shows it, null without one) with `count`, the most
+first, as the platform counts them in one read; the counts add up to `stale`.
+The responsible person of a pull request is the person set for its link, else the task's person, else the task's owner
+(an agent account counts for its person).
+`people` is null while the platform has the feature `pulls_stale_by_person` off (see `features` of the hub's
+configuration) and from an older hub, which sends no breakdown.
+`--by-person` reads no link and no state, so `--task`, `--all`, `--obligations`, `--fresh`, `--no-status` and `--wait`
+are refused with it (`invalid_argument`, `reason: by_person`).
 
 `pr who` answers "who made this pull request" in one read across every workgroup your user reads, without `--wg`:
 `creator` is the task whose session created it (or `adopted` it) with its number, title, state, the creating session
@@ -2260,6 +2270,7 @@ agent-platform monitoring --org <org_id>                         # devices, VMs,
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform monitoring --org <org_id> --capacity --range 24h      # free device capacity over time, per device
 agent-platform monitoring --org <org_id> --runner-usage --range 7d   # runner capacity per person (core-seconds)
+agent-platform monitoring --org <org_id> --runner-hours --range 24h  # used device capacity per hour, by person and kind
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
 agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window
@@ -2293,6 +2304,11 @@ the devices counted per step (`available`) and per device its own free percent (
 hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
 device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
 work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
+`monitoring --runner-hours` (while the hub has `start_device_capacity` on) gives per UTC hour of the range everybody's
+core-seconds (`hours`), one line per kind (`kinds`: `session`, `workvm`, `ci`) and the people of the start page's bars
+(`people`: all while at most four used capacity, else the three who used most and `people_rest`, with `people_count`);
+an hour before `complete_from` and an hour not begun by the hub clock (the end of a `30d` or `90d`
+window) have null figures.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
 since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
@@ -2670,10 +2686,24 @@ the situations without their tasks, each a link to the list of its situation; th
 reached from "Tasks" instead.
 
 `blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
-session waits only while no subscription it may use is usable).
+session waits for quota only while no subscription it may use is usable).
+The pause by urgency, `blocked/urgency_hold` below, is the one wait while a subscription it may use is usable.
 `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
+
+`blocked/urgency_hold` (agent state `paused`, next action `urgency`) is a task paused by its urgency.
+While the net free figure of the subscriptions its organization's sessions may use is below the threshold of its urgency, the hub holds its main session: `low` below 10 %, `normal` below 6 %, `high` below 3 %, `urgent` never.
+No agent works on it meanwhile, and its prompts wait; it continues by itself once the figure is back at its threshold and the pause lasted at least 15 minutes.
+A pause begins and ends right after the hub's answer to the call that made it due, at the latest within a minute.
+Raising the urgency lifts the pause at once when the figure reaches the new threshold at that moment, and always with `urgent`: `agent-platform task edit --task <task_id> --urgency urgent`.
+A figure that reaches the threshold only after the raise lifts it after the 15 minutes, and lowering the urgency never lifts it.
+Raise it only on your user's order: the pause protects the quota every task of the organization shares.
+`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general` or `fable`, `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
+The `figure` is the one the hub keeps, every 60 seconds, and the one the rule judges by: at most about a minute old, and null when the kept one is five minutes old or older.
+`subscriptions summary` names `urgency_holds`: the `thresholds` and per organization that holds a task now in the workgroups your user reads, the most held first, how many of those tasks the rule holds (`held`), the figure of each variant and its `line`.
+Without these fields the rule holds nothing and the tool prints nothing of it.
+The figures are the hub's: quote them, never compute them yourself.
 
 `status --overview` and the counts of `task overview` over several organizations are the hub's sums (rule E-58,
 contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page and dashboard, never added up here;

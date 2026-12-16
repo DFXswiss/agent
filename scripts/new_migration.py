@@ -41,9 +41,11 @@ from agent_hub.clock import Clock, system_clock
 from agent_runner.store.migration_files import (
     FILE_RE,
     FIRST_ID,
+    OUTSIDE_SERIES,
     STEM_RE,
     MigrationFile,
     MigrationFileError,
+    check_outside_series,
     check_series,
     read_file,
     stem_of,
@@ -167,14 +169,16 @@ def _series_of(path: Path, dirs: dict[str, Path]) -> tuple[str, Path]:
     raise ToolError(f"{path.name} is not in the directory of a declared series")
 
 
-def _check(directory: Path, renames: dict[str, str], contents: dict[str, bytes]) -> None:
+def _check(series: str, directory: Path, renames: dict[str, str], contents: dict[str, bytes]) -> None:
     """The series after the renames (and new contents) still follows the file rules (no duplicate, gap or bad
-    requirement)."""
+    requirement, and a migration outside a transaction only in a series whose run applies it, as
+    `scripts/check_migrations.py` checks)."""
     files = []
     for path in sorted(directory.glob("*.sql")):
         files.append(read_file(renames.get(path.name, path.name), contents.get(path.name, path.read_bytes())))
     try:
         check_series(files)
+        check_outside_series(files, outside=series in OUTSIDE_SERIES)
     except MigrationFileError as error:
         raise ToolError(f"the series would break the rule {error.rule}: {error.name}") from None
 
@@ -200,7 +204,8 @@ def create(
     text = "\n".join(header) + "\n"
     existing = [read_file(path.name, path.read_bytes()) for path in sorted(directory.glob("*.sql"))]
     try:
-        check_series([*existing, read_file(f"{stem}.sql", text.encode("utf-8"))])
+        files = check_series([*existing, read_file(f"{stem}.sql", text.encode("utf-8"))])
+        check_outside_series(files, outside=series in OUTSIDE_SERIES)
     except MigrationFileError as error:
         raise ToolError(f"the series would break the rule {error.rule}: {error.name}") from None
     target = directory / f"{stem}.sql"
@@ -233,7 +238,7 @@ def rewrite_requirements(text: str, stems: dict[str, str]) -> str:
 
 
 def _rename(
-    root: Path, directory: Path, moves: list[tuple[Path, str]], *, rewrite_requires: bool
+    root: Path, series: str, directory: Path, moves: list[tuple[Path, str]], *, rewrite_requires: bool
 ) -> list[tuple[str, str]]:
     """Rename the files; with `rewrite_requires` also the `-- requires:` lines of the moved files that name a moved
     stem (a restamp of unmerged files may change their bytes, a conversion must not)."""
@@ -243,7 +248,7 @@ def _rename(
         for path, _new in moves:
             text = path.read_text(encoding="utf-8")
             contents[path.name] = rewrite_requirements(text, stems).encode("utf-8")
-    _check(directory, {path.name: new for path, new in moves}, contents)
+    _check(series, directory, {path.name: new for path, new in moves}, contents)
     done = []
     for path, new in moves:
         target = directory / new
@@ -258,7 +263,7 @@ def convert(
     root: Path, paths: Sequence[Path], base: str, base_files: BaseFiles, now: datetime
 ) -> list[tuple[str, str]]:
     """Rename numbered migrations of the branch to consecutive IDs in their order; the bytes stay."""
-    _series, directory, files = _own_files(root, paths, base, base_files)
+    series, directory, files = _own_files(root, paths, base, base_files)
     parsed = []
     for path in files:
         item = read_file(path.name, path.read_bytes())
@@ -268,12 +273,12 @@ def convert(
     parsed.sort()
     ids = next_ids(len(parsed), now, series_dirs(root))
     moves = [(path, f"{stem_of(new, name)}.sql") for new, (_version, name, path) in zip(ids, parsed, strict=True)]
-    return _rename(root, directory, moves, rewrite_requires=False)
+    return _rename(root, series, directory, moves, rewrite_requires=False)
 
 
 def restamp(root: Path, path: Path, base: str, base_files: BaseFiles, now: datetime) -> list[tuple[str, str]]:
     """Give a new ID to a migration of the branch and to the branch's later migrations of the same series."""
-    _series, directory, _files = _own_files(root, [path], base, base_files)
+    series, directory, _files = _own_files(root, [path], base, base_files)
     item = read_file(path.name, path.read_bytes())
     if not item.is_id:
         raise ToolError(f"{path.name} has no ID; convert it first")
@@ -286,7 +291,7 @@ def restamp(root: Path, path: Path, base: str, base_files: BaseFiles, now: datet
     later.sort()
     ids = next_ids(len(later), now, series_dirs(root))
     moves = [(other, f"{stem_of(new, name)}.sql") for new, (_version, name, other) in zip(ids, later, strict=True)]
-    return _rename(root, directory, moves, rewrite_requires=True)
+    return _rename(root, series, directory, moves, rewrite_requires=True)
 
 
 def _duplicated(
@@ -337,7 +342,7 @@ def repair(
     found = {_series_of(path, dirs) for path in resolved}
     if len(found) != 1:
         raise ToolError("the files must belong to one series")
-    _series, directory = found.pop()
+    series, directory = found.pop()
     listed: dict[Path, set[str]] = {}
 
     def on_base(where: Path) -> set[str]:
@@ -370,7 +375,7 @@ def repair(
         for new, item in zip(targets, moving, strict=True)
         if new != item.version
     ]
-    return _rename(root, directory, moves, rewrite_requires=moving[0].is_id)
+    return _rename(root, series, directory, moves, rewrite_requires=moving[0].is_id)
 
 
 def main(

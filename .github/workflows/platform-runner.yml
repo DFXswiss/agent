@@ -1,8 +1,9 @@
 # Platform test suite (docs/platform/spec/07-testing.md section 8; ADR-552: the tests of this public repository run on
 # GitHub-hosted runners, never in a work VM). The tests of tests/platform run in shards on ubuntu, each with four xdist
-# workers; the Linux-only guest tests run in the reusable workflow platform-guest-linux.yml; `combine` merges their
-# coverage and holds the 100 % gate of .coveragerc-platform. Lint and types: platform-static.yml; the web client:
-# platform-web.yml. Every job stays under ten minutes (shards and guest at most 9, plan 4, combine 2).
+# workers, except the tests marked `timing`, which run one at a time in the job `timing`; the Linux-only guest tests run
+# in the reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
+# .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. Every job stays under ten
+# minutes (shards, timing and guest at most 9, plan 4, combine 2).
 # ADR-863, ADR-889: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh
 # workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request
 # event, no label (also not the label `ci`), no ready for review, no Review 1 comment and no push starts it, and none of
@@ -129,10 +130,11 @@ jobs:
         run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       # Headless Chromium for the mailbox-automation suites of the runner (RUN-13, Playwright for Python).
       - run: python -m playwright install --with-deps chromium
+      # the tests marked `timing` run in the job `timing`, never next to the other workers of a shard
       - run: >-
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 4
-          -m "not linux and not live" $TARGETS
+          -m "not linux and not live and not timing" $TARGETS
       # the measured seconds per test file, also of a shard that ran out of time, on the public run page
       - name: Seconds per test file
         if: always()
@@ -147,6 +149,90 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
+  timing:
+    # The tests marked `timing` assert wall-clock bounds (CONTRIBUTING, "Tests marked `timing`"). In the shards they ran
+    # next to three other xdist workers and the PostgreSQL service on the four CPUs of a runner, so the load of the
+    # other workers decided their outcome: in run 49555973701 (staging f50bea0) reads that took 40 to 60 ms alone on a
+    # 4-CPU machine measured 120 to 710 ms, and a seed of a volume test ran past its 180 s. Here they run one at a time
+    # (`-n 0`), on a runner of their own, in three parts of the files (`pytest_shard`, the same assignment as the shards)
+    # so each part stays within its 9 minutes. Their calls run without the coverage tracer (tests/platform/conftest.py);
+    # the rest of each test is measured as in a shard, and its data goes to `combine` like a shard's. A part whose files
+    # hold no test marked `timing` collects none (pytest exit code 5) and passes.
+    needs: [plan]
+    name: platform timing ${{ matrix.part }}/3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    services:
+      # as the shards: the hub tests need a PostgreSQL server; throwaway, the password is a constant of this container
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
+      PYTEST_SHARD: ${{ matrix.part }}/3
+      TARGETS: ${{ needs.plan.outputs.targets }}
+      PYTHONPATH: scripts
+      COVERAGE_FILE: .coverage.timing${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: contracts/package-lock.json
+      - run: npm ci --prefix contracts
+      - name: PostgreSQL binaries for the ephemeral test clusters
+        run: find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin | sort -V | tail -1 >> "$GITHUB_PATH"
+      - run: pip install -e ".[platform,platform-test,login]"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .opaque-wheel
+          key: opaque-wheel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/opaque/**') }}
+      - name: OPAQUE binding
+        run: |
+          if ! ls .opaque-wheel/agent_opaque-*.whl > /dev/null 2>&1; then
+            python -m pip wheel --no-deps --wheel-dir .opaque-wheel ./native/opaque
+          fi
+          pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
+      - name: Drop the image's packages.microsoft.com apt sources
+        run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
+      - run: python -m playwright install --with-deps chromium
+      - name: The tests marked timing, one at a time
+        run: |
+          set +e
+          coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini \
+            --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 0 --durations=0 \
+            -m "timing and not linux and not live" $TARGETS
+          code=$?
+          if [ "$code" -eq 5 ]; then exit 0; fi
+          exit "$code"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-timing-${{ matrix.part }}
+          path: .coverage.*
+          include-hidden-files: true
+          if-no-files-found: warn
+
   guest-linux:
     # runs unless `plan` answered `false` (a failed `plan` answers nothing, and then it runs)
     needs: [plan]
@@ -154,22 +240,22 @@ jobs:
     uses: ./.github/workflows/platform-guest-linux.yml
 
   combine:
-    # The required result of a manual run: every shard and the guest tests with the whole gate. It runs also when a job
-    # before it did not pass, and then fails: a failed run never leaves it skipped.
-    needs: [plan, runner, guest-linux]
+    # The required result of a manual run: every shard, the timing tests and the guest tests with the whole gate. It runs
+    # also when a job before it did not pass, and then fails: a failed run never leaves it skipped.
+    needs: [plan, runner, timing, guest-linux]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
       COVER: ${{ needs.plan.outputs.cover }}
     steps:
-      - name: The plan, every shard and the guest tests passed (a skip of the guest tests only where plan left them out)
+      - name: The plan, every shard, timing and the guest tests passed (a skip of the guest tests only where plan left them out)
         if: >-
-          needs.plan.result != 'success' || needs.runner.result != 'success'
+          needs.plan.result != 'success' || needs.runner.result != 'success' || needs.timing.result != 'success'
           || (needs.guest-linux.result != 'success'
           && (needs.guest-linux.result != 'skipped' || needs.plan.outputs.guest_linux != 'false'))
         run: |
-          echo "plan: ${{ needs.plan.result }}, runner: ${{ needs.runner.result }}"
+          echo "plan: ${{ needs.plan.result }}, runner: ${{ needs.runner.result }}, timing: ${{ needs.timing.result }}"
           echo "guest-linux: ${{ needs.guest-linux.result }} (selected: ${{ needs.plan.outputs.guest_linux }})"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

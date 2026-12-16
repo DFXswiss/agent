@@ -36,6 +36,7 @@ from uvicorn.config import LOGGING_CONFIG
 from agent_hub import __version__
 from agent_hub.app import create_app
 from agent_hub.config import ConfigError, HubConfig, load_config
+from agent_hub.http.timing import LOGGER as TIMING_LOGGER
 from agent_hub.registry import CLI, callables
 from agent_hub.stream.service import close_streams
 
@@ -72,11 +73,12 @@ PLACEMENT_LOGGER = "agent_hub.scheduler"
 
 
 def log_config() -> dict[str, Any]:
-    """uvicorn's logging configuration plus the placement log (ADR-626 §2): uvicorn sets up only its own loggers, so
-    `PLACEMENT_LOGGER` is added at INFO on uvicorn's `default` handler (stderr). Every other logger of the hub keeps
-    Python's default (warnings and errors only)."""
+    """uvicorn's logging configuration plus the placement log (ADR-626 §2) and the durations of requests and
+    statements (`TIMING_LOGGER`, `agent_hub.http.timing`), both at INFO on uvicorn's `default` handler (stderr). The
+    timing lines are not passed on to the root logger (`propagate` false); the placement lines are."""
     settings: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
     settings["loggers"][PLACEMENT_LOGGER] = {"handlers": ["default"], "level": "INFO"}
+    settings["loggers"][TIMING_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     return settings
 
 
@@ -113,7 +115,8 @@ def serve_command(_args: argparse.Namespace) -> int:
         print(f"agent-hub: {error}", file=sys.stderr)
         return EXIT_CONFIG
     for name in config.retired:
-        print(f"agent-hub: config.ignored name={name} reason=fixed_limit_removed", file=sys.stderr)
+        reason = "switch_removed" if name == "AGENT_HUB_CAPACITY_MOVE" else "fixed_limit_removed"  # ADR-1284
+        print(f"agent-hub: config.ignored name={name} reason={reason}", file=sys.stderr)
     return serve(config)
 
 

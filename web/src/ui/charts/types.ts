@@ -31,10 +31,11 @@ export interface ChartProps {
   readonly palette?: readonly SeriesToken[] | undefined;
 }
 
-/** The total of every point as the hub sums it, in the order of `ChartData.x`. */
+/** The total of every point as the hub sums it, in the order of `ChartData.x`; null where the hub has none (an hour
+ *  not computed yet), written "–". */
 export interface ChartTotals {
   readonly label: string;
-  readonly values: readonly number[];
+  readonly values: readonly (number | null)[];
 }
 
 /** A theme token a series is drawn with (`theme/tokens.ts`), with its light value for a stylesheet that names none. */

@@ -648,6 +648,26 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the sums of the two-hour rollups per workgroup, person and kind, replaced only by their recomputation; the"
             " rollups are in metric_rollup_2h (monitoring.rollup.USAGE_FILL)",
         ),
+        "runner_usage_hour": (
+            "3c",
+            "the core-seconds of the 5-minute rollups per workgroup, UTC hour, person and kind, replaced only by their"
+            " recomputation; the rollups are in metric_rollup and metric_rollup_removed (monitoring.rollup.HOURS_FILL)",
+        ),
+        "runner_usage_hour_kind": (
+            "3c",
+            "the sums of runner_usage_hour per workgroup, UTC hour and kind, replaced only by their recomputation"
+            " (monitoring.rollup.HOUR_KINDS_FILL)",
+        ),
+        "runner_usage_person_day": (
+            "3c",
+            "the sums of runner_usage_hour per workgroup, UTC day and person, replaced only by their recomputation"
+            " (monitoring.rollup.PERSON_DAYS_FILL)",
+        ),
+        "ci_vm": (
+            "3c",
+            "a work VM the runtime items named a CI VM, written once and never changed; the items are counted in"
+            " reservation_counter (monitoring.rollup.CI_VMS_FILL)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member_span": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
@@ -667,6 +687,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, the cursor of the one-time fill of the membership spans, written by the job's first pass and"
             " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
             " starts without a row and the hub's first start fills again",
+        ),
+        "audit_verify": (
+            "cursor",
+            "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
+            " moved by its steps; derived from hub.audit; not exported, so a restored hub verifies its chain again",
         ),
         "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
         "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),
@@ -836,6 +861,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " once, nothing else; both steps are audited (renewal_handover.put, renewal_handover.confirm;"
             " 20261211140635_renewal_handover, central/renewals.py)",
         ),
+        "minted_handover": (
+            "kept",
+            "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
+            " once, nothing else; both steps are audited (minted_handover.put, minted_handover.confirm;"
+            " 20261215193222_minted_handover, central/minted.py)",
+        ),
         "job_memory": (
             "kept",
             "never deleted or changed: the writer may only read and insert, a repeated item of the same job changes"
@@ -891,6 +922,18 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted; ended_at is set once by a newer fact (a reading, an answered request, a new login) with the"
             " fact in ended_by, a new limit adds a row (20261210100510_access_limits,"
             " 20261214163844_access_limit_ended_by, models/limits.py)",
+        ),
+        "urgency_hold": (
+            "kept",
+            "never deleted; released_at, release_cause and release_percent are set once at the hold's end, a new hold"
+            " adds a row, and both are audited (session.urgency_held, session.urgency_released;"
+            " 20261214121724_urgency_hold, urgency/store.py)",
+        ),
+        "urgency_figure": (
+            "3c",
+            "the figure of an organization per variant, computed from its subscription readings, which the hub keeps"
+            " (subscriptions/summary.py); a newer computation overwrites it, and the figure a hold began at stays in"
+            " urgency_hold and its audit (20261215092422_urgency_figure, urgency/store.py)",
         ),
     }
 )

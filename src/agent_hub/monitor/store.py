@@ -47,7 +47,7 @@ Every function runs in the caller's transaction.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, cast
 from uuid import UUID
@@ -57,6 +57,7 @@ import psycopg
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.modes import store as modes
 from agent_hub.monitor import rules
@@ -438,12 +439,14 @@ class Swept:
     notices: list[Notification]
     devices: list[UUID]
     before: tuple[TaskRow, str] | None = None
+    notified: list[UUID] = field(default_factory=list)
+    """The devices to tell of a notice to the owner's hosted orchestrator (`notice_now`, ADR-1316 P4)."""
 
 
 def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     """One sweep of the task's monitor, the task locked first (the lock order of the tasks area): the daily cost cap,
     a lost run, a stale monitor, the watched turns of sessions that ended (`notices.close_ended`, their notices' device
-    told) and the next run (module docstring)."""
+    told with `notice_now`) and the next run (module docstring)."""
     swept = Swept([], [])
     task = lock_task(connection, task_id)
     monitor = load(connection, task_id, lock=True)
@@ -456,7 +459,7 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
         swept.devices += [device for device in [wake_device(connection, task_id)] if device is not None]
     swept.notices += _stale(connection, task, now)
     for notice in notices.close_ended(connection, task, now):
-        swept.devices += notices.devices_of(connection, notice)
+        swept.notified += notices.devices_of(connection, notice)
     ordered = _order_due(connection, task, now)
     if ordered is not None:
         swept.devices.append(ordered)
@@ -484,6 +487,10 @@ def _order_due(connection: Connection, task: TaskRow, now: datetime) -> UUID | N
     if pending is not None or live is None:
         return None
     session, device = live
+    if runner_version.device_below(connection, device):
+        # KONZEPT E-89: no run for a device below the minimum runner version; the failover sweep continues the resting
+        # session on another device (`agent_hub.failover.outdated`), where the next sweep orders the run
+        return None
     connection.execute(
         "INSERT INTO hub.monitor_run (id, task_id, session_id, device_id, check_version, state, timeout_s, ordered_at)"
         " VALUES (%s, %s, %s, %s, %s, 'ordered', %s, %s)",

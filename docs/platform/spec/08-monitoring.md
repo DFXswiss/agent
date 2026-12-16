@@ -216,7 +216,7 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_device_capacity_low`
-  - Type: gauge (1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it - really free or still to be promised, whichever is less; the CPU is no part of it any more, ADR-819 §8; ADR-364; which of them the hub names, CAPACITY-STATE)
+  - Type: gauge (1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it - really free (without a reading of the host's memory: still to be promised, whichever is less; ADR-364 addendum of 2026-12-15); the CPU is no part of it any more, ADR-819 §8; ADR-364; which of them the hub names, CAPACITY-STATE)
   - Labels: –
 - Metric: `agent_runner_store_connections` (the daemon's store connections: `in_use`, `idle`; HOT-40, 05-runner.md §1.3 `STORE_CONNECTIONS`) / `agent_runner_store_connections_max` / `agent_runner_store_connection_requests_waiting` (requests waiting for a connection; above 0 for long is the bottleneck, `runner doctor` check `store_connections`)
   - Type: gauge
@@ -238,9 +238,10 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
 - Metric: `agent_runner_device_session_starts` (session starts and resumes `running`, or `waiting` for their turn while a transitional brake holds them - by default none waits; HOT-42, 05-runner.md §6.1) / `agent_runner_device_session_start_wait_seconds_max` (how long the oldest start or resume that still waits has waited, 0 without one)
   - Type: gauge
   - Labels: `state` / –
-- Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `other` -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
+- Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `auto_merge`, `auto_merge_attempt` (an auto-merge attempt: its reads under `github.merge`'s lock and the merge call, read lane), `other` -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
   `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request), `fresh` (a kept answer within its fresh window, no request), `coalesced` (the answer of the same read on its way, no request), `batched` (a read of the keeper's or the watch's round answered from the round's GraphQL query, endpoint `POST /graphql`, no request; ADR-809);
   HOT-52, ADR-370, ADR-798, ADR-809) / `agent_runner_github_session_requests_total` (counted requests per session; target of ADR-538, rule E-62: counted by the central executor that runs the GitHub operations and the keeper's reads, from step P4)
+    Amended 2026-12-15 by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9): the keeper's reads and the outcome reads (`keeper`, `outcomes`) run on the hub with its own budget, so the central executor counts only the GitHub operations it runs.
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome` / `session`
 - Metric: `agent_runner_github_rate_limit` / `agent_runner_github_rate_remaining` / `agent_runner_github_rate_reset_timestamp_seconds` (a GitHub account's quota as its last answer named it; HOT-52, ADR-370; target of ADR-538, rule E-62: reported by the central executor, not by a runner device of the platform, from step P4)
@@ -263,6 +264,11 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
   hub textfile, `agent_hub.scheduler.health`, rule E-78 point 6, `03-api.md` §4.6.2 point 8)
   - Type: gauge
   - Labels: `device`
+- Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
+  - Type: gauge / counter
+  - Labels: `urgency` (`low`, `normal`, `high`; a line for each, 0 without a hold)
+  - Written only while the switch `urgency_quota_pause` (`src/agent_hub/features.json`) is on; switched off, the textfile has neither metric.
+  - No alert: a hold is the intended behaviour.
 - Metric: `agent_runner_device_vms_broken`
   - Type: gauge (workgroup VMs set aside after a failed restart, kept for the analysis; HOT-34, `05-runner.md` §3.3)
   - Labels: –
@@ -411,6 +417,45 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
 
 Device-level host metrics (CPU, RAM, disk, network, boot time) are **not** duplicated: they come from the
 existing node_exporter + `macos-memory-free.sh` series under the same `server` label.
+
+### 3.1 Durations of hub requests and statements
+
+Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
+The hub measures it itself (`agent_hub.http.timing`); how an operator reads it is in [hub-operation.md §7](../runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule).
+
+- **Request duration.**
+  A `plain` request and a `long_poll` are timed to the last body message of their response, a `stream` to the response start, a `websocket` to its accept or close; a request that sends none of these is timed to its end.
+  The figures of a `stream` and a `websocket` therefore end at the response start, accept or close: they are narrower than the measure of ADR-1191 section 2 (to the last byte of the answer) and say nothing about how long such a call stays open after it.
+  The histogram `agent_hub_pulls_read_seconds` (ADR-1137 §7) is a different measure: it times only the read of a core pull request route, while `agent_hub_request_duration_seconds` times the whole request as above, so a call of such a route counts in both.
+- **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over 100 ms.
+  - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=`
+  - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
+- **Statements in pipeline mode.**
+  psycopg gives no duration per statement in a pipeline: a statement queued there counts its send under its own shape, and the server's time counts under the fixed shape `PIPELINE WAIT` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
+
+The fields, statuses, owners and what is and is not timed are defined in `agent_hub.http.timing` (module docstring) and pinned by `tests/platform/hub/core/test_timing.py`.
+
+- Metric: `agent_hub_request_duration_seconds` (`_bucket`, `_sum`, `_count`; server-side duration of hub requests by route)
+  - Type: histogram
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_requests_over_budget_total` (hub requests by route that took longer than 100 ms)
+  - Type: counter
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_request_duration_seconds_max` (longest hub request by route since the copy of the file before)
+  - Type: gauge
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_statements_total` (database statements and transaction commands of the hub by owner and shape) / `agent_hub_statement_seconds_total` (time of those statements) / `agent_hub_statements_over_budget_total` (those statements that took longer than 100 ms)
+  - Type: counter
+  - Labels: `owner`, `statement`
+- Metric: `agent_hub_statement_duration_seconds_max` (longest such statement since the copy of the file before)
+  - Type: gauge
+  - Labels: `owner`, `statement`
+- Metric: `agent_hub_statement_info` (the start of a statement shape's text)
+  - Type: gauge
+  - Labels: `statement`, `sql`
+- Metric: `agent_hub_timing_failures_total` (failures of the hub's duration measurement; the work went on)
+  - Type: counter
+  - Labels: –
 
 ## 4. Sink B – hub (web display and user-owned devices)
 
@@ -918,6 +963,40 @@ A workgroup VM is no person's: the sessions in it are counted by their own measu
 Only sessions of workgroups the caller reads (`wg:read`) count, as in the overview's session list; their work VMs follow their session.
 The per-person sums are one pure function (`agent_hub.monitoring.capacity.people_of`): the persons with any measured CPU in the window, each with its core-seconds, the seconds measured, the core-seconds of its sessions and of its work VMs, the number of its sessions and work VMs, its mean cores over the window and its share of everybody's core-seconds.
 Nothing measured is null, never 0: a person without a measured CPU value is not listed, and the total's core-seconds are null when nobody has one.
+
+### 6.3a Used device capacity per hour (feature `start_device_capacity`, ADR-1291)
+
+Below the chart "Net free over time" of the devices, on the start page and on the monitoring page, two hourly bar charts show the used device capacity: per UTC hour the measured CPU in core hours, one stacked by person and one by kind - Claude sessions (`session`), Ubuntu VMs (`workvm`) and CI runs (`ci`).
+They belong to the hub switch `start_device_capacity` of `src/agent_hub/features.json`; while it is off, the hub is built without the route `GET /v1/monitoring/runner-hours` (`03-api.md` §4.11), and the web client shows neither chart.
+The ranges are those of §6.3; the bars are the UTC hours the range's window touches, from the hour holding its start to the hour holding its end.
+
+**Measurement.**
+The figures are those of the runner capacity per person (§6.3): the core-seconds of the 5-minute rollups of the sessions and work VMs, each with the person and workgroup of `runner_usage_entity`, only of the workgroups the caller reads.
+The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind` and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
+It recomputes every hour a received sample or a newly recorded CI VM touches (`TOUCHED_HOURS`) and back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`hours_before`).
+The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, in `numeric`.
+A key an hour no longer holds keeps its row with 0, in the pass and in the back-fill alike; no row is deleted (E-66), and nothing is counted twice.
+An hour before the back-fill's bound has no figures (null, never 0), nor has an hour the hub clock has not reached (the window of `30d` and `90d` ends with a step of 2 or 6 hours that holds the clock); the hour holding the clock counts what the pass has written of it, up to one pass (5 minutes) behind.
+
+**The kind CI.**
+A CI VM is a work VM of the scope `ci` (16-ci-runners.md §17): the runner samples it as a work VM (entity `workvm`, with the session that created the pull request), so its CPU was measured all along, but counted as a work VM.
+What names it a CI VM are its `runtime` items (`vm_kind` `ci`, every 5 s of the meter), which the hub counts in `reservation_counter` (ADR-477 §7).
+Each rollup pass takes the CI VMs of that counter it does not know yet into `hub.ci_vm`, with the session that bore them and the time of the pass (`agent_hub.monitoring.rollup.CI_VMS_FILL`, by the partial index `reservation_counter_ci`), and counts a work VM `hub.ci_vm` names as `ci`; the handler of the `runtime` item is unchanged.
+The items and the samples drain through separate queues of the runner, so the first item may arrive after the samples, by any delay: the pass that takes the VM in recomputes every hour of its rollups, which moves its core-seconds to CI.
+The migration fills `hub.ci_vm` from every VM the counter holds with `vm_kind` `ci`, the counter the hub keeps since migration `0070_task_consumption` (its prices start on 2026-12-02).
+So the CI runs count as CI from 2026-12-02 on, as far back as the hours reach (the 90 days of the rollups); a CI run before it counts as an Ubuntu VM.
+Nothing is estimated, and the runner sends nothing new.
+
+**The answer.**
+Per hour everybody's core-seconds, one line per kind (always all three), and the people: a bar has at most four parts, one colour each, so the answer names every person with use while there are at most four, else the three who used most and the hub's sum of the others (`people_rest`, per hour everybody's hour less the three shown), with the number of people (`people_count`).
+Who used most is read from the day sums `runner_usage_person_day` for the whole UTC days of the window and from `runner_usage_hour` for the hours of the days at its edges; the lines of the kinds and the hours from `runner_usage_hour_kind`, the lines of the people shown from `runner_usage_hour` by its index on the person.
+So a request reads a bounded number of rows per hour, whatever the number of people.
+
+**The bound of 100 ms.**
+`GET /v1/monitoring/runner-hours` is held to the bound for every single request (CONTRIBUTING.md, "Every hub call within 100 ms").
+It was measured through the whole hub pipeline of the test suite (routing, rights, read log, the answer as JSON), each request timed from sending to reading the last byte with the client's signing included, so the figures are an upper bound of the hub's own time; one warm request, then 20 per range, on a work VM of 8 CPUs with PostgreSQL 16 after `VACUUM ANALYZE` and `CHECKPOINT`.
+The data were 90 days of hours in which every person of the organization's two workgroups used a session, a work VM and a CI VM in every other hour (the worst case), beside as many rows of 200 or 400 further workgroups: 1.4 million rows with 20 people and 3.0 million with 60.
+The slowest single request of any range took 44 ms with 20 people and 62 ms with 60 (`90d`, an answer of 0.37 MB); `24h`, the default range, at most 17 ms.
 
 ## 7. Tests
 

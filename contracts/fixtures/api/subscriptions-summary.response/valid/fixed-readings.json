@@ -1197,5 +1197,13 @@
   "owner_requests": {
     "count": 0,
     "subscriptions": []
+  },
+  "urgency_holds": {
+    "orgs": [],
+    "thresholds": {
+      "high": 3.0,
+      "low": 10.0,
+      "normal": 6.0
+    }
   }
 }

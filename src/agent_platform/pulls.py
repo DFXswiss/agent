@@ -24,6 +24,9 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   `state=obligation`, the merged pull requests whose merge obligation is open, ADR-1153), for `--org` in every
   workgroup of the org the user can read, and adds each task's verified title (for `--task` read from that task's
   title events alone). It answers from the hub's stored state alone and never waits for a device unless `--fresh`.
+- `pr list --by-person --wg|--org` prints instead, per workgroup, the open pull requests older than 24 hours per
+  responsible person as the hub counts them (`stale_people` of one request of one row, `pr_by_person`,
+  contracts/changes/PR-STALE-BY-PERSON.md).
 - `pr show`, `pr unlink` and `pr fix-conflicts` find a pull request by looking its tag up under every epoch the user
   holds of every readable workgroup (`--wg`: of that one), `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`. `pr show`
   reads the involvement instead, which carries the link as well - all tags in one read, `GET /v1/me/pr-involvement`
@@ -74,6 +77,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import hashlib
 import json
 import re
@@ -82,7 +86,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import autofix, involvement, tasks, weblinks
+from agent_platform import autofix, involvement, tasks, tickets, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import PULL_STATUS, Keys, preferred_device, submit, wait
@@ -122,6 +126,11 @@ AUTO_MERGE_STATES = (None, "waiting", "merging", "merged", "stopped")
 AUTO_MERGE_REASONS = (
     "workgroup_off",
     "no_merge_account",
+    "read_throttled",
+    "read_failed",
+    "not_tied",
+    "not_core",
+    "not_read_yet",
     "unread",
     "closed",
     "draft",
@@ -149,6 +158,14 @@ AUTO_MERGE_REASONS = (
 )
 """The closed list of `enums/auto-merge-reasons.json` (ADR-695 section 10 point 7), in the order the hub checks them."""
 AUTO_MERGE_KEYS = frozenset({"setting", "conditions", "effective", "state", "reason", "refusals", "updated_at"})
+"""The keys of every `pr_link_auto_merge`; `detail` comes only with a reason without facts (contracts/changes/
+ADR-695.md, "Reasons without facts")."""
+READ_DETAIL_KEYS = frozenset(
+    {"source", "code", "status", "message", "at", "remaining", "reset_at", "reconcile_seconds"}
+)
+"""The keys of `auto_merge_read_detail` (contracts/api/objects.json): what the hub knows about a reason without facts
+of the head (ADR-1316 P5)."""
+_READ_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 CONDITION_LIMITS = {"github_approvals": 10, "quiet_minutes": 1440}
 CHECKS_MAX = 20
 CHECK_NAME = re.compile(r"\S(?:.{0,198}\S)?")
@@ -269,15 +286,17 @@ def valid_conditions(value: object) -> bool:
 
 def valid_auto_merge(value: object) -> bool:
     """The link's `auto_merge` as the hub serves it (`pr_link_auto_merge` of contracts/api/objects.json): setting,
-    conditions, the hub's decision `effective`, `state`, `reason` of the closed list, `refusals` and `updated_at`."""
+    conditions, the hub's decision `effective`, `state`, `reason` of the closed list, its `detail` where the hub names
+    one (absent otherwise), `refusals` and `updated_at`."""
     return (
         isinstance(value, dict)
-        and set(value) == AUTO_MERGE_KEYS
+        and set(value) - {"detail"} == AUTO_MERGE_KEYS
         and value["setting"] in AUTO_MERGE_SETTINGS
         and valid_conditions(value["conditions"])
         and isinstance(value["effective"], bool)
         and value["state"] in AUTO_MERGE_STATES
         and (value["reason"] is None or value["reason"] in AUTO_MERGE_REASONS)
+        and ("detail" not in value or (isinstance(value["detail"], dict) and set(value["detail"]) <= READ_DETAIL_KEYS))
         and isinstance(value["refusals"], int)
         and not isinstance(value["refusals"], bool)
         and value["refusals"] >= 0
@@ -285,9 +304,52 @@ def valid_auto_merge(value: object) -> bool:
     )
 
 
+def _read_time(value: object) -> str | None:
+    """A time of the hub's detail as a person reads it (`2026-12-15 19:13 UTC`), None for anything else."""
+    if not isinstance(value, str) or _READ_TIME.fullmatch(value) is None:
+        return None
+    return f"{value[:10]} {value[11:16]} UTC"
+
+
+def read_detail_text(detail: dict[str, Any]) -> str:
+    """The hub's detail of a reason without facts as one text (ADR-1316 P5): `until <reset>`, `within <n> s`, the
+    source of a failed read, and `GitHub: <code>, HTTP <status>, "<message>", <n> points left, at <time>` - each part
+    only when the hub names it, `no cause named` for the device's read without any; empty when it names none. The tool
+    shows what the hub answered and computes nothing."""
+    parts: list[str] = []
+    until = _read_time(detail.get("reset_at"))
+    if until is not None:
+        parts.append(f"until {until}")
+    seconds = detail.get("reconcile_seconds")
+    if isinstance(seconds, int) and not isinstance(seconds, bool):
+        parts.append(f"within {seconds} s")
+    if detail.get("source") in ("hub", "device"):
+        parts.append(f"the {detail['source']}'s read")
+    said: list[str] = []
+    if isinstance(detail.get("code"), str):
+        said.append(str(detail["code"]))
+    if isinstance(detail.get("status"), int) and not isinstance(detail.get("status"), bool):
+        said.append(f"HTTP {detail['status']}")
+    if isinstance(detail.get("message"), str):
+        said.append(f'"{detail["message"]}"')
+    remaining = detail.get("remaining")
+    if isinstance(remaining, int) and not isinstance(remaining, bool):
+        said.append(f"{remaining} points left")
+    at = _read_time(detail.get("at"))
+    if at is not None:
+        said.append(f"at {at}")
+    if said:
+        parts.append("GitHub: " + ", ".join(said))
+    elif detail.get("source") == "device":
+        parts.append("no cause named")  # a runner before ADR-1316 P5 reports no cause of its failed read
+    return ", ".join(parts)
+
+
 def auto_merge_line(value: dict[str, Any] | None) -> str | None:
     """`Auto-merge: <state> - <reason>` of the hub's answer (the tool decides nothing, KONZEPT E-58): without a state
-    the setting and whether the hub has it in effect; null without an `auto_merge` (an older hub)."""
+    the setting and whether the hub has it in effect; a reason without facts with the hub's detail (`read_detail_text`,
+    ADR-1316 P5), for example `Auto-merge: waiting - read_throttled until 2026-12-15 19:13 UTC, GitHub: rate_limited,
+    HTTP 403, "API rate limit exceeded for installation ID 1."`; null without an `auto_merge` (an older hub)."""
     if value is None:
         return None
     if value["state"] is None:
@@ -297,6 +359,9 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
         text = f"Auto-merge: {value['state']}"
     if value["reason"] is not None:
         text += f" - {value['reason']}"
+    detail = read_detail_text(value["detail"]) if value.get("detail") else ""
+    if detail:
+        text += f" {detail}"
     if value["refusals"]:
         text += f" (refusals: {value['refusals']})"
     return text
@@ -710,13 +775,8 @@ def pr_list(
     if task is not None:
         row = _task_row(account, task)
         groups = [(find_org(account, str(row["wg_id"])), str(row["wg_id"]))]
-    elif wg is not None:
-        groups = [(find_org(account, uuid_argument(wg)), wg)]
     else:
-        org = uuid_argument(str(org))
-        if org not in {str(item.get("org_id")) for item in account.me().get("orgs", []) if isinstance(item, dict)}:
-            raise PlatformError("no_org")
-        groups = [(org, found) for found in _readable(account, org)]
+        groups = _groups(account, wg, org)
     links: list[dict[str, Any]] = []
     skipped = 0
     for place_org, place_wg in groups:
@@ -730,6 +790,68 @@ def pr_list(
     # the auto-fix fields first: `_with_urls` copies each link
     fix = _with_auto_fix(account, links)
     return {"links": _with_urls(account, links), "unverified": skipped, **fix}
+
+
+def _groups(account: Account, wg: str | None, org: str | None) -> list[tuple[str, str]]:
+    """`(org, wg)` of `--wg`, or of every workgroup of `--org` the user reads (`no_org` for an org not theirs)."""
+    if wg is not None:
+        return [(find_org(account, uuid_argument(wg)), wg)]
+    org = uuid_argument(str(org))
+    if org not in {str(item.get("org_id")) for item in account.me().get("orgs", []) if isinstance(item, dict)}:
+        raise PlatformError("no_org")
+    return [(org, found) for found in _readable(account, org)]
+
+
+def _stale_people(value: object) -> list[dict[str, Any]] | None:
+    """`stale_people` of a list answer (contracts/changes/PR-STALE-BY-PERSON.md) when it has the contract's form,
+    else None."""
+    if not isinstance(value, list):
+        return None
+    found: list[dict[str, Any]] = []
+    for item in value:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"person_id", "count"}
+            or not is_uuid7(item["person_id"])
+            or not _count(item["count"], 2**53 - 1)
+            or item["count"] < 1
+        ):
+            return None
+        found.append({"person_id": item["person_id"], "count": item["count"]})
+    # each person once, as the web client's parser asks (`web/src/core/pulls/links.ts` `parseStalePeople`)
+    return found if len({item["person_id"] for item in found}) == len(found) else None
+
+
+def pr_by_person(account: Account, where: tuple[str | None, str | None, str | None]) -> dict[str, Any]:
+    """`pr list --by-person`: per workgroup of `--wg` or `--org` the open pull requests older than 24 hours per
+    responsible person, exactly as the hub counts them (`stale_people` of the first page of the open list, one request
+    of one row per workgroup; contracts/changes/PR-STALE-BY-PERSON.md), each person with the name the member directory
+    shows (`tickets.person_names`; null for a person it does not name). The tool counts nothing itself: a hub whose
+    feature `pulls_stale_by_person` is off, or an older one, sends no `stale_people` and the workgroup has `people`
+    null; a malformed answer is `response_invalid`."""
+    wg, task, org = where
+    if task is not None:
+        raise PlatformError("invalid_argument", reason="by_person")
+    found: list[dict[str, Any]] = []
+    # the member directory of an organization is read once, however many of its workgroups name persons
+    named = functools.cache(lambda place: tickets.person_names(account, place))
+    for place_org, place_wg in _groups(account, wg, org):
+        try:
+            answer = _page(account, place_wg, {"state": "open", "limit": 1})
+        except PlatformError as error:
+            if not _older_hub(error):
+                raise
+            answer = {}
+        counts, sent = answer.get("counts"), answer.get("stale_people")
+        people = None if sent is None else _stale_people(sent)
+        stale = counts.get("stale") if isinstance(counts, dict) else None
+        if sent is not None and (people is None or not _count(stale, 2**53 - 1)):
+            raise unverified("response_invalid")
+        if people is not None:
+            names = named(place_org)
+            people = [{**item, "name": names.get(item["person_id"])} for item in people]
+        found.append({"org_id": place_org, "wg_id": place_wg, "stale": stale, "people": people})
+    return {"workgroups": found}
 
 
 def pr_show(
@@ -944,13 +1066,18 @@ def pr_auto_fix(account: Account, ref: str, setting: str | None, wg: str | None)
 
 
 def _seconds(args: argparse.Namespace) -> int:
-    seconds = int(args.wait)
+    seconds = WAIT_DEFAULT if args.wait is None else int(args.wait)
     if not 0 <= seconds <= 600:
         raise PlatformError("invalid_argument")
     return seconds
 
 
 def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    if args.by_person:
+        # the breakdown reads no link and no state: an option of the list of links is refused, never ignored
+        if args.all or args.obligations or args.fresh or args.no_status or args.wait is not None:
+            raise PlatformError("invalid_argument", reason="by_person")
+        return pr_by_person(account, (args.wg, args.task, args.org))
     return pr_list(
         account,
         (args.wg, args.task, args.org),
@@ -1017,7 +1144,13 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--no-status", action="store_true", help="without any state")
     sub.add_argument("--fresh", action="store_true", help=LIST_FRESH_HELP)
-    sub.add_argument("--wait", type=int, default=WAIT_DEFAULT, help="with --fresh: " + WAIT_HELP)
+    sub.add_argument("--wait", type=int, default=None, help="with --fresh: " + WAIT_HELP)
+    sub.add_argument(
+        "--by-person",
+        action="store_true",
+        help="instead of the links: the open pull requests older than 24 hours per responsible person, as the hub"
+        " counts them (--wg or --org; not with --task, --all, --obligations, --fresh, --no-status or --wait)",
+    )
     sub = tree.command(
         group,
         "show",

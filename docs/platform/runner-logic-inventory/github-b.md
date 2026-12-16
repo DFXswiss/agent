@@ -90,6 +90,7 @@
 - two devices differ: versions give different findings or a different number to take; `pull_status` settles only among the pull requests of one request while the status settles among all, so the view and the status can disagree; sessions on two devices are told different numbers.
 - verdict: moves
 - why: one assessment per base by the central executor (it already takes `github.pull_status`, the keeper's reads and the CI controller's GitHub calls), sent as result to view, keeper notice and status.
+  Amended 2026-12-15 by rule E-88: `github.pull_status` (ADR-1316 P2) and the keeper's reads (P9) run on the hub, not on the central executor ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md); ADR-538 §4b point 7).
 - adr538: P4
 - risk: high
 
@@ -417,7 +418,7 @@
 - where: `src/agent_runner/github/quota.py` `fresh_for`, `keeps`, `ResponseCache.fresh`, `ResponseCache.written` (178-199, 404-417)
 - names: `agent_runner.github.quota:fresh_for`, `agent_runner.github.quota:keeps`, `agent_runner.github.quota:ResponseCache.fresh`, `agent_runner.github.quota:ResponseCache.written`, `agent_runner.github.quota:FRESH_REPO_S`, `agent_runner.github.quota:FRESH_CHECKS_S`, `agent_runner.github.quota:UNFRESH_KINDS`
 - kind: threshold, local-state, measure-decide
-- decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates always ask.
+- decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates (`github.merge`, an auto-merge attempt) always ask.
 - inputs: the daemon's cache and write generations, the device's clock.
 - hub knows today: nothing.
 - two devices differ: a write from another device does not end the freshness here: a pre-check sees the repository and a session sees checks up to 300 s / 60 s old.

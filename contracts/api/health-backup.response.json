@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/health-backup.response.json",
+  "title": "GET /v1/health/backup response",
+  "description": "The state of the daily backup of the hub database while it is ok or degraded (03-api.md section 4.1, contracts/changes/HEALTH-BACKUP.md). A failed, stale or unknown backup is the error 503 backup_unhealthy with the same fields as its detail. No path, byte figure or host name.",
+  "type": "object",
+  "properties": {
+    "status": {
+      "enum": [
+        "ok",
+        "degraded"
+      ]
+    },
+    "reasons": {
+      "type": "array",
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "space_unknown",
+          "space_low"
+        ]
+      }
+    },
+    "last_success_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "last_dump_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "generations_fit": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "status",
+    "reasons",
+    "last_success_at",
+    "last_dump_at",
+    "generations_fit"
+  ],
+  "additionalProperties": false
+}
