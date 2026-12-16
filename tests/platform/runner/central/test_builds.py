@@ -5,7 +5,8 @@ the failures and the spool."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+import threading
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -235,13 +236,57 @@ def test_the_archive_channel_kinds_of_a_build() -> None:
 
 def test_the_spool(tmp_path: Path) -> None:
     spool = builds.Spool(tmp_path)
-    assert builds.received(spool, BUILD_ID, [b"ab", b"cd"], 4) == 4
+    assert builds.received(spool, BUILD_ID, [b"ab", b"cd"], size=4, limit=4) == 4
     assert spool.image(BUILD_ID).read_bytes() == b"abcd"
+    assert not spool.partial(BUILD_ID).exists()
+    spool.image(BUILD_ID).unlink()
     with pytest.raises(builds.Refused, match="oversized"):
-        builds.received(spool, BUILD_ID, [b"abc", b"de"], 4)
+        builds.received(spool, BUILD_ID, [b"abc", b"de"], size=5, limit=4)
+    with pytest.raises(builds.Refused, match="image_incomplete"):
+        builds.received(spool, BUILD_ID, [b"ab"], size=4, limit=4)  # the channel ended before the last part
     assert not spool.image(BUILD_ID).exists()
+    assert not spool.partial(BUILD_ID).exists()
     spool.head(BUILD_ID).write_bytes(b"x")
+    spool.partial(BUILD_ID).write_bytes(b"x")
     (tmp_path / "old.image").write_bytes(b"x")
     (tmp_path / "dir").mkdir()
     assert spool.keep([BUILD_ID]) == ["old.image"]
-    assert spool.keep([]) == [f"{BUILD_ID}.head"]
+    assert spool.keep([]) == [f"{BUILD_ID}.head", f"{BUILD_ID}.image.part"]
+
+
+def test_a_pass_during_the_upload_waits_for_the_last_part(tmp_path: Path) -> None:
+    """A pass while the archive is still arriving finds only its part file: it waits and reports nothing."""
+    found = steps(tmp_path, Reads(), Registry())
+    spool = builds.Spool(tmp_path)
+
+    def arriving() -> Iterator[bytes]:
+        yield b"ab"
+        assert run(found, order("publish", state="upload")) == (builds.WAITING, None)
+        yield b"cd"
+
+    builds.received(spool, BUILD_ID, arriving(), size=4, limit=4)
+    assert run(found, order("publish", state="upload")) == ("received", None)
+
+
+def test_the_steps_never_block_the_event_loop(tmp_path: Path) -> None:
+    """The registry's calls and the archive check run in threads: another task of the loop runs meanwhile."""
+    ticks: list[int] = []
+    gate = threading.Event()
+
+    class Slow(Registry):
+        def state(self, image: str, sha: str, tag: str) -> str:
+            assert gate.wait(5)  # released only by a task of the event loop
+            return publish.BUILD
+
+    async def both() -> tuple[str, str | None]:
+        found = steps(tmp_path, Reads(), Slow())
+
+        async def ticking() -> None:
+            ticks.append(1)
+            gate.set()
+
+        outcome, _ = await asyncio.gather(found.run(order("judge")), ticking())
+        return outcome
+
+    assert asyncio.run(both()) == ("build", None)
+    assert ticks == [1]

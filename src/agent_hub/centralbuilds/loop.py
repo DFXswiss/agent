@@ -77,8 +77,9 @@ ON_DEVICE = frozenset({BUILDING, UPLOAD})
 MAX_RETRIES = 5
 MAX_PLACEMENTS = 4
 HEAD_MOVED, UNREACHABLE, LOST, EXECUTOR_LOST = "head_moved", "unreachable", "lost", "executor_lost"
-DEVICE_REASONS = frozenset({"exit", "timeout", "oversized"})
-"""Why a device ends a build `failed` (the build's own exit, its time limit, the rule's `max_bytes`)."""
+DEVICE_REASONS = frozenset({"exit", "timeout", "oversized", "error"})
+"""Why a device ends a build `failed` (the build's own exit, its time limit, the rule's `max_bytes`, or `error`: the
+head's download or the VM failed outside the build's command)."""
 NEXT = {
     ("judge", "build"): FETCH,
     ("judge", "unchanged"): UNCHANGED,
@@ -172,8 +173,8 @@ def on_step(build: Build, step: str, outcome: str, reason: str | None = None) ->
     if outcome == HEAD_MOVED:
         return ended(build, SUPERSEDED, HEAD_MOVED)
     if outcome == UNREACHABLE:
-        if build.retries + 1 >= MAX_RETRIES:
-            return replace(build, state=ERROR, reason=UNREACHABLE, retries=build.retries + 1)
+        if build.retries >= MAX_RETRIES:  # the sixth: the step was ordered again five times
+            return replace(build, state=ERROR, reason=UNREACHABLE)
         return replace(build, retries=build.retries + 1, reason=UNREACHABLE)
     if outcome == "error":
         return ended(build, ERROR, reason)

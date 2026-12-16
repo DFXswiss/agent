@@ -418,6 +418,12 @@ packages that add them.
   - Why it is needed: an account is admitted only with keys the root or its invitation vouches for (ADR-060)
   - Handling: the step the platform starts (E-05): the operator certifies the account or it registers through an invitation
   - Started by: operator
+- Code: `image_incomplete`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: the archive channel ended before an image archive held the size its device declared, so the central executor takes no partial archive for a complete one (ADR-538 section 4c point 4)
+  - Handling: the step the platform starts (E-05): the part file is removed and the device sends the archive again at its next pass
+  - Started by: runner
 - Code: `image_missing`
   - Where: operation
   - Class: `technical`

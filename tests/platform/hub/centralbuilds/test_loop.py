@@ -93,12 +93,12 @@ def test_a_report_that_does_not_fit_changes_nothing() -> None:
 
 def test_an_unanswered_call_is_ordered_again_at_most_five_times() -> None:
     current = build(loop.JUDGE)
-    for attempt in range(1, loop.MAX_RETRIES):
+    for attempt in range(1, loop.MAX_RETRIES + 1):  # five times ordered again
         found = loop.on_step(current, "judge", "unreachable")
         assert found is not None
         assert (found.state, found.retries, found.step) == (loop.JUDGE, attempt, "judge")
         current = found
-    last = loop.on_step(current, "judge", "unreachable")
+    last = loop.on_step(current, "judge", "unreachable")  # the sixth ends it, the count stays within its CHECK
     assert last is not None
     assert (last.state, last.reason, last.retries) == (loop.ERROR, loop.UNREACHABLE, loop.MAX_RETRIES)
 

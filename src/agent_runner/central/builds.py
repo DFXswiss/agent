@@ -33,6 +33,7 @@ no longer ordered (`Spool.keep`).
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -124,11 +125,15 @@ class Spool:
         return self.root / f"{build_id}.head"
 
     def image(self, build_id: str) -> Path:
+        """The complete image archive (`received` renames it here only after its last part)."""
         return self.root / f"{build_id}.image"
+
+    def partial(self, build_id: str) -> Path:
+        return self.root / f"{build_id}.image.part"
 
     def keep(self, ordered: Iterable[str]) -> list[str]:
         """Remove every file of a build no longer ordered; the names removed."""
-        wanted = {name for build in ordered for name in (f"{build}.head", f"{build}.image")}
+        wanted = {name for build in ordered for name in (f"{build}.head", f"{build}.image", f"{build}.image.part")}
         removed = []
         for path in sorted(self.root.iterdir()):
             if path.is_file() and path.name not in wanted:
@@ -180,7 +185,7 @@ class Steps:
             return False
         if current != head and await reads.compare(repo, current, head) not in CONTAINED:
             return False
-        tagged = self.registry(rule).revision(str(rule["image"]), str(rule["tag"]))
+        tagged = await asyncio.to_thread(self.registry(rule).revision, str(rule["image"]), str(rule["tag"]))
         if tagged is None or tagged == head:
             return True
         newer = await reads.compare(repo, head, tagged)  # the tagged commit against the built head
@@ -192,14 +197,14 @@ class Steps:
         head = str(order["head"])
         await self._current(rule, head)
         registry, image, tag = self.registry(rule), str(rule["image"]), str(rule["tag"])
-        state = registry.state(image, head, tag)
+        state = await asyncio.to_thread(registry.state, image, head, tag)
         if state == publish.UNCHANGED:
             return "unchanged", None
         if state == publish.BUILD:
             return "build", None
         if not await self.may_move(rule, head):
             return HEAD_MOVED, None
-        registry.retag(image, head, tag)
+        await asyncio.to_thread(registry.retag, image, head, tag)
         return "retagged", None
 
     async def _fetch(self, rule: Mapping[str, Any], order: Mapping[str, Any]) -> tuple[str, str | None]:
@@ -222,12 +227,15 @@ class Steps:
         if order["state"] == "upload":
             return "received", None
         try:
-            checked = publish.check_archive(archive, size=int(order["size"]), sha256=str(order["sha256"]))
+            checked = await asyncio.to_thread(
+                publish.check_archive, archive, size=int(order["size"]), sha256=str(order["sha256"])
+            )
         except publish.ArchiveRefused as refused:
             return "failed", refused.reason
         head, image, tag = str(order["head"]), str(rule["image"]), str(rule["tag"])
         moves = await self.may_move(rule, head)
-        self.registry(rule).publish(image, archive, checked, head, tag, channel=moves)
+        registry = self.registry(rule)
+        await asyncio.to_thread(lambda: registry.publish(image, archive, checked, head, tag, channel=moves))
         return ("published", None) if moves else (HEAD_MOVED, None)
 
 
@@ -241,11 +249,14 @@ def build_header(*, kind: str, build_id: str, device: str, size: int, parts: int
     )
 
 
-def received(spool: Spool, build_id: str, data: Iterable[bytes], limit: int) -> int:
-    """Write the image archive of a build into the spool as it arrives over the archive channel, at most `limit`
-    bytes (the rule's `max_bytes`); `Refused` with `oversized` beyond it, and the partial file is removed."""
-    target, written = spool.image(build_id), 0
-    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+def received(spool: Spool, build_id: str, data: Iterable[bytes], *, size: int, limit: int) -> int:
+    """Write the image archive of a build into the spool as it arrives over the archive channel: into
+    `<build>.image.part`, at most `limit` bytes (the rule's `max_bytes`, `Refused` with `oversized` beyond it), and
+    renamed to its final name only after the last part when it holds exactly the `size` the device declared
+    (`image_incomplete` otherwise), so a step never takes a partial archive for a complete one; a refused part file is
+    removed."""
+    partial, written = spool.partial(build_id), 0
+    descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as handle:
             for chunk in data:
@@ -253,7 +264,10 @@ def received(spool: Spool, build_id: str, data: Iterable[bytes], limit: int) -> 
                 if written > limit:
                     raise Refused("oversized")
                 handle.write(chunk)
+        if written != size:
+            raise Refused("image_incomplete")
     except Refused:
-        target.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
         raise
+    os.replace(partial, spool.image(build_id))
     return written

@@ -60,7 +60,7 @@ class StepReport(Closed):
 class DeviceReport(Closed):
     build_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     outcome: Literal["started", "built", "failed"]
-    reason: Literal["exit", "timeout", "oversized"] | None = None
+    reason: Literal["exit", "timeout", "oversized", "error"] | None = None
     size: Annotated[StrictInt, Field(ge=0, le=MAX_BYTES)] | None = None
     sha256: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
 
