@@ -149,9 +149,7 @@ def readable_wgs(connection: Connection, user_id: UUID | str, wg_ids: list[UUID]
     """The org of every workgroup of `wg_ids` on which the user holds `wg:read`, exactly as `wg_org` and `can(WG_READ)`
     per workgroup answer it, in one statement for the workgroups the user's own access opens (`_READERS`); only a known
     workgroup without it is asked through `can` (the support release of ADR-096 and its first-access record), an
-    unknown one is left out."""
-    if not wg_ids:
-        return {}
+    unknown one is left out; an empty list answers `{}` (the statement finds no row)."""
     rows = connection.execute(_READERS, (user_id, list(dict.fromkeys(wg_ids)))).fetchall()
     found: dict[UUID, UUID] = {}
     for wg, org, own in rows:

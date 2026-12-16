@@ -785,9 +785,8 @@ _TAG_LINKS = (
 def tag_links(
     connection: Connection, places: list[tuple[UUID, int, str]]
 ) -> dict[tuple[UUID, int, str], dict[str, Any]]:
-    """`tag_link` of every place that has a link, in one statement (`_TAG_LINKS`); a place without one is left out."""
-    if not places:
-        return {}
+    """`tag_link` of every place that has a link, in one statement (`_TAG_LINKS`); a place without one is left out, and
+    no place answers `{}` (the statement finds no row)."""
     rows = connection.execute(
         _TAG_LINKS, ([place[0] for place in places], [place[1] for place in places], [place[2] for place in places])
     ).fetchall()

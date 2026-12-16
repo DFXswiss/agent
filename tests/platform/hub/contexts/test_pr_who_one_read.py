@@ -316,3 +316,24 @@ def test_the_rights_of_all_named_workgroups_are_one_statement(ops: Ops) -> None:
     assert writer == dict.fromkeys(wgs[:4], org)
     assert reader == {UUID(scene.wg): org}
     assert sorted(map(str, asked)) == sorted(map(str, hidden))  # the unknown workgroup is never asked
+
+
+def test_no_workgroup_and_no_place_answer_nothing_from_their_statement(ops: Ops) -> None:  # noqa: F811
+    """No caller names no workgroup or no place (the route refuses a request without `at`, `read_places` returns
+    before it reads links), so `rights.readable_wgs` and `store.tag_links` keep no guard of their own: the statement
+    of each finds no row for an empty list and the answer is empty."""
+    sent: list[str] = []
+    with ops.hub.pool.connection() as connection:
+        execute = connection.execute
+
+        def counted(query: Any, *args: Any, **kwargs: Any) -> Any:
+            sent.append(str(query))
+            return execute(query, *args, **kwargs)
+
+        connection.execute = counted
+        try:
+            assert rights.readable_wgs(connection, UUID(ops.scene.writer.id), []) == {}
+            assert store.tag_links(connection, []) == {}
+        finally:
+            del connection.execute
+    assert sent == [rights._READERS, store._TAG_LINKS]
