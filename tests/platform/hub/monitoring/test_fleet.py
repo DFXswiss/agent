@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from agent_hub.device.features import LOG_POLICY
+from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet
 from agent_hub.scheduler.core import LOAD_KEYS
 from tests.platform.hub.monitoring.support import Watch
@@ -279,9 +280,14 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     summary = {
         "devices": len(found["devices"]),
         "online": sum(1 for item in found["devices"] if item["online"]),
+        "paused": 0,
         "vms": len(found["vms"]),
         "memory_alarms": 0,
+        # the active work of the uncut lists: what the devices' `active` add up to
+        "active_vms": sum(item["active"]["vms"] for item in found["devices"]),
+        "active_sessions": sum(item["active"]["sessions"] for item in found["devices"]),
     }
+    assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
     assert found["summary"] == summary
     assert ids["removed"] not in devices
     # the agent VM's fresh memory sample raised an alarm; the foreign VM's is stale and counts no more
@@ -293,6 +299,100 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     assert (len(cut["devices"]), len(cut["vms"])) == (1, 1)
     assert cut["summary"] == {**summary, "memory_alarms": 1}
     assert fixture["summary"]["memory_alarms"] == 1
+
+
+def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
+    """A device's `active` and the summary's active work count only VMs that carry work now: the agent VM with an
+    occupying session and a fresh sample, the running work VMs with a fresh sample; never the pool VM, the stopped or
+    the broken VM, the stopped work VM, an agent VM without a session, or a VM whose sample is stale. The inventory
+    (`group_counts`, `summary.vms`) keeps every VM."""
+    reader = admin(watch)
+    ids = scene(watch)
+    watch.sample("vm", ids["agent"], watch.own, age=2)
+    found = read(reader, extensions={"contract": True})
+    devices = {item["device_id"]: item for item in found["devices"]}
+    own, shared = devices[watch.own.id], devices[watch.shared.id]
+    assert own["active"] == {"sessions": 1, "vms": 2}  # the agent VM with its session, the running work VM
+    assert shared["active"] == {"sessions": 0, "vms": 1}  # the other org's running work VM; not the idle agent VM
+    # the inventory keeps the stopped, the broken VM and the stopped work VM, the pool VM of the other device as well
+    assert sum(own["group_counts"].values()) == 5
+    assert shared["group_counts"]["pool"] == 1
+    summary = found["summary"]
+    assert (summary["vms"], summary["active_vms"], summary["active_sessions"]) == (len(found["vms"]), 3, 1)
+    # a second session on the agent VM counts; one that ended does not
+    second = watch.session(watch.own, watch.mine.default_wg)[1]
+    ended = watch.session(watch.own, watch.mine.default_wg, state="stopped")[1]
+    watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = ANY(%s)", ids["agent"], [second, ended])
+    found = read(reader)
+    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 2, "vms": 2}
+    assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (3, 2)
+    # stale samples: the device stopped reporting, so its VMs carry no work the page may show as active
+    watch.desk.execute(
+        "UPDATE hub.metric_sample SET ts = ts - make_interval(secs => %s) WHERE device_id = %s"
+        " AND entity_kind IN ('vm', 'workvm')",
+        STALE_SECONDS + 5,
+        watch.own.id,
+    )
+    found = read(reader)
+    assert WVM in {item["vm_id"] for item in found["vms"]}  # still listed: within the grace of a work VM
+    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0}
+    assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (1, 0)
+    # set aside after a failed restart: never active, also with a session and a fresh sample
+    watch.sample("vm", ids["agent"], watch.own, age=1, state="broken")
+    found = read(reader)
+    agent = next(item for item in found["vms"] if item["vm_id"] == ids["agent"])
+    assert (agent["group"], agent["sessions"]) == ("broken", 2)
+    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0}
+    assert found["summary"]["active_sessions"] == 0
+
+
+def test_a_stopped_agent_vm_with_a_session_is_no_active_work(watch: Watch) -> None:
+    """The VM's state decides before its sessions: a stopping or stopped agent VM is inventory."""
+    reader = admin(watch)
+    vm = watch.vm(watch.own, watch.mine.default_wg, "stopping")
+    session = watch.session(watch.own, watch.mine.default_wg)[1]
+    watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)
+    watch.sample("vm", vm, watch.own, age=1)
+    found = read(reader)
+    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0}
+    assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (0, 0)
+
+
+def test_the_paused_devices_are_counted(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`summary.paused` counts every device closed for new sessions, online or not, before any cap; the device keeps
+    its presence (`online`) and names its `pause`."""
+    reader = admin(watch)
+    assert read(reader)["summary"]["paused"] == 0
+    watch.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = now(), placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = ANY(%s::uuid[])",
+        reader.id,
+        [watch.own.id, watch.shared.id],
+    )
+    monkeypatch.setattr(fleet, "DEVICES_MAX", 1)
+    found = read(reader, extensions={"contract": True})
+    assert found["summary"]["paused"] == 2
+    device = found["devices"][0]
+    assert device["pause"]["reason"] == "maintenance"
+    assert device["online"] is True
+
+
+def test_is_active_reads_the_group_the_state_and_the_freshness() -> None:
+    def vm(**values: Any) -> dict[str, Any]:
+        return {"kind": "agent", "group": "agent", "state": "running", "sessions": 1, "stale": False, **values}
+
+    assert fleet.is_active(vm())
+    assert not fleet.is_active(vm(sessions=0))
+    assert not fleet.is_active(vm(stale=True))
+    assert not fleet.is_active(vm(group="broken"))
+    assert not fleet.is_active(vm(group="stopped"))
+    assert not fleet.is_active(vm(kind="pool", group="pool", sessions=0))
+    assert fleet.is_active(vm(kind="work", group="work", sessions=None))
+    assert not fleet.is_active(vm(kind="work", group="work", sessions=None, state="starting"))
+    assert not fleet.is_active(vm(kind="ci", group="ci", sessions=None))
+    work = vm(kind="work", group="work", sessions=None)
+    assert fleet.active_of([vm(sessions=3), work, vm(stale=True, sessions=5)]) == {"sessions": 3, "vms": 2}
+    assert fleet.active_of([]) == {"sessions": 0, "vms": 0}
 
 
 def test_an_org_that_is_not_private_has_no_owner(watch: Watch) -> None:

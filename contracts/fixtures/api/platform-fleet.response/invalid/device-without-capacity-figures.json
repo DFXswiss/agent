@@ -5,7 +5,9 @@
       "kind": "platform",
       "state": "active",
       "owner_org": null,
-      "org_ids": ["01930001-0000-7000-8000-000000000001"],
+      "org_ids": [
+        "01930001-0000-7000-8000-000000000001"
+      ],
       "org_ids_truncated": true,
       "online": true,
       "last_seen_at": "2026-12-01T21:22:00.000Z",
@@ -50,6 +52,10 @@
         "ci": 0,
         "stopped": 1,
         "broken": 0
+      },
+      "active": {
+        "sessions": 22,
+        "vms": 1
       }
     }
   ],
@@ -94,7 +100,9 @@
         "mem_psi_full_avg60": 0,
         "oom_kills": 0,
         "mem_state": "tight",
-        "mem_alarms": ["pressure"],
+        "mem_alarms": [
+          "pressure"
+        ],
         "net_rx_rate": null,
         "net_tx_rate": null,
         "mem_share": null,
@@ -142,7 +150,10 @@
   "summary": {
     "devices": 1,
     "online": 1,
+    "paused": 0,
     "vms": 2,
-    "memory_alarms": 1
+    "memory_alarms": 1,
+    "active_vms": 1,
+    "active_sessions": 22
   }
 }

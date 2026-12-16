@@ -225,7 +225,7 @@ end tracks them.
   - What: VM group, counts, CPU share, summary over truncated lists
   - Hub data: `/v1/platform/fleet`
   - CLI twin: no
-  - Target: `group`, `group_counts`, `cpu_share`, `summary`
+  - Target: `group`, `group_counts`, `cpu_share`, `summary`; the active work (`active`, `summary.active_vms`, `summary.active_sessions`) and the paused devices (`summary.paused`) are served too
 
 ### M7 Invitations
 
