@@ -555,6 +555,12 @@ def test_a_hub_wide_file_that_is_not_the_named_one_is_refused(
         _member("audit_head", {"seq": 1, "hash": "x"}),
     ):
         assert run(target, [resign(first, estate.hub, change), second, shared]) == "failed file:hub_wide"
+    # a hub-wide file of another schema, both org files bound to its digest and row count
+    other_schema = resign_hub_wide(shared, estate, _member("schema", []))
+    trailer = lines(other_schema)[-1]
+    bound = _member("hub_wide", {"sha256": trailer["sha256"], "rows": trailer["rows"]})
+    rebound = [resign(part, estate.hub, bound) for part in (first, second)]
+    assert run(target, [*rebound, other_schema]) == "failed file:hub_wide"
     # the hub-wide file of a later backup
     estate.hub.clock.advance(60)
     append_audit_row(estate)
@@ -888,6 +894,33 @@ def test_a_running_backup_is_neither_removed_nor_called_a_leftover(
     assert [path.name for path in tmp_path.iterdir()] == ["exports"]
 
 
+@pytest.mark.usefixtures("source_env")
+def test_a_run_refused_for_a_running_backup_removes_no_leftover(
+    estate: Estate, migrated_db: HubDatabase, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A dead leftover sorted before the directory of a running backup stays when a run with `--clean-leftovers`
+    refuses with `failed running <path>`: every directory is checked before any is removed."""
+    out = tmp_path / "exports"
+    dead = tmp_path / ".backup-2026-12-14.0123456789abcdef.partial"  # sorted before `.exports.<hex>.partial`
+    with migrated_db.admin(autocommit=False) as holder:
+        holder.execute("LOCK TABLE hub.work_log IN ACCESS EXCLUSIVE MODE")
+        first = export_process("--split", "--out-dir", str(out))
+        try:
+            wait_until(lambda: len(leftovers(out)) == 1 and waits_for_lock(migrated_db, "work_log"))
+            (running,) = leftovers(out)
+            dead.mkdir()  # after the running backup looked for leftovers
+            (dead / HUB_WIDE_NAME).write_bytes(b"half")
+            assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 1
+            assert capsys.readouterr().err == f"failed running {running}\n"
+            assert leftovers(out) == [dead, running]
+            assert (dead / HUB_WIDE_NAME).read_bytes() == b"half"
+        finally:
+            holder.rollback()
+        _stdout, stderr = first.communicate(timeout=120)
+    assert (first.returncode, stderr) == (0, b"")
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([dead.name, "exports"])
+
+
 STOP_BEFORE_LOCK = """
 import fcntl
 import sys
@@ -1213,6 +1246,31 @@ def test_every_file_and_the_directory_are_on_the_disk_before_the_name_appears(
         ("rename", partial, os.path.realpath(out)),
         ("fsync", root),
     ]
+
+
+@pytest.mark.usefixtures("source_env")
+@pytest.mark.parametrize("split", [True, False])
+def test_a_failed_fsync_of_the_new_name_leaves_nothing(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, split: bool
+) -> None:
+    """The rename (or link) to the new name succeeded and the `fsync` of the directory that holds it fails: `failed
+    write`, exit code 1, and the new name is removed again, as on every other failure."""
+    target = tmp_path / ("exports" if split else "org.jsonl")
+    named: list[bool] = []
+
+    def failing(path: Path) -> None:
+        named.append(target.exists())
+        raise OSError(errno.EIO, "input/output error")
+
+    monkeypatch.setattr(backup_cli, "_sync_dir", failing)
+    if split:
+        argv = ["export", "--split", "--out-dir", str(target)]
+    else:
+        argv = ["export", "--org", estate.org, "--out", str(target)]
+    assert main_cli.main(argv) == 1
+    assert capsys.readouterr().err == "failed write\n"
+    assert named == [True]
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.usefixtures("source_env")

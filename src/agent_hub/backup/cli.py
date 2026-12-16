@@ -2,7 +2,7 @@
 
 - `agent-hub export --org <id> [--out <file>]` writes the org's export (`agent_hub.backup.export`) to the file (written
   with mode 0600 to a partial file next to it, written to the disk and linked to its name when complete; an existing
-  file is never overwritten) or to
+  file is never overwritten; the linked name is removed again when the `fsync` of the link fails) or to
   stdout, and prints `exported <rows>` (on stderr when the file goes to stdout). It reads as the writer role
   (`AGENT_HUB_DATABASE`, the hub's configuration) and signs with the hub key.
 - `agent-hub export --split --out-dir <dir> [--org <id> ...]` writes one backup of the split form
@@ -10,12 +10,14 @@
   when none is named, from ONE snapshot of the running hub; a hub without any org is `failed org`. The files (mode
   0600) are written into a private partial directory next to `<dir>` (mode 0700), each written to the disk (`fsync`)
   when complete, then the directory itself, which is renamed to `<dir>` only then (and the rename written to the disk)
-  and removed on any failure: a directory of that name is always a whole backup, also after a crash of the host; an
-  existing `<dir>` is refused (`failed out_exists`), and a partial directory that is gone when it is renamed is `failed
-  partial_gone`. The run creates its directory as `.<dir name>.<16 hex>.creating`, takes an exclusive `flock` on it,
-  renames it to `.<dir name>.<16 hex>.partial` and holds the lock to its end, so one run per parent directory of
-  `<dir>` works at a time - for runs on one host and a local file system (a `flock` is not seen by another host on a
-  network file system; the backup directory of the deployment is a local disk of the hub's VM): a `.partial` directory
+  and removed on any failure, also as `<dir>` when the `fsync` of the rename fails (only if the disk then refuses the
+  removal too does a complete `<dir>` stay, after `failed write`): a directory of that name is always a whole backup,
+  also after a crash of the host; an existing `<dir>` is refused (`failed out_exists`), and a partial directory that
+  is gone when it is renamed is `failed partial_gone`. The run creates its directory as
+  `.<dir name>.<16 hex>.creating`, takes an exclusive `flock` on it, renames it to `.<dir name>.<16 hex>.partial`
+  and holds the lock to its end, so one run per parent directory of `<dir>` works at a time - for runs on one host
+  and a local file system (a `flock` is not seen by another host on a network file system; the backup directory of
+  the deployment is a local disk of the hub's VM): a `.partial` directory
   of any name `.<name>.<16 hex>.partial` in the same parent whose lock is held belongs to a running backup and is
   refused (`failed running <path>`), never removed; one whose lock is free was left by a killed run (also of an earlier
   night under another `<dir>` name), as is a `.creating` directory whose lock is free and that is older than
@@ -136,7 +138,9 @@ def _write_file(config: HubConfig, writer: Writer, target: Path) -> int:
     """Write the export to a private partial file next to `target` and link it to `target` when complete: an existing
     target is refused, also one created meanwhile (the link fails); the partial file is always removed. The complete
     file is written to the disk (`fsync`) before the link and the link before the call ends (`fsync` of the directory),
-    so a crash of the host never leaves `target` with data that is not on the disk."""
+    so a crash of the host never leaves `target` with data that is not on the disk. When that last `fsync` fails,
+    `target` is removed again (the link is this run's: an existing target was refused) and the error stays; only if
+    the disk refuses that removal too does the complete file stay."""
     if target.exists():
         raise _Refused("failed out_exists")
     partial = target.with_name(f".{target.name}.{secrets.token_hex(8)}.partial")
@@ -150,7 +154,11 @@ def _write_file(config: HubConfig, writer: Writer, target: Path) -> int:
             os.link(partial, target)
         except FileExistsError:
             raise _Refused("failed out_exists") from None
-        _sync_dir(target.parent)  # the new name of the file
+        try:
+            _sync_dir(target.parent)  # the new name of the file
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise
     finally:
         partial.unlink()
     return count
@@ -292,7 +300,8 @@ def _write_dir(config: HubConfig, orgs: list[UUID], target: Path, *, clean: bool
     file and then the partial directory are written to the disk before the rename to `target`, and that rename before
     the run ends, so a crash of the host leaves no complete-looking name with incomplete data. An existing target is
     refused, a directory another process removed before its rename is `failed partial_gone`, and the directory of this
-    run is always removed. A target named like a leftover (`LEFTOVER`) is refused (`failed out_dir`): a later run with
+    run is always removed, also as `target` when the `fsync` of the rename fails (only if the disk refuses that removal
+    too does it stay). A target named like a leftover (`LEFTOVER`) is refused (`failed out_dir`): a later run with
     `--clean-leftovers` would remove it."""
     if LEFTOVER.fullmatch(target.name):
         raise _Refused("failed out_dir")
@@ -321,7 +330,11 @@ def _write_dir(config: HubConfig, orgs: list[UUID], target: Path, *, clean: bool
         )
         os.fsync(lock)  # the names of the files
         _publish(partial, target)
-        _sync_dir(target.parent)  # the new name
+        try:
+            _sync_dir(target.parent)  # the new name
+        except OSError:  # `target` is this run's directory now: an existing one was refused
+            shutil.rmtree(target, ignore_errors=True)
+            raise
     finally:
         shutil.rmtree(partial, ignore_errors=True)
         shutil.rmtree(creating, ignore_errors=True)
