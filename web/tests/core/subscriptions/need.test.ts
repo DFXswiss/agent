@@ -13,6 +13,8 @@ import {
   needStatus,
   ownerAsks,
   ownerRequests,
+  RENEW_PARAM,
+  startLoginPath,
   type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
 import { notificationMessage, notificationTarget } from '../../../src/core/notifications/text';
@@ -147,6 +149,15 @@ describe('the need of a subscription', () => {
       '/subscriptions/access#settings-credentials',
     );
     expect(loginPath({ key: 'operator:x', source: 'operator', primary: false })).toBe('/subscriptions');
+    // a click that starts a login opens the own subscription's login at once ("Log in again"); every other way is
+    // `loginPath`
+    expect(startLoginPath({ key: 'own', source: 'record', primary: true })).toBe(
+      `/subscriptions/access?${RENEW_PARAM}=1#settings-credentials`,
+    );
+    expect(startLoginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions?login=a%20b');
+    expect(startLoginPath({ key: 'p', source: 'program', primary: false })).toBe(
+      '/subscriptions/access#settings-credentials',
+    );
   });
 });
 

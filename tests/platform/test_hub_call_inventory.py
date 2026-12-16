@@ -249,6 +249,18 @@ def test_every_state_has_a_form_of_the_inventory_and_names_an_entry_it_has() -> 
     assert unused == [], f"entries no route names: {unused}"
 
 
+def duplicate_entries(text: str) -> list[str]:
+    """The entry IDs that head more than one entry (`### V1`, `### M8`, ...): a state, the volume test and `KNOWN_OVER`
+    name an entry by its ID, and a link `#m8` reaches only the first of two such headings."""
+    found = re.findall(r"^### ([VMPFAC]\d+)$", text, flags=re.MULTILINE)
+    return sorted({entry for entry in found if found.count(entry) > 1})
+
+
+def test_every_entry_id_heads_one_entry() -> None:
+    assert duplicate_entries(INVENTORY.read_text(encoding="utf-8")) == []
+    assert duplicate_entries("### M8\n\n- a\n\n### M9\n\n- b\n\n### M8\n\n- c\n### V1\n") == ["M8"]
+
+
 def test_only_the_open_calls_of_the_snapshot_are_open() -> None:
     """A row is `open, section 5` exactly when its route is an open call of ADR-1191 section 5 at the snapshot
     (`SNAPSHOT_OPEN`): a route that entered `develop` later has the full duty (section 6) and is never marked open

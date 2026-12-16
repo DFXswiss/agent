@@ -9,27 +9,28 @@ is the one the decision was made with and logged.
 - `seq`, `trigger`, `decided_at`, `applied` (false: the session's runner does not obey access orders, so the order was
   recorded and is no placement, ADR-818 section 7), `kind` and `source` of the ordered access, `wait` and `reason`
   (why the session got no access or waits);
-- `chosen`: the subscription of the organization the session was placed on (`source` `shared` or `file`), else null;
+- `chosen`: the subscription of the organization the session was placed on (`source` `shared` or `file`), else null -
+  also for an order on the owner's own subscription, which is listed among the `candidates` (`source` `own`, without
+  a name) with its figure;
 - `most_free`: the session runs on the chosen one - it was eligible and the order has no wait -, it had a figure and
-  no eligible candidate ranked before it: it had the most free quota of the subscriptions the session may use. False
-  for a session that keeps the subscription it runs on while another one has become freer (ADR-818 section 6: it is
-  moved only when its access must change), for a session that waits on a subscription that is used up or refuses its
-  model (the one with the earliest release, not the freest), for a chosen one without a figure and without a chosen
-  one. The hub says it, so no client compares figures (E-58);
-- `in_flight`: the starts in flight decided (ADR-818 section 4) - `most_free` holds by the rank, and another eligible
-  candidate had a higher free figure: the sessions the hub placed on that one since its reading put it behind the
-  chosen one. False otherwise. With it a client says that the chosen one was not the one with the highest figure,
-  and why, without comparing figures itself;
+  no eligible candidate ranked before it: it had the highest selection figure of the subscriptions the session may
+  use. False for a session that keeps the subscription it runs on while another one has become freer (ADR-818
+  section 6: it is moved only when its access must change, no running work is interrupted), for a session that waits
+  on a subscription that is used up or refuses its model (the one with the earliest release, not the freest), for a
+  chosen one without a figure and without a chosen one. The hub says it, so no client compares figures (E-58);
+- `in_flight`: kept for decisions logged before the amendment of 2026-12-16 of ADR-818, when a penalty per placement
+  could put a freer candidate behind the chosen one; since then no placement outweighs a higher figure, so it is
+  false for every new decision;
 - `candidates`: every other subscription the decision looked at, the eligible ones first in the order of the choice
-  (`agent_hub.models.access.order_key`: the rank descending, ties by key; then those without a figure by the fewest
-  placements), then the excluded ones.
+  (`agent_hub.models.access.order_key`: the figure descending, at an equal figure the fewest placements, then the
+  key; then those without a figure), then the excluded ones.
 
 A subscription is `{source, subscription_id | label, eligible, reason, free_percent, measured_at, placements, rank,
-until}`: `free_percent` is the figure "net free" of the page "My subscriptions" at the decision
-(`agent_hub.subscriptions.summary.account_free`, the Fable variant for a Fable session; null without a figure),
-`measured_at` the time of the reading behind it, `placements` the sessions the hub had placed on it since that reading,
-`rank` the figure less 10 points per placement, `reason` why it was excluded (null: eligible) and `until` the release
-of a used-up one.
+until}`: `free_percent` is its selection figure at the decision - the share left of its 5-hour window times the share
+left of its week, in percent and unrounded (`agent_hub.models.access.product`, the tighter week of Fable for a Fable
+session; null without both windows) -, `measured_at` the time of the reading behind it, `placements` the sessions the
+hub had placed on it since that reading (a tie breaker only), `rank` the same figure the choice compares, `reason` why
+it was excluded (null: eligible) and `until` the release of a used-up one.
 
 **What a reader may see by name** (ADR-703, ADR-788; ADR-081 section 6). The names are what the pages already show
 the reader, never more: a further subscription carries its `subscription_id` when it is the reader's own record or the
@@ -107,10 +108,10 @@ def _candidate(item: Mapping[str, Any], names: Shown) -> dict[str, Any]:
     }
 
 
-def _order(item: Mapping[str, Any]) -> tuple[int, int, float, str]:
+def _order(item: Mapping[str, Any]) -> tuple[int, int, float, float, str]:
     """Eligible before excluded; within each exactly the order of the choice (`access.order_key`, the one
-    implementation): with a figure by rank descending, then those without one by the fewest placements; ties by
-    key. The placements of a candidate with a figure are in its rank and order nothing a second time."""
+    implementation): with a figure by the figure descending, at an equal figure by the fewest placements, then by
+    key; then those without one by the fewest placements and the key."""
     rank = item["rank"]
     chosen = order_key(None if rank is None else float(rank), int(item["placements"]), str(item["key"]))
     return (0 if item["eligible"] else 1, *chosen)
@@ -147,6 +148,8 @@ def decision(
     seq, trigger, kind, source, key, wait, reason, logged, applied, decided_at = row
     listed = [item for item in logged if isinstance(item, dict)]
     placed = key is not None and source in (SHARED, FILE)
+    # an order on the owner's own subscription names no chosen one: the clients say that sentence themselves, and the
+    # own subscription is listed among the candidates (source `own`, without a name, `access.Reader.logged`)
     chosen = next((item for item in listed if placed and item["key"] == key), None)
     others = sorted((item for item in listed if item is not chosen), key=_order)
     if placed and chosen is None:

@@ -219,7 +219,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/s/:session`
   - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
     below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure "net free" the hub decided with, written as "My subscriptions" writes it;
-    "the most" only when the hub says so (`most_free`) and the starts in flight did not decide; when they did (`in_flight`: another subscription had the higher figure and the sessions started on it since its reading put it behind) "Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it";
+    "the most" only when the hub says so (`most_free`); for a decision logged before the amendment of 2026-12-16 of ADR-818 whose starts in flight decided (`in_flight`, false for every newer one) "Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it";
     else "It keeps the subscription it runs on while that stays usable"; a session that waits on a subscription says why instead of "Runs on" ("The subscription it waits on, <name>, is used up" / "does not cover its model right now" / "cannot be used right now");
     the owner's own subscription or API key, DFX platform access and "Waits for model quota until <time>" with their own sentences - a session that waits on its owner's own subscription or on DFX access says why it waits on that access, never that it runs on it:
     DFX access is used up, and the own subscription "is used up or does not cover its model right now" ("The owner's own subscription, which it waits on, is used up or does not cover its model right now" - the hub orders that wait for both, and its decision names no cause for an own access, so the sentence never says "used up" alone);
@@ -299,6 +299,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/orchestrator`
   - Screen: the user's one hosted orchestrator (ADR-320, ADR-763, 11-agent-access.md §11a): opening the page finds it, or creates it on first use (the hub refuses a second one), continues it and opens its task; no list, no "New orchestrator"; the hub's status while it starts, "Try again" after a refusal.
     It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a)
+    The page belongs to no organization (ADR-763 §3a): once the orchestrator runs it shows its task here, and opening or using it never changes the selected organization.
+    While the task is shown the live channel of the private organization runs without making it the active one (`AppSession.show`), and its frames belong to that organization (`session.liveOrg`).
+    A click on a link of the page to the orchestrator's own task stays at `/orchestrator`, "← Tasks" leads to the start page of the selected organization, and an old link `/o/<private org>/t/<task>` to it is redirected to `/orchestrator` with its search.
   - Right: user
 - Route: `/monitors`
   - Screen: the monitors of the tasks the user reads: the hub's six figures and the ten most recently changed monitors, "Show all {total}" (§5.1d, ADR-940 §8, ADR-796); outside the navigation tree, reached from a task's monitor block (§5.2b)
@@ -2354,8 +2357,9 @@ the look of Claude Code started locally.
   "Exit full screen" / "Vollbild verlassen" or Esc brings it back
   into the frame; in full screen Esc only leaves full screen (it is caught before the input's Esc), and a second Esc in
   the frame interrupts the turn.
-  The page "Orchestrator" opens the orchestrator's task on this tab, so the same holds
+  The page "Orchestrator" shows the orchestrator's task on this tab at its own address `/orchestrator`, so the same holds
   there.
+  Only "← Tasks" differs there: it leads to the start page of the selected organization, never into the private one.
 - **At the newest line** (pull request #1014): the protocol opens at its newest line and stays there while lines
   arrive (new events, a folded run opened, a size change; `useFollowEnd`).
   Scrolled away from the end (more than 24 px)
@@ -4028,6 +4032,8 @@ German addresses the person as "du" and says "Session".
   A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
   (an expired one highlighted).
+  An expired token also says why the platform cannot renew it, and the section's one control of the subscription login ("Connect again") then reads "Log in again".
+  A link with `?renew=1` (the action of "My subscriptions" for the own subscription and the notification `subscription.attention` of it) opens that login at once; the mark is taken once and the section's anchor stays.
   A `telegram_bot` record is named only, with a link to the section "Telegram" (§8.4)
   instead of "Delete".
   The link names the section's anchor (`/settings/connections#settings-telegram`, the ID of its

@@ -741,9 +741,11 @@ const code = (text: string): string =>
     .filter((line) => !/^\s*\/\//.test(line))
     .join('\n');
 
-/** Helpers outside `src/ui` that return a link path: a module that calls one links to every path its body names. */
+/** Helpers outside `src/ui` that return a link path: a module that calls one links to every path its body names, and
+ *  to every path of a helper its body calls in turn. */
 const LINK_HELPERS: Readonly<Record<string, string>> = {
   loginPath: 'src/core/subscriptions/subscriptions.ts',
+  startLoginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
   conversationPath: 'src/ui/screens/messages/paths.ts',
 };
@@ -782,9 +784,12 @@ const pageLinks = (text: string, full: string): string[] =>
 const FILES = sources(join(WEB_DIR, 'src/ui')).map((full) => {
   const text = code(readFileSync(full, 'utf8'));
   const path = relative(WEB_DIR, full).split('\\').join('/');
-  const helpers = Object.entries(LINK_HELPERS)
-    .filter(([name]) => new RegExp(`\\b${name}\\(`).test(text))
-    .map(([name, helper]) => helperBody(name, helper));
+  const called = (source: string) =>
+    Object.entries(LINK_HELPERS)
+      .filter(([name]) => new RegExp(`\\b${name}\\(`).test(source))
+      .map(([name, helper]) => helperBody(name, helper));
+  const direct = called(text);
+  const helpers = [...direct, ...direct.flatMap(called)];
   const pages = NAVIGATION.test(path) ? [] : pageLinks(text, full);
   return { path, text, links: [text, ...helpers, ...pages].join('\n') };
 });

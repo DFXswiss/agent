@@ -56,7 +56,7 @@ export function OverviewRow({ item }: RowProps<OverviewEntry>) {
   const figure = account.figure;
   const shared = row.source === 'shared';
   const name = shared ? sharedText(row) : rowName(row);
-  // the address of its account, or "e-mail unknown" for an own record that names none (as the full list's row)
+  // the address its own record names, nothing without one (as the full list's row; `shownEmail`)
   const email = shared ? null : emailText(row);
   const action = rowAction(row);
   // the platform logs it in again by itself: it is at work, nothing is wrong yet
@@ -75,11 +75,7 @@ export function OverviewRow({ item }: RowProps<OverviewEntry>) {
       <span className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-1 font-medium [overflow-wrap:anywhere]">
         {shared ? <NameWithId name={name} id={row.key} testId="subscriptions.row.name" /> : name}
         {email !== null && email !== name && (
-          <span
-            className="font-normal text-gray-600"
-            data-testid="subscriptions.row.email"
-            data-known={row.email !== null ? 'yes' : 'no'}
-          >
+          <span className="font-normal text-gray-600" data-testid="subscriptions.row.email">
             {email}
           </span>
         )}
