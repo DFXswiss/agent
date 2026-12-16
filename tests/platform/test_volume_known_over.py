@@ -4,9 +4,8 @@ module docstring "The verdict"; ADR-1191 section 7): a listed call decides no ve
 same as the call's row of `CALLS`, and the run that last showed it over the bound (`<date>, <head>, <k> of <n>`, k at
 least 1). Removing a row is a person's change after a re-measurement; this test only keeps the rows truthful.
 
-A light consistency test: it reads the files with `ast` and text only (no import of the hub, no database). The
-inventory came to `develop` with pull request #1373; on a branch whose base is older than it the file is absent, and
-the check of the entries waits for it there - wherever the file exists, every entry must be one of its headings.
+A light consistency test: it reads the files with `ast` and text only (no import of the hub, no database). Every
+entry of a row must be one of the inventory's headings (`### V1`, `### M6`, ...); a missing inventory fails as well.
 """
 
 from __future__ import annotations
@@ -78,10 +77,17 @@ def test_every_known_violation_names_its_entry_and_the_run_that_showed_it() -> N
         found = LAST_OVER.match(last_over)
         assert found, f"{name}: last_over must start '<date>, <head>, <k> of <n> ' ({last_over!r})"
         assert 1 <= int(found.group(3)) <= int(found.group(4)), f"{name}: the run must show it over ({last_over!r})"
-    if INVENTORY.exists():  # module docstring: absent only on a branch older than #1373
-        headings = set(HEADING.findall(INVENTORY.read_text(encoding="utf-8")))
-        missing = sorted(entry for entry, _last in rows.values() if entry not in headings)
-        assert not missing, f"entries the inventory does not have: {missing}"
+    headings = set(HEADING.findall(INVENTORY.read_text(encoding="utf-8")))
+    missing = sorted(entry for entry, _last in rows.values() if entry not in headings)
+    assert not missing, f"entries the inventory does not have: {missing}"
+
+
+def test_every_call_names_an_entry_of_the_inventory() -> None:
+    """The rows of `CALLS` are named after the inventory too, so a listed row copies a real entry."""
+    headings = set(HEADING.findall(INVENTORY.read_text(encoding="utf-8")))
+    entries = calls(ast.parse(VOLUME_TEST.read_text(encoding="utf-8"))).values()
+    missing = sorted(entry for entry in entries if entry not in headings)
+    assert not missing, f"calls whose entry the inventory does not have: {missing}"
 
 
 def test_the_readers_refuse_a_row_without_its_facts() -> None:

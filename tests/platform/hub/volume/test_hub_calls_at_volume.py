@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -388,11 +389,22 @@ def known_lines(call: Call, cells: dict[tuple[str, bool], Cell]) -> list[str]:
     return found
 
 
+def head() -> str | None:
+    """The commit the run measured, for the `last_over` of a row of `KNOWN_OVER`: `GITHUB_SHA` in a workflow, else
+    the checkout's `HEAD`; None outside a git checkout."""
+    if os.environ.get("GITHUB_SHA"):
+        return os.environ["GITHUB_SHA"]
+    found = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, capture_output=True, text=True, check=False
+    )
+    return found.stdout.strip() or None
+
+
 def machine_report(scene_counts: dict[str, int], cells: dict[tuple[str, bool], Cell]) -> dict[str, Any]:
     """The run as one JSON document (module docstring, "The verdict"): the machine, the scene and every call's cells."""
     return {
         "date": datetime.now(UTC).date().isoformat(),
-        "head": os.environ.get("GITHUB_SHA"),
+        "head": head(),
         "machine": machine(),
         "scene": scene_counts,
         "calls": [
