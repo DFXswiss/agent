@@ -21,6 +21,7 @@ import pytest
 from agent_hub.attention import store as attention_store
 from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import Switches
 from agent_hub.models import access, occasions
@@ -644,6 +645,31 @@ def test_a_request_leaves_the_beginning_of_a_hold_to_the_worker(keys: Keys) -> N
     assert _holds(keys, session) == [("normal", None, None)]
     assert [action for action, _detail in _audits(keys, session)] == ["session.urgency_held"]
     assert _current(keys, session)[5]["reason"] == rule.REASON
+
+
+def test_a_request_records_the_signal_once_per_task(keys: Keys) -> None:
+    """Two live main sessions of one task (a task continued on its device), both of which the rule would hold: one
+    decision pass inside a request records `urgency.changed` of the task once, not once per session; the worker's
+    pass then begins both holds. Each placement in reading mode carries no `effects`, so it records nothing."""
+    _low(keys)
+    first = _obeying(keys)
+    second = str(uuid7())
+    keys.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 0, 'idle', created_at FROM hub.session"
+        " WHERE id = %s",
+        second,
+        first,
+    )
+    for session in (first, second):
+        assert _placed(keys, session, after_answer=False) is not None
+    effects = Effects()
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        access.decide_again(connection, [UUID(first), UUID(second)], _now(keys), trigger=access.TIMER, effects=effects)
+    assert effects.signals == [(urgency_signals.CHANGED, {"task_id": _task_of(keys, first), "raised_from": "none"})]
+    assert _holds(keys, first) == _holds(keys, second) == []
+    _after_answer(keys, first)
+    assert _holds(keys, first) == _holds(keys, second) == [("normal", None, None)]
 
 
 def test_a_request_leaves_the_end_of_a_hold_to_the_worker(keys: Keys) -> None:
