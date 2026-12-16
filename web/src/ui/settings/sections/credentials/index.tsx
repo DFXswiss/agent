@@ -1,9 +1,13 @@
 // Settings section "Credentials" (06-web.md section 8.2, ADR-010, ADR-011): the stored credentials (list with version
 // and "Delete"), the Anthropic API key, the Claude subscription (relay or mailbox automation, `LoginFlow.tsx`) and the
-// mailbox of the automation. All records are encrypted and opened in the browser under the user's `CK`
-// (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own section (WEB-09).
+// mailbox of the automation. For an expired subscription token the one control of the login reads "Log in
+// again"; `?renew=1` (`RENEW_PARAM`) opens the login at once. All records are encrypted and opened in the browser
+// under the user's `CK` (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own
+// section (WEB-09).
 import { useCallback, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { MULTI_AGENT } from '../../../../core/credentials/central';
+import { RENEW_PARAM } from '../../../../core/subscriptions/subscriptions';
 import { loadCredentials } from '../../../../core/credentials/records';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { featureOn } from '../../../../core/work/features';
@@ -11,6 +15,7 @@ import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../../subscriptions/useSubscriptions';
 import { useStore } from '../../../hooks/useStore';
+import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
@@ -22,6 +27,9 @@ import { Mailbox } from './Mailbox';
 import { ModelAccess } from './ModelAccess';
 import { ProgramSubscription } from './ProgramSubscription';
 import '../../../../core/i18n/lazy/credentials';
+
+/** How often the section reads the time again: an expiry it shows turns into "Expired" within this. */
+export const CLOCK_MS = 10_000;
 
 export function CredentialsSection() {
   const { app } = useAppEnv();
@@ -59,6 +67,28 @@ export function CredentialsSection() {
     );
   }, [app]);
   useFreshReload(app.store, refresh, SUBSCRIPTIONS_REFRESH_MS);
+  // a link that asks for the login (`RENEW_PARAM`, the action of "My subscriptions" and the hub's notification): the
+  // login of this section opens at once (state derived during render, as `?login=` of "My subscriptions"); the mark is
+  // taken once and the section's anchor stays, so the page keeps the login in view
+  const location = useLocation();
+  const navigate = useNavigate();
+  const wanted = new URLSearchParams(location.search).has(RENEW_PARAM);
+  const [taken, setTaken] = useState(false);
+  if (wanted !== taken) {
+    setTaken(wanted);
+    if (wanted) {
+      setConnected(null);
+      setLogging(true);
+    }
+  }
+  useEffect(() => {
+    if (!wanted) return;
+    const next = new URLSearchParams(location.search);
+    next.delete(RENEW_PARAM);
+    void navigate({ search: next.toString(), hash: location.hash }, { replace: true });
+  }, [wanted, location.search, location.hash, navigate]);
+  // one clock of the section, shared with the list: a token that ends while the page is open shows as ended
+  const now = useNow(true, CLOCK_MS);
   const done = useCallback(
     (email: string | null) => {
       setLogging(false);
@@ -80,6 +110,18 @@ export function CredentialsSection() {
     );
   if (entries === null) return <p data-testid="credentials.loading">{t('credentials.loading')}</p>;
   const stored = (kind: string) => entries.some((entry) => entry.kind === kind && entry.status === 'verified');
+  // a stored subscription token that has ended: the one control of the login reads "Log in again", the list names why
+  const ended = entries.some(
+    (entry) =>
+      entry.summary?.kind === 'claude_subscription' &&
+      entry.summary.expiresAt !== null &&
+      Date.parse(entry.summary.expiresAt) <= now,
+  );
+  const connectLabel = ended
+    ? t('credentials.claude.renew')
+    : stored('claude_subscription')
+      ? t('credentials.claude.reconnect')
+      : t('credentials.claude.connect');
   return (
     <div className="flex flex-col gap-6" data-testid="credentials.section">
       {refreshError !== null && (
@@ -87,7 +129,7 @@ export function CredentialsSection() {
           {t('credentials.load-failed', { reason: reason(refreshError) })}
         </p>
       )}
-      <CredentialList entries={entries} onChanged={load} />
+      <CredentialList entries={entries} onChanged={load} now={now} />
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
       <div className="flex flex-col gap-2" data-testid="claude">
         <h3 className="font-semibold">{t('credentials.claude.title')}</h3>
@@ -108,8 +150,9 @@ export function CredentialsSection() {
               setLogging(true);
             }}
             data-testid="claude.connect"
+            data-renew={ended}
           >
-            {stored('claude_subscription') ? t('credentials.claude.reconnect') : t('credentials.claude.connect')}
+            {connectLabel}
           </button>
         )}
         {logging && <LoginFlow automatic={stored('mailbox')} onDone={done} onClose={() => setLogging(false)} />}

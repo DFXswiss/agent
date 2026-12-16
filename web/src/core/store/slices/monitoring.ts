@@ -25,6 +25,7 @@ import {
 } from '../../monitoring/overview';
 import type { Point, HubWindow } from '../../monitoring/series';
 import type { Slice, Store } from '../store';
+import { frameOrg } from './session';
 
 export type MonitoringContext = Pick<TasksContext, 'store' | 'client' | 'now'>;
 
@@ -144,9 +145,9 @@ export async function loadOverview(context: MonitoringContext, org: string): Pro
 }
 
 export const frames = {
-  /** `{samples:[{entity_kind, entity_id, sample}]}`: newer samples into the overview of the active org. */
+  /** `{samples:[{entity_kind, entity_id, sample}]}`: newer samples into the overview of the channel's org (`frameOrg`). */
   metrics: (store: Store, data: unknown) => {
-    const org = store.getState().session.activeOrg;
+    const org = frameOrg(store.getState());
     const samples = frameSamples(data);
     if (org === null || samples.length === 0) return;
     setOrg(store, org, (entry) => {
@@ -158,9 +159,9 @@ export const frames = {
       return { ...entry, overview: applied.overview, pending, unknown: pending.length > 0 };
     });
   },
-  /** A session row after a change: the VM of that session in the overview of the active org. */
+  /** A session row after a change: the VM of that session in the overview of the channel's org (`frameOrg`). */
   session: (store: Store, data: unknown) => {
-    const org = store.getState().session.activeOrg;
+    const org = frameOrg(store.getState());
     if (org === null || !isRecord(data) || !isRecord(data.session)) return;
     const { session_id: session, vm_id: vm } = data.session;
     if (typeof session !== 'string') return;

@@ -1151,7 +1151,7 @@ ACC-FINAL checked every bullet against the code (`docs/platform/acceptance/FINAL
   ACC-FINAL: no deviation (cryptographically necessary).
 - The device list is polled every 15 s (no presence frame in 03 §5); 06 §7.3 says "appears live"; probably sufficient (agent-core: decisions/WEB-07.md #4).
   ACC-FINAL: no deviation (enrolments appear on every verified-log change; the poll is for presence).
-- `notification` frames arrive only on the active org's stream, so toasts appear only for that org; 06 §6.2 is silent (agent-core: decisions/WEB-11.md #12).
-  ACC-FINAL: no deviation (one stream per active org; other orgs reach the badge at the next `GET /v1/me`).
+- `notification` frames arrive only on the one stream of the browser, so toasts appear only for its org; 06 §6.2 is silent (agent-core: decisions/WEB-11.md #12).
+  ACC-FINAL: no deviation (one stream at a time, of the active org or, while the page "Orchestrator" shows its task, of the private org, ADR-763 §3a; other orgs reach the badge at the next `GET /v1/me`).
 - Client-side codes `request_failed`, `timeout` (for `expired`), `settings_conflict` and `ui_error` are not checked against the error catalog or 03 §11 (agent-core: decisions/WEB-09.md #3, #9; agent-core: decisions/WEB-01.md #14).
   ACC-FINAL: no deviation (these codes never cross the API).

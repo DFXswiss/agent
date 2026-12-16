@@ -24,26 +24,12 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
-- Partly measured: 5 rows.
-- Not measured: 374 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- Routes: 520 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 20 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside; #1420 adds M9).
-- Routes: 521 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 20 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 9 that held in every measured cell.
-- Partly measured: 5 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 19 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 that held in every measured cell.
-- Partly measured: 7 rows.
-- Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- Since #1395: `GET /v1/workgroups/{wg}/tasks` is the violation [V14](#v14), until then the held entry M7, because its read of a task's children had requests over 100 ms.
+- Routes: 522 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
+- Measured per request: 25 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 11 held (section [Held](#held)).
+- Partly measured: 6 rows.
+- Not measured: 370 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Since #1395: `GET /v1/workgroups/{wg}/tasks` is the violation [V15](#v15), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1395: `GET /v1/me/github-identities` holds as [M13](#m13).
-- Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
-- Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
-- Partly measured: 4 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 
 ## Violations
@@ -66,7 +52,7 @@ The runs and what else their scenes had:
 - Runs 1 to 5: the writer had 2,617,875 unread notifications, copied from the template (1,611 × 1,625; counted at 50 tasks, not printed by the runs).
 - Run 6, head 55c30f5: passed; baseline `SELECT 1` median 0.14 ms, worst 0.24 ms; 15,829 MiB; 0 notifications; every device online before every request.
 - Run 7, head 55c30f5: passed; baseline `SELECT 1` median 0.14 ms, worst 0.46 ms; 0 notifications; its database size was not kept.
-- Runs 1 to 7: one call's writes landed in objects later calls read, in the test's order (the table in the test's module docstring, since #1382's sixth round): V4 read the session V2 had just moved, V8 used the template task's queue after V6's follow-ups, V12's and V14's pages led with or were the tasks V7 had just created; those figures are no evidence for those calls, and each entry says so.
+- Runs 1 to 7: one call's writes landed in objects later calls read, in the test's order (the table in the test's module docstring, since #1382's sixth round): V4 read the session V2 had just moved, V8 used the template task's queue after V6's follow-ups, V12's and V15's pages led with or were the tasks V7 had just created; those figures are no evidence for those calls, and each entry says so.
 - Run 8, head 65aabb8: passed; baseline `SELECT 1` median 0.08 ms, worst 0.27 ms, an indexed read median 0.08 ms; 15,847 MiB; 0 notifications; every call on objects of its own, the reading calls' objects asserted as built before each request.
 - Run 9, head 65aabb8: failed (V12 over); baseline `SELECT 1` median 0.17 ms, worst 0.43 ms, an indexed read median 0.18 ms, worst 0.61 ms; 15,788 MiB; the same scene as run 8.
 - Runs 8 and 9: V7 created its tasks in a second workgroup whose only device had no sessions, a small database for its scheduler and rights reads, so they are no evidence for V7.
@@ -276,7 +262,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The one request of 100.5 ms with the course came in the third run of 3668aa3; 60 further requests with the course gave a median of 29.8 ms and a slowest of 63.3 ms (the base 26.5 and 53.4 ms), none over 100 ms: the read in the transaction took 14 to 25 ms of the slowest of them and the computation 3 to 4 ms; the cause of the one request is not examined further.
 - These figures do not touch the case of 200 subscriptions over 90 days above.
 
-### V12
+### V14
 
 - Call: `GET /v1/me/attention/summary` at the volume of `tests/platform/hub/models/test_subscription_summary_program_timing.py` named in [V11](#v11).
 - Cells over 100 ms: warm, the slowest of 20 single requests: 127.3 ms on develop 1ae552d, in the one run #1403 made there.
@@ -300,7 +286,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Not known: whether its requests over 100 ms are the code or the machine (run 9: about 88 ms of the slowest outside its statements, its machine's baseline twice run 8's; run 10: about 98 ms outside them, no statement over 14 ms); a run on a dedicated runner decides.
 - Repair: none yet.
 
-### V14
+### V15
 
 - Call: `GET /v1/workgroups/{wg}/tasks`; with `query` (`parent = <task>`) and `order=rank` it is the children of a task, the read of the task page (`limit=10`) and of its full list (`limit=200`, WM-08).
 - Cells over 100 ms: warm, the children of a task, 3 of 12,003 requests in #1395's measurement below: 232.0 ms and 115.9 ms on the page of 200, 126.0 ms on its next page.
@@ -394,30 +380,31 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The route through the in-process test client: 30 requests, median 8.5 ms, p95 10.4 ms, slowest 26.4 ms; 0 over 100 ms.
 - Its statement (`agent_hub.device.ci.task_checks`): newest page median 2.7 ms, p95 3.2 ms, slowest 3.4 ms, an older page median 2.6 ms, slowest 3.2 ms, 50 each; the plan is a bitmap AND of `event_kind_ref` and `event_task` with a top-N sort, 669 buffers.
 - Measured: 2026-12-16 by #1420, which adds the route.
-### M8
+
+### M10
 
 - Call: `PUT /v1/device/tasks/{task}/modes/{mode}/driver`, beside 202,000 ended main sessions, 220,000 delivered monitor notices and 2,000 hosted orchestrators of other users (`tests/platform/hub/modes/test_driver_timing.py`).
 - Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base 5f61542 (its merge base) and head, four rounds, 100 warm requests per path and run (a copy of `_measure` that keeps every request's duration), so 400 per path and side; p50, p95, p99 and slowest in ms; 0 of 1,600 over 100 ms.
 - A mode with a device driver (the report kept): base 13.4, 16.6, 23.8, 28.4; head 12.4, 15.1, 19.0, 69.8.
 - A mode without one (`auto_merge`): base, where it was kept, 13.5, 16.9, 31.0, 64.9; head, where it is refused `404` before any database statement (ADR-1417), 8.0, 9.0, 9.3, 12.6.
 
-### M8
+### M11
 
 - Call: `POST /v1/device/central-builds/steps` with a report that moves a build from `judge` to `fetch` (a new row and its audit row): 100 requests, median 11.6 ms, p99 17.7 ms, slowest 18.7 ms; 0 of 100 over 100 ms.
 - Volume: 200 rules with 10,000 builds in 60,000 rows (production builds a handful of rules), 1,000,000 audit rows.
 - Measured: 2026-12-16 by #1419 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/centralbuilds/test_routes_timing.py` on a work VM with 4 cores.
 
-### M9
+### M12
 
 - Call: `POST /v1/device/central-builds/reports` with a report that moves a build from `building` to `upload`: 100 requests, median 10.9 ms, p99 26.3 ms, slowest 46.8 ms; 0 of 100 over 100 ms.
-- Volume and measurement: as M8.
+- Volume and measurement: as M11.
 
 ### M13
 
 - Call: `GET /v1/me/github-identities` on the volume data set: 1,000 sequential requests, median 12.2 ms, p99 35.5 ms, slowest 61.6 ms, 0 over 100 ms, on the settled volume database.
 - Before the volume database was settled: single requests of 104.7 and 141.8 ms while a checkpoint forced by the restore ran.
 - Inside the task page's visit, beside four other reads at the hub: 27 to 58 ms in #1395's clean run, 71 ms in the volume gate's run at the head of #1395's second review round (06-web.md section 12.2a, the page is not held).
-- Three further series by the method of [V14](#v14), each the first use after a hub start: 0 of 3,000 over 100 ms, the first requests 62.5 to 86.2 ms, medians 7.3 to 9.2 ms.
+- Three further series by the method of [V15](#v15), each the first use after a hub start: 0 of 3,000 over 100 ms, the first requests 62.5 to 86.2 ms, medians 7.3 to 9.2 ms.
 - Measured: 2026-12-16 by #1395; the route is unchanged by #1395.
 
 ## Partly measured
@@ -690,8 +677,8 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/device-requests/{id}` | browser | plain | not measured |
 | GET | `/v1/device/attachments/{object}/chunks/{index}` | device | plain | open, section 5 |
 | POST | `/v1/device/auto-merge-attempts` | device | plain | not measured |
-| POST | `/v1/device/central-builds/reports` | device | plain | holds [M9](#m9) |
-| POST | `/v1/device/central-builds/steps` | device | plain | holds [M8](#m8) |
+| POST | `/v1/device/central-builds/reports` | device | plain | holds [M12](#m12) |
+| POST | `/v1/device/central-builds/steps` | device | plain | holds [M11](#m11) |
 | POST | `/v1/device/central-checks` | device | plain | not measured |
 | POST | `/v1/device/central-checks/route` | device | plain | not measured |
 | GET | `/v1/device/central-secrets` | device | plain | not measured |
@@ -758,7 +745,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/device/tasks/{task}` | device | plain | not measured |
 | GET | `/v1/device/tasks/{task}/ci` | device | plain | holds [M9](#m9) |
 | PUT | `/v1/device/tasks/{task}/modes/{mode}` | device | plain | not measured |
-| PUT | `/v1/device/tasks/{task}/modes/{mode}/driver` | device | plain | holds [M8](#m8) |
+| PUT | `/v1/device/tasks/{task}/modes/{mode}/driver` | device | plain | holds [M10](#m10) |
 | PUT | `/v1/device/tasks/{task}/monitor/check` | device | plain | not measured |
 | GET | `/v1/device/tasks/{task}/monitor/check/{version}` | device | plain | not measured |
 | PUT | `/v1/device/tasks/{task}/monitor/interval` | device | plain | not measured |
@@ -808,7 +795,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/me/approval-passkeys/register/begin` | browser | plain | not measured |
 | POST | `/v1/me/approval-passkeys/register/finish` | browser | plain | not measured |
 | DELETE | `/v1/me/approval-passkeys/{credential_id}` | browser | plain | not measured |
-| GET | `/v1/me/attention/summary` | browser | plain | violation [V12](#v12) |
+| GET | `/v1/me/attention/summary` | browser | plain | violation [V14](#v14) |
 | GET | `/v1/me/audit` | browser | plain | not measured |
 | GET | `/v1/me/bundles/recovery` | browser | plain | not measured |
 | PUT | `/v1/me/bundles/{slot}` | browser | plain | not measured |
@@ -1075,7 +1062,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | browser | plain | not measured |
-| GET | `/v1/workgroups/{wg}/tasks` | browser | plain | violation [V14](#v14) |
+| GET | `/v1/workgroups/{wg}/tasks` | browser | plain | violation [V15](#v15) |
 | POST | `/v1/workgroups/{wg}/vms/{vm}/switch` | browser | plain | not measured |
 | GET | `/v1/wraps` | browser | plain | not measured |
 | POST | `/v1/wraps` | browser | plain | open, section 5 |

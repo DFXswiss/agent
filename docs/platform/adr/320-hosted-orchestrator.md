@@ -51,8 +51,9 @@ developing itself.
 - The main navigation has the entry **Orchestrator** for every signed-in user: below Home and Tasks, in the bar on a
   phone.
   It opens `/orchestrator`, a lazily loaded page that shows the orchestrator's state as the hub computes it
-  (§1a) and then opens the orchestrator's task page on its Claude Code view (`?tab=terminal`, ADR-105; since
+  (§1a) and then shows the orchestrator's task page there, on its Claude Code view (`?tab=terminal`, ADR-105; since
   2026-12-02 the plain link of a task opens "Details").
+  The page belongs to no organization and never changes the selected one (ADR-763 §3a).
 - The page runs `core/agents/hosted.ts`: `GET /v1/me/orchestrator` names the user's hosted orchestrator (its task, the
   task's newest main session and that session's orchestrator agent).
   Without one, the browser creates it: a task in
