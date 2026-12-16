@@ -73,7 +73,8 @@ of read in `scene.py`, "The copy and how it differs"):
 - V12 and M7: `wg`'s tasks (their pages); on no rows per-task probes for each listed task (`pr_link`, `task_key`,
   `task_mode`, `monitor`, `work_log`; V12 also `task_pin`, and point lookups of `operation` and `agent`).
 - M8: its user; on no rows `host_bridge` and `host_release` per user.
-- V7: `wg` - every device of it with its sessions, its failed starts and the workgroup's VMs (the scheduler,
+- V7: `wg` - every device of it (42: the scene's two and the 40 of `scene.fleet`, which carry every session of the
+  scene, asserted) with its sessions, its failed starts and the workgroup's VMs (the scheduler,
   `agent_hub.scheduler.load.decide`), the writer's rights; on no rows 20 tables, among them ranges over the
   workgroup's VMs and the devices' failed starts and a whole-table read of `subscription_use`.
 
@@ -219,6 +220,8 @@ class Own:
     v6_task: str
     """V6's task: a template of its own, built on `other_device` before the measured template and kept out of the tail
     (a copy of another device lost its waiting prompt to the tail: `scene.py`, module docstring)."""
+    v6_session: str
+    """The live main session of V6's task: every follow-up of V6 is routed to it (`Bench.check_follow_up`)."""
     v8_task: str
     """V8's task: another template of its own on `other_device`, its live session with one waiting prompt."""
     origin_seq: int
@@ -238,6 +241,10 @@ class Declared:
     created_page: list[str]
     task_transitions: int
     """The template task's transitions: the history every task of M7's page has."""
+    state_sessions: int
+    """The sessions V1's answer lists for the built batch (`Bench.check_state`)."""
+    queue_prompts: int
+    """The prompts V3's answer lists for the template's queue (`Bench.check_queue`)."""
 
 
 def isolate(
@@ -273,6 +280,7 @@ def isolate(
     return Own(
         v2_session=str(session),
         v6_task=owned[0].task,
+        v6_session=owned[0].mains[-1],
         v8_task=owned[1].task,
         origin_seq=outbox.position(desk.scene.other_device),
     )
@@ -288,7 +296,14 @@ def declare(bench: Bench) -> Declared:
     activity = {str(task): bench.one("SELECT last_activity_at FROM hub.task WHERE id = %s", task) for task in own_tasks}
     activity_page, created_page = bench.activity_page(), bench.created_page()
     assert not set(activity) & (set(activity_page) | set(created_page)), "a writing call's task is on a read page"
+    # the answers of the built scene, read once, unmeasured: the checks compare every measured answer with them
+    state_sessions = len(bench.device_state(None).json()["sessions"])
+    queue_prompts = len(bench.queue(None).json()["prompts"])
+    assert state_sessions > 0, "V1's answer lists no session of the built batch"
+    assert queue_prompts > 0, "V3's answer lists no prompt of the template's queue"
     return Declared(
+        state_sessions=state_sessions,
+        queue_prompts=queue_prompts,
         batch=bench.batch(),
         template_prompts=bench.template_prompts(),
         live_transitions=bench.live_transitions(),
@@ -312,6 +327,8 @@ class Bench:
     """V4's session: the live main session of a copied task of the measured device's batch (no call writes it)."""
     own: Own
     """The objects of the calls that write (module docstring, "The scene of a call")."""
+    fleet: tuple[Actor, ...]
+    """The workgroup's further devices, which carry the copies from the `scene.DEVICE_TASKS`-th on (`scene.fleet`)."""
     declared: Declared | None = None
     """The state the reading calls assert before each request, taken after the scene was built (`declare`)."""
     states: Iterator[str] = field(default_factory=lambda: iter(["working", "idle"] * 1000))
@@ -326,7 +343,7 @@ class Bench:
         return self.desk.scene.writer.browser
 
     def devices(self) -> tuple[Actor, ...]:
-        return (self.desk.scene.device, self.desk.scene.other_device)
+        return (self.desk.scene.device, self.desk.scene.other_device, *self.fleet)
 
     def online(self) -> None:
         """The state every call's row assumes (module docstring, "The scene of a call"): every device of the scene
@@ -445,8 +462,9 @@ class Bench:
         return self.desk.prompt(self.desk.scene.writer, self.own.v6_task)
 
     def new_task(self, _prepared: Any) -> httpx.Response:
-        """A task of `wg`, the production-like workgroup: its scheduler and rights reads cover the scene's 1,627 tasks
-        and their live sessions. Its tasks enter V1's batch, V12's and M7's pages, so V7 is measured last (`LAST`)."""
+        """A task of `wg`, the production-like workgroup: its scheduler reads every device of `wg` (the scene's two and
+        the 40 of `fleet`) with each device's sessions, which together are every session of the scene. Its tasks enter
+        V1's batch, V12's and M7's pages, so V7 is measured last (`LAST`)."""
         return self.desk.create(self.desk.scene.writer)
 
     def waiting_prompt(self) -> str:
@@ -468,6 +486,49 @@ class Bench:
     def host(self, _prepared: Any) -> httpx.Response:
         return self.writer.get("/v1/me/host")
 
+    # --- the answers: a 200 that carries a refusal or a short answer means the measured path was not taken ---
+
+    def check_state(self, _prepared: Any, response: httpx.Response) -> None:
+        found = len(response.json()["sessions"])
+        assert found == self.expect.state_sessions, f"V1 listed {found} sessions, not the batch's"
+
+    def check_outbox(self, _prepared: Any, response: httpx.Response) -> None:
+        answers = [(item["status"], item.get("error")) for item in response.json()["results"]]
+        assert answers == [("ok", None)], f"V2's transition was not applied: {answers}"
+
+    def check_queue(self, _prepared: Any, response: httpx.Response) -> None:
+        found = len(response.json()["prompts"])
+        assert found == self.expect.queue_prompts, f"V3 listed {found} prompts, not the template's queue"
+
+    def check_session(self, _prepared: Any, response: httpx.Response) -> None:
+        assert self.live in response.text, "V4's answer does not name its session"
+
+    def check_follow_up(self, _prepared: Any, response: httpx.Response) -> None:
+        body = response.json()
+        assert "replayed" not in body, "V6's prompt was a replay"
+        assert body["session_id"] == self.own.v6_session, f"V6's prompt went to {body['session_id']}, not the live one"
+
+    def check_withdraw(self, event: Any, response: httpx.Response) -> None:
+        assert response.json()["state"] == "withdrawing", f"V8 did not withdraw from the device: {response.text}"
+        found = self.one("SELECT count(*) FROM hub.prompt_withdrawal WHERE event_id = %s", event)
+        assert found == 1, f"V8 stored {found} withdrawals of its prompt"
+
+    def check_starts(self, _prepared: Any, response: httpx.Response) -> None:
+        found = len(response.json()["tasks"])
+        assert found == STARTS_TASKS, f"V12 listed {found} tasks, not {STARTS_TASKS}"
+
+    def check_tasks(self, _prepared: Any, response: httpx.Response) -> None:
+        found = len(response.json()["tasks"])
+        assert found == WG_PAGE, f"M7 listed {found} tasks, not {WG_PAGE}"
+
+    def check_host(self, _prepared: Any, response: httpx.Response) -> None:
+        assert isinstance(response.json(), dict), "M8's answer is no object"
+
+    def check_new_task(self, _prepared: Any, response: httpx.Response) -> None:
+        body = response.json()
+        assert body["session"] is not None, "V7's task got no session: the scheduler placed nothing"
+        assert self.desk.wg in json.dumps(body["task"]), "V7's task is not in `wg`"
+
 
 @dataclass(frozen=True)
 class Call:
@@ -482,6 +543,9 @@ class Call:
     ready: Callable[[Bench], None] | None = None
     """The declared state of the call's object, restored where a shared object needs it and asserted, before each
     request, unmeasured (module docstring, the table)."""
+    check: Callable[[Bench, Any, httpx.Response], None] | None = None
+    """The answer of each request, checked after its figures are taken (unmeasured): the call took the path its row
+    measures, not a refusal or a shorter answer inside a 200 (module docstring, "The measure")."""
 
     @property
     def name(self) -> str:
@@ -489,16 +553,39 @@ class Call:
 
 
 CALLS = (
-    Call("V1", "GET", "/v1/device/state", Bench.device_state, ready=Bench.assert_batch),
-    Call("V2", "POST", "/v1/device/outbox", Bench.transition),
-    Call("V3", "GET", "/v1/tasks/{task}/queue", Bench.queue, ready=Bench.assert_template_queue),
-    Call("V4", "GET", "/v1/sessions/{session}", Bench.session, ready=Bench.assert_live),
-    Call("V6", "POST", "/v1/tasks/{task}/prompts", Bench.follow_up),
-    Call("V8", "POST", "/v1/tasks/{task}/prompts/{event}/withdraw", Bench.withdraw, Bench.waiting_prompt),
-    Call("V12", "GET", "/v1/orgs/{org}/session-starts", Bench.session_starts, ready=Bench.restore_activity),
-    Call("M7", "GET", "/v1/workgroups/{wg}/tasks", Bench.workgroup_tasks, ready=Bench.assert_created_page),
-    Call("M8", "GET", "/v1/me/host", Bench.host),
-    Call("V7", "POST", "/v1/tasks", Bench.new_task),
+    Call("V1", "GET", "/v1/device/state", Bench.device_state, ready=Bench.assert_batch, check=Bench.check_state),
+    Call("V2", "POST", "/v1/device/outbox", Bench.transition, check=Bench.check_outbox),
+    Call(
+        "V3", "GET", "/v1/tasks/{task}/queue", Bench.queue, ready=Bench.assert_template_queue, check=Bench.check_queue
+    ),
+    Call("V4", "GET", "/v1/sessions/{session}", Bench.session, ready=Bench.assert_live, check=Bench.check_session),
+    Call("V6", "POST", "/v1/tasks/{task}/prompts", Bench.follow_up, check=Bench.check_follow_up),
+    Call(
+        "V8",
+        "POST",
+        "/v1/tasks/{task}/prompts/{event}/withdraw",
+        Bench.withdraw,
+        Bench.waiting_prompt,
+        check=Bench.check_withdraw,
+    ),
+    Call(
+        "V12",
+        "GET",
+        "/v1/orgs/{org}/session-starts",
+        Bench.session_starts,
+        ready=Bench.restore_activity,
+        check=Bench.check_starts,
+    ),
+    Call(
+        "M7",
+        "GET",
+        "/v1/workgroups/{wg}/tasks",
+        Bench.workgroup_tasks,
+        ready=Bench.assert_created_page,
+        check=Bench.check_tasks,
+    ),
+    Call("M8", "GET", "/v1/me/host", Bench.host, check=Bench.check_host),
+    Call("V7", "POST", "/v1/tasks", Bench.new_task, check=Bench.check_new_task),
 )
 """The calls in the order they are measured (`measured_in_order`); V7 is the last row (`LAST`)."""
 LAST = "V7"
@@ -640,6 +727,8 @@ def measure(bench: Bench, call: Call, cold: bool, pool: ConnectionPool[Any], mon
         response = call.send(bench, prepared)
         assert response.status_code == 200, f"{call.name}: {response.status_code} {response.text[:300]}"
         cell.add(call, figures.snapshot())
+        if call.check:
+            call.check(bench, prepared, response)
     return cell
 
 
@@ -727,8 +816,9 @@ def test_every_call_holds_100_ms_at_production_volume(
     known_rows_hold()
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     desk = Desk(org_device_scene(world))
-    fleet = Fleet(world)
-    outbox = Outbox(desk, fleet)
+    outbox = Outbox(desk, Fleet(world))
+    # the workgroup's further devices, made while the scene's invites are valid (`scene.fleet`)
+    devices = scene.fleet(desk, world)
     # V6's and V8's own tasks first, so they are older than the measured template and every copy (module docstring)
     owned = (
         scene.build_template(desk, desk.scene.other_device),
@@ -738,7 +828,15 @@ def test_every_call_holds_100_ms_at_production_volume(
     clock = desk.hub.clock
     tasks = TASKS + OWNED_TEMPLATES
     with migrated_db.admin() as admin:
-        built = scene.clone(admin, template, TASKS, PAD_AUDIT, clock(), keep=tuple(t.task for t in owned))
+        built = scene.clone(
+            admin,
+            template,
+            TASKS,
+            PAD_AUDIT,
+            clock(),
+            devices=tuple(device.id for device in devices),
+            keep=tuple(t.task for t in owned),
+        )
         # the starts of the prompt routing as production's history got them (scene module docstring)
         copied = scene.starts(admin)
         backfilled = admin.execute(scene.BACKFILL).rowcount
@@ -757,10 +855,16 @@ def test_every_call_holds_100_ms_at_production_volume(
     # the copies' times reach `TASKS` seconds past the template: the measurement runs a day later, the device online
     clock.advance(timedelta(days=1).total_seconds())
     own = isolate(desk, template, owned, outbox=outbox, database=migrated_db)
+    bench = Bench(desk, outbox, template, str(live), own, devices)
     # a runner of this release announces the withdrawal of a waiting prompt on its live channel (`device.features`)
-    for device in (desk.scene.device, desk.scene.other_device):
+    for device in bench.devices():
         desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw"], device.id)
-    bench = Bench(desk, outbox, template, str(live), own)
+    # every session of the scene is on a device of `wg`, so the scheduler's reads of the workgroup (V7) see them all
+    placed = bench.one(
+        "SELECT count(*) FROM hub.session WHERE device_id IS NULL OR device_id <> ALL(%s::uuid[])",
+        [device.id for device in bench.devices()],
+    )
+    assert placed == 0, f"{placed} sessions of the scene are on no device of the workgroup"
     bench.online()
     bench.declared = declare(bench)
     monkeypatch.setattr(timing, "TIMINGS", timing.Timings())

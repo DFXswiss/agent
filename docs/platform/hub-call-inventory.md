@@ -193,7 +193,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 11 on 539a5dc: 2 of 370, 113.6 ms, 5.8 ms / 0 of 5, 70.6 ms, 3.0 ms.
 - Read on no rows in the volume test's scene: 20 tables (production has rows, how many is not known here; the list in `tests/platform/hub/volume/scene.py`).
 - Their reads are per-task probes of its new task, per-user and per-organization lookups, ranges over the workgroup's VMs (`vm`) and over the devices' failed starts (`operation`), and whole-table reads (`subscription_use` with `credential`, `price_list`), whose cost on production's rows the test does not show.
-- Measured: 2026-12-16 by #1382, the volume test runs above; runs 1 to 7 and, since #1382's seventh round, every run create the tasks in the scene's workgroup (its 1,627 tasks and their sessions on two devices), and since that round V7 is measured last, so its tasks reach no other call's object.
+- Measured: 2026-12-16 by #1382, the volume test runs above; runs 1 to 7 and, since #1382's seventh round, every run create the tasks in the scene's workgroup, and since that round V7 is measured last, so its tasks reach no other call's object.
+- The scheduler reads the workgroup's devices (`hub.wg_device`) and each device's sessions: in runs 1 to 11 the workgroup had two devices, with the sessions of 31 and 3 tasks (the other copies ran on device IDs no device row had); since #1382's Review 2 at 57c58a1 it has 42 devices, which carry every session of the scene (asserted).
 - Runs 6 and 7 are the evidence of its row in `KNOWN_OVER`: the call ran in the scene's workgroup with every device online, and the only new tasks its requests met were its own earlier ones, as in production.
 - Repair: none yet.
 

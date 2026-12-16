@@ -8,9 +8,12 @@ every ID that names no principal, org, workgroup or device is replaced by a vers
 time shifted by the copy's number of seconds (so the copies' rows interleave and lie spread over the tables as in
 production), the copies' audit rows get the chain's next sequence numbers in time order and the prompt events the
 scope's next sequence numbers. The first `DEVICE_TASKS` copies stay on the measured device (its large batch); the
-others go to one of `OTHER_DEVICES` further devices. Then `pad_audit` audit rows of other actions over the whole period,
-a vacuum with analyze (what autovacuum does after a load), and an unvacuumed tail of `TAIL` audit rows and transitions
-of live sessions of other devices (what arrives between two vacuums).
+others go in turn to `OTHER_DEVICES` further devices of the workgroup (`fleet`: org devices made, joined and assigned
+to `wg` through the hub's own helpers, online with the reported capacity before every measured request, like the
+scene's two), so the scheduler's reads of the workgroup (V7) see 42 devices with every session of the scene. Then
+`pad_audit` audit rows of other actions over the whole period, a vacuum with analyze (what autovacuum does after a
+load), and an unvacuumed tail of `TAIL` audit rows and transitions of live sessions of other devices (what arrives
+between two vacuums).
 
 The copies are written with `session_replication_role = replica` by the database's superuser, so no trigger of the
 hub runs for them (they are history, not new writes); the hub's own writes during the measurement run every trigger.
@@ -25,7 +28,8 @@ tasks on 2026-12-16):
   notification at all, so the copies have none either: production's notifications per user are unknown here, and no
   call's figure rests on a notification count.
 - Every task belongs to one owner, the writer, and one workgroup: production spreads tasks over many people and
-  workgroups, so the reads per user or workgroup (V7's scheduler, V12, M7) see all 1,625 tasks at once.
+  workgroups, so the reads per user or workgroup (V12, M7) see all 1,625 tasks at once, and V7's scheduler reads every
+  device of the one workgroup with all its sessions.
 - Tables the scene leaves empty: every call except V3 reads some, on no rows, where production has rows whose number
   is not known here (no production figures, `docs/platform/hub-call-inventory.md`). Found mechanically on 2026-12-16:
   the full statements of one warm request of every call from the hub's recording, every `hub` table they name after
@@ -65,8 +69,10 @@ tasks on 2026-12-16):
   tasks or sessions, none has fewer rows than a quarter of the template's rows times the scene's tasks.
 - The copies' audit rows, the padding (`PAD`) and the tail (`TAIL_SQL`) carry placeholder hashes (`md5` of their
   sequence numbers), not the chain of `agent_hub.audit.chain`: the audit chain of the scene does not verify.
-- The copies from the `DEVICE_TASKS`-th on run on `OTHER_DEVICES` device IDs (`pg_temp.v7('device:' || k)`) that
-  `hub.device` does not have (foreign keys are not checked under `replica`).
+- The copies from the `DEVICE_TASKS`-th on run on the `OTHER_DEVICES` devices of `fleet`, about 40 tasks each, all
+  of them online: production's number of devices per workgroup, their sessions and how many are online are not known
+  here. Up to head 57c58a1 of #1382 these copies ran on device IDs that `hub.device` and `hub.wg_device` did not
+  have, so the scheduler read only the scene's two devices (the sessions of 31 and 3 tasks).
 - The template's task gets no task key (`hub.task_key`), so no copy has one; the starts of the prompt routing
   (`hub.prompt_route_start`) are not copied but recorded as production got them (below).
 - Every copy is shifted by its number of seconds, so the 1,625 copies of one day of work start within 27 minutes of
@@ -112,7 +118,7 @@ from psycopg_pool import ConnectionPool
 import agent_hub.db
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.sessions import jobs, prompts
-from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.tasks.support import Desk
 
 MIGRATION = Path(agent_hub.db.__file__).parent / "migrations" / "20261215234412_prompt_route_start.sql"
@@ -285,12 +291,27 @@ def _literal(value: str) -> str:
     return f"'{UUID(value)}'::uuid"
 
 
-def _copied(table: str, name: str, kind: str, template: Template) -> str:
+def fleet(desk: Desk, world: World, count: int = OTHER_DEVICES) -> tuple[Actor, ...]:
+    """The further devices of the scene's workgroup (module docstring): org devices made, joined to the org and
+    assigned to `wg` through the hub's own helpers, bound to the org as the scene's two are (`owner_org`). Made right
+    after the scene, while its invites are valid (they expire with the hub's clock, which the templates move by
+    days)."""
+    made = tuple(world.device() for _ in range(count))
+    for device in made:
+        world.join(desk.scene.draft, device, wgs={desk.wg: "device"})
+    desk.execute(
+        "UPDATE hub.device SET owner_org = %s WHERE id = ANY(%s::uuid[])", desk.org, [device.id for device in made]
+    )
+    return made
+
+
+def _copied(table: str, name: str, kind: str, template: Template, devices: tuple[str, ...]) -> str:
     """The expression of one column of a copy `k` of the template row `x`."""
     if (table, name) in DEVICE_COLUMNS:
+        found = "ARRAY[" + ", ".join(_literal(device) for device in devices) + "]"
         return (
             f"CASE WHEN x.{name} IS NULL OR x.{name} <> {_literal(template.device)} OR k < {DEVICE_TASKS}"
-            f" THEN x.{name} ELSE pg_temp.v7('device:' || (k % {OTHER_DEVICES})) END"
+            f" THEN x.{name} ELSE ({found})[(k % {len(devices)}) + 1] END"
         )
     if (table, name) in SPECIAL:
         return SPECIAL[(table, name)]
@@ -315,11 +336,18 @@ def _template_rows(table: str, key: str, template: Template) -> str:
 
 
 def _copy(
-    connection: psycopg.Connection[Any], table: str, key: str, at: str, *, tasks: int, template: Template
+    connection: psycopg.Connection[Any],
+    table: str,
+    key: str,
+    at: str,
+    *,
+    tasks: int,
+    template: Template,
+    devices: tuple[str, ...],
 ) -> None:
     columns = _columns(connection, table)
     names = ", ".join(name for name, _kind in columns)
-    select = ", ".join(f"{_copied(table, name, kind, template)} AS {name}" for name, kind in columns)
+    select = ", ".join(f"{_copied(table, name, kind, template, devices)} AS {name}" for name, kind in columns)
     source = f"FROM hub.{table} x, generate_series(1, {tasks - 1}) k WHERE {_template_rows(table, key, template)}"
     if table == "audit":
         connection.execute(f"CREATE TEMPORARY TABLE staged AS SELECT {select}, x.seq AS old_seq, k {source}")
@@ -403,10 +431,13 @@ def clone(
     pad_audit: int,
     now: Any,
     *,
+    devices: tuple[str, ...],
     keep: tuple[str, ...] = (),
 ) -> dict[str, float]:
     """Copy the template to `tasks` tasks and pad the audit (module docstring), as the database's superuser `admin`
-    (autocommit); the seconds of each step. The tail's transitions leave the tasks `keep` names alone."""
+    (autocommit); the seconds of each step. The copies from the `DEVICE_TASKS`-th on run on `devices` in turn (the
+    workgroup's further devices, `fleet`). The tail's transitions leave the tasks `keep` names alone."""
+    assert devices, "the copies need the workgroup's further devices (`fleet`)"
     seconds: dict[str, float] = {}
     params = {
         "device": template.device,
@@ -426,7 +457,7 @@ def clone(
     admin.execute("CREATE INDEX ON shared (id)")
     for table, key, at in CLONED:
         started = time.monotonic()
-        _copy(admin, table, key, at, tasks=tasks, template=template)
+        _copy(admin, table, key, at, tasks=tasks, template=template, devices=devices)
         seconds[table] = time.monotonic() - started
     started = time.monotonic()
     admin.execute(
