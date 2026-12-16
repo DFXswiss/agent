@@ -1189,7 +1189,9 @@ def register(
             **_requested(connection, task, parent, request),
             device=device_of_child,
         )
-        if device_of_child is not None
+        # only for the decision written: a hand-over the hub could not route was accepted when the child's device was
+        # chosen and is written `rejected` with `params_lost` (step 5), and then no child exists
+        if device_of_child is not None and state == "accepted"
         else None
     )
     announced_now = features_of(connection, device)  # one statement for every feature flag of the answer
