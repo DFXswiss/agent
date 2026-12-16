@@ -3,7 +3,8 @@ at a volume like production's - `GET /v1/me/subscriptions/summary` (without a co
 24 hours in its variant) and `GET /v1/me/attention/summary` (the tile "Needs a decision"), both of which read the
 caller's own subscription login of the second agent program while `multi_agent` is on
 (`agent_hub.subscriptions.summary.program_rows`) - and so do that read's own statements (`store.family_records`, one
-joined read of the records and their readings, and `program_rows` with the limits of the family's key).
+joined read of the records and their readings, the hub's verdict of the record, `verdict.verdicts`, and `program_rows`
+with that verdict and the limits of the family's key).
 
 The volume is the one of `test_program_limits_timing.volume` (many sessions of many owners, most of them ended, a long
 log of decisions, limits and observations, the history under the writer's keys of both programs) plus stored records of
@@ -11,12 +12,12 @@ other owners of both programs (`hub.credential`), a reading kept for each of the
 writer's own records of both programs with their readings. It is an estimate of production's: no production row was
 read.
 
-The "before" figures of ADR-1191 section 6 are taken by this same test on `develop`'s source: a worktree of `develop`
-with this file, `test_subscription_summary_program.py`, `test_subscription_summary.py`, `test_program_limits.py` and
-`test_program_limits_timing.py` copied in, run with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`) - the same volume, `TRIES`,
-client and bound. The writer's reading of the second program is written into `hub.subscription_quota` directly, so the
-volume is the same on a source without the stored reading of the second program; the statements of this change's own
-calls are left out there (`_after_only`). CI never sets the variable."""
+The "before" figures of ADR-1191 section 6 are taken by this same test on the source of the pull request's base (the
+branch of the stored reading of the second program): a worktree of the base with this file and
+`test_subscription_summary_program.py` copied in, run with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`) - the same volume,
+`TRIES`, client and bound. The writer's reading of the second program is written into `hub.subscription_quota`
+directly, so the volume is the same on every source; the statements of this change's own calls are left out there
+(`_after_only`). CI never sets the variable."""
 
 from __future__ import annotations
 
@@ -32,8 +33,10 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
+from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import store, summary
+from agent_hub.subscriptions import verdict as verdict_rule
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_program_limits import FAMILY, _pinned
 from tests.platform.hub.models.test_program_limits_timing import (
@@ -143,12 +146,23 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
 
 
 def _after_only(keys: Keys) -> dict[str, float]:
-    """The figures of this change's own statements: the joined read of the records and readings and the rows."""
+    """The figures of this change's own statements: the joined read of the records and readings, the hub's verdict of
+    the second program's record (`verdict_rule.verdicts`, the rule of the first program's records) and the rows, which
+    read both."""
     writer = UUID(keys.bill.scene.writer.id)
     now = keys.hub.clock()
     with keys.hub.pool.connection() as connection:
-        assert [str(item.identity.id) for item in store.family_records(connection, writer)] == [PROGRAM]
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        found = store.family_records(connection, writer)
+        assert [str(item.identity.id) for item in found] == [PROGRAM]
+        identities = [item.identity for item in found]
+        # the record is signed under the writer's `CK` epoch: the rows the routes read verify it
+        [row] = summary.program_rows(connection, writer, now, platform)
+        assert row.verdict == verdict_rule.VERIFIED
         return {
             "store.family_records": _slowest(lambda: store.family_records(connection, writer)),
-            "summary.program_rows": _slowest(lambda: summary.program_rows(connection, writer, now)),
+            "verdict.verdicts (the second program's record)": _slowest(
+                lambda: verdict_rule.verdicts(connection, writer, identities, platform)
+            ),
+            "summary.program_rows": _slowest(lambda: summary.program_rows(connection, writer, now, platform)),
         }

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { formatTime } from '../../../src/core/encoding/time';
 import { HubError } from '../../../src/core/net/signedFetch';
-import type { SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
+import { programRow, type SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import {
   centred,
   entries,
@@ -798,6 +798,19 @@ describe('what the page shows', () => {
       answer(NOW, variant(NOW, [programAccount(null, { measured_at: null, state: null, figure: null })])),
     );
     expect(entries([], unread.general!).get(PROGRAM)!.row.reading).toBeNull();
+  });
+
+  it('shows a login of the second program the hub does not verify as not verifiable and nothing else', () => {
+    // the hub's verdict (the rule of the first program's records): no state, no figure, no need
+    const found = parseSummary(
+      answer(NOW, variant(NOW, [programAccount(null, { verdict: 'unverifiable', state: null, figure: null })])),
+    );
+    const login = found.general!.accounts[0]!.program!;
+    expect(login.verified).toBe(false);
+    const shown = entries([], found.general!).get(PROGRAM)!.row;
+    expect(shown).toMatchObject({ source: 'program', status: 'unverifiable', use: null, need: null });
+    // a need is never shown for it, whatever it is handed
+    expect(programRow({ ...login, need: { cause: 'unreadable', blocker: 'manual', since: NOW } }).need).toBeNull();
   });
 
   it('asks for the second program\'s login by the hub\'s need, also on "Needs your decision"', () => {

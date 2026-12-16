@@ -16,6 +16,7 @@ fixture whole); `AGENT_WRITE_FIXTURES=1` writes it again.
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
@@ -23,14 +24,18 @@ from typing import Any
 import pytest
 
 from agent_hub.attention import routes as attention_routes
-from agent_hub.crypto.encoding import format_time
+from agent_hub.credentials.records import SUBSCRIPTION
+from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.models import limits
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import routes as subscription_routes
+from agent_hub.subscriptions import verdict
+from agent_hub.subscriptions.store import FAMILY_KINDS
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_program_limits import FAMILY
-from tests.platform.hub.models.test_subscription_summary import FIXTURES, PRIMARY, _fixture, _limit, _record
+from tests.platform.hub.models.test_subscription_summary import FIXTURES, PRIMARY, _epoch, _fixture, _limit, _record
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.usage.support import window
 
@@ -48,16 +53,30 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-def _program_record(keys: Keys) -> None:
-    """The writer's own subscription login of the second program, stored now (the central form is not opened here)."""
+KIND = f"{FAMILY}_subscription"
+
+
+def _program_record(keys: Keys, *, forged: bool = False) -> None:
+    """The writer's own subscription login of the second program, sealed under the writer's `CK` epoch 1 and signed by
+    the writer's identity, as the hub stores such a record (`agent_hub.crypto.credential`, the same form as the first
+    program's records, `_record`); `forged`: its signature does not verify (the hub's verdict `unverifiable`)."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    _epoch(meter, writer)
+    fields = credential_format.new_header(
+        id=PROGRAM, owner=writer.id, kind=KIND, version=1, epoch=1, author=writer.id, ts=format_time(keys.hub.clock())
+    )
+    sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", writer.identity.sig)
+    sig = secrets.token_bytes(64) if forged else b64u_decode(str(sealed["sig"]))
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, true)",
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, %s, true)",
         PROGRAM,
-        keys.bill.scene.writer.id,
-        f"{FAMILY}_subscription",
-        b"ct",
-        bytes(64),
+        writer.id,
+        KIND,
+        canonical(sealed["header"]).decode("ascii"),
+        b64u_decode(str(sealed["ct"])),
+        sig,
         keys.hub.clock(),
         keys.hub.clock(),
     )
@@ -78,14 +97,14 @@ def _program_reading(keys: Keys, *windows: Json, unavailable: bool = False) -> s
     return str(fetched)
 
 
-def _scene(keys: Keys, *, reading: bool = True) -> dict[str, str]:
+def _scene(keys: Keys, *, reading: bool = True, forged: bool = False) -> dict[str, str]:
     """The writer's first program's own subscription (the primary record) read at 10 % and 30 %, and the second
     program's login read at 40 % and 20 % (`reading`), each reset in the future: the time of that reading
     (`fetched`) and of the reset of the 5 hours (`later`)."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     _record(meter, writer, PRIMARY, primary=True)
-    _program_record(keys)
+    _program_record(keys, forged=forged)
     clock = keys.hub.clock()
     later, week = (format_time(clock + timedelta(hours=hours)) for hours in (2, 72))
     assert meter.quota(writer.id, window("five_hour", 10, later), window("seven_day", 30, week)) == ("ok", None)
@@ -214,6 +233,41 @@ def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(ke
     assert program["program"] == {"need": {"cause": "unreadable", "blocker": "manual", "since": fetched}}
     assert answer["owner_requests"] == {"count": 1, "subscriptions": [PROGRAM]}
     assert _requests(writer) == 1
+
+
+def test_a_record_of_the_second_program_that_does_not_verify_is_in_no_figure_and_never_usable(keys: Keys) -> None:
+    """ADR-082 section 9.14, the rule of the first program's records (`agent_hub.subscriptions.verdict`): the second
+    program's login is sealed under the owner's `CK` like them, so the hub judges it the same way. One whose stored
+    signature does not verify is `unverifiable`: no state, release, figure or need, left out of every headline and
+    line, counted as `unverifiable`, and it asks nobody - also with a reading and while its key is blocked."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    _scene(keys, forged=True)
+    _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", keys.hub.clock() - timedelta(minutes=3))
+    answer = _answer(writer)
+    for variant in ("general", "fable"):
+        program = _rows(answer, variant)[PROGRAM]
+        assert (program["source"], program["verdict"]) == ("program", "unverifiable")
+        assert (program["state"], program["release"], program["figure"]) == (None, None, None)
+        assert program["program"] == {"need": None}
+        [workspace] = answer[variant]["sections"]
+        assert [part for part in workspace["subscriptions"] if part["key"] == PROGRAM] == [
+            {"key": PROGRAM, "free_percent": None, "left": "unverifiable"}
+        ]
+        [group] = [group for group in workspace["groups"] if group["provider"] == FAMILY]
+        assert (group["headline"], group["counted"], group["usable"], group["unverifiable"]) == (None, 0, 0, 1)
+        # the section counts only the first program's row
+        assert (workspace["counted"], workspace["usable"], workspace["headline"]["accounts"]) == (1, 1, 1)
+        # a line only for the providers of the rows that verify (`lines_of`)
+        assert [line["provider"] for line in answer[variant]["preview"]["lines"]] == ["claude"]
+    assert answer["owner_requests"] == {"count": 0, "subscriptions": []}
+    assert _requests(writer) == 0
+
+
+def test_the_verdict_judges_the_kinds_of_both_programs_own_subscriptions() -> None:
+    """The kinds the verdict rule judges are the first program's subscription and every family's own login the summary
+    reads (`store.FAMILY_KINDS`), so no row of `program_rows` escapes the rule."""
+    assert frozenset({SUBSCRIPTION, *FAMILY_KINDS.values()}) == verdict.KINDS
 
 
 def test_with_multi_agent_off_nothing_of_the_second_program_shows(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

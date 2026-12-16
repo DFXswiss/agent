@@ -178,13 +178,15 @@ def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def _name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
     """The name of a subscription as the page names it: a token file by its label, a record by its name, one that does
     not verify never by what it claims, one of another owner (ADR-703) by its label of `subscriptions list`, never
-    by its owner, the user's own login of the second agent program by its provider (its record is sealed to the
-    central executor, `rowName` of the page)."""
+    by its owner, the user's own login of the second agent program by its provider (its record is sealed under the
+    owner's `CK` like the first program's, and `subscriptions list` does not open it; `rowName` of the page)."""
     if item["source"] == "operator":
         return str(item["key"]).removeprefix("operator:")
     if item["source"] == SHARED:
         return shared_label(str(item["key"]))
     if item["source"] == PROGRAM:
+        if item["verdict"] == "unverifiable":
+            return "not verifiable"
         return f"Your {PROVIDER_NAMES.get(item['provider'], item['provider'])} subscription"
     entry = entries.get(item["key"], {})
     if item["verdict"] == "unverifiable" or entry.get("status") == "unverifiable":

@@ -1277,7 +1277,7 @@ PROGRAM = "program"
 """The source of the owner's own subscription login of the second agent program (`program_rows`)."""
 
 
-def program_rows(connection: Connection, user: UUID, now: datetime) -> list[Row]:
+def program_rows(connection: Connection, user: UUID, now: datetime, platform: PlatformState | None) -> list[Row]:
     """The rows of the caller's own subscription logins of the second agent program, while the switch `multi_agent`
     is on (the caller of `read` decides; module docstring): one per family (`store.family_records`, its record and
     the newest reading the hub keeps of it in `subscription_quota`), by the record's ID, provider its family, category
@@ -1285,31 +1285,35 @@ def program_rows(connection: Connection, user: UUID, now: datetime) -> list[Row]
     a further subscription over that reading with the limit the hub keeps under the family's own key
     (`limits.own_key(user, family)`, `own:<family>:<owner>`; `quotas.further_state`, the state the family's own step of
     the decision reads, `agent_hub.models.access.program_step`), so a block of it is the block of that key; its need is
-    `store.need_of` of that block and reading, and it asks the caller to act as an own record does. Its verdict is
-    `verified`: the hub stores such a record only after it checked its form, its author's signature and its recipients
-    (`agent_hub.model_credentials.store.put`, the form sealed to the central executor), and the rule of the first
-    program's records (`verdict_rule`: the owner's `CK` epoch) does not apply to that form. One read of the records,
-    one of the limits."""
+    `store.need_of` of that block and reading, and it asks the caller to act as an own record does. Its verdict is the
+    one rule of the first program's own record (`verdict_rule.verdicts`, `platform` the verified platform state): the
+    record is sealed under the owner's `CK` like the first program's (`agent_hub.crypto.credential.KINDS`), so its
+    stored header, author key, signature and `CK` epoch are checked the same way; one that does not verify is
+    `unverifiable` - no state, no need, in no figure and never usable, as `_records` treats such a record. One read of
+    the records, one of the verdicts, one of the limits."""
     found = family_records(connection, user)
     if not found:
         return []
+    verdicts = verdict_rule.verdicts(connection, user, [item.identity for item in found], platform)
     keys = {item.family: limits.own_key(user, item.family) for item in found}
     active = limits.active(connection, list(keys.values()), now)
     rows = []
     for item in found:
+        verdict = verdicts.get(item.identity.id, UNVERIFIABLE)
+        known = verdict == VERIFIED
         held = active.get(keys[item.family], [])
         limit = limits.state(held)
         windows = None if item.reading is None else item.reading["windows"]
-        wanted = need_of(None, item.reading, blocked_since(held))
+        wanted = need_of(None, item.reading, blocked_since(held)) if known else None
         rows.append(
             Row(
                 key=str(item.identity.id),
                 source=PROGRAM,
                 category=WORKSPACE,
-                verdict=VERIFIED,
+                verdict=verdict,
                 reading=reading_of(item.reading),
-                usage=usage_of(further_state(windows, now, limit)),
-                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True),
+                usage=usage_of(further_state(windows, now, limit)) if known else None,
+                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True) if known else None,
                 fable_windows=None,
                 name=None,
                 entry=None,
@@ -1535,7 +1539,7 @@ def read(
         _records(connection, user, query, now, platform),
         _files(connection, orgs, now),
         shared_rows(connection, usable, now, platform),
-        program_rows(connection, user, now) if programs else (),
+        program_rows(connection, user, now, platform) if programs else (),
     )
     if query.span is None:
         return Inputs(rows)
@@ -1569,7 +1573,7 @@ def owner_requests(
     (`owner_keys`) - and the subscriptions of other owners are not read: they never ask the caller."""
     records = _records(connection, user, Query({}, None), now, platform)
     files = _files(connection, _granted(connection, user, platform), now)
-    own = program_rows(connection, user, now) if programs else ()
+    own = program_rows(connection, user, now, platform) if programs else ()
     return len(owner_keys(subscription_rows(records, files, programs=own)))
 
 

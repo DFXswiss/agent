@@ -490,13 +490,17 @@ export interface ProgramLogin {
   readonly unreadable: boolean;
   /** What it needs (the hub's `need`), null when nothing. */
   readonly need: Need | null;
+  /** The hub's verdict of its stored record verifies it (`verified`, the rule of the first program's records). */
+  readonly verified: boolean;
 }
 
 /** The row of the user's own subscription login of the second agent program (shown only while the hub has
  *  `multi_agent` on: the hub names it only then), from the summary as a token file's row comes from its entry
  *  (`operatorRow`): its own subscription like the first program's primary record - used by the user's own sessions
- *  only, its status from the hub's need -; its figures are the summary's. Its record is sealed to the central executor,
- *  so the browser opens nothing of it: no name, no address. */
+ *  only, its status from the hub's need -; its figures are the summary's. Its record is sealed under the owner's `CK`
+ *  like the first program's and is managed on "Model access", so this page opens nothing of it: no name, no address.
+ *  One the hub does not verify is "not verifiable" and nothing else (ADR-082 section 9.14), as a record of the first
+ *  program that does not verify. */
 export function programRow(login: ProgramLogin): SubscriptionRow {
   return {
     key: login.key,
@@ -506,16 +510,16 @@ export function programRow(login: ProgramLogin): SubscriptionRow {
     name: null,
     note: null,
     email: null,
-    status: login.need !== null ? needStatus(login.need) : 'measured',
+    status: !login.verified ? 'unverifiable' : login.need !== null ? needStatus(login.need) : 'measured',
     code: null,
-    use: 'own',
+    use: login.verified ? 'own' : null,
     state: null,
     reading:
       login.measuredAt === null
         ? null
         : { fetchedAt: login.measuredAt, deviceId: null, unreadable: login.unreadable, windows: [] },
     changedAt: null,
-    need: login.need,
+    need: login.verified ? login.need : null,
     mailbox: false,
   };
 }

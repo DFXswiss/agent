@@ -720,8 +720,10 @@ def test_the_entries_without_a_name_or_with_their_address() -> None:
 
 def test_the_second_programs_own_login_is_named_by_its_provider_as_the_page_names_it() -> None:
     """The user's own subscription login of the second agent program (source `program`, while the hub has
-    `multi_agent` on) is sealed to the central executor: the tool names it by its provider, as the page does
-    (`rowName`), never "unnamed"; a provider the tool does not know names itself."""
+    `multi_agent` on) is sealed under the owner's `CK` like the first program's, and the tool does not open it: it
+    names it by its provider, as the page does (`rowName`), never "unnamed"; a provider the tool does not know names
+    itself; one the hub does not verify is never named by what it claims."""
     item: dict[str, Any] = {"key": POOL, "source": "program", "provider": "openai", "verdict": "verified"}
     assert subsummary._name(item, {}) == "Your ChatGPT subscription"
     assert subsummary._name({**item, "provider": "other"}, {}) == "Your other subscription"
+    assert subsummary._name({**item, "verdict": "unverifiable"}, {}) == "not verifiable"

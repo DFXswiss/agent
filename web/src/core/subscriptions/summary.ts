@@ -424,7 +424,16 @@ export function parseAccount(value: unknown): Account | null {
   const wanted = source === 'program' ? programNeed(value.program) : null;
   if (wanted === undefined || (source !== 'program' && value.program !== undefined)) return null;
   const program =
-    source === 'program' ? { key: value.key, provider, measuredAt, unreadable: value.unreadable, need: wanted } : null;
+    source === 'program'
+      ? {
+          key: value.key,
+          provider,
+          measuredAt,
+          unreadable: value.unreadable,
+          need: wanted,
+          verified: verdict === 'verified',
+        }
+      : null;
   return {
     key: value.key,
     source: source as Account['source'],

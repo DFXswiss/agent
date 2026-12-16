@@ -976,9 +976,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      While the hub has `multi_agent` on, the summary also names the user's own subscription login of the second agent
      program (source `program`): the page shows it with the components of every other row (`programRow` from the
      summary, as a token file's row comes from its entry), named by its provider's name ("Your <provider> subscription",
-     its record is sealed to the central executor), with its figure, its windows and its block in a group and a line of its own,
-     its login on "Model access" (`/subscriptions/access`) when its need asks for one; the hub names none while the
-     switch is off, so the page shows none.
+     its record is sealed under the owner's `CK` like the first program's and is managed on "Model access", so this page
+     opens nothing of it), with its figure, its windows and its block in a group and a line of its own, its login on
+     "Model access" (`/subscriptions/access`) when its need asks for one, and "not verifiable" when the hub's verdict
+     does not verify it; the hub names none while the switch is off, so the page shows none.
      Every account names the source of its
      reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
      minutes is marked old.

@@ -65,8 +65,9 @@ export function useTexts() {
     const owner = owners.get(row.key);
     return owner === undefined ? t('subscriptions.shared.name') : t('subusage.foreign', { name: owner });
   };
-  // the second agent program's own login is sealed to the central executor: the page names it by its provider
-  // ("Your ChatGPT subscription"), never by what only the record holds
+  // the second agent program's own login is sealed under the owner's `CK` like the first program's and managed on
+  // "Model access": this page opens nothing of it and names it by its provider ("Your ChatGPT subscription"); one the
+  // hub does not verify is "not verifiable" like every such record
   const rowName = (row: SubscriptionRow): string =>
     unverifiable(row)
       ? t('subscriptions.unverifiable.name')
