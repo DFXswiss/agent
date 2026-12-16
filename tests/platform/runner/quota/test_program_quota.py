@@ -11,7 +11,9 @@ client's HTTP level (`CredHub` of the credentials kit).
 from __future__ import annotations
 
 import asyncio
+import platform
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -272,7 +274,6 @@ def test_only_a_real_refusal_is_a_refused_login(answer: httpx.Response, refused:
 def test_the_user_agent_is_the_pinned_clients() -> None:
     """The pinned version is the one the images install (`images/versions.json`), in the client's form."""
     import json  # noqa: PLC0415
-    from pathlib import Path  # noqa: PLC0415
 
     versions = json.loads((Path(__file__).resolve().parents[4] / "images" / "versions.json").read_text("utf-8"))
     assert versions["codex"] == PROGRAM_VERSION
@@ -280,6 +281,63 @@ def test_the_user_agent_is_the_pinned_clients() -> None:
     assert found.startswith(f"codex_cli_rs/{PROGRAM_VERSION} (")
     assert found.endswith(") unknown")
     assert "; " in found
+
+
+@pytest.mark.parametrize(
+    ("release", "expected"),
+    [
+        ('NAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\nID_LIKE=debian\n', "Ubuntu 24.4.0"),
+        (
+            'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nNAME="Debian GNU/Linux"\nVERSION_ID="12"\nID=debian\n',
+            "Debian 12.0.0",
+        ),
+        ("ID=fedora\nVERSION_ID=41\n", "Fedora 41.0.0"),
+        ("ID=ubuntu\n", "Ubuntu Unknown"),
+        ("ID=somethingelse\nVERSION_ID=3\n", "Linux Unknown"),
+        (None, "Linux Unknown"),
+    ],
+    ids=["ubuntu", "debian", "fedora", "no-version", "unknown-distribution", "no-os-release"],
+)
+def test_on_linux_the_user_agent_names_the_distribution_as_the_client_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, release: str | None, expected: str
+) -> None:
+    """The pinned client fills the system part from `os_info` (`default_client.rs` lines 162-163): on Linux the
+    distribution of `/etc/os-release` by its `ID` and its `VERSION_ID` as a semantic version, else `Linux Unknown`
+    (`os_info` 3.14.0: `Type::Linux` with `Version::Unknown`)."""
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(platform, "release", lambda: "6.8.0-147-generic")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    path = tmp_path / "os-release"
+    if release is not None:
+        path.write_text(release, encoding="utf-8")
+    assert program_quota.os_part(path) == expected
+    assert program_quota.user_agent(path) == f"codex_cli_rs/{PROGRAM_VERSION} ({expected}; aarch64) unknown"
+    assert "6.8.0" not in program_quota.user_agent(path)  # never the kernel release
+
+
+def test_on_macos_the_user_agent_is_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(platform, "mac_ver", lambda: ("15.2", ("", "", ""), "arm64"))
+    monkeypatch.setattr(platform, "machine", lambda: "arm64")
+    (tmp_path / "os-release").write_text("ID=ubuntu\nVERSION_ID=24.04\n", encoding="utf-8")  # never read on macOS
+    found = program_quota.user_agent(tmp_path / "os-release")
+    assert found == f"codex_cli_rs/{PROGRAM_VERSION} (Mac OS 15.2; arm64) unknown"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", "Unknown"),
+        ("24.04", "24.4.0"),
+        ("12", "12.0.0"),
+        ("1.2.3", "1.2.3"),
+        ("1.2.", "1.2.0"),
+        ("1.2.3.4", "1.2.3.4"),
+        ("rolling", "rolling"),
+    ],
+)
+def test_the_version_is_shown_as_the_clients_os_info_shows_it(text: str, expected: str) -> None:
+    assert program_quota.os_version(text) == expected
 
 
 def test_a_refusal_holds_a_day_for_the_same_version(store_dsn: str) -> None:

@@ -57,7 +57,7 @@ def _reading(keys: Keys, *windows: dict[str, Any], unavailable: bool = False, se
 
 
 def _first_windows(keys: Keys) -> list[tuple[Any, ...]]:
-    return keys.rows("SELECT \"window\" FROM hub.quota_snapshot WHERE owner_id = %s", keys.bill.scene.writer.id)
+    return keys.rows('SELECT "window" FROM hub.quota_snapshot WHERE owner_id = %s', keys.bill.scene.writer.id)
 
 
 @pytest.mark.parametrize(
