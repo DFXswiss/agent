@@ -67,12 +67,13 @@ def test_a_configuration_with_build_rules_starts_with_the_warning(
     rules = [{"branch": "develop", "image": "example-org/example-api", "tag": "beta"}]
     path = write_config(tmp_path / "ci.json", app={"key_file": "/nonexistent/app.pem"})
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["repositories"][0].update({"builds": rules, "build_cpus": 8})
+    data["repositories"][0].update({"builds": rules, "build_cpus": 8, "size": "large"})
     data["registries"] = {REGISTRY: {"credential_file": str(TOKEN_FILE)}}
     path.write_text(json.dumps(data), encoding="utf-8")
     assert main(["--config", str(path)]) == 2  # not set up: it stops after the warnings
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == f"ci.build_rules_ignored ({BUILD_RULE_HINT})"
+    assert lines[0].startswith("agent-ci: warning: configuration /repositories/0/size ignored")
+    assert lines[1] == f"ci.build_rules_ignored ({BUILD_RULE_HINT})"
     plain = write_config(tmp_path / "plain.json", app={"key_file": "/nonexistent/app.pem"})
     assert main(["--config", str(plain)]) == 2
     assert "ci.build_rules_ignored" not in capsys.readouterr().out
