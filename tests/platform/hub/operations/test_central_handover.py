@@ -271,6 +271,39 @@ def test_a_lost_hand_over_releases_its_review_claim(scene: Scene, ops: Ops) -> N
     assert ops.desk.rows(released, again) == [(False,)]  # the new attempt holds the review
 
 
+def children(ops: Ops, session: str) -> int:
+    """The child sessions of `session`."""
+    return int(ops.desk.rows("SELECT count(*) FROM hub.session WHERE parent_session_id = %s", session)[0][0])
+
+
+def test_a_lost_hand_over_of_a_subagent_request_creates_no_child(scene: Scene, ops: Ops) -> None:
+    """The child's device is chosen while the decision is still `accepted`; the routing then writes it `rejected` with
+    `params_lost` (step 5), and only the decision written counts: no child session exists. Without the hand-over the
+    same session's request is accepted with its child, so the device was chosen in the lost case as well."""
+    session = scene.session()
+    operation = new_id()
+    body = scene.registration(session, operation, "subagent.request")
+    assert ops.register(body, scene.device).json() == {"state": "rejected", "error_code": store.LOST}
+    lost(ops, operation)
+    assert children(ops, session) == 0
+    answer = scene.register(session, new_id(), "subagent.request", handed=False)
+    assert (answer["state"], "child_session_id" in answer) == ("accepted", True), answer
+    assert children(ops, session) == 1
+
+
+def test_a_lost_hand_over_of_a_person_request_captures_no_task(scene: Scene, ops: Ops) -> None:
+    """The other registration that creates something: a `person.request` whose hand-over is lost captures no task."""
+    session = scene.session()
+    operation, task = new_id(), new_id()
+    body = scene.registration(session, operation, "person.request")
+    meta = ops.scene.wg_event(scene.device, "task.meta", task=task)
+    body["person_request"] = {"task_id": task, "assignee_id": ops.scene.admin.id, "meta_event": meta}
+    assert ops.register(body, scene.device).json() == {"state": "rejected", "error_code": store.LOST}
+    lost(ops, operation)
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE request_operation_id = %s", operation) == [(0,)]
+
+
 @pytest.mark.parametrize(
     "change",
     [
