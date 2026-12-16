@@ -294,6 +294,20 @@ def test_the_hubs_refusals(refusal: PlatformError, expected: tuple[str, Any]) ->
     assert _refused(lambda: sprints.sprint_start(hub, ORG, SPRINT, start="2026-12-14", end="2026-12-27")) == expected  # type: ignore[arg-type]
 
 
+def test_a_full_sprint_names_the_hubs_bound() -> None:
+    """The tool keeps no copy of the capacity: the refusal names the `limit` the hub sends, and none for an answer
+    without one."""
+    for quota, limit in (
+        ({"scope": "sprint", "limit": 100, "used": 101}, 100),
+        ({"scope": "sprint", "limit": "x"}, None),
+    ):
+        hub = Hub({"POST /v1/orgs/": _hub_refusal("quota_exceeded", 413, quota=quota)})
+        with pytest.raises(PlatformError) as refused:
+            sprints.sprint_start(hub, ORG, SPRINT, start="2026-12-14", end="2026-12-27")  # type: ignore[arg-type]
+        assert refused.value.to_json()["limit"] == limit
+        assert "`limit`" in refused.value.to_json()["next"]
+
+
 @pytest.mark.parametrize(
     ("refusal", "expected"),
     [

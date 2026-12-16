@@ -101,7 +101,11 @@ def refused(error: PlatformError, reasons: Sequence[str] = tuple(SPRINT_REASONS)
     code, detail = error.fields.get("hub_error"), error.detail
     quota = detail.get("quota")
     if code == "quota_exceeded" and isinstance(quota, dict) and quota.get("scope") == "sprint":
-        return PlatformError("hub_refused", hub_error=code, status=413, reason="sprint_full")
+        # the hub names its bound (`agent_hub.workplan.store.CAPACITY`); this tool keeps no copy of it
+        limit = quota.get("limit")
+        return PlatformError(
+            "hub_refused", hub_error=code, status=413, reason="sprint_full", limit=limit if isinstance(limit, int) else None
+        )
     reason = detail.get("reason")
     if code == "conflict" and isinstance(reason, str) and reason in reasons:
         return PlatformError("hub_refused", hub_error=code, status=409, reason=SPRINT_REASONS[reason])

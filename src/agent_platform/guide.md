@@ -778,7 +778,8 @@ agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>
 # board archive / board save --mode kanban refused with reason sprint_tasks: archive some planned sprints first
 ```
 
-A sprint holds at most 100 tasks, so every act on a sprint answers quickly.
+A sprint holds a bounded number of tasks, so every act on a sprint answers quickly; a refusal names the bound
+(`limit`).
 
 `task show` prints the fields of the task's topic and its labels.
 Field names, values, label and view names are

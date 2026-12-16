@@ -898,12 +898,26 @@ routes, commands and options, tests.
   A board has at most one active sprint (`409 conflict`, `sprint_active`; the unique index `sprint_active`).
   Days are UTC days, both or neither, at most 366 days, required for an active or closed sprint; a sprint is started
   with its days, also an empty one.
-  Bounds: 20 planned and active and 2000 sprints per board (`413`, scope `board`), 100 tasks per sprint (scope
-  `sprint`), so that an act which moves a sprint's tasks answers within 100 ms (rule E-87).
+  Bounds: 20 planned and active and 2000 sprints per board (`413`, scope `board`), and the capacity bound of a sprint
+  that the decision above names without a number: 100 tasks, every task of a unit counted (`413`, scope `sprint`;
+  `agent_hub.workplan.store.CAPACITY`, the one constant).
+- **Deviation, and why** (open for the owner as D-906-13): the capacity is 100 because completing or archiving a
+  sprint moves every open task of it in one request, and every moved task costs a row update with its history, an
+  audit row (invariant 5) and a frame - about 0.6 ms each at a volume like production's: 1,000 tasks took 1,755.8 ms
+  (687.3 ms with one audit append for all), above rule E-87's 100 ms; 100 tasks take 75 ms.
+  For the same reason a board changes its mode to `kanban` or is archived only while its planned sprints hold at most
+  100 tasks together (`409 conflict`, `sprint_tasks`: archive some of them first, each an act of its own) - a refusal
+  the decision above does not name, which says only that a board does so without an active sprint.
+  The alternative is a completion as a job: the act closes the sprint and a job moves its tasks in batches of 100,
+  which would lift both bounds but leaves the sprint's tasks in a closed sprint until the job ran.
+  A team that plans the 101st task gets `413 quota_exceeded` `{quota: {scope: "sprint", limit: 100, used: 101}}`;
+  the agent tool answers `hub_refused`, reason `sprint_full`, `limit` 100 and the words "The sprint holds as many
+  tasks as the platform allows (`limit`, every sub-task counted); nothing was changed" and "Plan the task into another
+  sprint, or take tasks out with `agent-platform task plan --task <task_id> --backlog`".
 - **Only a board of mode Scrum has sprints**: a `PUT` that changes a board to `kanban` and an archive of a board are
   refused while it has an active sprint (`409 conflict`, `sprint_active`) and archive its planned sprints, their tasks
   going to the backlog (`sprint.archive` with `cause` `board_kanban` or `board_archived`); while those sprints hold more
-  than 100 tasks together it is refused (`409 conflict`, `sprint_tasks`: archive some of them first); a restored board
+  than `CAPACITY` tasks together it is refused (`409 conflict`, `sprint_tasks`, the deviation above); a restored board
   restores none of them.
   A board of another mode and the computed default board take no sprint (`409 conflict`, `board_not_scrum`).
 - **A task's sprint and points** are `task.sprint_id` and `task.points` (a whole number from 0 to 999: the query
@@ -2845,6 +2859,17 @@ Each has a recommendation; the packages build by it until the owner decides othe
   clause and the same query must select the same rows in every client.
   Until the owner decides, nothing is built
   either way.
+- **D-906-13 – How many tasks does a sprint hold?** (added by WM-07)
+  Section 4 names a capacity bound of a sprint without a number.
+  Completing or archiving a sprint, and archiving a board or changing it to Kanban, move every open task in one
+  request, each with its row update, audit row and frame (about 0.6 ms per task at a volume like production's), and
+  rule E-87 bounds every call to 100 ms.
+  (a) 100 tasks per sprint, and a board's change refused while its planned sprints hold more than 100 together
+  (`sprint_tasks`), so every act moves at most 100 tasks in one request.
+  (b) A higher capacity with the completion as a job: the act closes the sprint and a job moves its tasks in batches,
+  so the sprint's open tasks stand in a closed sprint until the job ran, and a board's change waits for it as well.
+  *Recommendation:* (a), built by WM-07: a sprint of 100 tasks is larger than the sprints teams plan, and (b) adds a
+  state between closed and settled that every reader of a sprint would have to know.
 
 ## Consequences
 
