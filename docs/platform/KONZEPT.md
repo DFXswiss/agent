@@ -4390,6 +4390,18 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Reparatur der kalten Zellen: zuerst je Route ein Profil der kalten Anfrage, das die Ursache bestimmt; die Reparatur folgt aus ihm.
     Das sind offene Verstösse gegen E-87, keine Ausnahme; sie stehen nicht in ADR-1191 Abschnitt 5 oder 9 (ADR-1191 Abschnitte 5 und 6)
   - Schließt: je ein eigener Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
+- Regel / Stelle: [E-87](#e-87) Vom Pull Request zu seiner Aufgabe: `GET /v1/me/pr-involvement` und `agent-platform pr responsible` (Auftrag des Owners vom 2026-12-16)
+  - Gebauter Stand heute: Pull Request #1370 liest die Rechte aller genannten Workgroups in einer Anweisung (`agent_hub.orgs.rights.readable_wgs`; `rights.can` nur für eine bekannte Workgroup ohne eigenen Zugang, die Freigabe an den Support) und alle genannten Stellen in einer Lesung (`agent_hub.contexts.involvement.read_places`).
+    Das sind je eine Anweisung für die Links, die Beteiligungszeilen, die Tasks und ihre Sessions und die Fakten der Links einmal für alle statt je Workgroup, Stelle und Task; die Antworten bleiben dieselben, ein Test vergleicht sie auf erzeugten Daten mit dem Code davor.
+    Das Werkzeug las die Profilereignisse einer Organisation zweimal (`GET /v1/scopes/{org}/events`, je ein Zwischenspeicher der Namen in `agent_platform.involvement.read` und `agent_platform.prwho.pr_responsible`); jetzt einmal.
+    Gemessen lokal (2026-12-16) nach ADR-1191 Abschnitt 2 vom Senden der Anfrage bis zum letzten Byte, am echten Hub über HTTP: der Kopf von #1370 gegen develop 907b1e0, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd; Median, p95 und schlechteste Anfrage, der Wert vorher in Klammern.
+    Bestand: eine Organisation mit 8 Workgroups und 48 Tasks, 401 Pull Requests mit 401 Links und 806 Beteiligungszeilen, 4'000'000 Audit-Zeilen; jede Anfrage nennt 10 Stellen, warm jede Anfrage einen anderen Pull Request.
+    `GET /v1/me/pr-involvement`: warm 12,7 ms, p95 16,1 ms, schlechteste 16,7 ms, 0 von 50 über 100 ms (14,9 ms, 19,7 ms, 20,6 ms); Audit kalt 37,6 ms, p95 45,3 ms, 0 von 20 (42,7 ms, 54,4 ms); ganz kalt 43,1 ms, p95 51,6 ms, schlechteste 61,0 ms, 0 von 20 (47,3 ms, 65,4 ms, 66,2 ms).
+    Anweisungen je Anfrage 23 bis 32 (49 bis 58); ganz kalt kostet jede rund 1 ms, weil eine frische Verbindung ihren Plan und den Katalog erst lädt.
+    `agent-platform pr responsible` von Anfang bis Ende gegen den lokalen Hub, je 20 Läufe: 6 Anfragen (7), Wanduhr 236 ms, p95 251 ms (246 ms, 269 ms); die Anfragen 36 ms (43 ms), das Werkzeug 202 ms (204 ms), davon der Import von `agent_platform.cli` 102 ms und der Parser aller Befehle 18 ms.
+    Offen über 100 ms bleibt der Befehl als Ganzes, durch das Werkzeug selbst; jede Anfrage des Hubs darin hält 100 ms.
+    Offen für eigene Pull Requests: die festen Kosten jeder signierten Anfrage (Nonce einfügen und alte löschen, die Prüfung der Orchestrator-Session beim Schlüssel, `last_used_at`, drei Transaktionen und 13 der 32 Anweisungen), ein Zwischenspeicher der Logs und Wraps im Werkzeug und ein Werkzeug, das nur die Module seines Befehls lädt.
+  - Schließt: der Befehl in 100 ms, mit den drei offenen Pull Requests und Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))
