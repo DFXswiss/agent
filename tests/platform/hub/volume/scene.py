@@ -15,6 +15,15 @@ of live sessions of other devices (what arrives between two vacuums).
 The copies are written with `session_replication_role = replica` by the database's superuser, so no trigger of the
 hub runs for them (they are history, not new writes); the hub's own writes during the measurement run every trigger.
 
+**The starts of the prompt routing** (`hub.prompt_route_start`, #1341): the hub records them with the writes that make
+them, which the copies do not pass through, and a start's fingerprint (`seq_mark`, `sessions_before`) names the
+template's prompt numbers, not a copy's - so the copies get theirs the way production's history got them: the backfill
+of migration `20261215234412_prompt_route_start` (`BACKFILL`, read from the migration itself), then the work of the
+job `prompts.route_starts` (`agent_hub.sessions.jobs`) until a whole sweep stores nothing (`route_starts`). `starts`
+then counts the tasks whose newest start is still a start (`agent_hub.sessions.prompts.STILL_A_START`), so the test
+can assert that no task lost its start; without them `GET /v1/device/state` routes every prompt of a task, the path
+before #1341.
+
 Production's volume (the sources of `PRODUCTION`): about 11.8 million audit rows on 2026-12-14 (ADR-1191, Context;
 KONZEPT E-87); 12 million audit rows of 10 GB and 5.4 million session transitions of 402 MB in a production-sized
 measurement (runbooks/platform-release.md); a fifth of the tables being 2.4 million audit rows and 1.1 million
@@ -26,14 +35,36 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg_pool import ConnectionPool
 
+import agent_hub.db
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.sessions import jobs, prompts
 from tests.platform.hub.tasks.support import Desk
+
+MIGRATION = Path(agent_hub.db.__file__).parent / "migrations" / "20261215234412_prompt_route_start.sql"
+
+
+def _backfill() -> str:
+    """The backfill statement of the migration that brought `hub.prompt_route_start` (module docstring)."""
+    text = MIGRATION.read_text(encoding="utf-8")
+    start = text.index("INSERT INTO hub.prompt_route_start")
+    return text[start : text.index(";\n", start)]
+
+
+BACKFILL = _backfill()
+STARTS_SQL = (
+    "SELECT count(*), count(r.session_id), count(DISTINCT r.sessions_before) FROM hub.task t"
+    " LEFT JOIN LATERAL (SELECT r.session_id, r.sessions_before FROM hub.prompt_route_start r WHERE r.task_id = t.id"
+    f"{prompts.STILL_A_START} ORDER BY r.created_at DESC, r.session_id DESC LIMIT 1) r ON true"
+)
+"""The tasks, those whose newest start is still a start, and how many different positions those starts have."""
 
 PRODUCTION = {"audit": 12_000_000, "session_transition": 5_400_000}
 """The row counts of production the scene aims at (module docstring)."""
@@ -318,6 +349,35 @@ def clone(admin: psycopg.Connection[Any], template: Template, tasks: int, pad_au
     admin.execute("ANALYZE hub.audit, hub.session_transition")
     admin.execute("SET session_replication_role = origin")
     return seconds
+
+
+def route_starts(pool: ConnectionPool[Any], now: datetime) -> int:
+    """The work of the job `prompts.route_starts` until a whole sweep over the tasks with a main session that has not
+    ended stores nothing: its task query and batch (`jobs.TASKS_SQL`, `jobs.BATCH`), `prompts.record_starts` per task
+    in a transaction of its own, as the job's passes do; the rows stored in all."""
+    total = 0
+    while True:
+        stored, last = 0, UUID(int=0)
+        while True:
+            with pool.connection() as connection:
+                tasks = [row[0] for row in connection.execute(jobs.TASKS_SQL, (last, jobs.BATCH)).fetchall()]
+            for task in tasks:
+                with pool.connection() as connection, connection.transaction():
+                    stored += prompts.record_starts(connection, [task], now)
+            if len(tasks) < jobs.BATCH:
+                break
+            last = tasks[-1]
+        total += stored
+        if stored == 0:
+            return total
+
+
+def starts(connection: psycopg.Connection[Any]) -> tuple[int, int, int]:
+    """The tasks, those whose newest start is still a start, and the different positions of those starts
+    (`STARTS_SQL`)."""
+    found = connection.execute(STARTS_SQL).fetchone()
+    assert found is not None
+    return int(found[0]), int(found[1]), int(found[2])
 
 
 def counts(connection: psycopg.Connection[Any], device: str) -> dict[str, int]:

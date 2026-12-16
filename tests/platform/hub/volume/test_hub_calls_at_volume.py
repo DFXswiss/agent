@@ -67,6 +67,8 @@ PAD_AUDIT = 4_000_000
 """Audit rows of other actions besides those of the copies, so the audit reaches production's 12 million."""
 WARM = 20
 COLD = 5
+PROFILED = 6
+"""Statement shapes the report names for the slowest warm request of each call."""
 BOUND = timing.BUDGET_SECONDS
 NOT_CONTRACT = {"contract": False}
 
@@ -155,12 +157,7 @@ CALLS = (
     Call("M7", "GET", "/v1/workgroups/{wg}/tasks", Bench.workgroup_tasks),
     Call("P3", "GET", "/v1/me/host", Bench.host),
 )
-KNOWN_OVER: dict[str, str] = {
-    "GET /v1/device/state": (
-        "V1: the device state of a large batch (30 tasks, 420 main sessions); measured here on 2026-12-16 warm and on"
-        " fresh connections over 100 ms in every request, one statement of the prompts' read over it as well"
-    ),
-}
+KNOWN_OVER: dict[str, str] = {}
 """The calls of `CALLS` that break the bound in this scene, each with its inventory entry (module docstring)."""
 
 
@@ -176,21 +173,31 @@ class Cell:
     statements_over: int = 0
     longest_statement: float = 0.0
     shapes_over: set[str] = field(default_factory=set)
+    profile: list[str] = field(default_factory=list)
+    """The statements of the slowest request by shape: count, total and longest time, the costliest first."""
 
     def add(self, call: Call, found: timing.Snapshot) -> None:
         routes = [r for r in found.routes if (r.method, r.route) == (call.method, call.route)]
         assert routes, f"{call.name}: the hub recorded no request of the route ({[r.route for r in found.routes]})"
+        slowest = max(figures.largest for figures in routes)
         for figures in routes:
             self.requests += figures.count
             self.over += figures.over
-            self.longest = max(self.longest, figures.largest)
-        for statement in found.statements:
-            if statement.owner == call.name or statement.owner.startswith(f"{call.name} ("):
-                self.statements += statement.count
-                self.statements_over += statement.over
-                self.longest_statement = max(self.longest_statement, statement.largest)
-                if statement.over:
-                    self.shapes_over.add(f"{statement.shape.digest} {statement.shape.text}")
+        owned = [s for s in found.statements if s.owner == call.name or s.owner.startswith(f"{call.name} (")]
+        for statement in owned:
+            self.statements += statement.count
+            self.statements_over += statement.over
+            self.longest_statement = max(self.longest_statement, statement.largest)
+            if statement.over:
+                self.shapes_over.add(f"{statement.shape.digest} {statement.shape.text}")
+        if slowest >= self.longest:
+            self.longest = slowest
+            self.profile = [
+                f"{s.count} x {s.shape.text[:70]}: {s.seconds * 1000:.1f} ms, longest {s.largest * 1000:.1f} ms"
+                for s in sorted(owned, key=lambda s: s.seconds, reverse=True)[:PROFILED]
+            ]
+            total = sum(s.seconds for s in owned)
+            self.profile.insert(0, f"{sum(s.count for s in owned)} statements, {total * 1000:.1f} ms in all")
 
     @property
     def broken(self) -> bool:
@@ -261,6 +268,14 @@ def test_every_call_holds_100_ms_at_production_volume(
     clock = desk.hub.clock
     with migrated_db.admin() as admin:
         built = scene.clone(admin, template, TASKS, PAD_AUDIT, clock())
+        # the starts of the prompt routing as production's history got them (scene module docstring)
+        copied = scene.starts(admin)
+        backfilled = admin.execute(scene.BACKFILL).rowcount
+        recorded = scene.route_starts(hub_pool, clock())
+        starts = scene.starts(admin)
+        assert starts == (TASKS, TASKS, 1), (
+            f"tasks, tasks whose newest start holds, positions of those starts: {starts}, not ({TASKS}, {TASKS}, 1)"
+        )
         found = scene.counts(admin, template.device)
         (live,) = admin.execute(
             "SELECT id FROM hub.session WHERE device_id = %s AND depth = 0 AND state = 'idle' AND task_id <> %s"
@@ -281,12 +296,19 @@ def test_every_call_holds_100_ms_at_production_volume(
     report = [
         f"machine: {machine()}; scene: {found} (production: {scene.PRODUCTION}); built in"
         f" {sum(built.values()):.0f} s ({ {k: round(v) for k, v in built.items()} })",
+        f"starts of the prompt routing: valid for {copied[1]} of {copied[0]} tasks after the copy; the migration's"
+        f" backfill stored {backfilled}, the job {recorded}; then valid for {starts[1]} of {starts[0]} tasks",
         "uncertain: the page cache of the operating system was warm (no cell restarts PostgreSQL), PostgreSQL ran"
         " with this machine's configuration, not production's, and no other request ran beside the measured one",
         *(
             f"{call.entry} {call.name} {'cold' if cold else 'warm'}: {cells[(call.name, cold)].line()}"
             for call in CALLS
             for cold in (False, True)
+        ),
+        *(
+            f"profile {call.entry} (slowest warm request): {line}"
+            for call in CALLS
+            for line in cells[(call.name, False)].profile
         ),
     ]
     print("\n".join(report))
