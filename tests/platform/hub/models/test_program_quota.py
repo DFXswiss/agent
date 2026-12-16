@@ -21,6 +21,8 @@ from agent_hub.models.access import Order
 from agent_hub.outbox.bodies import QuotaBody
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import store
+from agent_hub.usage import binding
+from tests.platform.hub.conftest import SWITCHED_OFF
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide, _limit, _session
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
@@ -31,8 +33,12 @@ OWNER = "0193000a-0000-7000-8000-00000000000a"
 
 @pytest.fixture(autouse=True)
 def bound(keys: Keys) -> Iterator[None]:
+    """The test hub's configuration bound for the decision and for the `quota` handler (`agent_hub.usage.binding`):
+    both read its feature switches (`multi_agent` on in the test hub)."""
     settings.bind(keys.hub.config)
+    binding.bind(keys.hub.config)
     yield
+    binding.unbind()
     settings.unbind()
 
 
@@ -111,6 +117,26 @@ def test_a_reading_without_the_record_is_dropped(keys: Keys) -> None:
     keys.bill.meter.subscribe(keys.bill.scene.writer)  # the writer is an owner the device polls
     assert _reading(keys, _window("five_hour", 42, None)) == ("ok", None)
     assert keys.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
+
+
+def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(keys: Keys) -> None:
+    """Condition 3 of the owner decision of 2026-12-14, as the credential routes refuse the second program's kinds:
+    while `multi_agent` is off in the hub's bound switches a reading of the family is acknowledged and nothing is
+    stored, even for an owner with the record and from the polling device; switched on again, the same reading is
+    kept."""
+    writer = UUID(keys.bill.scene.writer.id)
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    _record(keys, "subscription")
+    binding.bind(dataclasses.replace(keys.hub.config, features=SWITCHED_OFF))
+    assert _reading(keys, _window("five_hour", 42, None)) == ("ok", None)
+    assert keys.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
+    assert _first_windows(keys) == []
+    binding.bind(keys.hub.config)
+    assert _reading(keys, _window("five_hour", 42, None), seconds=0) == ("ok", None)
+    with keys.hub.pool.connection() as connection:
+        found = store.family_reading(connection, writer, FAMILY)
+    assert found is not None
+    assert [entry["used_percent"] for entry in found["windows"]] == [42]
 
 
 def test_only_the_polling_device_may_report_a_family_reading(keys: Keys) -> None:

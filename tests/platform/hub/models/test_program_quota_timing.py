@@ -30,6 +30,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import store
+from agent_hub.usage import binding
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
@@ -49,9 +50,12 @@ ON CONFLICT (credential_id) DO NOTHING
 def bound(keys: Keys) -> Iterator[None]:
     """The test hub's configuration bound, as in `test_program_limits_timing.py`: the decision reads its feature
     switches (`multi_agent` on in the test hub) and its keys from there; unbound every feature reads off and a task
-    pinned to the second program gets no access (`feature_off`)."""
+    pinned to the second program gets no access (`feature_off`), and the `quota` handler drops a reading of the
+    family (`agent_hub.usage.binding`)."""
     settings.bind(keys.hub.config)
+    binding.bind(keys.hub.config)
     yield
+    binding.unbind()
     settings.unbind()
 
 
