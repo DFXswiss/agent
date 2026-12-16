@@ -274,6 +274,12 @@ class Estate:
                     now,
                 ),
             ),
+            # an approval passkey of deploy approvals (ADR-849 section 5)
+            (
+                "INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)"
+                " VALUES (%s, %s, %s, 0, %s)",
+                (secrets.token_bytes(16), writer.id, b"\x04" + secrets.token_bytes(64), now),
+            ),
             (
                 "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at)"
                 " VALUES (%s, 'login', %s, %s, %s)",
