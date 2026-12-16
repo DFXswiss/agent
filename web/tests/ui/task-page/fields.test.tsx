@@ -194,7 +194,7 @@ describe('the type of the task', () => {
     await waitFor(() => expect(choices()).toHaveLength(5));
   });
 
-  it('keeps the menu a keyboard menu: arrows, Home, End, Escape and Tab', async () => {
+  it('keeps the menu the keyboard menu of the drag and drop: arrows, Home, End, Escape, closed on leaving it', async () => {
     const { t, row } = await world({ issue_type: 'task' });
     mountWork(t, <TypeField row={row} writer />);
     fireEvent.click(typeButton());
@@ -212,10 +212,6 @@ describe('the type of the task', () => {
     fireEvent.keyDown(menu, { key: 'Escape' });
     expect(screen.queryByTestId('task.type.button.menu')).toBeNull();
     expect(typeButton()).toHaveFocus();
-    fireEvent.click(typeButton());
-    await waitFor(() => expect(choices()).toHaveLength(4));
-    fireEvent.keyDown(screen.getByTestId('task.type.button.menu'), { key: 'Tab' });
-    expect(screen.queryByTestId('task.type.button.menu')).toBeNull();
     fireEvent.click(typeButton());
     await waitFor(() => expect(choices()).toHaveLength(4));
     fireEvent.blur(screen.getByTestId('task.type.button.menu'), { relatedTarget: typeButton() });

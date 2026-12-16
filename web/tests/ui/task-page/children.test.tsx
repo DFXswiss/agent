@@ -274,6 +274,22 @@ describe('a move of a child by anchor', () => {
     fireEvent.click(within(refused).getByTestId('task.children.refused.dismiss'));
     expect(within(items()[0]!).getByTestId('task.children.link')).toHaveFocus();
   });
+
+  it('gives the focus to the section on dismissal when no child is listed any more, never to the body', async () => {
+    const { t, row } = await world(2);
+    t.client.on('POST /v1/tasks/rank', () => {
+      // meanwhile both children left the task: the list read again names none
+      t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
+      throw new HubError('conflict', 409, { reason: 'rank' });
+    });
+    mountWork(t, <TaskChildren row={row} writer directory={EMPTY_DIRECTORY} />);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    fireEvent.click(screen.getAllByTestId('task.children.down')[0]!);
+    const refused = await screen.findByTestId('task.children.refused');
+    expect(await screen.findByTestId('task.children.empty')).toBeInTheDocument();
+    fireEvent.click(within(refused).getByTestId('task.children.refused.dismiss'));
+    expect(screen.getByTestId('task.children')).toHaveFocus();
+  });
 });
 
 function mountPage(t: WorkWorld, path = `/o/${t.org}/t/${TASK}/children`) {

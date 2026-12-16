@@ -59,7 +59,7 @@ async function world(on: boolean | null = true) {
 
 const button = () => screen.getByTestId('task.status.button');
 const live = () => screen.getByTestId('task.status.live');
-const items = () => screen.getAllByTestId('task.status.move');
+const items = () => screen.getAllByTestId('task.status.button.item');
 
 async function openMenu() {
   fireEvent.click(button());
@@ -146,7 +146,7 @@ describe('the status button of a writer', () => {
     const menu = screen.getByRole('menu');
     expect(menu).toHaveAttribute('aria-busy', 'true');
     expect(within(menu).getByRole('menuitem')).toHaveTextContent('Loading the moves …');
-    expect(screen.queryByTestId('task.status.move')).toBeNull();
+    expect(screen.queryByTestId('task.status.button.item')).toBeNull();
     await act(async () =>
       workflow.resolve({
         workflow: { statuses: [{ status_id: DONE, category: 'completed', category_default: true }] },
@@ -178,10 +178,6 @@ describe('the status button of a writer', () => {
     fireEvent.keyDown(menu, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(button()).toHaveFocus();
-    // Tab leaves the menu and closes it without taking the focus back
-    await openMenu();
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Tab' });
-    expect(screen.queryByRole('menu')).toBeNull();
     // the button closes the menu it opened; the focus going to the button keeps it open until the click
     await openMenu();
     fireEvent.blur(screen.getByRole('menu'), { relatedTarget: button() });
@@ -206,7 +202,7 @@ describe('the status button of a writer', () => {
     expect(screen.getByTestId('task.status.pending')).toHaveTextContent('Waiting for confirmation');
     expect(button()).toHaveAttribute('aria-disabled', 'true');
     // the status the task comes into, as the lozenge will show it - not the transition's name "Send to review"
-    expect(live()).toHaveTextContent('#9 Fix the login moves to In review, waiting for confirmation.');
+    expect(live()).toHaveTextContent('#9 Fix the login moved to In review, waiting for confirmation.');
     // nothing the hub has not answered: the lozenge keeps the status the hub holds
     expect(screen.getByTestId('task.status.lozenge')).toHaveTextContent('To do');
     // while it waits, the button opens nothing
@@ -395,6 +391,14 @@ describe('a move that needs a resolution', () => {
     fireEvent.click(items()[3]!);
     fireEvent.submit(screen.getByTestId('task.status.resolution'));
     expect(screen.getByTestId('task.status.resolution')).toBeInTheDocument();
+  });
+
+  it('closes the step when the button opens the menu again, with the focus on the menu', async () => {
+    await asked(() => ({ resolutions: [{ resolution_id: 'r1' }] }));
+    await screen.findAllByTestId('task.status.resolution.option');
+    fireEvent.click(button());
+    expect(screen.queryByTestId('task.status.resolution')).toBeNull();
+    await waitFor(() => expect(items()[0]).toHaveFocus());
   });
 
   it('says when the resolutions cannot be read and reads them again, the focus on the retry and never on the body', async () => {

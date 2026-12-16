@@ -154,7 +154,7 @@ test('the status button moves through the hub by keyboard: pending, accepted, re
     'Ship it',
   ]);
   await expect(menu.getByRole('menuitem', { name: /Completed/ })).toHaveAttribute('aria-disabled', 'true');
-  expect(await focused(page)).toBe('task.status.move');
+  expect(await focused(page)).toBe('task.status.button.item');
   await picture(page, info, '04-status-menu', menu);
   // Escape closes it, the button keeps the focus
   await page.keyboard.press('Escape');

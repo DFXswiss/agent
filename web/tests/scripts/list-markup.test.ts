@@ -305,10 +305,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the candidates of the parent picker: at most eight of the bounded pages the hub answers',
   },
   'src/ui/screens/task/work/StatusButton.tsx': {
-    count: 3,
-    reason:
-      'the moves of one status (the transitions of a workflow, at most 200 live ones, a few from one status) and the ' +
-      'live resolutions of the organization (at most 20, the hub bound)',
+    count: 1,
+    reason: 'the live resolutions of the organization (at most 20, the hub bound)',
   },
   'src/ui/screens/task/work/TaskChildren.tsx': {
     count: 1,
@@ -442,7 +440,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason:
       'the six dots of the drag handle and the targets of "Move to …" (the targets of one place: the three ' +
-      'categories of a status, the columns of a board, at most ten)',
+      'categories of a status, the columns of a board, at most ten; the moves of the status button, the ' +
+      'transitions of a workflow, at most 200 live ones, a few from one status)',
   },
   'src/ui/work/KeyText.tsx': {
     count: 1,

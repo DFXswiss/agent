@@ -1,9 +1,13 @@
 // A field of the detail column that opens a list of choices (ADR-906 section 10; work package WM-08): the type of a
-// task. A button names the field and its value; it opens a keyboard menu - the arrow keys, Home and End move, Enter or
-// Space chooses, Escape closes it and gives the focus back to the button, and it closes when the focus leaves it. The
-// button stays focusable while a write waits and then opens nothing (a disabled control would drop the focus). A native
-// select is not used: its arrow keys change the value - and so would write - on every step.
-import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
+// task. A button names the field and its value; it opens the keyboard menu of the shared drag and drop (`KeyboardMenu` of
+// `ui/work/DragDrop.tsx`, the one behaviour of every menu of choices): the choice the field holds has the focus when it
+// opens, the arrow keys, Home and End move, Enter or Space chooses, Escape closes it and gives the focus back to the
+// button, and it closes when the focus leaves it. Its job is a field's value, not a move of work: its choices are radio
+// items with the one the field holds checked, and choosing that one writes nothing. The button stays focusable while a
+// write waits and then opens nothing (a disabled control would drop the focus). A native select is not used: its arrow
+// keys change the value - and so would write - on every step.
+import { type ReactNode, type RefObject, useId, useState } from 'react';
+import { KeyboardMenu } from '../../../work/DragDrop';
 
 export interface Choice {
   readonly id: string;
@@ -36,29 +40,11 @@ export function ChoiceMenu({
 }) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
-  const menu = useRef<HTMLUListElement>(null);
-  // the opened menu takes the focus: the choice the field holds, else the first one - again once the choices are read
+  // the menu takes the focus again once the choices are read
   const count = 'list' in choices ? choices.list.length : -1;
-  useEffect(() => {
-    if (!open) return;
-    const items = [...menu.current!.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-    (items.find((item) => item.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
-  }, [open, count]);
   const close = (focus: boolean) => {
     setOpen(false);
     if (focus) buttonRef.current?.focus();
-  };
-  const onKey = (event: KeyboardEvent<HTMLUListElement>) => {
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const steps: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 };
-    if (event.key === 'Escape' || event.key === 'Tab') {
-      if (event.key === 'Escape') event.preventDefault();
-      close(event.key === 'Escape');
-    } else if (event.key in steps) {
-      event.preventDefault();
-      items[(steps[event.key]! + items.length) % items.length]?.focus();
-    }
   };
   return (
     <span className="relative inline-flex min-w-0 max-w-full">
@@ -87,18 +73,14 @@ export function ChoiceMenu({
         </svg>
       </button>
       {open && (
-        <ul
-          ref={menu}
+        <KeyboardMenu
           id={menuId}
-          role="menu"
-          aria-label={menuLabel}
+          label={menuLabel}
+          button={buttonRef}
+          onClose={close}
+          focusKey={String(count)}
           className="absolute left-0 top-full z-40 mt-1 flex max-h-80 min-w-[12rem] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto rounded-lg border border-theme-border bg-theme-surface py-1 shadow-lg"
-          onKeyDown={onKey}
-          onBlur={(event) => {
-            const to = event.relatedTarget as Node | null;
-            if (!event.currentTarget.contains(to) && to !== buttonRef.current) close(false);
-          }}
-          data-testid={`${testId}.menu`}
+          testId={`${testId}.menu`}
         >
           {'list' in choices ? (
             choices.list.map((choice) => (
@@ -124,7 +106,7 @@ export function ChoiceMenu({
               {choices.note}
             </li>
           )}
-        </ul>
+        </KeyboardMenu>
       )}
     </span>
   );

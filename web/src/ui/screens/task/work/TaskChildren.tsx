@@ -5,11 +5,13 @@
 // "Show all {n} children" leads to the full list on its sub-page (calm pages C3 and C4; D-906-5). A child the reader
 // cannot read is neither listed nor counted: every row and figure is the hub's answer to this reader (invariant 2).
 //
-// A writer moves a child up or down among the shown ones by anchor (`POST /v1/tasks/rank`): the child waits at its
-// place with a pending mark until the hub answers, then the list is read again and shows the hub's order - the moved
-// child at its new place, or at its old one with the refusal in words. The control the move came from keeps the focus
-// at the child's new place. A sub-task holds no children: it shows no section.
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+// A writer moves a child up or down among the shown ones by anchor (`POST /v1/tasks/rank`), a move of the shared drag and
+// drop of work management (`ui/work/DragDrop.tsx`, `useDragDrop`): the child waits at its place with the pending mark
+// until the hub answers, then the list is read again and shows the hub's order - the moved child at its new place, or
+// at its old one with the refusal in words beside the list (`Refusal`). Its focus rule gives the arrow the move came
+// from the focus at the child's new place, also after "Dismiss" (the first child's link where the child is no longer
+// listed), and its live region says each event once (`Announcer`). A sub-task holds no children: it shows no section.
+import { type Ref, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../../core/i18n';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
@@ -23,14 +25,15 @@ import { useI18n } from '../../../i18n';
 import { personName } from '../../../names/names';
 import { useAppEnv } from '../../../shell/context';
 import { Avatar } from '../../../work/Avatar';
-import { PendingMark } from '../../../work/DragDrop';
+import { isPending } from '../../../../core/work/dnd';
+import { Announcer, PendingMark, Refusal, useDragDrop } from '../../../work/DragDrop';
 import { useOwnType, useReader } from '../../../work/hooks';
 import { Progress, ProgressBar } from '../../../work/Progress';
 import { TaskKey } from '../../../work/TaskName';
 import { RowLozenge, RowTypeIcon } from '../../../work/TicketParts';
 import { useTitle, useTitles } from '../../tasks/hooks';
 import { taskWords } from '../../../../core/work/label';
-import { RefusedNote, Said, useSaid, useTaskWords } from './parts';
+import { useTaskWords } from './parts';
 import '../../../../core/i18n/lazy/work';
 
 /** A move of a child: its arrow and what it asks the hub. */
@@ -51,6 +54,8 @@ export function ChildRow({
     readonly pending: boolean;
     readonly busy: boolean;
     readonly onMove: (step: Step) => void;
+    /** The ref of an arrow: the focus rule of the drag and drop finds it at the child's new place. */
+    readonly control: (step: Step) => Ref<HTMLButtonElement>;
   } | null;
 }) {
   const { t } = useI18n();
@@ -61,6 +66,7 @@ export function ChildRow({
   const assignee = row.assignee_id ?? null;
   const arrow = (step: Step) => (
     <button
+      ref={moves!.control(step)}
       type="button"
       className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-theme-text-muted hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-disabled:opacity-40"
       aria-label={t(`work.page.children.${step}`, { task: words })}
@@ -119,6 +125,19 @@ type Read =
   | { readonly status: 'error'; readonly code: string }
   | { readonly status: 'ready'; readonly ids: readonly string[] };
 
+/** The first children of `task` by rank, as the hub answers them (a failed read is its error code). */
+const readChildren = (context: Parameters<typeof loadChildren>[0], wg: string, task: string): Promise<Read> =>
+  loadChildren(context, wg, task, null).then(
+    (page): Read => ({ status: 'ready', ids: page.ids }),
+    (failure: unknown): Read => ({ status: 'error', code: sendErrorCode(failure) }),
+  );
+
+/** The target of a move of a child: before or after the child the anchor names (`POST /v1/tasks/rank`). */
+const anchorOf = (target: string): Anchor => {
+  const [side, task] = target.split(' ') as [string, string];
+  return side === 'before' ? { before: task } : { after: task };
+};
+
 /** The children of `row` (module comment). */
 export function TaskChildren({
   row,
@@ -138,26 +157,55 @@ export function TaskChildren({
   const counts = reader.status === 'ready' ? (reader.reader.children ?? null) : null;
   const [read, setRead] = useState<Read>({ status: 'loading' });
   const [round, setRound] = useState(0);
-  const [moving, setMoving] = useState<string | null>(null);
-  const [refused, setRefused] = useState<{ readonly text: string; readonly reason: string } | null>(null);
-  const [said, say] = useSaid();
   const list = useRef<HTMLOListElement>(null);
-  const wanted = useRef<{ readonly task: string; readonly step: Step } | null>(null);
-  // the control the last move came from: "Dismiss" of its refusal gives the focus back to it (06-web.md 5.2e, 12.3a)
-  const origin = useRef<{ readonly task: string; readonly step: Step } | null>(null);
+  const section = useRef<HTMLElement>(null);
   const subtask = level === 'subtask';
   const { task_id: taskId, wg_id: wg } = row;
   useEffect(() => {
     if (subtask) return;
     let live = true;
-    loadChildren(app.tasks, wg, taskId, null).then(
-      (page) => live && setRead({ status: 'ready', ids: page.ids }),
-      (failure: unknown) => live && setRead({ status: 'error', code: sendErrorCode(failure) }),
-    );
+    void readChildren(app.tasks, wg, taskId).then((next) => live && setRead(next));
     return () => {
       live = false;
     };
   }, [app, taskId, wg, subtask, round]);
+  // a child in words (its key before its title) for the live region and a refusal
+  const words = (child: string) =>
+    taskWords(app.store.getState(), app.store.getState().tasks.tasks[child]!, t('tasks.title.loading'));
+  const drag = useDragDrop({
+    // the arrows name their anchor: no handle or menu steps through targets here
+    targets: NO_IDS,
+    itemName: words,
+    // the anchor itself: the children's own words name no target
+    targetName: String,
+    words: {
+      pending: (child) => t('work.page.children.pending', { task: words(child) }),
+      accepted: (child) => t('work.page.children.moved', { task: words(child) }),
+    },
+    // the hub's refusal of the place (`409`) in its words; any other failure said as one, with its reason
+    refusal: {
+      of: (failure) => {
+        const code = sendErrorCode(failure);
+        return { reason: code === 'conflict' ? 'rank' : code, conditions: [] };
+      },
+      text: (reason, _conditions, child) =>
+        reason === 'rank'
+          ? t('work.page.children.refused', { task: words(child) })
+          : t('work.page.children.unmoved', { task: words(child), reason: error(reason).title }),
+    },
+    // the move resolves (or throws) once the list read again shows the hub's order: the focus rule finds the arrow
+    // at the child's new place
+    onMove: async (child, target) => {
+      try {
+        await rankTask(app.tasks, child, anchorOf(target));
+      } finally {
+        setRead(await readChildren(app.tasks, wg, taskId));
+      }
+    },
+    // a child no longer listed: the first child's link, else (no child listed) the section itself
+    focusFallback: () =>
+      list.current?.querySelector<HTMLElement>('[data-testid="task.children.link"]') ?? section.current,
+  });
   // a change of the children (the hub's count of the per-reader object, read again after a child's frame): the list is
   // read again - not at the first answer, which the list's own read already covers
   const countKey = counts === null ? null : `${counts.total} ${counts.todo} ${counts.inProgress} ${counts.completed}`;
@@ -173,50 +221,24 @@ export function TaskChildren({
     app.store,
   );
   useTitles(rows);
-  // after a move the control it came from takes the focus at the child's new place
-  useEffect(() => {
-    const target = wanted.current;
-    if (target === null || moving !== null) return;
-    const control = list.current?.querySelector<HTMLElement>(
-      `[data-testid="task.children.${target.step}"][data-task="${target.task}"]`,
-    );
-    if (control) {
-      control.focus();
-      wanted.current = null;
-    }
-  }, [rows, moving]);
   if (subtask) return null;
-  const move = async (child: TaskRow, step: Step, at: number) => {
-    const anchor: Anchor = step === 'up' ? { before: ids[at - 1]! } : { after: ids[at + 1]! };
-    const words = taskWords(app.store.getState(), child, t('tasks.title.loading'));
-    wanted.current = { task: child.task_id, step };
-    origin.current = wanted.current;
-    setRefused(null);
-    setMoving(child.task_id);
-    // each event said once, as every part does: pending, then moved or refused
-    say(t('work.page.children.pending', { task: words }));
-    try {
-      await rankTask(app.tasks, child.task_id, anchor);
-      say(t('work.page.children.moved', { task: words }));
-    } catch (failure) {
-      // the hub's refusal of the place (`409`) in its words; any other failure said as one, with its reason
-      const code = sendErrorCode(failure);
-      const text =
-        code === 'conflict'
-          ? t('work.page.children.refused', { task: words })
-          : t('work.page.children.unmoved', { task: words, reason: error(code).title });
-      setRefused({ text, reason: code === 'conflict' ? 'rank' : code });
-      say(text);
-    } finally {
-      setMoving(null);
-      setRound((value) => value + 1);
-    }
+  // a move by anchor: up before the child above, down after the child below (the child's own place is its ID)
+  const move = (child: TaskRow, step: Step, at: number) => {
+    const target = step === 'up' ? `before ${ids[at - 1]!}` : `after ${ids[at + 1]!}`;
+    drag.move(child.task_id, child.task_id, target, step);
   };
   const total = counts?.total ?? null;
   // the rows the list will show, as the hub counted them (0 while the count is not read)
   const expected = Math.min(total ?? 0, CHILDREN_SHOWN);
   return (
-    <section className="flex min-w-0 flex-col gap-2" aria-labelledby={`${id}-heading`} data-testid="task.children">
+    <section
+      ref={section}
+      // focusable by the focus rule alone: where no child is listed any more after a refused move (`focusFallback`)
+      tabIndex={-1}
+      className="flex min-w-0 flex-col gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus"
+      aria-labelledby={`${id}-heading`}
+      data-testid="task.children"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={`${id}-heading`} className="text-sm font-semibold text-theme-text">
           {t('work.page.children.heading')}
@@ -290,9 +312,10 @@ export function TaskChildren({
                     ? {
                         up: at > 0,
                         down: at < rows.length - 1,
-                        pending: moving === child.task_id,
-                        busy: moving !== null,
-                        onMove: (step) => void move(child, step, at),
+                        pending: isPending(drag.state, child.task_id),
+                        busy: drag.state.phase === 'pending',
+                        onMove: (step) => move(child, step, at),
+                        control: (step) => drag.control(step, child.task_id),
                       }
                     : null
                 }
@@ -301,24 +324,8 @@ export function TaskChildren({
           ))}
         </ol>
       )}
-      {refused !== null && (
-        <RefusedNote
-          text={refused.text}
-          reason={refused.reason}
-          onDismiss={() => {
-            setRefused(null);
-            // back to the arrow the refused move came from, where its child stands now; the child's link when the
-            // child is no longer listed
-            // (a refusal is only ever said for a move, so `origin` names it)
-            const from = origin.current!;
-            const control = list.current?.querySelector<HTMLElement>(
-              `[data-testid="task.children.${from.step}"][data-task="${from.task}"]`,
-            );
-            (control ?? list.current?.querySelector<HTMLElement>('[data-testid="task.children.link"]'))?.focus();
-          }}
-          testId="task.children.refused"
-        />
-      )}
+      <Refusal drag={drag} testId="task.children.refused" />
+
       {total !== null && total > CHILDREN_SHOWN && (
         <Link
           className="inline-flex min-h-11 items-center self-start text-blue-800 underline"
@@ -328,7 +335,7 @@ export function TaskChildren({
           {t('work.page.children.all', { count: formatNumber(total, locale) })}
         </Link>
       )}
-      <Said said={said} testId="task.children.live" />
+      <Announcer drag={drag} testId="task.children.live" />
     </section>
   );
 }

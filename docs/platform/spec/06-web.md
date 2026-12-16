@@ -2667,21 +2667,24 @@ blocks (§12.3c).
   status button in place of the status choice.
 - **The status button** (`task.status`): the lozenge of the status (an own status by its sealed name, the category
   for a default status and for a reader without the organization key, ADR-906 §12 invariant 16).
-  A writer opens a
-  keyboard menu (`role="menu"`; arrows, Home, End, Escape, Tab) of the moves the hub answers
+  The moves are the shared drag and drop of WM-06 (§12.3a, `web/src/ui/work/DragDrop.tsx`): the button is its
+  "Move to …" (`MoveMenu` with the lozenge as its face), a move is a move of `useDragDrop`, and no part of the page
+  builds a second one.
+  A writer opens its keyboard menu (`KeyboardMenu`, `role="menu"`; arrows, Home, End, Escape; it closes when the focus
+  leaves it) of the moves the hub answers
   (`GET /v1/tasks/{task}/transitions`, read once the person reaches for the button - its focus, the pointer over it, a
   click - and again when the task's state, status, own status, person, topic or resolution changes; an answer for an
   earlier version of the task is dropped): each by its transition's sealed name, else by its target status; a move whose conditions still fail
-  stands with what it needs ("Done – needs a person, all children completed") and cannot be chosen; a move that needs a
-  resolution (`resolution_required`) asks for one of the organization's live resolutions
-  (`GET /v1/orgs/{org}/resolutions`, read when asked for; names from the sealed `resolution.profile`, "Resolution n"
-  for a reader without them) and moves with it.
+  stands with what it needs ("Done – needs a person, all children completed", the blocked targets of `useDragDrop`)
+  and cannot be chosen; a move that needs a resolution (`resolution_required`) asks for one of the organization's live
+  resolutions first (the step `useDragDrop` asks before a move; `GET /v1/orgs/{org}/resolutions`, read when asked for;
+  names from the sealed `resolution.profile`, "Resolution n" for a reader without them) and moves with it.
   No client judges a transition.
   A move is `PUT /v1/tasks/{task}/fields` with `status_id` (an own status) or `status` alone (the default status of a
   category) and `resolution_id` where one was chosen; it is pending until the hub answers (the pending mark of WM-06,
   the button stays focusable with `aria-disabled` and opens nothing), then the store holds the hub's row.
   A refusal (`409 conflict` with `transition`, `condition` and its codes, `hierarchy`, `moving`; `400`, `403`, `404`,
-  `413`; a failure of the network) is said in words beside the button with "Dismiss".
+  `413`; a failure of the network) is said in words beside the button with "Dismiss" (the `Refusal` of WM-06).
 - **The detail column** (`DetailColumn`, sections in the order of `DETAIL_SECTIONS`; a later package appends its own -
   watchers and time WM-17, sprint and points WM-21, the dates WM-22, the offer of a rule WM-15): the person with the
   avatar, who created the task, the type, the urgency with its priority icon, the parent, the epic (an epic's colour),
@@ -2690,8 +2693,9 @@ blocks (§12.3c).
   the one ticket form ("Edit").
 - **Type** (`task.type`): the type icon and name (an own type by its sealed name, by the built-in label of its level for
   a reader without the organization key).
-  A writer who is a member changes it in a keyboard menu (no native select,
-  whose arrow keys would write on every step) of the types the task's topic offers
+  A writer who is a member changes it in the keyboard menu of WM-06 (`KeyboardMenu`, its choices radio items with
+  the type the task holds checked; no native select, whose arrow keys would write on every step) of the types the
+  task's topic offers
   (`GET /v1/orgs/{org}/topics/{topic}/types`; a topic without a list, a task without a topic and a list that offers
   only own types archived since offer the five built-in types and the live own types of
   `GET /v1/orgs/{org}/issue-types?archived=true`), the type the task holds always among them;
@@ -2723,9 +2727,11 @@ blocks (§12.3c).
   §12.3c - pages of 200 by the cursor ("Load more"), search over key and title, the order by rank or by status, the
   windowed list `task.children`.
   The list is read again when the hub's count changes.
-  A writer moves a child up or down by anchor (`POST /v1/tasks/rank` with `before_task_id` or `after_task_id`); the
-  move is pending until the hub answers, the list is then read again, and the arrow it came from keeps the focus at
-  the child's new place; a refusal is said in words.
+  A writer moves a child up or down by anchor (`POST /v1/tasks/rank` with `before_task_id` or `after_task_id`), a
+  move of the shared drag and drop (`useDragDrop`, the arrows its controls `up` and `down`): the move is pending until
+  the hub answers, the list is then read again, and by its focus rule the arrow it came from keeps the focus at the
+  child's new place; a refusal is said in words (its `Refusal`), and its "Dismiss" gives the focus back to that arrow,
+  to the first child's link where the child is no longer listed, and to the section where no child is.
   A sub-task shows no children.
   An empty list says what to do next.
 - **Keys in the link form** (§5.2b "Links"): a key (`PAY-12`, any case) picks the task it names, resolved through the
@@ -2740,10 +2746,13 @@ blocks (§12.3c).
   The step that asks for a resolution takes the focus on its group while the resolutions are read, the retry when
   their read failed ("Read the resolutions again"), the first resolution once they arrive while the focus is still in
   the step; Escape cancels it from anywhere in it and gives the focus back to the status button.
-  Each event (pending, accepted, refused) is said once by the part's polite live region, also an event that says the
-  same as the one before (its text stands in a node of its own); a refusal is no alert.
-  A move is said by the status it leads to, as the lozenge shows it, never by the transition's name; a type, a colour
-  and a parent are said in words of their own change.
+  The focus of a move of the status and of a child follows the focus rule of the drag and drop (§12.3a, `useDragDrop`).
+  Each event (pending, accepted, refused) is said once by the part's polite live region (for the status and the
+  children the `Announcer` of the drag and drop), also an event that says the same as the one before (its text stands
+  in a node of its own); a refusal is no alert.
+  A move is said in the words of the drag and drop ("… moved to …, waiting for confirmation.", "… is now in ….") by
+  the status it leads to, as the lozenge shows it, never by the transition's name; a type, a colour and a parent are
+  said in words of their own change.
   An open status menu keeps its items until it closes, also when the task changes meanwhile; a move chosen from it the
   hub judges again.
   The parent picker's live region says where a search stands once the typing rested, never "Searching" with every key.
@@ -5393,6 +5402,16 @@ The parts live in `web/src/ui/work/`, their state in
   The first place that uses it is the task list grouped by status: a row moves to
   another status category through `PUT /v1/tasks/{task}/fields` with `status`; while a row is lifted every status
   is a target, also one no loaded row has, and while one waits the group it left keeps its header and count.
+  The task page (§5.2e, WM-08) uses it for the status button and the children's rank arrows, with what a place may add
+  without changing the behaviour above: targets that still need something (`blocked`: shown in the menu with what they
+  need, not chosen), a step before a move (`asks`, then `answer` or `withdraw`: the resolution), its own words for a
+  waiting and an accepted move (`words`), its own reading of a refusal (`refusal`), controls that move an item one
+  place (`up`, `down`), a button with a face of its own and a menu that says what it reads meanwhile (`MoveMenu` with
+  `face` and `notice`).
+  The menu of "Move to …" is `KeyboardMenu`, the one keyboard menu of every menu of choices (also the type field's):
+  the arrows step round, Home and End go to the ends, Escape closes it with the focus back on its button, and it closes
+  when the focus leaves it for anything but its button, whose click closes it.
+  The live region puts each message into a node of its own, so the same words said twice are heard twice.
 - **With the feature off** (and on a hub from before it) none of this is shown or read: the rows, cards, texts and
   groups are those of before (`tests/ui/work/row.test.tsx`, `names.test.tsx`, `status-groups.test.tsx`).
 

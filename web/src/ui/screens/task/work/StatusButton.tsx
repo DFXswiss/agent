@@ -6,12 +6,13 @@
 // resolution asks for one first (the organization's live resolutions, by their sealed names). No client judges a
 // transition: the menu offers what the hub answered and nothing else.
 //
-// A chosen move is pending until the hub answers: the lozenge keeps the status the hub holds, a pending mark names the
-// target, the button stays focusable and ignores activation (a disabled control would drop the focus). The hub's
-// answer is shown as it is: the new status when it accepted, the old one with its refusal in words when it refused.
-// The button keeps the focus through every step - after the menu closes, after the answer, after the refusal's
-// dismissal - and a polite live region says each event once.
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+// The moves are the shared drag and drop of work management (`ui/work/DragDrop.tsx`): the button is its "Move to …"
+// (`MoveMenu`, with the lozenge as its face) and a move is its menu's move (`useDragDrop`) - pending until the hub
+// answers (the lozenge keeps the status the hub holds, the pending mark beside it, the button stays focusable and opens
+// nothing), the hub's refusal in words beside the button with "Dismiss" (`Refusal`), its focus rule (the button keeps
+// the focus through every step) and its live region, which says each event once (`Announcer`). The resolution is the
+// step the place asks before such a move (`asks`).
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { sendErrorCode } from '../../../../core/tasks/send';
 import { orgSealed, loadResolutionNames, selectMoveNames, type WorkNames } from '../../../../core/work/names';
 import { statusLabel, type WorkRow } from '../../../../core/work/naming';
@@ -25,15 +26,15 @@ import {
   needsResolution,
   otherBlocks,
   pageRefusal,
-  type Refused,
+  type PageRefusal,
 } from '../../../../core/work/transitions';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { PendingMark } from '../../../work/DragDrop';
+import { Announcer, type MenuNotice, MoveMenu, PendingMark, Refusal, useDragDrop } from '../../../work/DragDrop';
 import { useWorkNames } from '../../../work/hooks';
 import { Lozenge } from '../../../work/Lozenge';
-import { focusBack, RefusedNote, refusedText, Said, useSaid, useTaskWords } from './parts';
+import { focusBack, refusedText, useTaskWords } from './parts';
 import '../../../../core/i18n/lazy/tickets';
 import '../../../../core/i18n/lazy/work';
 
@@ -45,6 +46,18 @@ type Read =
 const noNames = () => null;
 
 const NO_DEFAULTS: ReadonlySet<string> = new Set();
+
+const NO_MOVES: readonly Move[] = [];
+
+/**
+ * A move as a target of the drag and drop: the move itself, written out - so a target names its move also after the
+ * moves were read again (the words of a refusal, the step of a resolution).
+ */
+const targetOf = (move: Move): string => JSON.stringify(move);
+const moveOf = (target: string): Move => JSON.parse(target) as Move;
+
+/** Where the task stands: the item's place, never a target (the hub's answer names no move to it). */
+const HERE = '';
 
 /**
  * The name of a move's target: the transition's name, else the status it leads to as the lozenge will show it - a
@@ -241,17 +254,9 @@ export function StatusButton({
     null,
   );
   const { target: targetName, status: statusName } = useTargetName(row, names, defaults?.ids ?? NO_DEFAULTS);
-  const menuId = useId();
-  const root = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLUListElement>(null);
   const [read, setRead] = useState<Read>({ status: 'loading' });
   const [round, setRound] = useState(0);
   const [open, setOpen] = useState(false);
-  const [asking, setAsking] = useState<Move | null>(null);
-  const [pending, setPending] = useState<string | null>(null);
-  const [refused, setRefused] = useState<{ readonly refused: Refused; readonly target: string } | null>(null);
-  const [said, say] = useSaid();
   const version = versionOf(row);
   // the moves, read for a writer once the person reaches for the button (focus, the pointer over it, a click), so the
   // page's own reads never wait beside them (06-web.md 12.2a), and again when the task changed; an answer for an
@@ -298,199 +303,133 @@ export function StatusButton({
   // still says "Loading", so no item changes its name under the person (a default status is named by its category)
   const naming = workflow !== null && names !== null && known !== workflow && unnamed !== workflow;
   const view = useMemo<Read>(() => (naming ? { status: 'loading' } : read), [naming, read]);
-  // the opened menu takes the focus: its first item, again once the moves are shown
-  useEffect(() => {
-    if (open) menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  }, [open, view]);
   useEffect(() => {
     showing.current = open && view.status === 'ready';
   }, [open, view]);
-  const moves = useMemo(() => (view.status === 'ready' ? view.moves.moves : []), [view]);
-  const close = (focus: boolean) => {
-    setOpen(false);
+  const moves = view.status === 'ready' ? view.moves.moves : NO_MOVES;
+  const onOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (next) return;
     showing.current = false;
     // the answer that came while the menu was open
     if (later.current !== null) {
       setRead(later.current);
       later.current = null;
     }
-    if (focus) button.current?.focus();
   };
-  const go = async (move: Move, resolution: string | null) => {
-    const target = targetName(move);
+  const drag = useDragDrop({
+    targets: moves.map(targetOf),
+    // a move by its transition's name, else by its target status
+    targetName: (target) => targetName(moveOf(target)),
+    itemName: () => task,
+    blocked: (_item, target) => otherBlocks(moveOf(target)).map((item) => item.condition),
+    asks: (_item, target) => needsResolution(moveOf(target)),
     // announced: the status the task comes into, as its lozenge shows it - never the transition's name
-    const status = statusName(move);
-    setAsking(null);
-    setRefused(null);
-    setPending(target);
-    say(t('work.page.status.pending', { task, status }));
-    button.current?.focus();
-    try {
-      await moveTask(app.tasks, row, move, resolution);
-      say(t('work.page.status.accepted', { task, status }));
-    } catch (failure) {
-      const found = pageRefusal(failure);
-      setRefused({ refused: found, target });
-      say(refusedText(t, found, task, target, 'move'));
-    } finally {
-      setPending(null);
-      // the moves of the new (or kept) status: read again
-      setRound((value) => value + 1);
-      focusBack(button.current, root.current);
+    words: {
+      pending: (_item, target) => t('work.dnd.pending', { task, target: statusName(moveOf(target)) }),
+      accepted: (_item, target) => t('work.dnd.accepted', { task, target: statusName(moveOf(target)) }),
+    },
+    refusal: {
+      of: pageRefusal,
+      text: (reason, conditions, _item, target) =>
+        refusedText(t, { reason: reason as PageRefusal, conditions }, task, targetName(moveOf(target)), 'move'),
+    },
+    onMove: async (_item, target, resolution) => {
+      try {
+        await moveTask(app.tasks, row, moveOf(target), resolution ?? null);
+      } finally {
+        // the moves of the new (or kept) status: read again
+        setRound((value) => value + 1);
+      }
+    },
+  });
+  const notice = useMemo<MenuNotice | undefined>(() => {
+    if (view.status === 'loading') {
+      return {
+        key: 'loading',
+        busy: true,
+        content: (
+          <li role="menuitem" aria-disabled="true" tabIndex={-1} className="px-3 py-2 text-sm text-theme-text-muted">
+            {t('work.page.status.loading')}
+          </li>
+        ),
+      };
     }
-  };
-  const choose = (move: Move) => {
-    if (otherBlocks(move).length > 0) return;
-    // a move that needs a resolution: the step that opens takes the focus itself (`ResolutionStep`)
-    close(!needsResolution(move));
-    if (needsResolution(move)) setAsking(move);
-    else void go(move, null);
-  };
-  const onMenuKey = (event: KeyboardEvent<HTMLUListElement>) => {
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const steps: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 };
-    if (event.key === 'Escape' || event.key === 'Tab') {
-      if (event.key === 'Escape') event.preventDefault();
-      close(event.key === 'Escape');
-    } else if (event.key in steps) {
-      event.preventDefault();
-      items[(steps[event.key]! + items.length) % items.length]?.focus();
+    if (view.status === 'error') {
+      return {
+        key: 'error',
+        busy: false,
+        content: (
+          <li role="none" className="flex flex-col gap-1 px-3 py-2 text-sm text-theme-danger-text">
+            <span data-testid={`${testId}.load-failed`} data-code={view.code}>
+              {t('work.page.status.load-failed', { reason: error(view.code).title })}
+            </span>
+            <button
+              type="button"
+              role="menuitem"
+              className="min-h-11 rounded border border-theme-border px-3 text-left text-theme-text"
+              onClick={() => setRound((value) => value + 1)}
+              data-testid={`${testId}.retry`}
+            >
+              {t('work.page.status.retry')}
+            </button>
+          </li>
+        ),
+      };
     }
-  };
+    if (view.moves.moves.length > 0) return undefined;
+    return {
+      key: 'none',
+      busy: false,
+      content: (
+        <li role="menuitem" aria-disabled="true" tabIndex={-1} className="px-3 py-2 text-sm text-theme-text-muted">
+          {t('work.page.status.none')}
+        </li>
+      ),
+    };
+  }, [view, t, error, testId]);
   const lozenge = <Lozenge status={label} testId={`${testId}.lozenge`} spoken={!writer} />;
   return (
-    <div ref={root} className="relative flex min-w-0 flex-col gap-2" data-testid={testId}>
+    <div className="flex min-w-0 flex-col gap-2" data-testid={testId}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         {writer ? (
-          <button
-            ref={button}
-            type="button"
-            className="inline-flex min-h-11 items-center gap-1 rounded border border-theme-border px-2 hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-disabled:cursor-progress"
-            aria-haspopup="menu"
-            aria-expanded={open}
-            aria-controls={open ? menuId : undefined}
-            aria-label={t('work.page.status.change', { status: shown })}
-            // while a move waits the button stays focusable and opens nothing (module comment)
-            aria-disabled={pending !== null || undefined}
-            onFocus={want}
-            onPointerEnter={want}
-            onClick={() => {
+          <MoveMenu
+            drag={drag}
+            item={row.task_id}
+            from={HERE}
+            testId={`${testId}.button`}
+            face={
+              <>
+                {lozenge}
+                <svg viewBox="0 0 16 16" className="h-4 w-4 text-theme-text-muted" aria-hidden="true" focusable="false">
+                  <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              </>
+            }
+            name={t('work.page.status.change', { status: shown })}
+            notice={notice}
+            onReach={(opening) => {
               want();
-              if (pending !== null) return;
-              if (open) close(false);
-              else setOpen(true);
-              setAsking(null);
-              if (read.status === 'error') setRound((value) => value + 1);
+              if (opening && read.status === 'error') setRound((value) => value + 1);
             }}
-            data-testid={`${testId}.button`}
-            data-category={label.category}
-          >
-            {lozenge}
-            <svg viewBox="0 0 16 16" className="h-4 w-4 text-theme-text-muted" aria-hidden="true" focusable="false">
-              <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
+            onOpenChange={onOpenChange}
+          />
         ) : (
           lozenge
         )}
-        {pending !== null && <PendingMark testId={`${testId}.pending`} />}
+        {drag.state.phase === 'pending' && <PendingMark testId={`${testId}.pending`} />}
         {beside}
       </div>
-      {open && (
-        <ul
-          ref={menu}
-          id={menuId}
-          role="menu"
-          aria-label={t('work.page.status.menu', { task })}
-          className="absolute left-0 top-12 z-40 flex min-w-[14rem] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-theme-border bg-theme-surface py-1 shadow-lg"
-          onKeyDown={onMenuKey}
-          onBlur={(event) => {
-            // to the button: its click closes the menu itself
-            const to = event.relatedTarget as Node | null;
-            if (!event.currentTarget.contains(to) && to !== button.current) close(false);
-          }}
-          aria-busy={view.status === 'loading'}
-          data-testid={`${testId}.menu`}
-        >
-          {view.status === 'loading' && (
-            <li role="menuitem" aria-disabled="true" tabIndex={-1} className="px-3 py-2 text-sm text-theme-text-muted">
-              {t('work.page.status.loading')}
-            </li>
-          )}
-          {view.status === 'error' && (
-            <li role="none" className="flex flex-col gap-1 px-3 py-2 text-sm text-theme-danger-text">
-              <span data-testid={`${testId}.load-failed`} data-code={view.code}>
-                {t('work.page.status.load-failed', { reason: error(view.code).title })}
-              </span>
-              <button
-                type="button"
-                role="menuitem"
-                className="min-h-11 rounded border border-theme-border px-3 text-left text-theme-text"
-                onClick={() => setRound((value) => value + 1)}
-                data-testid={`${testId}.retry`}
-              >
-                {t('work.page.status.retry')}
-              </button>
-            </li>
-          )}
-          {view.status === 'ready' && moves.length === 0 && (
-            <li role="menuitem" aria-disabled="true" tabIndex={-1} className="px-3 py-2 text-sm text-theme-text-muted">
-              {t('work.page.status.none')}
-            </li>
-          )}
-          {moves.map((move) => {
-            const target = targetName(move);
-            const blocked = otherBlocks(move);
-            const needs = blocked.map((item) =>
-              ['assignee_required', 'children_done'].includes(item.condition)
-                ? t(`work.condition.${item.condition}`)
-                : t('work.condition.other'),
-            );
-            return (
-              <li key={`${move.transition ?? ''} ${move.to ?? move.category}`} role="none">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:bg-theme-accent-surface focus-visible:outline-none aria-disabled:text-theme-text-muted aria-disabled:hover:bg-transparent"
-                  aria-disabled={blocked.length > 0 || undefined}
-                  onClick={() => choose(move)}
-                  data-testid={`${testId}.move`}
-                  data-category={move.category}
-                  data-blocked={blocked.length > 0}
-                >
-                  {blocked.length > 0
-                    ? t('work.page.status.blocked', { target, conditions: needs.join(', ') })
-                    : target}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {asking !== null && (
+      {drag.asking !== null && (
         <ResolutionStep
           row={row}
-          target={targetName(asking)}
-          onMove={(resolution) => void go(asking, resolution)}
-          onCancel={() => {
-            setAsking(null);
-            button.current?.focus();
-          }}
+          target={targetName(moveOf(drag.asking.to))}
+          onMove={drag.answer}
+          onCancel={drag.withdraw}
         />
       )}
-      {refused !== null && (
-        <RefusedNote
-          text={refusedText(t, refused.refused, task, refused.target, 'move')}
-          reason={refused.refused.reason}
-          onDismiss={() => {
-            setRefused(null);
-            button.current?.focus();
-          }}
-          testId={`${testId}.refused`}
-        />
-      )}
-      <Said said={said} testId={`${testId}.live`} />
+      <Refusal drag={drag} testId={`${testId}.refused`} />
+      <Announcer drag={drag} testId={`${testId}.live`} />
     </div>
   );
 }
