@@ -1,6 +1,6 @@
 # Hub calls under rule E-87: inventory of the known violations
 
-Status: read at `develop` a1345c1 on 2026-12-16.
+Status: read at `develop` a1345c1 on 2026-12-16; #1370 and #1372 were merged after it, and their figures are named where they change an entry.
 Rule [E-87](KONZEPT.md#e-87): every API call of the hub answers within 100 ms, every statement behind it too ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)).
 This file is the inventory that ADR-1191 section 7 requires: every known violation with its route or statement, its figures and the pull request that repairs it, until it lists none.
 It states no duty: which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6 alone, and the calls whose nature does not fit a 100 ms answer are named in ADR-1191 section 5 and stay open in [KONZEPT part D](KONZEPT.md#d-offen) until the owner decides.
@@ -13,15 +13,16 @@ This platform has no login configured for the production log store, so the hub's
 
 - The section [Routes](#routes) lists every route of the hub, one row per route and method, as `scripts/hub_routes.py` prints them from the routes the app is built from (`agent_hub.app.collect_routes`, every feature's routes included).
 - `tests/platform/test_hub_call_inventory.py` (a light consistency test) fails when a route exists that the section does not list, when the section lists a route that does not exist or with another auth class or kind, when a state is not one of the forms below and when a state names an entry this file does not have.
-- A state is `not measured`, `open, section 5` (a call ADR-1191 section 5 names), `violation Vn`, `holds Mn` or `partly measured Pn`, the last three linking to an entry below; an open call that was measured as well carries both, separated by `;`.
+- A state is `not measured`, `open, section 5`, `violation Vn`, `holds Mn` or `partly measured Pn`, the last three linking to an entry below; an open call that was measured as well carries both, separated by `;`.
+- `open, section 5` marks exactly the open calls of ADR-1191 section 5 at its snapshot fc514f6 that still exist: the test holds them as a frozen list derived from that commit (every route section 5 names, its five WebSockets and every route of the web build of fc514f6), so a route that entered `develop` later can never be marked open here (section 6: only the owner adds one).
 - A pull request that repairs a violation, or measures a call, changes the call's state and entry here in the same pull request, with its figures and their source.
 
 ## Coverage
 
-- Routes: 519 rows (route and method), of them 138 open calls of ADR-1191 section 5.
-- Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
-- Partly measured: 4 rows, measured only as a percentile or only before their repair.
-- Not measured: 359 rows besides the 137 open calls without a figure here.
+- Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
+- Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
+- Partly measured: 5 rows.
+- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -82,7 +83,7 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 ### V7
 
-- Call: `POST /v1/tasks` (a new task with its first prompt).
+- Call: `POST /v1/tasks`.
 - Cells over 100 ms: warm 1 of 50 (slowest 113 ms); audit cold 94 ms, p95 124 ms, 8 of 20; fully cold 147 ms, p95 190 ms, 19 of 20.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Repair: none yet.
@@ -99,15 +100,17 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 - Call: `POST /v1/device/pr-outcomes` with a page of 50 merged pull requests whose 50 tasks complete.
 - Cells over 100 ms: warm, in the test `tests/platform/hub/contexts/test_merge_obligations_timing.py::test_a_page_whose_tasks_complete_answers_within_100_ms`.
-- Figures: 204 of 208 pages over 100 ms, median 121.8 ms, p95 145.2 ms (develop 5cd8232, #1199, 2026-12-15).
-- After #1332 (merged; 71 to 95 ms before, 61 to 69 ms after in the route on its VM) the same test failed again in platform-runner run 49664884862: pages of 50 tasks 77 to 119 ms (develop 60392bf9, #1353).
-- Volume: the test's own seeded workgroup; the times are taken inside the route, the client sees about 20 ms more (#1332).
-- Repair: #1353 (open, draft; it cuts the statements of a page from about 430 to 145 and does not claim the bound yet).
+- Measured for #1199 on develop 5cd8232: 204 of 208 measured pages over 100 ms, median 121.77 ms, p95 145.17 ms.
+- #1332 (merged): the route of a 50-task page 71 to 95 ms before, 61 to 69 ms after, on its VM; the client measures about 20 ms more.
+- #1353 (open): develop 60392bf9 failed the bound three times in three CI parts of platform-runner run 49664884862, and earlier rounds on its VM gave it 77 to 119 ms.
+- In #1353's latest session develop 60392bf9 had 0 of 96 pages over 100 ms (pages of 50 tasks: min 58.2 ms, median 79.5 ms, max 98.4 ms).
+- Volume: the test's own seeded workgroup.
+- Repair: #1353 (open, draft; it cuts a page of 50 tasks from about 430 statements to about 140 and does not claim the bound).
 
 ### V10
 
 - Call: `GET /v1/me/subscriptions`.
-- Cells over 100 ms: warm, every request: 180 to 200 ms; the first request after a hub start 181 to 182 ms.
+- Cells over 100 ms: warm, every request: "180-200 ms on every request at this volume"; the first request after a hub start 180.8 to 182.4 ms, after a new platform log entry 179.9 to 199.6 ms.
 - Volume: the volume data set of #1300 (work VM with 4 CPUs).
 - Measured: 2026-12-15 by #1300, which names it a separate violation.
 - Repair: none yet.
@@ -115,25 +118,20 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 ### V11
 
 - Call: `GET /v1/me/subscriptions/summary` of 200 subscriptions over 90 days (72,200 rows).
-- Cells over 100 ms: the computation the route runs inside the request (`agent_hub.subscriptions.summary.compute`) alone takes 0.45 to 0.53 s after #1354 (0.99 to 1.31 s before); the route was not measured end to end.
-- Measured: 2026-12-16 by #1354 (merged), in a test process.
+- Cells over 100 ms: the computation the route runs inside the request (`agent_hub.subscriptions.summary.compute`) alone, three runs each; the route was not measured end to end.
+- In a small process: 0.45 to 0.47 s after #1354 (0.99 to 1.31 s before).
+- With 50,000 more heap objects: 0.46 to 0.53 s after (0.78 to 1.03 s before); with 200,000 more: 0.49 to 0.52 s after (0.70 to 1.06 s before).
+- Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
-
-### V12
-
-- Call: `GET /v1/me/host`.
-- Cells over 100 ms: single warm requests in two of three runs, on both sides of #1199 (160.8 ms and 128.8 ms before its recording); none in the third run (slowest 43.1 ms).
-- Volume: the hub suite's scene (small), work VM with 4 vCPU; the cause is not examined.
-- Measured: 2026-12-15 by #1199.
-- Repair: none yet.
 
 ## Held in every measured cell
 
 ### M1
 
 - Call: `GET /v1/me/pr-involvement` (10 places named, 4,000,000 audit rows, 401 pull requests in 8 workgroups).
-- On develop 907b1e0: warm 14.9 ms, p95 19.7 ms, slowest 20.6 ms; audit cold 42.7 ms, slowest 55.1 ms; fully cold 47.3 ms, slowest 66.2 ms; 0 of 90 over 100 ms.
-- Measured: 2026-12-16 by #1370 (open; it reads the rights and the places in one read each, 23 to 32 statements per request instead of 49 to 58).
+- On develop 907b1e0: warm 14.9 ms, p95 19.7 ms, slowest 20.6 ms; audit cold 42.7 ms, p95 54.4 ms, slowest 55.1 ms; fully cold 47.3 ms, p95 65.4 ms, slowest 66.2 ms; 0 of 90 over 100 ms.
+- With #1370 (merged into develop on 2026-12-16, after this file's base): warm 12.7 ms, p95 16.1 ms, slowest 16.7 ms; audit cold 37.6 ms, p95 45.3 ms, slowest 46.7 ms; fully cold 43.1 ms, p95 51.6 ms, slowest 61.0 ms; 0 of 90.
+- Measured: 2026-12-16 by #1370, which reads the rights and the places in one read each (23 to 32 statements per request instead of 49 to 58).
 
 ### M2
 
@@ -144,7 +142,7 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 ### M3
 
 - Call: `POST /v1/platform/log` with one entry: 8.7 to 14.6 ms (98.4 to 171.1 ms before).
-- Measured: 2026-12-15 by #1300 (merged); the first request after a hub start and after a new entry only.
+- Measured: 2026-12-15 by #1300 (merged); three requests, each the first after a hub start; no series of warm requests.
 
 ### M4
 
@@ -168,10 +166,12 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 ## Partly measured
 
+A call measured per request only on an older version of its code, only before its repair, only on a small scene, or only as a percentile: neither a violation of the current code nor held at a volume like production's.
+
 ### P1
 
 - Call: `GET /v1/workgroups/{wg}/pr-links` (the first page of the open pull requests).
-- Before #1311 (merged): p95 per round 229.5 to 710.8 ms in the test `tests/platform/hub/contexts/test_pr_links_timing.py`, a violation.
+- Before #1311 (merged), in the test `tests/platform/hub/contexts/test_pr_links_timing.py`: p95 per round 244.8, 229.5 and 710.8 ms in heavy suite run 49555973701, 223.0, 669.2 and 710.1 ms in #1570 and 144.9, 420.1 and 135.0 ms in #1571 (as #1311 names those runs), a violation.
 - After #1311 no figure per request is published; the test checks the 95th percentile only (a place of ADR-1191 section 9).
 
 ### P2
@@ -179,6 +179,13 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Calls: `GET /v1/orgs/{org}/pulls`, `GET /v1/orgs/{org}/pulls/summary` and `GET /v1/tasks/{task}/glance`.
 - Before #1315 (merged): p95 of `pulls` 122.8 ms and of the summary 88.6 ms (heavy suite run 49555973701).
 - After #1315 their timing tests passed at the 95th percentile on develop b95144a; no figure per request is published (#1315).
+
+### P3
+
+- Call: `GET /v1/me/host`, measured warm by #1199 before and after its recording of the durations, on the hub suite's scene (small), work VM with 4 vCPU.
+- Before the recording (the code of fc514f6): 160.8 ms in an earlier three-run measurement (300 requests per call and run), and the slowest request of 128.8 ms in the run at 2147f95.
+- After the recording: the slowest request of the run at 2147f95 43.1 ms; for the run at 70f64ff #1199 gives no slowest value of this route, only that no measured sample of that run came near the bound.
+- So the requests over 100 ms were measured only on the code before #1199, and the code since then only on a small scene; the cause of the slow requests is not examined.
 
 ## Findings
 
@@ -191,12 +198,14 @@ These are listed as the owner asked; they are no calls of their own.
 - Fully cold, in the database: the nonce insert 2.8 ms (5.0 ms in another run), the delete 0.4 ms, the key read 0.2 ms, `last_used_at` 0.04 ms, each plus its round trip; warm all below 0.2 ms.
 - A fresh database connection pays about 1 ms per statement for its plan and the catalog, so these statements weigh most in the cold cells of every route.
 - Measured: 2026-12-16 by #1370; repair: none yet (a pull request of its own).
+- #1372 (merged into develop on 2026-12-16, after this file's base) takes an audit append inside a transaction from six round trips to three; its effect on these figures is not measured.
 
 ### F2
 
 - What: `agent-platform pr responsible` end to end, the owner's measure for finding the task of a pull request.
 - The rule's measure is the hub call (M1 holds); the command as a whole takes 236 ms, p95 251 ms, of it about 202 ms in the tool itself (the import of `agent_platform.cli` about 102 ms, the parser of all commands 18 ms) and 36 ms in its 6 requests.
-- Measured: 2026-12-16 by #1370 (open), against a local hub on loopback; the tool's share is listed in KONZEPT part D as open.
+- Measured: 2026-12-16 by #1370, against a local hub on loopback.
+- The command as a whole is listed as open in KONZEPT part D by #1370's row, which reached develop with #1370's merge on 2026-12-16, after this file's base a1345c1.
 
 ## Statements
 
@@ -243,7 +252,8 @@ The reads of `capacity/stuck.py` and `scheduler/load.py` named in earlier review
 ## Candidates the owner must decide
 
 Calls that look like one of the kinds of ADR-1191 section 5 (a channel that stays open, a held request, a large transfer, a call to another system) but are not named there; listed for the owner's decision, not decided here.
-A search of the routes the app is built from found no other route with a body limit above 1 MiB, a streaming answer, a hold or a file answer, and no other outbound client in a request path (`httpx` in `src/agent_hub` outside the jobs and workers is used only by `agent_hub.loki`).
+The open calls were compared with the routes of the snapshot fc514f6 for every kind of name section 5 uses (C4 lists the pages that entered later).
+A search of the routes the app is built from found no other route with a body limit above 1 MiB, a streaming answer, a hold or a file answer beyond the web build's, and no other outbound client in a request path (`httpx` in `src/agent_hub` outside the jobs and workers is used only by `agent_hub.loki`).
 
 ### C1
 
@@ -259,6 +269,13 @@ A search of the routes the app is built from found no other route with a body li
 
 - Call: `GET /v1/device/github-events` (the feed of every hooked owner's deliveries for the platform devices).
 - Why: a feed the devices poll after a hint; its page is bounded by count, not in bytes.
+
+### C4
+
+- Calls: the pages `index.html` of the 16 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 (81 routes then, 95 now, two of the snapshot's gone).
+- Under `/o/{org}`: `GET /costs/value` with `/assumptions`, `/models`, `/people`, `/subscriptions` and `/tasks`, `GET /monitoring/runner-usage`, `GET /pulls/obligations` and `/pulls/people`, `GET /repos/{former}` and `/repos/{owner}/{name}`.
+- Also under `/o/{org}`: `GET /t/{task}/pulls`, `GET /w/{wg}/pulls/obligations` and `/w/{wg}/pulls/people`; and `GET /offers` and `GET /subscriptions/limits/{subscription}`.
+- Why: each answers the whole page file in one answer like the pages section 5 names, but section 5 names the pages of the snapshot only; by section 6 these have the full duty until the owner decides, so they are `not measured` here.
 
 ## Routes
 
@@ -291,12 +308,12 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/o/{org}/costs/people/{user}` | anon | plain | open, section 5 |
 | GET | `/o/{org}/costs/people/{user}/models` | anon | plain | open, section 5 |
 | GET | `/o/{org}/costs/tasks` | anon | plain | open, section 5 |
-| GET | `/o/{org}/costs/value` | anon | plain | open, section 5 |
-| GET | `/o/{org}/costs/value/assumptions` | anon | plain | open, section 5 |
-| GET | `/o/{org}/costs/value/models` | anon | plain | open, section 5 |
-| GET | `/o/{org}/costs/value/people` | anon | plain | open, section 5 |
-| GET | `/o/{org}/costs/value/subscriptions` | anon | plain | open, section 5 |
-| GET | `/o/{org}/costs/value/tasks` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/value` | anon | plain | not measured |
+| GET | `/o/{org}/costs/value/assumptions` | anon | plain | not measured |
+| GET | `/o/{org}/costs/value/models` | anon | plain | not measured |
+| GET | `/o/{org}/costs/value/people` | anon | plain | not measured |
+| GET | `/o/{org}/costs/value/subscriptions` | anon | plain | not measured |
+| GET | `/o/{org}/costs/value/tasks` | anon | plain | not measured |
 | GET | `/o/{org}/devices` | anon | plain | open, section 5 |
 | GET | `/o/{org}/github` | anon | plain | open, section 5 |
 | GET | `/o/{org}/members` | anon | plain | open, section 5 |
@@ -313,37 +330,37 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/o/{org}/milestones/{milestone}/prs` | anon | plain | open, section 5 |
 | GET | `/o/{org}/milestones/{milestone}/tasks` | anon | plain | open, section 5 |
 | GET | `/o/{org}/monitoring` | anon | plain | open, section 5 |
-| GET | `/o/{org}/monitoring/runner-usage` | anon | plain | open, section 5 |
+| GET | `/o/{org}/monitoring/runner-usage` | anon | plain | not measured |
 | GET | `/o/{org}/monitoring/unassigned` | anon | plain | open, section 5 |
 | GET | `/o/{org}/people` | anon | plain | open, section 5 |
 | GET | `/o/{org}/pulls` | anon | plain | open, section 5 |
 | GET | `/o/{org}/pulls/all` | anon | plain | open, section 5 |
-| GET | `/o/{org}/pulls/obligations` | anon | plain | open, section 5 |
-| GET | `/o/{org}/pulls/people` | anon | plain | open, section 5 |
+| GET | `/o/{org}/pulls/obligations` | anon | plain | not measured |
+| GET | `/o/{org}/pulls/people` | anon | plain | not measured |
 | GET | `/o/{org}/repos` | anon | plain | open, section 5 |
 | GET | `/o/{org}/repos/all` | anon | plain | open, section 5 |
-| GET | `/o/{org}/repos/{former}` | anon | plain | open, section 5 |
-| GET | `/o/{org}/repos/{owner}/{name}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/repos/{former}` | anon | plain | not measured |
+| GET | `/o/{org}/repos/{owner}/{name}` | anon | plain | not measured |
 | GET | `/o/{org}/s/{session}` | anon | plain | open, section 5 |
 | GET | `/o/{org}/settings/task-handling` | anon | plain | open, section 5 |
 | GET | `/o/{org}/situation` | anon | plain | open, section 5 |
 | GET | `/o/{org}/skills` | anon | plain | open, section 5 |
 | GET | `/o/{org}/starts` | anon | plain | open, section 5 |
 | GET | `/o/{org}/t/{task}` | anon | plain | open, section 5 |
-| GET | `/o/{org}/t/{task}/pulls` | anon | plain | open, section 5 |
+| GET | `/o/{org}/t/{task}/pulls` | anon | plain | not measured |
 | GET | `/o/{org}/tasks` | anon | plain | open, section 5 |
 | GET | `/o/{org}/tasks/all` | anon | plain | open, section 5 |
 | GET | `/o/{org}/w/{wg}` | anon | plain | open, section 5 |
 | GET | `/o/{org}/w/{wg}/all` | anon | plain | open, section 5 |
 | GET | `/o/{org}/w/{wg}/pulls` | anon | plain | open, section 5 |
 | GET | `/o/{org}/w/{wg}/pulls/all` | anon | plain | open, section 5 |
-| GET | `/o/{org}/w/{wg}/pulls/obligations` | anon | plain | open, section 5 |
-| GET | `/o/{org}/w/{wg}/pulls/people` | anon | plain | open, section 5 |
+| GET | `/o/{org}/w/{wg}/pulls/obligations` | anon | plain | not measured |
+| GET | `/o/{org}/w/{wg}/pulls/people` | anon | plain | not measured |
 | GET | `/o/{org}/w/{wg}/settings` | anon | plain | open, section 5 |
 | GET | `/o/{org}/w/{wg}/whiteboard` | anon | plain | open, section 5 |
 | GET | `/o/{org}/whiteboard` | anon | plain | open, section 5 |
 | GET | `/o/{org}/workgroups` | anon | plain | open, section 5 |
-| GET | `/offers` | anon | plain | open, section 5 |
+| GET | `/offers` | anon | plain | not measured |
 | GET | `/orchestrator` | anon | plain | open, section 5 |
 | GET | `/platform/fleet` | anon | plain | open, section 5 |
 | GET | `/platform/fleet/all` | anon | plain | open, section 5 |
@@ -358,7 +375,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/subscriptions` | anon | plain | open, section 5 |
 | GET | `/subscriptions/access` | anon | plain | open, section 5 |
 | GET | `/subscriptions/all` | anon | plain | open, section 5 |
-| GET | `/subscriptions/limits/{subscription}` | anon | plain | open, section 5 |
+| GET | `/subscriptions/limits/{subscription}` | anon | plain | not measured |
 | GET | `/subscriptions/manage` | anon | plain | open, section 5 |
 | GET | `/subscriptions/manage/all` | anon | plain | open, section 5 |
 | GET | `/subscriptions/usage` | anon | plain | open, section 5 |
@@ -525,7 +542,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | PUT | `/v1/me/credentials/{kind}` | browser | plain | not measured |
 | GET | `/v1/me/devices` | browser | plain | not measured |
 | GET | `/v1/me/github-identities` | browser | plain | not measured |
-| GET | `/v1/me/host` | browser | plain | violation [V12](#v12) |
+| GET | `/v1/me/host` | browser | plain | partly measured [P3](#p3) |
 | PUT | `/v1/me/host` | browser | plain | not measured |
 | POST | `/v1/me/host/answer` | browser | plain | not measured |
 | POST | `/v1/me/host/poll` | browser | long_poll | open, section 5 |
