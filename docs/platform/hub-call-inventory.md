@@ -1,6 +1,7 @@
 # Hub calls under rule E-87: inventory of the known violations
 
-Status: read at `develop` a1345c1 on 2026-12-16; #1370 and #1372 were merged after it, and their figures are named where they change an entry.
+Status: read at `develop` a1345c1 on 2026-12-16; #1370 and #1372 were merged on 2026-12-16 after it, and their figures are named where they change an entry.
+The state of a pull request named here (merged, closed without merge) is the state on the date given with it; a repair is named only by the number of a pull request that exists, and as merged only once it is merged.
 Rule [E-87](KONZEPT.md#e-87): every API call of the hub answers within 100 ms, every statement behind it too ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)).
 This file is the inventory that ADR-1191 section 7 requires: every known violation with its route or statement, its figures and the pull request that repairs it, until it lists none.
 It states no duty: which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6 alone, and the calls whose nature does not fit a 100 ms answer are named in ADR-1191 section 5 and stay open in [KONZEPT part D](KONZEPT.md#d-offen) until the owner decides.
@@ -38,7 +39,7 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Warm it holds: 54 ms, p95 68 ms, slowest 75 ms, 0 of 50.
 - Volume: 4,072,203 audit rows, 2,060,960 transitions, 1,007,500 prompt events, 8,680 sessions in 620 tasks.
 - Measured: 2026-12-16, by #1341 at its final code (head 517dbfd); KONZEPT part D, row "Die Routen des Routings der Prompts nach Pull Request #1190".
-- Repair: none yet; #1341 repaired the warm cell (296 ms before).
+- Repair: none yet; #1341 (merged 2026-12-16) repaired the warm cell (296 ms before).
 
 ### V2
 
@@ -46,7 +47,7 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Cells over 100 ms: `idle` fully cold 99 ms, p95 145 ms, slowest 157 ms, 9 of 20; the answer to a release fully cold 96 ms, p95 129 ms, slowest 140 ms, 7 of 20; `stopped` audit cold 1 of 20 (slowest 114 ms) and fully cold 191 ms, p95 241 ms, 5 of 5.
 - `idle` of a session whose task carries `move_after_turn`: fully cold 386 ms, p95 552 ms, slowest 769 ms, 20 of 20.
 - Volume: as V1; the `move_after_turn` cell at 4,010,980 audit rows and 7,824 sessions in 902 tasks.
-- Measured: 2026-12-16 by #1341 (head 517dbfd); the `move_after_turn` cell 2026-12-15 by #1190 (head 422a84d); KONZEPT part D, same row as V1.
+- Measured: 2026-12-16 by #1341 (head 517dbfd); the `move_after_turn` cell 2026-12-15 by #1190 (head 422a84d, merged 2026-12-15); KONZEPT part D, same row as V1.
 - Repair: none yet.
 
 ### V3
@@ -100,12 +101,13 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 - Call: `POST /v1/device/pr-outcomes` with a page of 50 merged pull requests whose 50 tasks complete.
 - Cells over 100 ms: warm, in the test `tests/platform/hub/contexts/test_merge_obligations_timing.py::test_a_page_whose_tasks_complete_answers_within_100_ms`.
-- Measured for #1199 on develop 5cd8232: 204 of 208 measured pages over 100 ms, median 121.77 ms, p95 145.17 ms.
-- #1332 (merged): the route of a 50-task page 71 to 95 ms before, 61 to 69 ms after, on its VM; the client measures about 20 ms more.
-- #1353 (open): develop 60392bf9 failed the bound three times in three CI parts of platform-runner run 49664884862, and earlier rounds on its VM gave it 77 to 119 ms.
-- In #1353's latest session develop 60392bf9 had 0 of 96 pages over 100 ms (pages of 50 tasks: min 58.2 ms, median 79.5 ms, max 98.4 ms).
-- Volume: the test's own seeded workgroup.
-- Repair: #1353 (open, draft; it cuts a page of 50 tasks from about 430 statements to about 140 and does not claim the bound).
+- Measured for #1199 (merged 2026-12-15) on develop 5cd8232, work VM with 4 vCPU: 204 of 208 measured pages over 100 ms, median 121.77 ms, p95 145.17 ms.
+- #1332 (merged 2026-12-15): the route of a 50-task page 71 to 95 ms before, 61 to 69 ms after, on its VM; the client measures about 20 ms more.
+- #1353 (closed without merge): develop 60392bf9 failed the bound three times in three CI parts of platform-runner run 49664884862, and earlier rounds on its VM gave it 77 to 119 ms; in its last session develop 60392bf9 had 0 of 96 pages over 100 ms (pages of 50 tasks: min 58.2 ms, median 79.5 ms, max 98.4 ms).
+- #1353 was closed without merge on 2026-12-16: its gain lay within the measuring noise, the test passed on develop 9893904f on a build host, and a change with real margin belongs in a pull request of its own; its audit append part became #1372 (merged 2026-12-16).
+- Volume: the test's own seeded workgroup, not a production-like volume.
+- State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the entry stays until a measurement at production-like volume shows that the call holds.
+- Repair: none yet.
 
 ### V10
 
@@ -137,32 +139,32 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 - Call: `GET /v1/orgs/{org}/audit/verify`.
 - Slowest single call 16.3 ms at 12 million audit rows, 33.2 ms while the job `audit.verify` catches up (1 million rows); before, the route recomputed the chain per call: 19.4 s at 1 million rows.
-- Measured: 2026-12-15 by #1312 (merged), through the hub's application in a test process on a work VM with 4 cores.
+- Measured by #1312 (merged 2026-12-15), through the hub's application in a test process on a work VM with 4 cores.
 
 ### M3
 
 - Call: `POST /v1/platform/log` with one entry: 8.7 to 14.6 ms (98.4 to 171.1 ms before).
-- Measured: 2026-12-15 by #1300 (merged); three requests, each the first after a hub start; no series of warm requests.
+- Measured by #1300 (merged 2026-12-15); three requests, each the first after a hub start; no series of warm requests.
 
 ### M4
 
 - Call: `GET /v1/orgs/{org}/costs/value` (`period=30d&tasks=all`): 1,000 requests, median 30.9 ms, p99 46.9 ms, slowest 66.0 ms; the first request after a start 26.0 to 28.6 ms.
-- Measured: 2026-12-15 by #1300 (merged).
+- Measured by #1300 (merged 2026-12-15).
 
 ### M5
 
 - Call: `GET /v1/me/invitees`: the first request after a start 19.5 to 25.1 ms, after a new platform log entry 6.1 to 6.9 ms.
-- Measured: 2026-12-15 by #1300 (merged); no series of warm requests.
+- Measured by #1300 (merged 2026-12-15); no series of warm requests.
 
 ### M6
 
 - Call: `GET /v1/orgs/{org}/session-starts`: 1,000 requests, median 31.3 ms, p99 47.4 ms, slowest 50.9 ms.
-- Measured: 2026-12-15 by #1300 (merged).
+- Measured by #1300 (merged 2026-12-15).
 
 ### M7
 
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
-- Measured: 2026-12-15 by #1300 (merged).
+- Measured by #1300 (merged 2026-12-15).
 
 ## Partly measured
 
@@ -171,13 +173,13 @@ A call measured per request only on an older version of its code, only before it
 ### P1
 
 - Call: `GET /v1/workgroups/{wg}/pr-links` (the first page of the open pull requests).
-- Before #1311 (merged), in the test `tests/platform/hub/contexts/test_pr_links_timing.py`: p95 per round 244.8, 229.5 and 710.8 ms in heavy suite run 49555973701, 223.0, 669.2 and 710.1 ms in #1570 and 144.9, 420.1 and 135.0 ms in #1571 (as #1311 names those runs), a violation.
+- Before #1311 (merged 2026-12-15), in the test `tests/platform/hub/contexts/test_pr_links_timing.py`: p95 per round 244.8, 229.5 and 710.8 ms in heavy suite run 49555973701, 223.0, 669.2 and 710.1 ms in #1570 and 144.9, 420.1 and 135.0 ms in #1571 (as #1311 names those runs), a violation.
 - After #1311 no figure per request is published; the test checks the 95th percentile only (a place of ADR-1191 section 9).
 
 ### P2
 
 - Calls: `GET /v1/orgs/{org}/pulls`, `GET /v1/orgs/{org}/pulls/summary` and `GET /v1/tasks/{task}/glance`.
-- Before #1315 (merged): p95 of `pulls` 122.8 ms and of the summary 88.6 ms (heavy suite run 49555973701).
+- Before #1315 (merged 2026-12-15): p95 of `pulls` 122.8 ms and of the summary 88.6 ms (heavy suite run 49555973701).
 - After #1315 their timing tests passed at the 95th percentile on develop b95144a; no figure per request is published (#1315).
 
 ### P3
