@@ -7,10 +7,12 @@ manual run, ADR-854) tests everything. `ci_plan.py platform` writes `targets` (s
 targets), `shards` and `shard_list` (the matrix: the fewest shards that keep each within
 `affected_tests.SHARD_SECONDS` of measured seconds, computed from the committed table on every run, for everything as
 for a selection), `cover` (the changed platform modules whose coverage is gated, as `--include` patterns; empty: the
-whole gate; `none`: nothing to gate) and `guest_linux` (`true`/`false`). On stderr, in the log of `plan`, it names
-every test file that runs in a shard of its own because it alone holds more than `SHARD_SECONDS`, and a run that
-needs more than `affected_tests.MAX_SHARDS` (`affected_tests.budget_notes`). The web client runs by the path filter
-of `platform-web.yml`.
+whole gate; `none`: nothing to gate), `guest_linux` (`true`/`false`), and the parts of the job `timing` - `timing_parts`
+(the matrix: per part its number and the test files with a test marked `timing` it runs, dealt out by the measured
+seconds of `tests/platform/timing_seconds.json` within `affected_tests.TIMING_SECONDS`) and `timing_count`. On
+stderr, in the log of `plan`, it names every test file that runs in a shard of its own because it alone holds more
+than `SHARD_SECONDS`, and a run that needs more than `affected_tests.MAX_SHARDS` (`affected_tests.budget_notes`). The
+web client runs by the path filter of `platform-web.yml`.
 
 `ci_plan.py measured` is the step of `combine` before the coverage report of a pull request: it reads the combined
 coverage data (`.coverage`) and fails, naming them, when a changed module of `COVER` (the `cover` output) is not in it.
@@ -67,12 +69,18 @@ def outputs(plan: Mapping[str, object], full: bool, root: Path = REPO_ROOT) -> d
     shards = cast(int, plan["shards"])
     existing = [path for path in cast(list[str], plan["cover"]) if (root / path).is_file()]
     cover = "" if full else ",".join(f"*/{path}" for path in existing) or "none"
+    timing = affected_tests.timing_parts(root, cast(list[str], plan["targets"]))
     return {
         "targets": " ".join(cast(list[str], plan["targets"])),
         "shards": str(shards),
         "shard_list": json.dumps(list(range(1, shards + 1))),
         "cover": cover,
         "guest_linux": "true" if plan["guest_linux"] else "false",
+        "timing_count": str(len(timing)),
+        "timing_parts": json.dumps(
+            [{"part": index, "targets": " ".join(files)} for index, files in enumerate(timing, 1)],
+            separators=(",", ":"),
+        ),
     }
 
 
