@@ -46,7 +46,8 @@ on:
     branches: [develop, staging, main]
   # The merge queue of develop (ADR-1458): GitHub checks each queued pull request on its merge result with the newest
   # develop (and the entries ahead of it) on a branch gh-readonly-queue/develop/..., and merges it only when this
-  # required check passed there, so two pull requests that pass alone cannot turn develop red together.
+  # required check passed there, so two pull requests that pass `check` alone cannot turn `check` on develop red
+  # together (platform-static stays outside the queue, ADR-1458 section 5).
   merge_group:
     types: [checks_requested]
     branches: [develop]

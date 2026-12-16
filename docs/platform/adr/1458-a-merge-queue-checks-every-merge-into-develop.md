@@ -6,7 +6,7 @@ Amends [ADR-902](902-no-ci-before-review-1.md) (the event `merge_group`, refused
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
 - Summary: Every pull request into develop is merged through GitHub's merge queue, which runs the required check `check` of `platform-pr-check` on the pull request's merge result with the newest develop (and with the entries ahead of it in the queue) and merges only when that run passed.
-  Two pull requests that each pass alone can no longer turn develop red together.
+  Two pull requests that each pass `check` alone can no longer turn `check` on develop red together; `platform-static` (lint, format, types) stays outside the queue (section 5).
 
 The owner, 2026-12-16, after the release pull request develop -> staging turned red:
 
@@ -34,7 +34,9 @@ The first run on the combined content was the push run of develop, after the mer
 ## 3. Decision
 
 1. `platform-pr-check.yml` names the event `merge_group` (`types: [checks_requested]`, `branches: [develop]`); its job runs for a queue run of develop (`startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/')`), and its fail-closed first step compares that branch with case, like the push and dispatch cases.
-2. `platform-static.yml` does not name the event: the ruleset of section 4 requires `check` only, and a run that gates nothing would only take a runner.
+2. `platform-static.yml` does not name the event.
+   The gate dispatches it for a pull request only when the change touches its platform paths, so `static` cannot be a required check: the ruleset would block every pull request without such a run.
+   A queue run of a check that is not required would gate nothing and only take a runner.
    Its job condition and first step stay the same as `platform-pr-check`'s (one pinned form for every light job), so they hold the queue case, which never fires there.
 3. No other workflow may name `merge_group`; `tests/platform/test_ci_start_rule.py` keeps refusing it everywhere else (`QUEUE_FILES`, `QUEUE_TRIGGER`).
 4. The canceller `ci-cancel.yml` runs on a push of every branch but `gh-readonly-queue/**`: the queue's run of `check` is keyed by its branch, and a canceller run of the queue's push would join that group and cancel it.
@@ -55,3 +57,6 @@ The merge queue is a setting of the ruleset of develop, which only a person with
 - Each merge into develop waits for one run of `check` on its merge result (a few minutes); the queue batches up to five entries into one run.
 - A queue run that fails removes the pull request from the queue and leaves develop as it was; the pull request's own head, checks and reviews stay as they were.
 - The push run of develop after the merge checks the same commit again; it stays the release pull request's check (ADR-957).
+- The gap that stays: `platform-static` (ruff and mypy) is not checked on the merge result, since its run is conditional and it is no required check (decision 2).
+  A lint or type conflict between two pull requests that each pass alone - one renames a function, the other adds a call to the old name - can still turn `static` on develop red; the push run of develop shows it after the merge.
+  Closing that gap needs `static` on every pull request and as a required check, a change of the gate and its pins that this decision leaves open.
