@@ -78,7 +78,7 @@ from urllib.parse import quote
 
 from agent_runner.github import access, actions, dispatch_facts, ops, reach
 from agent_runner.github.actions import _same
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import rules
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -264,7 +264,7 @@ async def dispatch(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
     except GitHubError as error:
         # an access refusal (its next step) or a permission a company account's App lacks (its own sentence) is
         # the executor's (`ops._refused`, `reach.refusal`)
-        passed_on = reach.refusal(github, repo, error) is not None
+        passed_on = refused_here(error) or reach.refusal(github, repo, error) is not None
         if error.kind not in ("forbidden", "unprocessable", "conflict") or passed_on:
             raise
         raise OperationFailed("rights_denied", message=REFUSED) from None

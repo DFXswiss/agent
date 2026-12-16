@@ -1359,6 +1359,12 @@ bearing on keys).
     One new key, the private key of that write App, in the hub's service environment; its installation tokens stay in the hub's memory only, and the hub already holds the reader App of E-83, so there is no new key holder.
   - Status: carried
   - Section: KM-36
+- Concept: [E-89](KONZEPT.md#e-89)
+  - Bearing on the key model: A device whose runner is below the minimum runner version gets no work from the hub ([ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): the runner version is an unsigned header of the device's live channel, stored in clear as device metadata, and a device that lies about it only harms itself.
+    A successor on another device restores the same sealed checkpoint as after a device failure; no key moves with it.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

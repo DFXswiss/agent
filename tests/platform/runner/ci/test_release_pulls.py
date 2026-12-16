@@ -18,6 +18,8 @@ from agent_runner.ci.attribution import RELEASE_BASIS
 from agent_runner.ci.controller import Controller, release_body, release_title
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable
 from agent_runner.ci.repos import parse
+from agent_runner.github import ready_shapes
+from agent_runner.github.client import ReadyRefused
 
 from .kit import FIXED, FIXED_TASK, REPO, config_data
 
@@ -246,6 +248,16 @@ def test_the_app_calls_answer_what_github_answers(tmp_path: Path) -> None:
     assert asyncio.run(app.ahead(repository, "nowhere", "develop")) is None
     number = asyncio.run(app.open_release(repository, "develop", "staging", title="t", body="b"))
     assert number == 100
+    # opened as GitHub opens it under its release permit (ADR-1298), and only that pair: another create is refused
+    assert setup.double.pulls[REPO][-1]["draft"] is False
+    with ready_shapes.release_create(ready_shapes.release_permit(repository, "develop", "staging")):
+        assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": "develop", "base": "staging"}) is None
+        for head, base in (("feature", "staging"), ("develop", "main"), ("other-org:develop", "staging")):
+            assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": head, "base": base}), (head, base)
+        # a GraphQL create is never permitted, also not under the release permit
+        create = 'mutation { createPullRequest(input: {headRefName: "develop", baseRefName: "staging"}) { a } }'
+        assert ready_shapes.refusal("POST", "/graphql", {"query": create}) == ready_shapes.MESSAGE
+    assert ready_shapes.refusal("POST", PULLS, {"title": "t", "head": "develop", "base": "staging"})
     with pytest.raises(GitHubUnavailable, match="unprocessable"):  # GitHub keeps one open per head and base
         asyncio.run(app.open_release(repository, "develop", "staging", title="t", body="b"))
     with pytest.raises(GitHubUnavailable, match="unprocessable"):  # no commit to release
@@ -254,8 +266,41 @@ def test_the_app_calls_answer_what_github_answers(tmp_path: Path) -> None:
         asyncio.run(app.open_release(repository, "nowhere", "staging", title="t", body="b"))
     with pytest.raises(GitHubUnavailable, match="unprocessable"):
         asyncio.run(app.open_release(repository, "develop", "nowhere", title="t", body="b"))
+    # a pair the release rules do not name, or a head of another repository, gets no permit: nothing is sent
+    sent = setup.posts()
+    for head, base in (("feature", "staging"), ("develop", "main"), ("other-org:develop", "staging")):
+        with pytest.raises(ValueError, match="release rule"):
+            ready_shapes.release_permit(repository, head, base)
+        with pytest.raises(GitHubUnavailable, match="unprocessable"):
+            asyncio.run(app.open_release(repository, head, base, title="t", body="b"))
+    assert setup.posts() == sent
+
+    # a write the GitHub client refused for want of a permit is named as such in the controller's log (ADR-1298)
+    async def refused(_client: Any) -> None:
+        raise ReadyRefused(ready_shapes.MESSAGE)
+
+    assert isinstance(app, AppGitHub)
+    with pytest.raises(GitHubUnavailable, match="ready_not_permitted"):
+        asyncio.run(app._call(repository, refused))
+    # a permit that release_permit did not seal is refused
+    with pytest.raises(ValueError, match=r"only from ready_shapes\.release_permit"):
+        ready_shapes.release_create(ready_shapes.ReleasePermit(REPO, "develop", "staging")).__enter__()
     # the double refuses a request without title, head and base as GitHub does
     token = {"Authorization": f"Bearer {next(iter(setup.double.tokens))}"}
     for body in (b"", b"{}", b'{"title": "t", "head": "develop", "base": 1}'):
         status, _headers, answer = setup.double.handle("POST", PULLS, token, body=body)
         assert (status, b"missing_field" in answer) == (422, True)
+    # and a branch that does not exist or a pair without a commit to release, as GitHub does (the controller's own calls
+    # no longer reach the double with such a pair: no release permit, ADR-1298)
+    for pair, refusal in (
+        (b'"head": "nowhere", "base": "staging"', b'"field": "head"'),
+        (b'"head": "develop", "base": "nowhere"', b'"field": "base"'),
+        (b'"head": "main", "base": "staging"', b"No commits between staging and main"),
+    ):
+        status, _headers, answer = setup.double.handle("POST", PULLS, token, body=b'{"title": "t", ' + pair + b"}")
+        assert (status, refusal in answer) == (422, True), answer
+    # the double opens a draft when asked for one, as GitHub does
+    status, _headers, answer = setup.double.handle(
+        "POST", PULLS, token, body=b'{"title": "t", "head": "develop", "base": "main", "draft": true}'
+    )
+    assert (status, setup.double.pulls[REPO][-1]["draft"]) == (201, True), answer

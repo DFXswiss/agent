@@ -24,8 +24,8 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestUnauthorized
 from agent_runner.spawner import SpawnRefused
+from agent_runner.vm import capacity, records
 from agent_runner.vm import pool as pool_module
-from agent_runner.vm import records
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import SELFTEST_SCRIPT, SELFTEST_SET, VmSettings, format_time, has_size, scrub_param
 from agent_runner.vm.records import GoldenRef, VmRow
@@ -479,6 +479,30 @@ def test_take_assigns_the_oldest_pool_vm(harness: Harness) -> None:
         "running",
     ]
     assert woken is True
+
+
+def test_a_new_pool_vm_and_a_taken_one_settle_in_the_admission(harness: Harness) -> None:
+    """Review of DFXswiss/agent#1313: a warm pool VM settles when it is added (`fill_one`) and again when a session
+    takes it (`take`), so a measured host does not see its guest's memory as free (`Admission.settling_mib`)."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> tuple[int, int, int, int, int]:
+        settling = manager.env.admission.settling_mib
+        added = await manager.pool.fill_one(GOLDEN_REF)
+        after_fill = settling({added.id})
+        assert await manager.pool.take(GOLDEN_REF, ORG, WG_A) is not None
+        after_take = settling({added.id})  # the same VM: one entry, from the hand-over
+        await manager.pool.fill_one(GOLDEN_REF)
+        deleted = await manager.pool.fill_one(GOLDEN_REF)
+        await manager.env.delete(deleted)
+        live = {row.id for row in await records.live(manager.env.db, *capacity.SLOT_STATES)}
+        return after_fill, after_take, settling(live), len(live), added.memory_mib
+
+    after_fill, after_take, alive, count, memory_mib = harness.run(body)
+    footprint = capacity.vm_footprint_mib(memory_mib)
+    assert (after_fill, after_take) == (footprint, footprint)
+    # the deleted pool VM no longer counts: the taken VM and the remaining pool VM do
+    assert (alive, count) == (2 * footprint, 2)
 
 
 def test_take_skips_a_broken_pool_vm(harness: Harness) -> None:

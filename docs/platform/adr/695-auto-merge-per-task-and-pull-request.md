@@ -461,6 +461,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
    When a candidate misses only that it is a draft - no person's draft hold, Review 1 and Review 2 clean on the head, no red check but the verdicts on A38, no fork, no release, no protected path, a valid text and a merge method -, the hub orders the device once per head to mark it ready for review (`ready`, `conditions.ready_wanted`, recorded as `readied`).
    The device marks it with the merge account (`markPullRequestReadyForReview`, which needs `contents: write`), only while the head is the ordered one and the pull request still a draft, and the task is told (`readied`).
    The device hands `readied` only when the mutation went through; when the call fails, for example with GitHub's 403 for a merge account without `pull_requests: write`, it tells the task instead that the pull request is still a draft, with the code (`not_ready`).
+   Since ADR-1298 the hub's order is no permit: the device runs the Ready rule itself on the head it read and sends the mutation only under its permit; a refusal sends nothing and tells the task `ready_refused` with `ready_rule=<code>`.
    What may still be missing then is only what a draft cannot have: its light checks, the gate's verdict on them, GitHub's mergeable state, and the criteria and conditions that depend on them.
    The next report shows a pull request that is no draft, so the light checks are started as in point 6 - the CI gate of ADR-902 starts no check of a draft without the label `ci`, but one of a pull request that is ready - and the merge follows once they pass.
    A person's draft hold (`held`, `pending`, `unavailable`) always blocks the Ready step.
@@ -478,7 +479,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
 
 - A workgroup without a merge account is shown `no_merge_account` on its links, but no task is told: without the merge account no device reads the facts that would show a pull request finished.
 - An answer that orders the start of the light checks and is lost is not repeated for the same head; a new head, or a person who starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), goes on.
-- The hub orders the Ready step and the start of the light checks once per head and never again for the same head, also when the device's call failed; the task is told the failure (`not_ready`, `dispatch_failed`, `no_workflow`), and a new head, a person who marks the draft ready, or a start of the gate by hand goes on.
+- The hub orders the Ready step and the start of the light checks once per head and never again for the same head, also when the device's call failed; the task is told the failure (`not_ready`, `ready_refused`, `dispatch_failed`, `no_workflow`), and a new head, a person who marks the draft ready, or a start of the gate by hand goes on.
 - When a link moves to another device while its attempt's outcome is pending, the new device records the attempt `outdated`, and the hub's `settled` then answers the old device that it no longer awaits the attempt.
   A merge the old device carried out for that attempt therefore gets no `pr.auto_merge` row `merged`.
   Closing the gap needs the hub to take an outcome from a device the link is no longer assigned to; that is its own pull request.

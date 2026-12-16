@@ -2261,6 +2261,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden.
   Keine Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
+- **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
+  Ein Kern-Repository ohne `staging` braucht für seinen Release-Pull-Request `develop` → `main` nur dessen eigene Prüfungen, kein Release-Review, kein Cloudflare-Security-Review und kein Release-Gate (Abschnitt 4).
+  Für `staging` → `main` ändert sich nichts.
 
 <a id="e-60"></a>
 
@@ -3954,6 +3957,35 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Schreibzugang des Hubs zu GitHub, eine zweite App nur für den Hub, ist eine weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83) (ADR-1316, Entscheid D-1 vom 2026-12-15).
 - **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-1 bis D-7 vom 2026-12-15); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
+
+<a id="e-89"></a>
+
+### E-89 – Ein Gerät, dessen Runner unter der erwarteten Mindestversion läuft, bekommt vom Hub keine Aufträge
+
+- **Datum:** 2026-12-15
+- **Regel:**
+  1. **Eine Runner-Version je Release.**
+     Jedes Release hat eine Runner-Version, eine ganze Zahl; der Hub eines Releases erwartet die Version seines eigenen Releases als Mindestversion.
+     Die Zahl steht einmal im Repository (`agent_runner.sync.ws.RUNNER_VERSION`, gleich `agent_hub.device.runner_version.MINIMUM`), nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
+     Ein Release erhöht sie, wenn sein Hub den Runner dieses Releases braucht.
+  2. **Der Runner meldet, der Hub entscheidet** ([E-76](#e-76)).
+     Der Runner nennt seine Version bei jeder Verbindung seines Live-Kanals; ein Runner, der keine nennt, ist älter als diese Regel und liegt unter jeder Mindestversion.
+  3. **Keine Aufträge unter der Mindestversion.**
+     Ein solches Gerät bekommt keine neue Session, keine Folge-Session, keinen Umzug, keinen Subagenten, keine neue Geräte-Anfrage und als zentraler Ausführer keine Operation.
+     Auch ein neuer Prompt, eine neue Anweisung an einen Subagenten und die Läufe und Weckrufe eines Monitors sind Aufträge: Für sie gilt das Gerät wie ein Gerät, das offline ist.
+     Als zentraler Ausführer übernimmt es keine Funktion.
+     Die ruhende Session macht als Nachfolgerin auf einem Gerät mit der Mindestversion weiter, aus dem neuesten Checkpoint, wie nach einem Geräteausfall; ein Subagent dort endet wie einer auf einem ausgefallenen Gerät.
+     Was dort läuft, wird nicht beendet.
+     Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
+  4. **Sichtbar.**
+     Die Gerätelisten zeigen `below_minimum_version` mit der laufenden und der erwarteten Version.
+  5. **Runner zuerst.**
+     Ein Release, das die Runner-Version erhöht, bringt zuerst seine Runner und danach seinen Hub aus; ein älterer Hub ignoriert die gemeldete Version.
+     Die Regel gilt für jedes Gerät, auch für eines, das einer Organisation gehört: Es aktualisiert sich selbst aus dem veröffentlichten Paket, oder sein Eigentümer installiert es, und bis dahin bekommt es keine neuen Aufträge.
+- **Wortlaut:** „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
+- **Bezug:** Anlass: Am 2026-12-15 lief ein Hub-Release den Runnern voraus, und jeder Kommentar und jede Work-VM der Sessions auf Geräten mit älterem Runner scheiterte.
+  Ergänzt [E-76](#e-76) (das Gerät entscheidet nichts) und [E-78](#e-78) (gleiche, austauschbare Geräte).
+- **Umsetzung:** gebaut – [ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), ohne Feature-Schalter.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

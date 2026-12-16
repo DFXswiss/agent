@@ -122,7 +122,9 @@ def child_device(
     model of its owner's setting for subagents (`setting_model` for `requested_model`) and the parent's device has
     not announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`): the registration
     denies the request. Else `agent_hub.operations.placement.device_for`, which places a child on the setting only on a
-    device that announced the feature."""
+    device that announced the feature, and answers None as well while the parent's device runs a runner below the
+    minimum runner version and no other device takes the child (KONZEPT E-89,
+    `agent_hub.operations.placement.below_minimum`)."""
     setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
     if placement.outdated_parent(connection, task, parent.device_id):
         return None
