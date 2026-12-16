@@ -1322,6 +1322,16 @@ def test_credentials_in_the_store_are_left_over(case: Case, table: str) -> None:
         assert checks.held_credentials(conn) == [table]
 
 
+@pytest.fixture
+def no_installation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second program's fixed login command below the test's directory, where nothing is installed: the check also
+    looks in its directory and for its build folders beside it (`check_hardware_only`), and the real installation
+    (`Layout().program_login()`, below `/Library`) holds both login programs on a runner Mac."""
+    login = tmp_path / "Library" / "Application Support" / "DFXAgentRunner" / "host" / "bin" / "codex"
+    monkeypatch.setattr(config_module, "PROGRAM_LOGIN_ARGV", (str(login), *PROGRAM_ARGS))
+
+
+@pytest.mark.usefixtures("no_installation")
 def test_a_clean_device_and_the_order_of_the_items() -> None:
     facts = checks.StoreFacts(reachable=True, credentials=["subscription_cache", "scope_key"])
     found = checks.check_hardware_only(
@@ -1345,6 +1355,7 @@ def test_a_clean_device_and_the_order_of_the_items() -> None:
     assert checks.check_hardware_only({}, "", home, reachable, lambda: False) == clean
 
 
+@pytest.mark.usefixtures("no_installation")
 def test_a_store_that_cannot_be_read_is_never_clean() -> None:
     """An existing store the check could not read is named, so `clean` always means the tables were looked at."""
     unread = checks.StoreFacts(exists=True, reachable=False)
