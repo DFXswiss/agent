@@ -327,6 +327,98 @@ test('the link form accepts a key, and the full list of children is one step awa
   await expect(page.getByTestId('task.links.key')).toHaveText('PAY-999 names no task you can read.');
 });
 
+test('the full list of the children pages by the opaque cursor, by keyboard, and never lists a child the reader cannot read', async ({
+  page,
+  baseURL,
+  newContext,
+}, info) => {
+  test.setTimeout(400_000);
+  const { org, ada, bob } = await team(page, newContext, baseURL!);
+  const seed = await seedTaskPage(ada.user, org);
+  // an epic with 205 stories: more than one page of the hub (200 a page)
+  const big = await captureTask(ada.user, org, seed.wg, { title: 'Billing' }, { topic_id: seed.topic });
+  await putFields(ada.user, big, { issue_type: 'epic' });
+  const stories: string[] = [];
+  for (let n = 1; n <= 205; n += 1) {
+    const story = await captureTask(
+      ada.user,
+      org,
+      seed.wg,
+      { title: `Step ${String(n).padStart(3, '0')}` },
+      { topic_id: seed.topic },
+    );
+    await putFields(ada.user, story, { issue_type: 'story', parent_id: big });
+    stories.push(story);
+  }
+  // an epic of a workgroup Bob does not read, with a child
+  const hiddenWg = await ada.user.createWorkgroup(org, 'Private');
+  const secret = await captureTask(ada.user, org, hiddenWg, { title: 'Secret epic' });
+  await putFields(ada.user, secret, { issue_type: 'epic' });
+  const secretChild = await captureTask(ada.user, org, hiddenWg, { title: 'Secret step' });
+  await putFields(ada.user, secretChild, { issue_type: 'story', parent_id: secret });
+
+  // Bob, by keyboard: the first page by rank, the next one by the cursor the hub answered
+  const pages: string[] = [];
+  bob.page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/tasks') && url.searchParams.has('query')) pages.push(url.search);
+  });
+  await navigateInApp(bob.page, `/o/${org}/t/${big}/children`);
+  const rows = bob.page.getByTestId('task.children.page.rows').getByTestId('task.children.item');
+  await expect(bob.page.getByTestId('task.children.page.title')).toHaveText(/^Children of PAY-\d+ Billing$/);
+  await expect(rows.first()).toBeVisible();
+  const first = new URLSearchParams(pages[0]);
+  expect(first.get('order')).toBe('rank');
+  expect(first.get('limit')).toBe('200');
+  expect(first.has('before')).toBe(false);
+  // the window moves to its end and "Load more" reads the next page, all by keyboard
+  for (let step = 0; step < 30; step += 1) {
+    const more = bob.page.getByTestId(/task\.children\.page\.rows\.load-more/);
+    if (await more.isVisible().catch(() => false)) break;
+    const older = bob.page.getByTestId('task.children.page.rows.older');
+    await older.focus();
+    await bob.page.keyboard.press('Enter');
+  }
+  const loadMore = bob.page.getByTestId(/task\.children\.page\.rows\.load-more/);
+  await loadMore.focus();
+  await bob.page.keyboard.press('Enter');
+  await expect.poll(() => pages.length).toBe(2);
+  // the cursor is opaque: the ID of the last child of the first page, never a rank
+  const cursor = new URLSearchParams(pages[1]).get('before')!;
+  expect(JSON.parse(Buffer.from(cursor, 'base64url').toString())).toEqual({ id: stories[199] });
+  // the second page is the last: once it is shown there is nothing more to load, and the focus is on a row of it
+  await expect(loadMore).toHaveCount(0);
+  await expect.poll(() => focused(bob.page)).not.toBe('body');
+  // the search over key and title, typed: the last child is there
+  await bob.page.getByTestId('calm.filter.search').focus();
+  await bob.page.keyboard.type('Step 205');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first().getByTestId('task.children.link')).toContainText('Step 205');
+  await checks(bob.page);
+  await picture(bob.page, info, '16-children-full-list-searched');
+  await bob.page.getByTestId('calm.filter.search').fill('');
+  // the order by status keeps every child, the way back leads to the task
+  await bob.page.getByTestId('task.children.page.sort').selectOption('status');
+  await expect(rows.first()).toBeVisible();
+  // the picture shows the list from its start
+  const newest = bob.page.getByTestId('task.children.page.rows.newest');
+  if (await newest.isVisible()) await newest.click();
+  await bob.page.evaluate(() => window.scrollTo(0, 0));
+  await picture(bob.page, info, '17-children-full-list-by-status');
+  // a task Bob cannot read: no child of it is ever listed, the page says what an unknown task says
+  await navigateInApp(bob.page, `/o/${org}/t/${secret}/children`);
+  await expect(bob.page.getByTestId('task.children.page.error')).toBeVisible();
+  await expect(bob.page.getByText('Secret step')).toHaveCount(0);
+  await expect(bob.page.getByTestId('task.children.item')).toHaveCount(0);
+  const unknown = uuidLike(secret);
+  await navigateInApp(bob.page, `/o/${org}/t/${unknown}/children`);
+  await expect(bob.page.getByTestId('task.children.page.error')).toBeVisible();
+  expect(pages.some((search) => search.includes(secret))).toBe(false);
+});
+
+/** An ID of the form of `id` that names no task. */
+const uuidLike = (id: string): string => `${id.slice(0, -4)}${id.endsWith('ffff') ? '0000' : 'ffff'}`;
+
 test('a member: a key of a task she may not read answers like a key of no task, and she sees what the hub answers her', async ({
   page,
   baseURL,

@@ -50,3 +50,8 @@ Each picture is the viewport with the named part in it.
   entry", D-906-5).
 - `13-link-by-key` - the link form takes a key and offers the task it names (section 2, "Keys everywhere").
 - `14-two-columns-de`, `15-status-menu-de` - the page and the status menu in German (where the texts differ).
+- `16-children-full-list-searched` - the full list of an epic's 205 children (`/o/:org/t/:task/children`), read in pages of
+  200 by the list's cursor, searched by a title typed by keyboard: one entry of 205, as a member sees it ("Calm pages
+  without an allow-list entry", D-906-5; section 2, "Children, progress and the epic").
+- `17-children-full-list-by-status` - the same list in the order of the status the member chose instead of the rank,
+  from its start.
