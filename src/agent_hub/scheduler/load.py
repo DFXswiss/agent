@@ -39,6 +39,11 @@ from its report like every other device:
   workgroup at all - its VMs of the workgroup were measured full. There is no last resort: when no other device is
   eligible the session waits for the device's next report.
 
+Occupancy (ADR-1452, KONZEPT E-71 as changed on 2026-12-16): every candidate carries its active and reserved work
+units across every organization (`Candidate.occupancy`, `agent_hub.scheduler.occupancy.counts`, read after the
+placement lock in the placing transaction) and its reported CPU cores (`Candidate.cores`), which the order balances;
+`refreshed` reads them again for a path that read its candidates in an earlier transaction.
+
 Load (ADR-819): the device's newest stored load measurement (`hub.device.load_score`, `load_measured_at`, written by
 `agent_hub.stream.presence.heartbeat` with every heartbeat that carries one) counts as `Candidate.load`; the placement
 reads no history. A device list serves it as `load` (`load_json`, with the two figures of the newest history row,
@@ -99,7 +104,7 @@ from agent_hub.device.features import TASK_MODEL, outdated_devices
 from agent_hub.features import MAC_BOOKING, MULTI_AGENT, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import health, settings
+from agent_hub.scheduler import health, occupancy, settings
 from agent_hub.scheduler.core import (
     NO_DEVICE,
     OTHER,
@@ -299,6 +304,8 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
+    # ADR-1452: every device's active and reserved work across every organization, after the placement lock
+    units = occupancy.counts(connection, [str(row[0]) for row in found])
     return [
         Candidate(
             device_id=str(row[0]),
@@ -313,9 +320,19 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             load=stored_load(row[10], row[11]),
             start_failures=failed.get(str(row[0]), 0),
             below_minimum=not row[12],
+            occupancy=units.get(str(row[0]), 0),
+            cores=occupancy.cores(row[1]),
         )
         for row in found
     ]
+
+
+def refreshed(connection: Connection, found: list[Candidate]) -> list[Candidate]:
+    """`found` with the occupancy of every candidate read again after the placement lock (ADR-1452): for a path that
+    read its candidates in an earlier transaction and places in a later one (`agent_hub.scheduler.reschedule`), so the
+    sessions placed meanwhile by any path count."""
+    units = occupancy.counts(connection, [item.device_id for item in found])
+    return [replace(item, occupancy=units.get(item.device_id, 0)) for item in found]
 
 
 def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str | None) -> list[Candidate]:
@@ -566,4 +583,4 @@ def decide(
         return no_runtime(found.runtime)
     if not found.candidates:
         return without_device(connection, wg_id)
-    return choose(found.candidates, now=now, preferred=found.preferred)
+    return choose(found.candidates, now=now, preferred=found.preferred, work="" if task is None else str(task))

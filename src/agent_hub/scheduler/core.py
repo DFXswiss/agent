@@ -1,10 +1,13 @@
 """The deterministic scheduler (03-api.md section 4.6.2, ADR-002, ADR-009, ADR-013, ADR-049, ADR-075, ADR-819).
 
-`choose(candidates, now=…, preferred=…)` picks the device for a new session from the devices assigned to the workgroup
-(directly or through the organization). The rule is the owner's (E-71, ADR-819): every device has one load score, the
-session goes to the **eligible device with the lowest stored score**, and the **smallest device ID** wins among equal
-scores. Only when every eligible device is strained (point 7) does how strained it is come before the score
-(`room_key`, ADR-1284).
+`choose(candidates, now=…, preferred=…, work=…)` picks the device for a new session from the devices assigned to the
+workgroup (directly or through the organization). The rule is the owner's (E-71 as changed on 2026-12-16, ADR-1452,
+amending ADR-819 section 4): all work is distributed symmetrically across the eligible devices. The session goes to
+the **eligible device with the smallest occupancy once it takes the work** (`occupancy.after`: its active and reserved
+work units across every organization, `Candidate.occupancy`, plus one, per its weight, `Candidate.weight`); among
+equal occupancies the **lowest stored load score** (ADR-819), and among those the smallest **rendezvous hash** of the
+work's key, the decision's round and the device ID (`occupancy.spread`) - never the smallest device ID. Only when
+every eligible device is strained (point 7) does how strained it is come before the occupancy (`room_key`, ADR-1284).
 
 The score (`score`) is the larger of the two percentages a device measures and reports in its heartbeat every 15
 seconds - the CPU use and the RAM use of the whole device (`cpu_use_pct`, `memory_use_pct`) - a whole number from 0 to
@@ -86,8 +89,9 @@ waits for one device; `placement_offline` and `placement_full` are no longer giv
 tasks).
 
 The same inputs always give the same device (no randomness, no dictionary order; the clock only judges the
-freshness). Every placement names the scores of all candidates and the devices that were not eligible with the first
-point they failed on (`Placement.detail`, `NoPlacement.detail`: the hub's placement log).
+freshness). Every placement names the scores of all candidates, their occupancy (`occupied=`) and the devices that
+were not eligible with the first point they failed on (`Placement.detail`, `NoPlacement.detail`: the hub's placement
+log).
 
 `Capacity.low` is the capacity warning of every device list and `Capacity.reasons` says what is short of the room for a
 new VM, from the inputs the runner reports (contracts/changes/CAPACITY-STATE.md), each figure short below a tenth of
@@ -111,6 +115,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
+from agent_hub.scheduler import occupancy
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 
 ESTIMATE_RUNNING_MS = 2500
@@ -476,6 +481,12 @@ class Candidate:
     """False for a device that has not announced `task.model` while the task's model is chosen (point 3)."""
     below_minimum: bool = False
     """The device's running runner is below the minimum runner version or named none (point 1a, KONZEPT E-89)."""
+    occupancy: int = 0
+    """The device's active and reserved work units across every organization (`agent_hub.scheduler.occupancy.counts`,
+    ADR-1452): what the order balances."""
+    cores: int = 0
+    """The CPU cores the device reports (`occupancy.cores`); 0 when it reports none. Its weight in the order
+    (`occupancy.weights`)."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -545,10 +556,12 @@ Decision = Placement | NoPlacement
 @dataclass(frozen=True)
 class Judged:
     """The candidates of one decision: the eligible ones with the score the decision uses and their fit, in the order
-    of the decision (lowest score, then device ID), and every other one with the first point it failed on."""
+    of the decision (`order`), and every other one with the first point it failed on; the weight of every eligible
+    device (`occupancy.weights`)."""
 
     eligible: tuple[tuple[int, Candidate, Fit], ...]
     not_eligible: tuple[tuple[Candidate, str], ...]
+    weights: Mapping[str, int] = field(default_factory=dict)
 
 
 def _absent(item: Candidate) -> str | None:
@@ -565,7 +578,7 @@ def _absent(item: Candidate) -> str | None:
     return None if item.runs_model else "outdated"
 
 
-def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
+def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False, work: str = "") -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
     first failed point named as the placement log names it - `offline`, `below_minimum_version` (its runner is below
     the minimum runner version, KONZEPT E-89), `keys`, `unpaid`, `outdated` (it does not run
@@ -575,7 +588,8 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
     `strained(<strains>)` (its work would wait while another device that passed the points before has room for it,
     point 7 of the module docstring, ADR-910; the strains joined by `+`). Without `strain` (the targets of ADR-631,
     `agent_hub.capacity.room.eligible`) that point is left out: their own room test decides. Then `failing(<n>)` (point
-    8, with and without `strain`)."""
+    8, with and without `strain`). The eligible ones are in the order of the decision (`order`, ADR-1452); `work` is
+    the key of the work being placed (its task or build), which spreads ties (`occupancy.spread`)."""
     eligible: list[tuple[int, Candidate, Fit]] = []
     others: list[tuple[Candidate, str]] = []
     for item in candidates:
@@ -610,10 +624,31 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
             (item, f"failing({item.start_failures})") for _score, item, _fit in eligible if item.device_id in failing
         )
         eligible = [row for row in eligible if row[1].device_id not in failing]
-    # the whole order (ADR-819 section 4, ADR-1284): with `strain`, the least strained device first (`room_key`; equal
-    # for every device that is not strained), then the lowest stored score, then the smallest device ID
-    eligible.sort(key=lambda row: (room_key(row[1], row[2]) if strain else NOT_STRAINED, row[0], row[1].device_id))
-    return Judged(tuple(eligible), tuple(others))
+    weights = occupancy.weights({row[1].device_id: row[1].cores for row in eligible})
+    return Judged(tuple(order(eligible, weights, strain=strain, work=work)), tuple(others), weights)
+
+
+def order(
+    eligible: Iterable[tuple[int, Candidate, Fit]], weights: Mapping[str, int], *, strain: bool, work: str
+) -> list[tuple[int, Candidate, Fit]]:
+    """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): with `strain`, the
+    least strained device first (`room_key`; equal for every device that is not strained), then the smallest
+    occupancy once it takes the work (`occupancy.after`), then the lowest stored score, then the rendezvous hash of
+    `work`, the round (the eligible devices' total occupancy) and the device ID (`occupancy.spread`)."""
+    rows = list(eligible)
+    round_ = sum(row[1].occupancy for row in rows)
+
+    def key(row: tuple[int, Candidate, Fit]) -> tuple[Any, ...]:
+        value, item, fit = row
+        return (
+            room_key(item, fit) if strain else NOT_STRAINED,
+            occupancy.after(item.occupancy, weights.get(item.device_id, 1)),
+            value,
+            occupancy.spread(work, round_, item.device_id),
+            item.device_id,  # only for two devices of the same hash, which SHA-256 does not give
+        )
+
+    return sorted(rows, key=key)
 
 
 NOT_STRAINED = (0, 0, 0)
@@ -657,9 +692,12 @@ def _placed(judged: Judged, *, pinned: bool, left: str = "") -> str:
     decision used in the order of the decision, and every other device with the first point it failed on."""
     score_pct, _item, fit = judged.eligible[0]
     listed = ",".join(f"{item.device_id}:{value}" for value, item, _fit in judged.eligible)
+    occupied = occupancy.text(
+        (item.device_id, item.occupancy, judged.weights.get(item.device_id, 1)) for _value, item, _fit in judged.eligible
+    )
     return (
         f"score={score_pct} new_vm={'yes' if fit.new_vm else 'no'} pinned={'yes' if pinned else 'no'}"
-        f"{f' {left}' if left else ''} candidates={listed} {_not_eligible(judged)}"
+        f"{f' {left}' if left else ''} candidates={listed} {occupied} {_not_eligible(judged)}"
     )
 
 
@@ -697,11 +735,18 @@ def _reason_among(items: list[Candidate], now: datetime) -> str:
 
 
 def choose(
-    candidates: Iterable[Candidate], *, now: datetime, preferred: str | None = None, avoid: str | None = None
+    candidates: Iterable[Candidate],
+    *,
+    now: datetime,
+    preferred: str | None = None,
+    avoid: str | None = None,
+    work: str = "",
 ) -> Decision:
     """The placement of a new session at the hub's time `now` (module docstring): the chosen device `preferred` when
-    it is eligible among all candidates, else the eligible device with the lowest stored score, the smallest device ID
-    among equal scores; `avoid`: a device the session's failed start was on, left out of the devices the whole
+    it is eligible among all candidates, else the first eligible device in the order of the decision (`order`: the
+    smallest occupancy once it takes the work, then the lowest stored score, then the rendezvous hash of `work` - the
+    key of the session's task -, the round and the device ID); `avoid`: a device the session's failed start was on,
+    left out of the devices the whole
     judgment found eligible while another one is (module docstring): points 7 and 8 are judged over all candidates
     first, so avoiding a device never makes a strained or failing one eligible. A chosen device the session's failed
     start was on is no preference for that attempt: it is avoided like any other device (rule E-78 point 6, the log
@@ -713,17 +758,21 @@ def choose(
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
     elif any(item.device_id == preferred for item in items):
-        judged = judge(items, now, strain=True)
+        judged = judge(items, now, strain=True, work=work)
         for row in judged.eligible:
             if row[1].device_id == preferred:
                 # the chosen device first, every other candidate as judged
-                shown = Judged((row, *(other for other in judged.eligible if other is not row)), judged.not_eligible)
+                shown = Judged(
+                    (row, *(other for other in judged.eligible if other is not row)),
+                    judged.not_eligible,
+                    judged.weights,
+                )
                 return Placement(row[1].device_id, row[1].estimate_ms(row[2]), detail=_placed(shown, pinned=True))
         reason = next(why for item, why in judged.not_eligible if item.device_id == preferred)
         left = f"preferred={preferred}:{reason}"
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
-    judged = judge(items, now, strain=True)
+    judged = judge(items, now, strain=True, work=work)
     if not judged.eligible:
         detail = _not_eligible(judged)
         return NoPlacement(_reason(items, now), detail=f"{left} {detail}" if left else detail)

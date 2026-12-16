@@ -260,7 +260,7 @@ def target(
                 found.runtime,
             )
         return None
-    decision = choose(found.candidates, now=now, preferred=found.preferred)
+    decision = choose(found.candidates, now=now, preferred=found.preferred, work=str(task.id))
     return decision if isinstance(decision, Placement) else None
 
 

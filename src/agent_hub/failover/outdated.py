@@ -148,7 +148,7 @@ def decision(
     )
     if not found.candidates:
         return NoPlacement(DEVICE_OUTDATED) if found.runtime is None else load.no_runtime(found.runtime)
-    return choose(found.candidates, now=now, preferred=found.preferred)
+    return choose(found.candidates, now=now, preferred=found.preferred, work=str(task.id))
 
 
 def _monitor_successor(
