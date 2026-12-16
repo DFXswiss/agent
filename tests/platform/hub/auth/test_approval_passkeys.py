@@ -174,6 +174,7 @@ def test_a_finish_after_the_release_of_its_registration_stores_nothing(
     hub = browser.hub
     started = begin(browser, client, account).json()
     credential = browser.authenticator.create(started["options"])
+
     def release_meanwhile(**arguments: Any) -> Any:
         # the release runs after the request was authenticated and its ceremony taken, before anything is stored
         hub.clock.advance(24 * 3600)
