@@ -1,10 +1,10 @@
 """The conditions of auto-merge on the facts of one head (ADR-695 sections 2-4 and 10 point 4).
 
-`first_missing` is a pure function: the workgroup switch, the merge account, the facts the watching device reported
-(`Facts`, null when it could not read them), the extra conditions of the link (`Conditions`, decision D1) and the
-hub's time in, the first condition that is not met out - or None when every condition holds and the hub may order the
-merge. The order is the order of `REASONS` (contracts/changes/ADR-695.md, `enums/auto-merge-reasons.json`), so the
-link shows the first missing condition in the guard's words.
+`first_missing` is a pure function: the workgroup switch, the merge account, the facts the hub built of the head
+(`Facts`, `agent_hub.automerge.hubfacts`, ADR-1316 P5; null without fresh ones), the extra conditions of the link
+(`Conditions`, decision D1) and the hub's time in, the first condition that is not met out - or None when every
+condition holds and the hub may order the merge. The order is the order of `REASONS` (contracts/changes/ADR-695.md,
+`enums/auto-merge-reasons.json`), so the link shows the first missing condition in the guard's words.
 
 It fails closed: a value it does not know never passes. Every flag must be exactly `True` (or `False`) to pass, every
 state exactly one of the passing words; anything else - an unknown word, a missing fact, a count of the wrong type - is
@@ -49,12 +49,11 @@ the condition's reason.
 
 `classed` is the class of the head (ADR-1276, rule of the owner of 2026-12-15): it holds only for a `change_class` of
 `CLASSES` - `markdown` or `tests`, which the hub's facts carry from the paths of the head (`hubfacts.change_class`)
-for every link (ADR-1316 P5) - and fails closed for `none`, facts without a class (None) and any other value. Every link a person did not set
-`off` is a candidate (owner decision of 2026-12-14, `agent_hub.automerge.store` "Candidate"), but only a head in a
-class may merge: `not_eligible` is missing while the head is in no class, right after the reasons without facts, so a
-head that can never merge shows why at once (`class_reason`). The classes `feature_off` and
-`bugfix` of ADR-1276 are decided by the hub once it reads the facts itself (ADR-1316, P5); until then such a head is in
-no class and a person merges it.
+for every link (ADR-1316 P5) - and fails closed for `none`, facts without a class (None) and any other value. Every
+link a person did not set `off` is a candidate (owner decision of 2026-12-14, `agent_hub.automerge.store`
+"Candidate"), but only a head in a class may merge: `not_eligible` is missing while the head is in no class, right
+after the reasons without facts, so a head that can never merge shows why at once (`class_reason`). The classes
+`feature_off` and `bugfix` of ADR-1276 section 3 are not built yet: such a head is in no class and a person merges it.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -118,7 +117,8 @@ no review named."""
 
 @dataclass(frozen=True)
 class Facts:
-    """The facts of the current head the device reported (contracts/api/objects.json `auto_merge_facts`)."""
+    """The facts of the current head in the words of contracts/api/objects.json `auto_merge_facts`, built by the hub
+    (`hubfacts.facts_of`, ADR-1316 P5)."""
 
     head_key: str
     facts_key: str

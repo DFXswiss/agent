@@ -1246,8 +1246,8 @@ by itself (Review 1 and Review 2 without defects on the head, the checks green, 
 text), with the method the base allows, and tells the task's session when it merged and why a finished one cannot be
 merged; a person keeps one pull request out with `pr auto-merge ... off`.
 Since the owner's rule of 2026-12-15 (ADR-1276) it merges only a head in a class that changes nothing in production -
-today tests only - and the class is read only for a pull request left `inherit` while the task's working mode
-`auto_merge` (`task create --auto-merge`) is off: one set `on`, or of a task with the mode, waits; `pr show` prints
+today tests only -, whatever the pull request's setting or the task's working mode `auto_merge` (`task create
+--auto-merge`) say; the hub reads the class itself (ADR-1316 P5), and for a head in no class `pr show` prints
 `Auto-merge: waiting - not_eligible: <class_reason>` (`no_class`, `not_asked`, `unread`), a person merges such a pull
 request, and the session is not told of it.
 Nothing merges while the

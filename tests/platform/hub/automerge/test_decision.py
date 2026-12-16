@@ -1749,9 +1749,13 @@ def test_a_finished_pull_request_is_merged_by_the_hub_without_any_opt_in(checkpo
     assert attempt["head_key"] == HEAD
     assert attempt["facts_key"] == FACTS
     assert attempt["merge_method"] == "squash"
+    # the answer's order of a link left `inherit` names its class (the device's merge comment); a repeated order of
+    # the assignment does not
+    assert attempt["change_class"] == "tests"
+    repeated = {name: value for name, value in attempt.items() if name != "change_class"}
     assert state_rows(checkpoints) == [("merging", None, True, None, "squash")]
     # a lost answer: the assignment hands the same attempt with its method again
-    assert assignment(checkpoints) == {**pending(identity), "attempt": attempt, "by_class": True}
+    assert assignment(checkpoints) == {**pending(identity), "attempt": repeated, "by_class": True}
     after = {**head, "open": False, "mergeable": False}
     [merged] = full(checkpoints, item("merged", auto_merge={"facts": after, "attempt": outcome(attempt, "merged")}))
     assert merged == {

@@ -25,11 +25,13 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   left `inherit` and `not_asked` for a link set `on` or of a task with the mode), stored with the state
   (`State.class_reason`), shown on the link only while it waits so (`view`) and audited, so everybody sees why it does
   not merge; a person merges it. The classes `feature_off` and `bugfix` of ADR-1276 section 3 are not built yet: such a
-  head is in no class. The order of a link left `inherit` names the class (`change_class`). `classed` records that the row was decided for a link whose setting is `inherit` while its task's mode is off.
-- **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the device reports the
-  facts of the owner's rule besides those of ADR-695 section 10: `head_release`, `review1`, `guard_source`,
-  `migration_files`, `wording`, `merge_methods`, `light_missing` and `red_checks` (`conditions`); an older device
-  reports none of them, and each fails closed. The hub orders the merge with the method
+  head is in no class. The order of a link left `inherit` names the class (`change_class`). `classed` records that
+  the row was decided for a link whose setting is `inherit` while its task's mode is off. Since ADR-1316 P5 a link
+  set `on` or of a task with the mode is decided by its class as well (ADR-1276 addendum of 2026-12-16).
+- **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the hub's own facts
+  (`hubfacts.build`, ADR-1316 P5) carry the facts of the owner's rule besides those of ADR-695 section 10:
+  `head_release`, `review1`, `guard_source`, `migration_files`, `wording`, `merge_methods`, `light_missing` and
+  `red_checks` (`conditions`); kept facts without one fail closed on it. The hub orders the merge with the method
   `conditions.method_of` chooses (`method`, kept with the attempt), and - once per head (`dispatched`) - the start of
   the light checks of a head that has none (`dispatch`, `conditions.dispatch_wanted`): the answer names the head key
   and the CI gate's workflow (`DISPATCH_WORKFLOW`), and the device starts it with the merge account.
@@ -258,7 +260,7 @@ FINISHED_FLAGS = (
     "wording",
     "light_missing",
 )
-"""The facts of the owner's rule of 2026-12-14 an audit row carries when the device reported them (flat values).
+"""The facts of the owner's rule of 2026-12-14 an audit row carries when the facts hold them (flat values).
 `red_checks` is not among them: a row holds at most 32 keys (`audit.chain.MAX_DETAIL_KEYS`), and the start it decides
 is audited as the event `dispatched`."""
 READ_AUDIT = ("source", "code", "status", "at", "remaining", "reset_at", "reconcile_seconds")
@@ -373,7 +375,7 @@ class Link:
     def by_class(self) -> bool:
         """Neither the setting nor the task's mode wants the link, and the setting does not refuse it (`inherit` with
         the mode off): the default, a candidate by the owner's decision of 2026-12-14 (module docstring, "Candidate");
-        the device reports its head's class for the audit ("Classes")."""
+        its order names its head's class for the device's merge comment ("Classes")."""
         return self.setting == INHERIT and not self.mode_on
 
     @property
@@ -589,12 +591,12 @@ def assignment(link: Link) -> dict[str, Any] | None:
         "release_bases": list(RELEASE_BASES),
         "checks": list(link.conditions.checks),
         "attempt": _order(cast(State, link.state)) if link.may_carry_out else None,
-        "finished": True,  # the device reports the facts of the owner's rule of 2026-12-14 (module docstring)
+        "finished": True,  # the hub merges by the owner's rule of 2026-12-14 (module docstring, "Finished")
     }
     if link.outcome_pending and not link.may_carry_out:
         found["pending_attempt"] = {"id": str(cast(State, link.state).attempt)}
     if link.by_class:
-        found["by_class"] = True  # the device reports the head's class, as on develop (module docstring, "Classes")
+        found["by_class"] = True  # the order of the link names its class (module docstring, "Classes")
     return found
 
 
