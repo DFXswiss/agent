@@ -7,7 +7,7 @@ resolves names in `pg_catalog`, then `hub`, with `pg_temp` last, and works in UT
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from typing import Any, LiteralString
 
 import psycopg
@@ -92,22 +92,6 @@ def open_pool(
         pool.close()
         raise
     return pool
-
-
-@contextmanager
-def single(pool: ConnectionPool[psycopg.Connection[Any]]) -> Iterator[psycopg.Connection[Any]]:
-    """A pooled connection for one read statement, outside a transaction (autocommit): no `BEGIN` and no `COMMIT`
-    around it, two round trips less than `transaction` (ADR-1191: the reads every signed request makes, the key of its
-    session and the check of its audit rows). One statement sees one snapshot either way; a block that runs more than
-    one statement, or writes, takes `transaction`. The connection goes back to the pool without autocommit (a broken
-    one, which the pool discards, as it is: the error of the statement is the one that rises)."""
-    with pool.connection() as connection:
-        connection.autocommit = True
-        try:
-            yield connection
-        finally:
-            with suppress(psycopg.Error):
-                connection.autocommit = False
 
 
 @contextmanager

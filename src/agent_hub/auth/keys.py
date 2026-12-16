@@ -30,7 +30,6 @@ from agent_hub.clock import Clock
 from agent_hub.config import HubConfig
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.keys import ed25519_verify
-from agent_hub.db.pool import single
 from agent_hub.errors import HubError
 
 PrincipalKind = Literal["anonymous", "session", "device", "agent", "root"]
@@ -140,7 +139,7 @@ def check_resolvers(resolvers: Mapping[str, KeyResolver]) -> None:
 
 def resolve_session(context: KeyContext, key_id: str) -> ResolvedKey | None:
     """The principal and verifier of a browser session key (02-data-model.md section 2.1 `browser_session`)."""
-    with single(context.pool) as connection:  # one read of every signed request: no transaction around it
+    with context.pool.connection() as connection:
         row = connection.execute(
             "SELECT s.user_id, s.public_key, s.expires_at,"
             " s.ended_at IS NOT NULL OR p.removed_at IS NOT NULL OR u.disabled_at IS NOT NULL"
