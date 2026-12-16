@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -35,7 +34,6 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
-from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 
 from agent_core.signing import sha256_hex
@@ -273,10 +271,7 @@ def append_audit(connection: psycopg.Connection[Any], row: AuditRow) -> StoredAu
 def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow]) -> list[StoredAudit]:
     """Append rows in their order inside the connection's transaction, as `append_audit` appends each, with one lock,
     one read of the chain's head and one insert for all of them (ADR-1191: a request that audits many rows answers
-    within 100 ms). Inside an open transaction the rows join it as they are - no savepoint around them: every failure
-    here raises and so ends the caller's transaction, which a savepoint's two round trips per append would not change
-    -, and outside one they are appended in a transaction of their own. The check of the isolation level and the lock
-    are one statement: the head is read in the next one, after the lock is held."""
+    within 100 ms)."""
     stored_rows = []
     for row in rows:
         acted = row if row.agent_id is not None else replace(row, agent_id=ACTING_AGENT.get())
@@ -285,18 +280,11 @@ def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow])
     if not stored_rows:
         return []
     found: list[StoredAudit] = []
-    # psycopg's own test whether `transaction()` would open a savepoint rather than a transaction
-    inside = connection.info.transaction_status != TransactionStatus.IDLE
-    with nullcontext() if inside else connection.transaction():
-        locked = cast(
-            tuple[Any, ...],
-            connection.execute(
-                "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_advisory_xact_lock(%s)",
-                (AUDIT_LOCK,),
-            ).fetchone(),
-        )
-        if locked[0] != "read committed":
+    with connection.transaction():
+        isolation = connection.execute("SELECT pg_catalog.current_setting('transaction_isolation')").fetchone()
+        if isolation != ("read committed",):
             raise AuditIsolationError("append_audit needs READ COMMITTED")
+        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         head = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         seq, prev_hash = (0, None) if head is None else (int(head[0]), str(head[1]))
         for stored_row in stored_rows:
