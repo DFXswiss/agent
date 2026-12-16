@@ -32,10 +32,11 @@ Every call is answered within the time its guest waits (`guest_waits`: `wait_sec
 answer's way to the guest. A call that has not ended by then is answered with the tool error `timeout` (`SLOW`) and
 goes on without its caller; its own result is not sent (the guest no longer waits for it) and its end is logged
 (`runner.workvm call_slow`, with its seconds). A guest gave up on a call it no longer knows (`404 not_found`, its
-pending call expired, or ended unanswered at its tool's time limit, `pending_unanswered`): that answer is late, logged once (`runner.workvm answer_late`) and never sent again. A guest
-that refuses the answer itself (`400 request_invalid`: its contracts do not take it) gets the tool error `unavailable`
-(`REFUSED`) instead, once, so the session is not left waiting; the refusal is logged with the guest's code and
-pointers (`runner.workvm answer_refused`). Only a guest that could not be reached is asked again (`ANSWER_ATTEMPTS`).
+pending call expired, or ended unanswered at its tool's time limit, `pending_unanswered`): that answer is late,
+logged once (`runner.workvm answer_late`) and never sent again. A guest that refuses the answer itself
+(`400 request_invalid`: its contracts do not take it) gets the tool error `unavailable` (`REFUSED`) instead, once, so
+the session is not left waiting; the refusal is logged with the guest's code and pointers
+(`runner.workvm answer_refused`). Only a guest that could not be reached is asked again (`ANSWER_ATTEMPTS`).
 """
 
 from __future__ import annotations

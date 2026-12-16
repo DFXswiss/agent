@@ -283,9 +283,8 @@ class Pending:
         `not_found` (the runner logs it as late). An answer that arrived meanwhile is returned instead; a call of
         another kind (an operation's answer may come after the tool's wait, `get_operation`) stays."""
         with self.journal.transaction() as db:
-            row = db.execute(
-                "SELECT session_id, state, answer, kind FROM pending WHERE id = ?", (pending_id,)
-            ).fetchone()
+            query = "SELECT session_id, state, answer, kind FROM pending WHERE id = ?"
+            row = db.execute(query, (pending_id,)).fetchone()
             if row is None or row[0] != session_id:
                 raise StateError("not_found")
             _, state, stored, kind = row

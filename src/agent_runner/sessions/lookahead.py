@@ -46,18 +46,18 @@ ELSEWHERE_KINDS = frozenset({"workvm.call"})
 """Kinds whose call of a session of this runner that runs on another VM is answered with a named error
 (`workvm.journal.elsewhere`, `ELSEWHERE`): the lane answers it too, so that answer does not wait for the loop; the loop
 still logs the record (`foreign_session`) and its repetition of the answer is skipped (`Calls.answered`)."""
-
-
-async def _elsewhere(journal: Any, conn: Any, record: JournalRecord, session: Any) -> None:
-    from agent_runner.workvm import journal as workvm_journal  # noqa: PLC0415 - the work VM area imports this one
-
-    workvm_journal.elsewhere(journal.env, journal.vm, await sealed.opened(conn, record, session))
 BARRIER_KINDS = frozenset({"session.state"})
 PAGE_RECORDS = 200
 DISPATCH_MAX_S = 5.0
 MAX_DEFERRED = 1024
 BACKOFF_S = 1.0
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+async def _elsewhere(journal: Any, conn: Any, record: JournalRecord, session: Any) -> None:
+    from agent_runner.workvm import journal as workvm_journal  # noqa: PLC0415 - the work VM area imports this one
+
+    workvm_journal.elsewhere(journal.env, journal.vm, await sealed.opened(conn, record, session))
 
 
 class Lookahead:

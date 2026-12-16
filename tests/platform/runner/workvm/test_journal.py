@@ -994,7 +994,8 @@ def test_handler_answers_the_call_of_a_session_of_another_vm_with_a_named_error(
 
     asyncio.run(run())
     assert workvms.calls == []
-    assert env.answers == [(PENDING, {"status": "error", "error": {"error": "unavailable", "message": journal.ELSEWHERE}})]
+    elsewhere = {"status": "error", "error": {"error": "unavailable", "message": journal.ELSEWHERE}}
+    assert env.answers == [(PENDING, elsewhere)]
     assert [line.split()[1] for line in env.lines] == ["call_elsewhere"]
 
 
