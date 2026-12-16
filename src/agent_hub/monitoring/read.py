@@ -162,6 +162,8 @@ def latest_select(sample: str) -> str:
     """The `LATEST_COLUMNS` of the raw sample `sample` (an alias) in their order, `cpu_ratio` as the cores the rollup
     takes for it (`rollup.cores`), so the overview and the live frames show the figure of the charts."""
     return ", ".join(cores(sample) if name == "cpu_ratio" else f"{sample}.{name}" for name in LATEST_COLUMNS)
+
+
 RAW_ONLY = ("state", "cpu_probe")
 """Sample columns that are no series: states."""
 MEMORY_SERIES = (*MEMORY_GAUGES, "oom_kills")
