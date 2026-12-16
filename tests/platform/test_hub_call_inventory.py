@@ -21,6 +21,17 @@ ENTRY = r"(violation|holds|partly measured) \[([VMP]\d+)\]\(#([vmp]\d+)\)"
 STATE = re.compile(rf"^(not measured|open, section 5|{ENTRY}|open, section 5; {ENTRY})$")
 PREFIX = {"violation": "V", "holds": "M", "partly measured": "P"}
 OPEN = "open, section 5"
+HEADER = "| Method | Path | Auth | Kind | State |"
+SEPARATOR = "|---|---|---|---|---|"
+CELLS = "- Cells over 100 ms"
+VIOLATION_LINES = ("- Call: ", CELLS, "- Repair: ")
+"""The lines every violation entry has: its call, the cells over the bound (`- Cells over 100 ms: ...`, also
+`- Cells over 100 ms, <when>: ...`), and its repair (or none yet)."""
+SOURCE = re.compile(r"^- (Measured|Volume and measurement)\b", re.MULTILINE)
+"""The line that names where a violation was measured (`- Measured: ...`, `- Measured for ...`, or `- Volume and
+measurement: as V1 (...)`)."""
+FIGURE = re.compile(r"\b\d[\d,.]* m?s\b|\b\d+ of \d+\b")
+"""A measured figure: a duration (`121.77 ms`, `0.47 s`) or a count of requests (`19 of 20`)."""
 SNAPSHOT_OPEN = frozenset(
     {
         # The open calls of ADR-1191 section 5, as they were at its snapshot `develop`
@@ -176,16 +187,41 @@ def _section(text: str, title: str) -> list[str]:
     return lines[start:end]
 
 
-def _listed() -> dict[tuple[str, str, str, str], str]:
+def _listed(text: str = "") -> dict[tuple[str, str, str, str], str]:
+    """The rows of the section \"Routes\" (of the inventory, or of `text`); a table line that is neither the header,
+    the separator nor a row of the row format fails."""
     rows: dict[tuple[str, str, str, str], str] = {}
-    for line in _section(INVENTORY.read_text(encoding="utf-8"), "Routes"):
-        found = ROW.match(line)
-        if found is None or found.group(1) == "Method":
+    for line in _section(text or INVENTORY.read_text(encoding="utf-8"), "Routes"):
+        if not line.startswith("|") or line in (HEADER, SEPARATOR):
             continue
+        found = ROW.match(line)
+        assert found is not None, f"a line of the table Routes without the row format: {line!r}"
         key = (found.group(1), found.group(2), found.group(3), found.group(4))
         assert key not in rows, f"listed twice: {key}"
         rows[key] = found.group(5)
     return rows
+
+
+def _violation_problems(text: str) -> list[str]:
+    """What a violation entry (`### V<n>`) of `text` lacks of the lines every entry has (`VIOLATION_LINES`, the line
+    of its source `SOURCE`) and of a measured figure (`FIGURE`)."""
+    parts = re.split(r"^### ([A-Z]\d+)$", text, flags=re.MULTILINE)
+    problems: list[str] = []
+    for entry, body in zip(parts[1::2], parts[2::2], strict=True):
+        if not entry.startswith("V"):
+            continue
+        own = body.split("\n## ")[0]
+        lines = own.splitlines()
+        problems += [
+            f"{entry}: no line {start.strip()}"
+            for start in VIOLATION_LINES
+            if not any(line.startswith(start) for line in lines)
+        ]
+        if not SOURCE.search(own):
+            problems.append(f"{entry}: no line of its source")
+        if not FIGURE.search(own.replace(CELLS, "")):  # the bound in the label is no figure
+            problems.append(f"{entry}: no figure")
+    return problems
 
 
 def test_the_inventory_lists_exactly_the_routes_of_the_hub() -> None:
@@ -230,3 +266,33 @@ def test_the_script_prints_the_rows_of_the_inventory(capsys: pytest.CaptureFixtu
     printed = capsys.readouterr().out.splitlines()
     assert printed == [route.row() for route in script.routes()]
     assert all(ROW.match(f"{line} state |") for line in printed)
+
+
+def test_a_table_line_without_the_row_format_fails() -> None:
+    good = "| GET | `/x` | anon | plain | not measured |"
+    text = "\n".join(["## Routes", "", "Prose.", HEADER, SEPARATOR, good, ""])
+    assert _listed(text) == {("GET", "/x", "anon", "plain"): "not measured"}
+    for bad in ("| GET | /x | anon | plain | not measured |", "| GET | `/x` | anon | plain |"):
+        with pytest.raises(AssertionError, match="without the row format"):
+            _listed(text.replace(good, bad))
+
+
+def test_every_violation_names_its_call_figures_source_and_repair() -> None:
+    text = INVENTORY.read_text(encoding="utf-8")
+    assert re.search(r"^### V1$", text, flags=re.MULTILINE)
+    assert _violation_problems(text) == []
+
+
+def test_a_violation_without_figures_or_source_fails() -> None:
+    whole = (
+        "### V1\n\n- Call: `GET /x`.\n- Cells over 100 ms: fully cold 120 ms, 3 of 20.\n"
+        "- Measured: 2026-12-16 by #1.\n- Repair: none yet.\n\n### M1\n\n- Call: `GET /y`.\n\n## Routes\n"
+    )
+    assert _violation_problems(whole) == []
+    bare = "### V2\n\n- Call: `GET /z`.\n- Cells over 100 ms: warm, in a test.\n- Repair: none yet.\n"
+    assert _violation_problems(whole + bare) == ["V2: no line of its source", "V2: no figure"]
+    assert _violation_problems("### V3\n\n- Measured: 5 ms.\n") == [
+        "V3: no line - Call:",
+        "V3: no line - Cells over 100 ms",
+        "V3: no line - Repair:",
+    ]

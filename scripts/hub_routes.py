@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
+from typing import cast
 
 from fastapi.routing import APIWebSocketRoute
 
@@ -38,13 +39,13 @@ def routes() -> list[Route]:
     """Every method of every route the hub's app is built from, sorted by path and method."""
     from agent_hub.app import collect_routes, discovered_routers  # noqa: PLC0415 - the script runs without them too
     from agent_hub.http.pipeline import route_kind  # noqa: PLC0415
-    from agent_hub.http.routing import route_spec  # noqa: PLC0415
+    from agent_hub.http.routing import RouteSpec, route_spec  # noqa: PLC0415
 
     found: list[Route] = []
     for route in collect_routes(discovered_routers()):
-        spec = route_spec(route)
-        if spec is None:  # collect_routes refuses such a route; kept for the type
-            continue
+        # collect_routes refuses a route without a hub declaration (RegistryError), so every route here has one;
+        # were it ever None, `spec.auth` below raises and the script prints no row, also under `python -O`
+        spec = cast(RouteSpec, route_spec(route))
         path = str(getattr(route, "path", ""))
         if isinstance(route, APIWebSocketRoute):
             found.append(Route(path, "WEBSOCKET", spec.auth, "websocket"))
