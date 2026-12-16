@@ -1278,10 +1278,24 @@ def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by
     assert _held(keys, own) == [("blocked", None, at)]
     ended = keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s AND kind = 'blocked'", own)
     assert ended == [("reading",)]
-    # bounded flapping (Review 2 of #1426): a block of the same version within `CONFIRMED_WITHIN` after that end is
-    # confirmed - the next reading does not end it, only the next version does
+    # bounded flapping (Review 2 of #1426, the rule of a record of the organization): a refusal of a session on an
+    # order older than that end may still carry a revoked token - its block is ordinary, the next reading ends it
     _wait(keys, 120)
     assert _observe(keys, session, "401") == ("ok", None)
+    assert _held(keys, own)[-1] == ("blocked", None, None)
+    meter.desk.online(meter.low)
+    again = _wait(keys, 5)
+    assert meter.quota(writer.id, window("five_hour", 20, format_time(LATER)), fetched=format_time(again)) == (
+        "ok",
+        None,
+    )
+    assert _held(keys, own)[-1] == ("blocked", None, again)
+    # a session placed on it since that end confirms the block of the same version within `CONFIRMED_WITHIN`: the
+    # next reading does not end it, only the next version does
+    placed, order = _placed(keys)
+    assert order == Order("subscription", "own")
+    _wait(keys, 120)
+    assert _observe(keys, placed, "401") == ("ok", None)
     assert _held(keys, own)[-1] == ("blocked", None, None)
     meter.desk.online(meter.low)
     later = _wait(keys, 5)
