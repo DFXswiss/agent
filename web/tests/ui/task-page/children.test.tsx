@@ -194,7 +194,7 @@ describe('a move of a child by anchor', () => {
     expect(t.client.of('POST /v1/tasks/rank').at(-1)!.body).toEqual({ task_ids: [child(2)], after_task_id: child(1) });
   });
 
-  it('says a refused move and gives the focus to the list on dismissal', async () => {
+  it('says a refused move and gives the focus back to the arrow it came from on dismissal', async () => {
     const { t, row } = await world(2);
     t.client.on('POST /v1/tasks/rank', () => {
       throw new HubError('conflict', 409, { reason: 'rank' });
@@ -205,9 +205,30 @@ describe('a move of a child by anchor', () => {
     const refused = await screen.findByTestId('task.children.refused');
     expect(refused).toHaveTextContent('SEC-100 Child 1 was not moved. Look at the children again and try once more.');
     expect(screen.queryByRole('alert')).toBeNull();
-    fireEvent.click(within(refused).getByTestId('task.children.refused.dismiss'));
+    // the person moved on to the note's "Dismiss"
+    const dismiss = within(refused).getByTestId('task.children.refused.dismiss');
+    dismiss.focus();
+    fireEvent.click(dismiss);
     expect(screen.queryByTestId('task.children.refused')).toBeNull();
-    expect(screen.getAllByTestId('task.children.link')[0]).toHaveFocus();
+    const arrow = within(items()[0]!).getByTestId('task.children.down');
+    expect(arrow).toHaveAttribute('data-task', child(1));
+    expect(arrow).toHaveFocus();
+  });
+
+  it('gives the focus to the first child on dismissal when the moved child is no longer listed', async () => {
+    const { t, row, rows } = await world(2);
+    t.client.on('POST /v1/tasks/rank', () => {
+      // meanwhile the child left the task: the list read again names only the other one
+      t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [rows[1]], next_before: null }));
+      throw new HubError('conflict', 409, { reason: 'rank' });
+    });
+    mountWork(t, <TaskChildren row={row} writer directory={EMPTY_DIRECTORY} />);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    fireEvent.click(screen.getAllByTestId('task.children.down')[0]!);
+    const refused = await screen.findByTestId('task.children.refused');
+    await waitFor(() => expect(items()).toHaveLength(1));
+    fireEvent.click(within(refused).getByTestId('task.children.refused.dismiss'));
+    expect(within(items()[0]!).getByTestId('task.children.link')).toHaveFocus();
   });
 });
 
@@ -250,6 +271,56 @@ describe('the full list of the children', () => {
     expect(second.searchParams.get('before')).toBe(child(200));
   });
 
+  it('reads a further page that failed again with "Load more", and offers the order by status only once all are read', async () => {
+    const { t, rows } = await world(205);
+    const answer = t.client.routes.get(`GET /v1/workgroups/${t.wg}/tasks`)!;
+    let failures = 0;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (body, target) => {
+      if (new URL(target, 'https://x').searchParams.has('before') && failures === 0) {
+        failures += 1;
+        throw new HubError('unavailable', 503);
+      }
+      return answer(body, target);
+    });
+    mountPage(t);
+    await waitFor(() => expect(screen.getAllByTestId('task.children.item').length).toBeGreaterThan(0));
+    // the first page only: no order of the whole list by status yet
+    const options = () =>
+      [...screen.getByTestId('task.children.page.sort').querySelectorAll('option')].map((o) => o.value);
+    expect(options()).toEqual(['rank']);
+    for (let step = 0; step < 20 && screen.queryByTestId(/load-more$/) === null; step += 1) {
+      fireEvent.click(screen.getByTestId(/\.older$/));
+    }
+    fireEvent.click(screen.getByTestId(/load-more$/));
+    // the further page failed: said above the list, the rows read stay, "Load more" is offered again (not "Loading")
+    expect(await screen.findByTestId('task.children.page.failed')).toHaveTextContent('could not be read');
+    expect(screen.getByTestId('task.children.page.failed')).toHaveAttribute('role', 'alert');
+    const more = await screen.findByTestId(/load-more$/);
+    expect(more).not.toBeDisabled();
+    expect(more).toHaveTextContent('Load more');
+    fireEvent.click(more);
+    await waitFor(() => expect(screen.queryByTestId('task.children.page.failed')).toBeNull());
+    const reads = t.client.of(`GET /v1/workgroups/${t.wg}/tasks`);
+    expect(reads).toHaveLength(3);
+    // the same page again: the cursor of the failed read
+    expect(new URL(reads[2]!.target, 'https://x').searchParams.get('before')).toBe(rows[199]!.task_id);
+    await waitFor(() => expect(options()).toEqual(['rank', 'status']));
+    expect(screen.queryByTestId(/load-more$/)).toBeNull();
+  });
+
+  it('shows each child on one line: the row of the task page in a flex row', async () => {
+    const { t } = await world(2);
+    mountPage(t);
+    await waitFor(() => expect(screen.getAllByTestId('task.children.page.row')).toHaveLength(2));
+    for (const line of screen.getAllByTestId('task.children.page.row')) {
+      expect(line).toHaveClass('flex', 'min-w-0', 'flex-wrap', 'items-center');
+      expect(within(line).getByTestId('task.children.link').parentElement).toBe(line);
+      expect(within(line).getByTestId('task.children.type').closest('[data-testid="task.children.page.row"]')).toBe(
+        line,
+      );
+    }
+  });
+
   it('searches by key and title and orders by status', async () => {
     const { t } = await world(3);
     const router = mountPage(t);
@@ -285,13 +356,25 @@ describe('the full list of the children', () => {
     await waitFor(() => expect(screen.getByTestId('task.children.page.count')).toHaveAttribute('data-count', '0'));
   });
 
-  it('says a failed read of the list', async () => {
+  it('says a failed first read with "Try again", never that there are no children', async () => {
     const { t } = await world(2);
-    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
-      throw new HubError('unavailable', 503);
+    const answer = t.client.routes.get(`GET /v1/workgroups/${t.wg}/tasks`)!;
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (body, target) => {
+      if (fail) throw new HubError('unavailable', 503);
+      return answer(body, target);
     });
     mountPage(t);
     expect(await screen.findByTestId('task.children.page.failed')).toHaveTextContent('could not be read');
-    expect(screen.getByTestId('task.children.page.empty')).toHaveAttribute('data-state', 'error');
+    expect(screen.queryByTestId('task.children.page.empty')).toBeNull();
+    expect(screen.queryByText(/No children yet/)).toBeNull();
+    expect(screen.queryByTestId('task.children.page.count')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.children.page.retry'));
+    expect(screen.getByTestId('task.children.page.empty')).toHaveAttribute('data-state', 'loading');
+    await waitFor(() => expect(screen.getAllByTestId('task.children.item')).toHaveLength(2));
+    expect(screen.queryByTestId('task.children.page.failed')).toBeNull();
+    // no empty introduction stands above the list
+    expect(screen.queryByTestId('task.children.page.intro')).toBeNull();
   });
 });

@@ -143,6 +143,8 @@ export function TaskChildren({
   const [said, say] = useSaid();
   const list = useRef<HTMLOListElement>(null);
   const wanted = useRef<{ readonly task: string; readonly step: Step } | null>(null);
+  // the control the last move came from: "Dismiss" of its refusal gives the focus back to it (06-web.md 5.2e, 12.3a)
+  const origin = useRef<{ readonly task: string; readonly step: Step } | null>(null);
   const subtask = level === 'subtask';
   const { task_id: taskId, wg_id: wg } = row;
   useEffect(() => {
@@ -188,6 +190,7 @@ export function TaskChildren({
     const anchor: Anchor = step === 'up' ? { before: ids[at - 1]! } : { after: ids[at + 1]! };
     const words = taskWords(app.store.getState(), child, t('tasks.title.loading'));
     wanted.current = { task: child.task_id, step };
+    origin.current = wanted.current;
     setRefused(null);
     setMoving(child.task_id);
     try {
@@ -270,7 +273,14 @@ export function TaskChildren({
           reason="rank"
           onDismiss={() => {
             setRefused(null);
-            list.current?.querySelector<HTMLElement>('[data-testid="task.children.link"]')?.focus();
+            // back to the arrow the refused move came from, where its child stands now; the child's link when the
+            // child is no longer listed
+            // (a refusal is only ever said for a move, so `origin` names it)
+            const from = origin.current!;
+            const control = list.current?.querySelector<HTMLElement>(
+              `[data-testid="task.children.${from.step}"][data-task="${from.task}"]`,
+            );
+            (control ?? list.current?.querySelector<HTMLElement>('[data-testid="task.children.link"]'))?.focus();
           }}
           testId="task.children.refused"
         />

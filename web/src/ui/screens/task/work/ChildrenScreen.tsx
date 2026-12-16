@@ -29,11 +29,16 @@ import '../../../../core/i18n/lazy/work';
 
 const CATEGORY_ORDER: Readonly<Record<string, number>> = { todo: 0, inProgress: 1, completed: 2 };
 
-/** One child: the row of the task page, without moves (the order of this list is the reader's choice). */
+/** One child: the row of the task page, without moves (the order of this list is the reader's choice), its parts on one
+ *  line as in the task page's list, wrapping below the title only where the line is too narrow. */
 function Row({ item }: RowProps<TaskRow>) {
   const { state } = useOrgView(item.org_id);
   const directory = useDirectory(item.org_id, state !== null);
-  return <ChildRow row={item} directory={directory} moves={null} />;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2" data-testid="task.children.page.row">
+      <ChildRow row={item} directory={directory} moves={null} />
+    </div>
+  );
 }
 
 const keyOf = (row: TaskRow): string => row.task_id;
@@ -56,28 +61,48 @@ function textsOf(rows: readonly TaskRow[]): (state: StoreState) => ReadonlyMap<s
   };
 }
 
+/** The pages read so far: the children's IDs in the hub's order, the cursor of the next page (null: the last one read)
+ *  and the state of the newest read. A failed read keeps what was read before and the cursor it failed with. */
 type Read =
   | { readonly status: 'loading'; readonly ids: readonly string[]; readonly next: string | null }
   | { readonly status: 'error'; readonly code: string; readonly ids: readonly string[]; readonly next: string | null }
   | { readonly status: 'ready'; readonly ids: readonly string[]; readonly next: string | null };
+
+/** The page to read: its cursor (null: the first page) and the attempt, so the same page is read again after a failure. */
+interface Asked {
+  readonly cursor: string | null;
+  readonly attempt: number;
+}
 
 function ChildrenPage({ row }: { readonly row: TaskRow }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const task = useTaskWords(row);
   const [read, setRead] = useState<Read>({ status: 'loading', ids: [], next: null });
-  const [cursor, setCursor] = useState<string | null>(null);
+  const [asked, setAsked] = useState<Asked>({ cursor: null, attempt: 0 });
   const { task_id: taskId, wg_id: wg } = row;
   useEffect(() => {
     let live = true;
-    loadChildren(app.tasks, wg, taskId, cursor, CHILDREN_PAGE).then(
+    loadChildren(app.tasks, wg, taskId, asked.cursor, CHILDREN_PAGE).then(
       (page) => live && setRead((was) => ({ status: 'ready', ids: [...was.ids, ...page.ids], next: page.next })),
-      (failure: unknown) => live && setRead((was) => ({ ...was, status: 'error', code: sendErrorCode(failure) })),
+      // the cursor stays the one that failed: "Load more" (or "Try again" before the first page) reads that page again
+      (failure: unknown) =>
+        live && setRead((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: asked.cursor })),
     );
     return () => {
       live = false;
     };
-  }, [app, wg, taskId, cursor]);
+  }, [app, wg, taskId, asked]);
+  /** Reads the next page, or the page whose read failed, again. */
+  const readOn = () => {
+    setRead((was) => ({ status: 'loading', ids: was.ids, next: was.next }));
+    setAsked((was) => ({ cursor: read.next, attempt: was.attempt + 1 }));
+  };
+  // nothing read yet and the first read failed: the failure with "Try again", never "no children"
+  const failedFirst = read.status === 'error' && read.ids.length === 0;
+  // every page is read: only then may the list be ordered by status (an order of the pages read so far would look like
+  // an order of the whole list)
+  const complete = read.status !== 'loading' && read.next === null && !failedFirst;
   const rows = useStore(
     useMemo(() => selectRowsOf(read.ids), [read.ids]),
     app.store,
@@ -92,13 +117,18 @@ function ChildrenPage({ row }: { readonly row: TaskRow }) {
     () => [
       // the hub's order: the list as it was read
       { id: 'rank', label: t('work.page.children.sort.rank'), compare: () => 0 },
-      {
-        id: 'status',
-        label: t('work.page.children.sort.status'),
-        compare: (a, b) => CATEGORY_ORDER[rowCategory(a)]! - CATEGORY_ORDER[rowCategory(b)]!,
-      },
+      // the hub has no order by status for this list: the page orders the children itself, so only once all are read
+      ...(complete
+        ? [
+            {
+              id: 'status',
+              label: t('work.page.children.sort.status'),
+              compare: (a: TaskRow, b: TaskRow) => CATEGORY_ORDER[rowCategory(a)]! - CATEGORY_ORDER[rowCategory(b)]!,
+            },
+          ]
+        : []),
     ],
-    [t],
+    [t, complete],
   );
   return (
     <FullListPage<TaskRow>
@@ -118,25 +148,53 @@ function ChildrenPage({ row }: { readonly row: TaskRow }) {
       ready={read.ids.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}
-      onLoadMore={() => {
-        setRead((was) => ({ ...was, status: 'loading' }));
-        setCursor(read.next);
-      }}
+      onLoadMore={readOn}
       testId="task.children.page"
       rowAttributes={(child) => ({ 'data-testid': 'task.children.item', 'data-task': child.task_id })}
-      intro={
-        read.status === 'error' && (
-          <p className="text-sm text-theme-danger-text" data-testid="task.children.page.failed" data-code={read.code}>
-            {t('work.page.children.failed', { reason: error(read.code).title })}
+      // a further page that failed: said above the list, "Load more" reads it again
+      {...(read.status === 'error' &&
+        !failedFirst && {
+          intro: (
+            <p
+              className="text-sm text-theme-danger-text"
+              role="alert"
+              data-testid="task.children.page.failed"
+              data-code={read.code}
+            >
+              {t('work.page.children.failed', { reason: error(read.code).title })}
+            </p>
+          ),
+        })}
+      empty={
+        failedFirst ? (
+          <FirstFailed code={read.code} retry={readOn} />
+        ) : (
+          <p className="text-sm text-theme-text-muted" data-testid="task.children.page.empty" data-state={read.status}>
+            {read.status === 'loading' ? t('work.page.children.loading') : t('work.page.children.empty')}
           </p>
         )
       }
-      empty={
-        <p className="text-sm text-theme-text-muted" data-testid="task.children.page.empty" data-state={read.status}>
-          {read.status === 'loading' ? t('work.page.children.loading') : t('work.page.children.empty')}
-        </p>
-      }
     />
+  );
+}
+
+/** The first page could not be read: the reason in words and "Try again", never a statement about the children. */
+function FirstFailed({ code, retry }: { readonly code: string; readonly retry: () => void }) {
+  const { t, error } = useI18n();
+  return (
+    <p className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text" role="alert" data-code={code}>
+      <span data-testid="task.children.page.failed">
+        {t('work.page.children.failed', { reason: error(code).title })}
+      </span>
+      <button
+        type="button"
+        className="min-h-11 rounded border border-theme-border px-3 text-theme-text"
+        onClick={retry}
+        data-testid="task.children.page.retry"
+      >
+        {t('work.page.children.retry')}
+      </button>
+    </p>
   );
 }
 
