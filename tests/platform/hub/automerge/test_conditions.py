@@ -307,7 +307,8 @@ def test_only_a_class_of_the_list_is_a_class() -> None:
 
 def test_a_head_in_no_class_waits_first_and_says_why() -> None:
     """ADR-1276: `not_eligible` comes right after the reasons without facts, before every other condition, so a head
-    that can never merge shows why at once: `unread` without a reported class, `no_class` for any other head in no class."""
+    that can never merge shows why at once: `unread` without a reported class, `no_class` for any other head in no
+    class."""
     assert CLASS_REASONS == ("unread", "no_class", "not_asked")
     assert missing(broken(change_class="none", draft=True, guard="pending")) == "not_eligible"
     assert class_reason(broken(change_class=None)) == "unread"
