@@ -33,8 +33,9 @@ from uuid import UUID
 from pydantic import Field
 
 from agent_hub.auth.fields import Strict, Uuid7
+from agent_hub.boards import routes as board_routes
 from agent_hub.boards import store as boards
-from agent_hub.boards.routes import EmptyRequest, body_id, query_filter
+from agent_hub.boards.routes import EmptyRequest
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
 from agent_hub.features import WORK_MANAGEMENT
@@ -156,7 +157,7 @@ def _put(
         user,
         org,
         sprint,
-        board=None if body.board_id is None else body_id(body.board_id, "/board_id"),
+        board=None if body.board_id is None else board_routes._body_id(body.board_id, "/board_id"),
         start=store.parse_day(body.start_date, "/start_date"),
         end=store.parse_day(body.end_date, "/end_date"),
         now=now,
@@ -257,7 +258,7 @@ async def backlog(
     tz: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
-    where = query_filter(query, tz, user, context.clock())
+    where = board_routes._filter(query, tz, user, context.clock())
     return await asyncio.to_thread(
         _read, context, view.backlog, user, path_id(org), boards.parse_board(board), where=where
     )
@@ -283,7 +284,7 @@ async def backlog_tasks(
     limit: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
-    where = query_filter(query, tz, user, context.clock())
+    where = board_routes._filter(query, tz, user, context.clock())
     count = parse_count(limit, view.PAGE_DEFAULT, 1, view.PAGE_MAX)
     return await asyncio.to_thread(
         _read,

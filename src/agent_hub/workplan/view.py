@@ -152,7 +152,7 @@ def backlog(connection: Connection, user: UUID, org: UUID, ref: boards.BoardRef,
         count, estimate = _figures(connection, unit, part)
         first = _first(connection, part, BACKLOG_ROWS)
         shown += first
-    tasks, readers = boards_view.rows_of(connection, user, shown)
+    tasks, readers = boards_view._rows(connection, user, shown)
     by_id = {task["task_id"]: task for task in tasks}
     return {
         "board": board,
@@ -186,13 +186,13 @@ def backlog_tasks(
     board, readable = _board(connection, user, org, ref)
     named = boards_view.named_sprint(connection, org, board, sprint)
     asked = where(readable)
-    after = None if cursor is None else boards_view.card_cursor(connection, org, readable, cursor)
+    after = None if cursor is None else boards_view._card_cursor(connection, org, readable, cursor)
     part = _part(board, readable, asked, named)
     with task_query.bounded(connection, True):
         total, estimate = _figures(connection, board["estimate_unit"], part)
         found = _first(connection, part, limit + 1, after)
     shown = found[:limit]
-    tasks, readers = boards_view.rows_of(connection, user, shown)
+    tasks, readers = boards_view._rows(connection, user, shown)
     return {
         "tasks": tasks,
         "readers": readers,

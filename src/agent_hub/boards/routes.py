@@ -80,7 +80,7 @@ class EmptyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-def body_id(text: str, pointer: str) -> UUID:
+def _body_id(text: str, pointer: str) -> UUID:
     """A body ID in canonical UUID form (`400 request_invalid` with the pointer otherwise)."""
     try:
         found = parse_uuid(text)
@@ -93,7 +93,7 @@ def body_id(text: str, pointer: str) -> UUID:
 
 def _new_id(text: str, pointer: str) -> UUID:
     """A client-chosen ID: a UUIDv7 in canonical form (`400 request_invalid` with the pointer otherwise)."""
-    found = body_id(text, pointer)
+    found = _body_id(text, pointer)
     if not is_uuid7(str(found)):
         raise HubError("request_invalid", detail={"pointers": [pointer]})
     return found
@@ -132,7 +132,7 @@ def _write(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any,
     return body
 
 
-def query_filter(query: str | None, tz: str | None, user: UUID, now: datetime) -> Callable[[list[UUID]], Any]:
+def _filter(query: str | None, tz: str | None, user: UUID, now: datetime) -> Callable[[list[UUID]], Any]:
     """The condition of the request's query for the workgroups the caller reads (`agent_hub.boards.view`): the hub
     part of a query as the task list takes it; its order is refused (`400 request_invalid` at `/query/order`)."""
     zone = days.zone_of(tz)
@@ -196,7 +196,7 @@ async def put_board(
         _user(principal),
         path_id(org),
         path_id(board),
-        topic=None if body.topic_id is None else body_id(body.topic_id, "/topic_id"),
+        topic=None if body.topic_id is None else _body_id(body.topic_id, "/topic_id"),
         expected_version=body.expected_version,
         mode=_code(body.mode, store.MODES, "/mode"),
         swimlane=_code(body.swimlane, store.SWIMLANES, "/swimlane"),
@@ -243,7 +243,7 @@ async def board_view(
 ) -> dict[str, Any]:
     user = _user(principal)
     now = context.clock()
-    where = query_filter(query, tz, user, now)
+    where = _filter(query, tz, user, now)
     today = now.astimezone(days.zone_of(tz)).date()
     return await asyncio.to_thread(
         _read,
@@ -281,7 +281,7 @@ async def column_cards(
     sprint: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
-    where = query_filter(query, tz, user, context.clock())
+    where = _filter(query, tz, user, context.clock())
     count = parse_count(limit, view.PAGE_DEFAULT, 1, view.PAGE_MAX)
     return await asyncio.to_thread(
         _read,
@@ -319,7 +319,7 @@ async def board_lanes(
     sprint: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
-    where = query_filter(query, tz, user, context.clock())
+    where = _filter(query, tz, user, context.clock())
     count = parse_count(limit, view.PAGE_DEFAULT, 1, view.PAGE_MAX)
     return await asyncio.to_thread(
         _read,
@@ -345,10 +345,10 @@ def _rank(context: HubContext, user: UUID, tasks: list[UUID], anchor: ranks.Anch
 
 @router.post("/v1/tasks/rank", auth="browser", right="task:write", feature=WORK_MANAGEMENT)
 async def rank_tasks(context: Context, principal: CurrentPrincipal, body: RankRequest) -> dict[str, Any]:
-    tasks = [body_id(task, f"/task_ids/{index}") for index, task in enumerate(body.task_ids)]
+    tasks = [_body_id(task, f"/task_ids/{index}") for index, task in enumerate(body.task_ids)]
     if (body.before_task_id is None) == (body.after_task_id is None):
         raise HubError("request_invalid", detail={"pointers": [""]})
     after = body.after_task_id is not None
     pointer = "/after_task_id" if after else "/before_task_id"
-    anchor = ranks.Anchor(body_id(cast(str, body.after_task_id if after else body.before_task_id), pointer), after)
+    anchor = ranks.Anchor(_body_id(cast(str, body.after_task_id if after else body.before_task_id), pointer), after)
     return await asyncio.to_thread(_rank, context, _user(principal), tasks, anchor)

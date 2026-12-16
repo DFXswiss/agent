@@ -206,7 +206,7 @@ def _wip(connection: Connection, board: dict[str, Any], asked: Asked) -> dict[st
     return {str(column): int(count) for column, count in found}
 
 
-def rows_of(connection: Connection, user: UUID, ids: Sequence[UUID]) -> tuple[list[dict[str, Any]], list[Any]]:
+def _rows(connection: Connection, user: UUID, ids: Sequence[UUID]) -> tuple[list[dict[str, Any]], list[Any]]:
     """The task rows of `ids` in that order, with their attention, and the per-reader parts beside them."""
     if not ids:
         return [], []
@@ -283,7 +283,7 @@ def view(
     place = {column["column_id"]: index for index, column in enumerate(board["columns"])}
     first = sorted(first, key=lambda found: place[str(found[0])])
     ids = [task for _column, task in first]
-    tasks, readers = rows_of(connection, user, ids)
+    tasks, readers = _rows(connection, user, ids)
     by_id = {task["task_id"]: task for task in tasks}
     per_column: dict[str, list[dict[str, Any]]] = {}
     for column, task in first:
@@ -366,7 +366,7 @@ def _decode(text: str) -> dict[str, Any]:
     return data
 
 
-def card_cursor(connection: Connection, org: UUID, readable: Sequence[UUID], text: str) -> str:
+def _card_cursor(connection: Connection, org: UUID, readable: Sequence[UUID], text: str) -> str:
     """The rank after which the next page of cards starts: the rank the cursor's task - the last card of the page
     before - holds now. The cursor names that task, never a rank (the rank is hub-internal); a cursor whose task is no
     task of the organization the caller reads is `400 request_invalid` at `/cursor`."""
@@ -413,13 +413,13 @@ def column_cards(
     sprint: str | None = None,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards`: the cards of one live column by rank, a page after
-    the card `cursor` names (`card_cursor`), with `total`, the column's count under the same filters (`404 not_found`
+    the card `cursor` names (`_card_cursor`), with `total`, the column's count under the same filters (`404 not_found`
     for a column the board does not show); a Scrum board's cards are those of the sprint it shows."""
     board, readable = _board(connection, user, org, ref)
     if column not in {found["column_id"] for found in board["columns"] if found["archived_at"] is None}:
         raise HubError("not_found")
     asked = _asked(connection, org, board, readable, lane=lane, where=where, sprint=sprint)[0]
-    after = None if cursor is None else card_cursor(connection, org, readable, cursor)
+    after = None if cursor is None else _card_cursor(connection, org, readable, cursor)
     cards, params = _cards(board, readable, asked)
     with task_query.bounded(connection, True):
         total = cast(
@@ -432,7 +432,7 @@ def column_cards(
             (*params, column, *(() if after is None else (after,)), limit + 1),
         ).fetchall()
     shown = found[:limit]
-    tasks, readers = rows_of(connection, user, [task for task, _rank in shown])
+    tasks, readers = _rows(connection, user, [task for task, _rank in shown])
     more = len(found) > limit
     return {
         "tasks": tasks,

@@ -73,7 +73,7 @@ def _org_path(org: str, *parts: str) -> str:
     return "/".join((f"/v1/orgs/{segment(uuid_argument(org))}", *parts))
 
 
-def board_ref(board: str) -> str:
+def _board_ref(board: str) -> str:
     """A board's ID, or `default-<topic ID>`."""
     if board.startswith(DEFAULT):
         return DEFAULT + uuid_argument(board[len(DEFAULT) :])
@@ -198,7 +198,7 @@ def board_list(account: Account, org: str, topic: str, archived: bool = False) -
 
 
 def _stored(account: Account, org: str, board: str) -> dict[str, Any]:
-    return _object(_call(account, "GET", _org_path(org, "boards", segment(board_ref(board)))).get("board"))
+    return _object(_call(account, "GET", _org_path(org, "boards", segment(_board_ref(board)))).get("board"))
 
 
 def board_show(account: Account, org: str, board: str) -> dict[str, Any]:
@@ -369,7 +369,7 @@ def _card(keys: taskkeys.Keys, org: str, row: Mapping[str, Any], position: int) 
     }
 
 
-def cards(keys: taskkeys.Keys, org: str, rows: Sequence[Any]) -> list[dict[str, Any]]:
+def _cards(keys: taskkeys.Keys, org: str, rows: Sequence[Any]) -> list[dict[str, Any]]:
     """The cards of `rows` in their order, positions from 1."""
     return [_card(keys, org, row, position) for position, row in enumerate(rows, 1)]
 
@@ -401,7 +401,7 @@ def board_view(
     sprint: str | None = None,
 ) -> dict[str, Any]:
     """`board view` (module docstring); `sprint` another sprint of a Scrum board than its active one (WM-07)."""
-    ref = segment(board_ref(board))
+    ref = segment(_board_ref(board))
     keys = taskkeys.Keys(account)
     params = {} if lane is None else {"lane": lane}
     if sprint is not None:
@@ -413,7 +413,7 @@ def board_view(
             "org_id": org,
             "board_id": board,
             "column_id": column,
-            "cards": cards(keys, org, tasks),
+            "cards": _cards(keys, org, tasks),
             "total": total,
         }
     if lanes:
@@ -431,7 +431,7 @@ def board_view(
             },
             **({"estimate": entry["estimate"]} if "estimate" in entry else {}),
             "name": names.get(entry.get("column_id")),
-            "cards": cards(keys, org, entry.get("cards") or []),
+            "cards": _cards(keys, org, entry.get("cards") or []),
         }
         for entry in answer.get("columns") or []
     ]
@@ -465,7 +465,7 @@ def task_rank(account: Account, tasks: Sequence[str], *, before: str | None, aft
         answer = _call(account, "POST", "/v1/tasks/rank", {"task_ids": moved, **place})
         rows = [_object(row) for row in answer.get("tasks") or []]
     # the hub answers every moved task (one at least, `contracts/api/tasks-rank.response.json`)
-    found = cards(keys, str(rows[0].get("org_id")), rows)
+    found = _cards(keys, str(rows[0].get("org_id")), rows)
     return {"place": "before" if before is not None else "after", "anchor": anchor, "tasks": found}
 
 

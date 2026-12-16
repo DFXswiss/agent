@@ -55,7 +55,7 @@ def _events(monkeypatch: pytest.MonkeyPatch, opened: list[Any]) -> list[Any]:
 def _plain(monkeypatch: pytest.MonkeyPatch) -> None:
     """Cards as the rows came, and no key lookup."""
     monkeypatch.setattr(taskkeys, "Keys", lambda _account: None)
-    monkeypatch.setattr(boards, "cards", lambda _keys, _org, rows: [dict(row) for row in rows])
+    monkeypatch.setattr(boards, "_cards", lambda _keys, _org, rows: [dict(row) for row in rows])
     monkeypatch.setattr(querydays, "machine_zone", lambda: "Europe/Zurich")
 
 

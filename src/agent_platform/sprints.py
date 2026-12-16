@@ -251,7 +251,7 @@ def board_backlog(
     account: Account, org: str, board: str, *, sprint: str | None = None, rest: bool = False
 ) -> dict[str, Any]:
     """`board backlog` (module docstring)."""
-    ref = segment(boards.board_ref(board))
+    ref = segment(boards._board_ref(board))
     keys = taskkeys.Keys(account)
     if sprint is not None or rest:
         params = {} if sprint is None else {"sprint": uuid_argument(sprint)}
@@ -269,7 +269,7 @@ def board_backlog(
             "org_id": org,
             "board_id": board,
             "sprint_id": sprint,
-            "tasks": boards.cards(keys, org, found),
+            "tasks": boards._cards(keys, org, found),
             "total": page.get("total"),
             "estimate": page.get("estimate"),
         }
@@ -280,7 +280,7 @@ def board_backlog(
             "sprint": named(_object(section.get("sprint")), names),
             "count": section.get("count"),
             "estimate": section.get("estimate"),
-            "tasks": boards.cards(keys, org, section.get("tasks") or []),
+            "tasks": boards._cards(keys, org, section.get("tasks") or []),
         }
         for section in answer.get("sprints") or []
         if isinstance(section, dict)
@@ -295,7 +295,7 @@ def board_backlog(
         "backlog": {
             "count": rest_part.get("count"),
             "estimate": rest_part.get("estimate"),
-            "tasks": boards.cards(keys, org, rest_part.get("tasks") or []),
+            "tasks": boards._cards(keys, org, rest_part.get("tasks") or []),
         },
         "sprints_planned": answer.get("sprints_planned"),
     }
@@ -334,7 +334,7 @@ def task_plan(
     ref = segment(uuid_argument(task))  # a key was turned into its ID before the command ran (`taskkeys.accept`)
     row = _object(_call(account, "PUT", f"/v1/tasks/{ref}/fields", body).get("task"))
     keys = taskkeys.Keys(account)
-    (card,) = boards.cards(keys, str(row.get("org_id")), [row])
+    (card,) = boards._cards(keys, str(row.get("org_id")), [row])
     return {**card, "sprint_id": row.get("sprint_id"), "points": row.get("points")}
 
 
