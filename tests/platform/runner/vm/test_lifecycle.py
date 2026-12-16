@@ -561,7 +561,9 @@ def test_a_restart_of_a_stopping_row_books_the_rest_of_its_disk(harness: Harness
             await manager._restart(stopped)
         return caught.value, manager.pool.disk_reserved
 
-    error, reserved = harness.run(body)
+    # no reconciliation first: it would set the `stopping` row of a stopped instance `stopped` (`VmManager.reconcile`),
+    # and the restart would then be of a stopped row, which books only what it allocated
+    error, reserved = harness.run(body, reconcile=False)
     assert (error.code, error.name) == ("capacity_exhausted", "disk")
     refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
     assert {"wg_id": WG_A, "reason": "disk", "disk_room_gib": 167, "need_gib": 168} in refused
@@ -588,7 +590,9 @@ def test_a_restart_of_a_row_that_is_no_longer_stopped_books_nothing(harness: Har
             outcome = exc.code
         return outcome, manager.pool.disk_reserved
 
-    outcome, reserved = harness.run(body)
+    # no reconciliation first: it would set the `running` row of a stopped instance `stopped` (`VmManager.reconcile`),
+    # and the restart would then be of a stopped row, not of one that runs again
+    outcome, reserved = harness.run(body, reconcile=False)
     assert outcome != "capacity_exhausted"
     assert not [fields for name, fields in harness.logs if name == "vm.slot_refused" and fields.get("need_gib")]
     assert reserved == 0
