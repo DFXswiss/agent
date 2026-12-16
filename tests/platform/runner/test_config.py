@@ -132,7 +132,7 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 def test_every_name_is_listed_once() -> None:
     # VM_CPUS and VM_MEMORY_MIB became VM_POOL_CPUS, WORKVM_MAX_SIZE became WORKVM_MAX_CPUS, VM_DISK_GIB is retired
     # (the sizes in cores, ADR-1085)
-    assert len(NAMES) == len(set(NAMES)) == 70
+    assert len(NAMES) == len(set(NAMES)) == 71
     assert {"RELAY_URL", "RELAY_LISTEN"} <= set(NAMES)  # the central model relay (ADR-538 section 3a)
     assert "ARCHIVE_URL" in NAMES  # the address of a central executor's archive channel (ADR-538 section 4b)
     # the direct path of the second agent program has no device setting (E-76): its upstreams, login command and token

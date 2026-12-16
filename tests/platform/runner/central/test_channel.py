@@ -93,7 +93,7 @@ def test_nothing_is_reported_without_the_setting_the_role_or_the_hub(store_dsn: 
 def test_the_reconcile_step_reports_the_channel(store_dsn: str) -> None:
     async def body(env: Env) -> None:
         context = env.context
-        _minted, step = STEPS
+        _minted, step, _builds, _device_builds = STEPS
         assert (step.order, step.name) == (73, "central_channel")
         context.config.archive_url = URL
         await step.run(type("Run", (), {"context": context, "desired": None})())
