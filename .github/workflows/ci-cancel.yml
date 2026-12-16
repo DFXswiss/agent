@@ -27,7 +27,9 @@ name: ci cancel
 
 on:
   push:
-    branches: ["**"]
+    # every branch but the merge queue's own (ADR-1458): its run of platform-pr-check is keyed by that branch, and a
+    # canceller run of the queue's push would join and cancel it
+    branches: ["**", "!gh-readonly-queue/**"]
   pull_request:
     types: [closed]
 

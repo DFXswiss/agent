@@ -1,0 +1,53 @@
+# ADR-1458: A merge queue checks every merge into develop on its merge result
+
+Status: Accepted (2026-12-16), on the owner's order "alles fixen" after develop turned red; the ruleset step of section 4 is a person's.
+Amends [ADR-902](902-no-ci-before-review-1.md) (the event `merge_group`, refused there, is allowed for `platform-pr-check` alone) and [ADR-957](957-fewer-ci-runs-per-head.md) (the canceller leaves the merge queue's branches alone).
+
+- Summary: Every pull request into develop is merged through GitHub's merge queue, which runs the required check `check` of `platform-pr-check` on the pull request's merge result with the newest develop (and with the entries ahead of it in the queue) and merges only when that run passed.
+  Two pull requests that each pass alone can no longer turn develop red together.
+
+The owner, 2026-12-16, after the release pull request develop -> staging turned red:
+
+> https://github.com/DFXswiss/agent/pull/1436 ci rot, fix it
+
+and, for the repair and its prevention:
+
+> alles fixen
+
+## 1. Context
+
+On 2026-12-16 #1446 and #1440 renamed the same two entries of `docs/platform/hub-call-inventory.md` differently and were merged 96 seconds apart.
+Each was green on its own head; together they listed two routes twice, and `check` failed on develop and on the release pull request #1436 (repaired by #1456).
+
+The light checks of a pull request run on its head (ADR-902), against the develop the head was based on.
+Nothing ran them on the combination before it landed: develop does not require a branch to be up to date with its base, there was no merge queue, and both auto-merge (ADR-695) and a person's merge judge the light checks of the head, not of the merge result.
+The first run on the combined content was the push run of develop, after the merge.
+
+## 2. Options
+
+- A merge queue for develop (chosen): GitHub builds the merge result of each queued pull request on a branch `gh-readonly-queue/develop/...`, runs the required checks there and merges only on success; the head does not change, so its Review 1 and Review 2 stay valid.
+- A head that must contain the current tip of develop before its merge (the ruleset's "up to date"): every merge into develop would force every other finished pull request to take develop in, which is a new head with a new Review 1 and Review 2 each (ADR-1153); far more costly.
+- The hub checks the merge result itself before its merge: it would rebuild what the merge queue does - a branch of the merge result, a dispatch of `check` on it, the wait, one merge at a time - with its own state on the hub; more code, the same effect, and a person's merge would still pass unchecked.
+
+## 3. Decision
+
+1. `platform-pr-check.yml` names the event `merge_group` (`types: [checks_requested]`, `branches: [develop]`); its job runs for a queue run of develop (`startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/')`), and its fail-closed first step compares that branch with case, like the push and dispatch cases.
+2. `platform-static.yml` does not name the event: the ruleset requires `check` only, and a run that gates nothing would only take a runner.
+   Its job condition and first step stay the same as `platform-pr-check`'s (one pinned form for every light job), so they hold the queue case, which never fires there.
+3. No other workflow may name `merge_group`; `tests/platform/test_ci_start_rule.py` keeps refusing it everywhere else (`QUEUE_FILES`, `QUEUE_TRIGGER`).
+4. The canceller `ci-cancel.yml` runs on a push of every branch but `gh-readonly-queue/**`: the queue's run of `check` is keyed by its branch, and a canceller run of the queue's push would join that group and cancel it.
+5. The rule "No CI before Review 1" holds unchanged: a pull request enters the queue only at its merge, after both reviews, and the queue run checks its merge result once.
+
+## 4. Switching it on
+
+The merge queue is a setting of the ruleset of develop, which only a person with admin rights on the repository changes:
+
+1. The merge of the hub (#1433, ADR-695) enqueues a finished pull request (GraphQL `enqueuePullRequest` with `expectedHeadOid` = the head it judged, or the asynchronous REST merge with `merge_action: merge_queue`), since GitHub refuses `PUT .../pulls/{n}/merge` with 405 on a base that requires a merge queue; a person merges with "Merge when ready".
+2. Only then a person turns on "Require merge queue" in the ruleset of develop: merge method squash (as today), the required check `check` (of `platform-pr-check`), "only merge non-failing pull requests", group size 1 to 5, and a check timeout of 30 minutes.
+3. Until step 2 nothing changes: no merge queue exists, so no `merge_group` run starts.
+
+## 5. Consequences
+
+- Each merge into develop waits for one run of `check` on its merge result (a few minutes); the queue batches up to five entries into one run.
+- A queue run that fails removes the pull request from the queue and leaves develop as it was; the pull request's own head, checks and reviews stay as they were.
+- The push run of develop after the merge checks the same commit again; it stays the release pull request's check (ADR-957).

@@ -44,6 +44,12 @@ on:
         type: string
   push:
     branches: [develop, staging, main]
+  # The merge queue of develop (ADR-1458): GitHub checks each queued pull request on its merge result with the newest
+  # develop (and the entries ahead of it) on a branch gh-readonly-queue/develop/..., and merges it only when this
+  # required check passed there, so two pull requests that pass alone cannot turn develop red together.
+  merge_group:
+    types: [checks_requested]
+    branches: [develop]
 
 permissions:
   contents: read
@@ -56,18 +62,20 @@ concurrency:
 
 jobs:
   check:
-    # No CI before Review 1 (ADR-902): a push to develop, staging or main, or the dispatch of the gate (or a person). A
+    # No CI before Review 1 (ADR-902): a push to develop, staging or main, the dispatch of the gate (or a person), or
+    # the merge queue of develop (ADR-1458; only platform-pr-check names the event merge_group). A
     # dispatch whose head is no longer the branch's tip runs and fails in its first step (fail closed: a skipped job
     # would count as passed); that costs seconds of a runner, only in that race.
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
       github.ref == 'refs/heads/main')) ||
-      github.event_name == 'workflow_dispatch'
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
       - name: The event, branch and head are the ones this job may run for
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
         env:
           EVENT: ${{ github.event_name }}
           HEAD_INPUT: ${{ inputs.head }}
@@ -87,6 +95,15 @@ jobs:
                 echo "::error title=ci after review 1::${REF} is no long-lived branch (names compare with case)"
                 exit 1
               fi
+              ;;
+            merge_group)
+              case "$REF" in
+                refs/heads/gh-readonly-queue/develop/*) ;;
+                *)
+                  echo "::error title=ci after review 1::${REF} is no merge queue branch of develop (names compare with case)"
+                  exit 1
+                  ;;
+              esac
               ;;
             *)
               echo "::error title=ci after review 1::unexpected event ${EVENT}"
