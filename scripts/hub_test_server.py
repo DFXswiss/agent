@@ -22,6 +22,13 @@ of `scripts/hub_test_volume_cache.py`: a usable entry is restored into the migra
 (with the entry's hub signing key, its state handed to the device double); without one, the lane that takes the
 seeding lock lets its device double seed at once and store a new entry, and the other lanes wait for it.
 
+The lanes of a run start side by side on one PostgreSQL server, and each migration applies every file in one
+transaction that holds a lock on each object it creates until it commits. Several such transactions at once overflow
+the server's shared lock table (`max_locks_per_transaction` x `max_connections`, 6400 slots with the defaults of the
+CI service: seven lanes ended `failed migrate` with `out of shared memory`, run 49758860974). So a lane migrates only
+while it holds the advisory lock MIGRATE_LANES_LOCK of the superuser connection (`one_migration_at_a_time`); the other
+lanes wait for it, and the hub and its data set still start side by side.
+
     python scripts/hub_test_server.py --port 20262 --root-key <b64u> [--director-port 20264] [--volume-cache DIR]
 """
 
@@ -36,7 +43,8 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -55,6 +63,9 @@ VOLUME_CACHE = Path(__file__).resolve().parent / "hub_test_volume_cache.py"
 ANONYMOUS_PER_MINUTE = 100_000
 RECOVERY_PER_SOURCE = 100_000
 SESSION_PER_MINUTE = 100_000
+MIGRATE_LANES_LOCK = 742180190
+"""The advisory lock of the superuser connection that one lane holds while it migrates (module docstring); a key the
+hub itself does not use (its locks 742180100 and up are taken in the lane's own database)."""
 # `python -m agent_hub serve` with the anonymous limit of the test hub (see the module docstring) and every feature on:
 # the test hub never reads the shipped switches of `src/agent_hub/features.json`, so switching a feature on or off is a
 # change of that file's line only (CONTRIBUTING.md, "Switching a feature on or off is a one-line change")
@@ -88,6 +99,15 @@ def url(params: dict[str, Any], role: str, password: str, database: str) -> str:
     host = str(params["host"])
     sslmode = "disable" if host in {"localhost", "::1"} or host.startswith("127.") else "require"
     return f"postgresql://{role}:{password}@{host}:{params.get('port') or 5432}/{database}?sslmode={sslmode}"
+
+
+@contextmanager
+def one_migration_at_a_time(params: dict[str, Any]) -> Iterator[None]:
+    """Hold MIGRATE_LANES_LOCK on the superuser connection of `params` for the block; a lane that holds it is waited
+    for. The lock ends with the connection, also when the lane is stopped while it waits or migrates."""
+    with psycopg.connect(**params, autocommit=True) as admin:
+        admin.execute("SELECT pg_catalog.pg_advisory_lock(%s)", (MIGRATE_LANES_LOCK,))
+        yield
 
 
 def volume_cache() -> Any:
@@ -187,7 +207,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         migrate_env = {**base, OWNER_VARIABLE: url(params, owner, owner_password, name), WRITER_VARIABLE: writer_url}
 
         def migrate() -> None:
-            subprocess.run([sys.executable, "-m", "agent_hub.db", "migrate"], env=migrate_env, check=True)
+            with one_migration_at_a_time(params):
+                subprocess.run([sys.executable, "-m", "agent_hub.db", "migrate"], env=migrate_env, check=True)
 
         def renew() -> None:
             with psycopg.connect(**params, autocommit=True) as admin:
