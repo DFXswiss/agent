@@ -22,7 +22,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): �
 §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
 Amended 2026-12-12 (decision D-538-2 of the owner): the central executor runs on a host of its own - neither the hub host nor any runner device - that runs the login VMs of section 2; the machine was not named then (sections 1, 8 and 9).
 The two further questions of the former D-538-2 stay open as D-538-4 and D-538-5 (section 9).
-Amended 2026-12-16 (decision of the owner, changes D-538-2 of 2026-12-12): the central executor runs on the hub host, never on a runner device (sections 1, 7, 8 and 9).
+Amended 2026-12-16 (decision of the owner, changes D-538-2 of 2026-12-12): the central executor runs on the hub host, never on a runner device (sections 1, 7, 8 and 9, Consequences).
 The owner's words: "nein, zentrale stelle ist [the hub host], niemals ein runner" and "auf [the hub host] löuft der agent api, das ist der hub, das ist die zentrale".
 Section 8 states the changed threat model; D-538-4 and D-538-5 stay open.
 Amended 2026-12-12 (pull request #1030, step P3 part 2): section 3a fixes the relay protocol - the boot key reported to

@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-15; owner decision of 2026-12-14, see Context).
 Amends [ADR-110](110-dfx-debug-queries-by-the-platform.md) sections 2 (who signs in) and 3 (who may use `dfx.debug`), and fills the `dfx.debug` row of [ADR-538](538-a-runner-is-only-hardware.md) section 4 (P4).
-Amended 2026-12-16 (decision of the owner that changes D-538-2 of ADR-538): the central executor's host, where the key goes, is the hub host (sections 2, 4 and 5, open decisions).
+Amended 2026-12-16 (decision of the owner that changes D-538-2 of ADR-538): the central executor's host, where the key goes, is the hub host (Context, sections 2, 4 and 5, Consequences, open decisions).
 
 - [KONZEPT](../KONZEPT.md): [E-31](../KONZEPT.md#e-31), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [A25](../KONZEPT.md#a-25)
 - Deviates from DESIGN.md: no

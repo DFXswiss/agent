@@ -2428,7 +2428,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; ob er zum Schreiben eine zweite App hält, die nur er hat, ist der offene Entscheid D-1 des Auftraggebers ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)), und bis dahin gilt diese Regel ohne weitere Ausnahme.
   **Host des zentralen Ausführungsdienstes** (Entscheid des Auftraggebers vom 2026-12-16, ändert D-538-2 vom 2026-12-12): Er läuft auf dem Hub-Host, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §1, §8 und §9).
-  Wortlaut: „nein, zentrale stelle ist [the hub host], niemals ein runner“ und „auf [the hub host] löuft der agent api, das ist der hub, das ist die zentrale“.
+  Wortlaut: „nein, zentrale stelle ist […], niemals ein runner“ und „auf […] löuft der agent api, das ist der hub, das ist die zentrale“.
   Wer den Hub-Host beherrscht, erreicht damit die Schlüssel des zentralen Ausführungsdienstes und die Zugangsdaten, die sie öffnen.
   Die Hub-Anwendung bleibt als Prozess blind (eigener Prozess, eigenes Konto, kein gemeinsamer Schlüssel), aber die Grenze des Hosts zwischen Hub und zentralem Ausführungsdienst entfällt.
 
@@ -3453,7 +3453,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   der offenen Abweichungen fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
   **Geschärft durch [E-88](#e-88)** (2026-12-15): Ein Runner-Gerät führt CI-Jobs, Sessions und VMs aus und nichts anderes; jede Koordination läuft auf dem Hub ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
-  **Ergänzt am 2026-12-16 (Auftraggeber):** Die Schlüssel von Punkt 5 hält der zentrale Ausführungsdienst auf dem Hub-Host, nie ein Runner-Gerät ([E-62](#e-62), D-538-2 geändert).
+  **Ergänzt am 2026-12-16 (Auftraggeber, D-538-2 geändert):** Der zentrale Ausführungsdienst, der nach [A25](#a-25) die Schlüssel hält, mit denen man Inhalte lesen kann, läuft auf dem Hub-Host, nie auf einem Runner-Gerät ([E-62](#e-62)).
 - **Nachtrag 2026-12-14 (Auftraggeber, Entscheid A, Pull Requests #1069 und #1176):**
   Die offene Abweichung von [E-62](#e-62) wird auf die Familie `openai` erweitert (Punkt 8: das kann nur der Auftraggeber).
   Grundlage: Der Auftraggeber entschied „codex und claude vollständig identisch machen“.
@@ -4266,6 +4266,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Die Zahlen der Herleitung des Preises (Punkt 7) stehen in der Schreibweise des Auftrags.
   Gekürzt ist nur der Name eines Geräts in den beiden Zitaten zum Ausblick (Punkt 13), jeweils als „[…]“; gemeint ist der Mac Studio mit 512 GB.
   Im Wortlaut ist das Zitat zur Klasse M5 mit „[…]“ verkürzt, weil Punkt 11 es vollständig wiedergibt.
+- Die Zitate des Entscheids vom 2026-12-16 in der Umsetzung von [E-62](#e-62) sind schriftliche Anweisungen mit ihren Tippfehlern; der Name des Hub-Hosts ist durch „[…]“ ersetzt, gemeint ist der Hub-Host.
 - Das Zitat von [E-77](#e-77) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
   Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags.
   Nicht wiedergegeben ist
