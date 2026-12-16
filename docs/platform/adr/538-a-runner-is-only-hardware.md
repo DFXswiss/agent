@@ -1611,6 +1611,7 @@ path is removed only after every running session moved over by itself.
   from the CI controller on the pool device to the central executor (section 2).
 - [ADR-865](865-container-images-of-branch-heads.md), [spec 16 §18.8](../spec/16-ci-runners.md): the hub runs the loop of the build rules, which the root signs, and orders the build VM; the registry token and the registry calls are a central record and calls of the central executor (section 4c).
   The CI controller on the pool device builds no image, and the commit status `agent/image` of ADR-865 §4 is not written until ADR-1316 P11a.
+- [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) "Which App" (the owner's decision of 2026-12-09 to create no further App), for image builds only and subject to the owner's merge of pull request #1396: the builds read GitHub with an App of their own, with Contents read and Metadata read only (section 4c point 1).
 - [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) D-6, for image builds only: the build VM receives no registry token and no read token (section 4c point 6).
 - [ADR-072](072-session-context-resume.md) §8, [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md)
   §2, [ADR-691](691-ci-check-page.md): the pull-request links, the involvement rows and the CI area's link reads and
