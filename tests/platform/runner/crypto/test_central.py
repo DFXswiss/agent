@@ -131,7 +131,7 @@ def minted_fields(**changes: object) -> dict[str, object]:
 
 
 def test_a_handed_over_minted_token_opens_only_for_its_recipient_and_fields() -> None:
-    """ADR-538 section 6, step P4 (04-crypto.md section 4.15f): the hash of a minted GitHub token, sealed to one
+    """ADR-538 section 6, step P4 (04-crypto.md section 4.15h): the hash of a minted GitHub token, sealed to one
     central executor, signed by the handing device, bound to the sender, the recipient, the owner and the reference
     the hash yields."""
     sender, kem = ed25519_private(bytes(range(1, 33))), x25519_private(bytes(range(2, 34)))

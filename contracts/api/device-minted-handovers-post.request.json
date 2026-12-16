@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-minted-handovers-post.request.json",
   "title": "POST /v1/device/minted-handovers request",
-  "description": "A platform device hands the hash of a GitHub token it minted through the device flow to the central executors that take the revocation (03-api.md section 4.16a, ADR-538 section 6, step P4): the owner, the reference the hash yields (04-crypto.md section 4.15f; the hub never learns the hash) and one item per central executor - the hash sealed to that executor's device key and signed by the sending device.",
+  "description": "A platform device hands the hash of a GitHub token it minted through the device flow to the central executors that take the revocation (03-api.md section 4.16a, ADR-538 section 6, step P4): the owner, the reference the hash yields (04-crypto.md section 4.15h; the hub never learns the hash) and one item per central executor - the hash sealed to that executor's device key and signed by the sending device.",
   "type": "object",
   "properties": {
     "owner_id": {
@@ -11,7 +11,7 @@
     "ref": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "hex SHA-256 over the token's hash (04-crypto.md section 4.15f), the name of the hand-over at the hub"
+      "description": "hex SHA-256 over the token's hash (04-crypto.md section 4.15h), the name of the hand-over at the hub"
     },
     "items": {
       "type": "array",
@@ -32,7 +32,7 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "minLength": 64,
             "maxLength": 1024,
-            "description": "HPKE to the central executor's device key (04-crypto.md section 4.15f)"
+            "description": "HPKE to the central executor's device key (04-crypto.md section 4.15h)"
           },
           "sig": {
             "$ref": "../common.json#/$defs/b64u_64"

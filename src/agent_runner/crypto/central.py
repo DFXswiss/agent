@@ -28,7 +28,7 @@ central executor, one item each):
 - **Signature.** `Ed25519_sender(P || "central-renewal\\0" || canonical(fields + {"sealed"}))`, which the hub checks
   without any key and the central executor checks again with the sender's key from its own verified platform log.
 
-**A minted GitHub token handed over** (ADR-538 section 6, step P4; 04-crypto.md section 4.15f). A runner device hands
+**A minted GitHub token handed over** (ADR-538 section 6, step P4; 04-crypto.md section 4.15h). A runner device hands
 each row of `runner.github_minted` - the owner and the SHA-256 of a token it minted through the device flow, never the
 token - to the central executors in the same way, so that a disconnect still revokes the token at GitHub after the
 strip:

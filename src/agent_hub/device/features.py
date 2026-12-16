@@ -223,16 +223,16 @@ takes an instruction that names the first child (`sessions[].retry_of`). The hub
 whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
 the parser of an older runner refuses unknown fields of the device state."""
 MAX_FEATURES = 48
-"""Room for every token a runner announces (at most 42 since `subagent.retry`, the owner's order of 2026-12-15,
-`review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
-`profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and
-P3: the 31 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, `orchestrator.lookups`, ADR-912,
-`profile.tools`, `mac.booking`, `vm.cpus`, `capacity.move`, `review.once` and `subagent.retry`, the three GitHub ways
-and `ci.checks` after a CI area, ADR-631, the two `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the
-relay's settings, the two `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the two
-runtime features of an attested golden and `login.program` of a device that runs the second program's login) and
-some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the
-runner's full announcement whole."""
+"""Room for every token a runner announces (at most 43 since `central.revocation`, ADR-538 step P4, `subagent.retry`,
+the owner's order of 2026-12-15, `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`,
+ADR-1085, `mac.booking`, ADR-1106, `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`,
+ADR-1027, and ADR-538 steps P2 to P4: the 31 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706,
+`orchestrator.lookups`, ADR-912, `profile.tools`, `mac.booking`, `vm.cpus`, `capacity.move`, `review.once` and
+`subagent.retry`, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
+`agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings, the three
+`agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the two runtime features of an attested
+golden and `login.program` of a device that runs the second program's login) and some more; a token cut off here
+would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

@@ -1943,7 +1943,7 @@
             "minted": {
               "type": "array",
               "maxItems": 8,
-              "description": "step P4: for a central executor, the hashes of minted GitHub tokens runner devices handed to it that it did not confirm, oldest first (agent_hub.central.minted; 04-crypto.md section 4.15f)",
+              "description": "step P4: for a central executor, the hashes of minted GitHub tokens runner devices handed to it that it did not confirm, oldest first (agent_hub.central.minted; 04-crypto.md section 4.15h)",
               "items": {
                 "type": "object",
                 "properties": {

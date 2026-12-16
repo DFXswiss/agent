@@ -259,7 +259,7 @@ REF_PATTERN = r"^[0-9a-f]{64}$"
 
 
 class MintedItem(Closed):
-    """One central executor's copy of a handed-over minted token (04-crypto.md section 4.15f)."""
+    """One central executor's copy of a handed-over minted token (04-crypto.md section 4.15h)."""
 
     device: Id
     seq: Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]

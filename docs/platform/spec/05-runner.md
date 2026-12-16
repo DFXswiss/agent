@@ -3653,7 +3653,7 @@ Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `confi
 **A runner device hands its minted GitHub tokens over** (step P4, `central.minted.hand_all`, reconcile step
 `central_minted`, order 72): while `functions` names `revocation` and no valid certificate names this installation,
 every row of `runner.github_minted` (the owner and the SHA-256 of a token this device minted, `github.revoke`, KOR-40)
-is sealed for every central executor it confirmed (at most 8, by device ID; 04-crypto.md §4.15f), signed and sent with
+is sealed for every central executor it confirmed (at most 8, by device ID; 04-crypto.md §4.15h), signed and sent with
 `POST /v1/device/minted-handovers`.
 The hub's answer is carried out: `handed: false` - the row stays and this device revokes the token itself on a disconnect, as before; `handed: true` - the row stays and is handed again with the next reconcile; `confirmed: true` with `outcome: kept` - one executor kept the hash and the row is deleted (`github.revoke.drop_digest`).
 `outcome: refused` (the newest copy of every executor is refused) is never a confirmation: the row stays, the log says so once (`runner.central minted_refused`), the device keeps revoking the token itself, and `doctor` `hardware_only` keeps naming `store:github_minted`, so the strip waits for it.

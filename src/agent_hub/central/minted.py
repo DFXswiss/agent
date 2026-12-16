@@ -1,5 +1,5 @@
 """Minted GitHub tokens a runner device hands to the central executor (rule E-62, ADR-538 section 6 and section 7
-item 5, step P4; 03-api.md section 4.16a, 04-crypto.md section 4.15f).
+item 5, step P4; 03-api.md section 4.16a, 04-crypto.md section 4.15h).
 
 A runner device keeps the owner and the SHA-256 of every GitHub token it minted through the device flow
 (`runner.github_minted`), so that "GitHub trennen" revokes the token at GitHub (`agent_runner.github.revoke`). The strip

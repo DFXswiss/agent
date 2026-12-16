@@ -2,7 +2,7 @@
 -- requires: 20261211140635_renewal_handover
 --
 -- Rule E-62, ADR-538 section 6 (step P4 of section 7, item 5); 02-data-model.md section 2.7, 03-api.md section 4.16a,
--- 04-crypto.md section 4.15f. A runner device keeps the owner and the SHA-256 of every GitHub token it minted through
+-- 04-crypto.md section 4.15h. A runner device keeps the owner and the SHA-256 of every GitHub token it minted through
 -- the device flow (`runner.github_minted`), so that "GitHub trennen" revokes the token at GitHub. The strip of step P6
 -- empties that table, so before it the runner device hands every row to the central executors, which revoke the token
 -- on a disconnect: one row here per sender (`device_id`), owner, reference (`ref`, a SHA-256 over the token's hash, so
