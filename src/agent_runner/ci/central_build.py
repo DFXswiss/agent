@@ -17,8 +17,10 @@ newest desired state (`device_step`, reconcile step 75):
   `ci_image`) in a task of its own; a placement counts as uploaded only once that succeeded, and a failed upload is
   sent again by the next pass. The executor confirms the complete upload to the hub.
 - **no longer ordered** (`_forget`): a placement the newest desired state no longer names is cancelled - its build's VM
-  is deleted, its upload stops -, its kept outcome is forgotten; every head or image archive in the spool of a build
-  that no ordered placement names and no running task holds is removed, also one left by a daemon before a restart.
+  is deleted, its upload stops -, a cancelled build writes its `ci.job` row `ended` with the result `failed`, the
+  reason `withdrawn`, its duration and the VM it had, and its kept outcome is forgotten; every head or image archive
+  in the spool of a build that no ordered placement names and no running task holds is removed, also one left by a
+  daemon before a restart. The files are read and removed in the file pool (`agent_runner.bulkio`), off the loop.
 
 The order names the task with its organization, workgroup and main session, the cores and the limits, never the
 repository, branch, image or tag. The build itself is the CI area's build without a repository (`build`,
@@ -38,6 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agent_runner import bulkio
 from agent_runner.central import buildseams
 from agent_runner.ci.area import IMAGE_TOO_LARGE, Area, Owner
 from agent_runner.credentials import cache
@@ -52,6 +55,9 @@ ERROR = "error"
 """The reason of a build that failed outside its own command: the head's download or the VM (module docstring)."""
 OVERSIZED = "oversized"
 """The reason of a build whose image archive is larger than the order's `max_bytes`."""
+WITHDRAWN = "withdrawn"
+"""The `ci.job` reason of a build the hub no longer orders on this device, cancelled by `_forget` (no report: the hub
+already moved the placement on)."""
 REPORTS = "/v1/device/central-builds/reports"
 SPOOL = "central-builds"
 ARCHIVES = frozenset({".head", ".image"})
@@ -70,10 +76,18 @@ class Built:
     workvm_id: str | None = None
 
 
+class Withdrawn(asyncio.CancelledError):
+    """The cancel of a build in its VM (`build`), with the VM the build had, for the `ci.job` row of `carry`."""
+
+    def __init__(self, workvm_id: str | None) -> None:
+        super().__init__()
+        self.workvm_id = workvm_id
+
+
 REASONS = {"failed": "exit", "timed_out": "timeout"}
 """The report's reason of a build that ended in its VM without its archive, by the check's state; an archive above the
 order's `max_bytes` is `oversized` (`IMAGE_TOO_LARGE`), every other end `error` - also a refused VM (no credit) and the
-credit's cancel."""
+credit's cancel. The `ci.job` row of a build `_forget` cancelled ends with `withdrawn` (`WITHDRAWN`), never reported."""
 
 
 def owner_of(order: Mapping[str, Any]) -> Owner:
@@ -101,6 +115,8 @@ async def build(context: Any, order: Mapping[str, Any], head: Path) -> Built:
             head=head,
             image=head.parent / f"{order['build_id']}.image",
         )
+    except asyncio.CancelledError as cancelled:  # the VM is deleted (`Area.build_head`); `carry` writes its row
+        raise Withdrawn(next((check.workvm_id for check in area.checks.values()), None)) from cancelled
     finally:
         await area.close()  # the throwaway area holds no check any more, also after a cancel
     if found.image is not None and found.image_target is not None:
@@ -192,7 +208,8 @@ def state_of(context: Any) -> State:
 
 async def carry(context: Any, order: Mapping[str, Any], spool: Path, kept: State, clock: Any = time.monotonic) -> None:
     """One build on this device (module docstring, **building**): every failure of the head's download or the build
-    ends it `failed` with the reason `error`, and the outcome is kept for the next passes."""
+    ends it `failed` with the reason `error`, and the outcome is kept for the next passes; a cancel (`_forget`) writes
+    the row `ended` with the reason `withdrawn` before it goes on."""
     build_id = str(order["build_id"])
     await report(context, {"build_id": build_id, "outcome": "started"})
     await audit(context, job_item(order, stage="accepted", built=None, duration_ms=None))
@@ -201,10 +218,15 @@ async def carry(context: Any, order: Mapping[str, Any], spool: Path, kept: State
     try:
         await buildseams.fetch_head(context, order, head)
         built = await buildseams.run_build(context, order, head)
+    except asyncio.CancelledError as cancelled:  # the hub no longer orders it: the row ends, the cancel goes on
+        withdrawn = Built("failed", reason=WITHDRAWN, workvm_id=getattr(cancelled, "workvm_id", None))
+        took = int((clock() - begun) * 1000)
+        await audit(context, job_item(order, stage="ended", built=withdrawn, duration_ms=took))
+        raise
     except Exception:  # every failure is reported, never a silent wait (rule E-76)
         built = Built("failed", reason=ERROR)
     finally:
-        head.unlink(missing_ok=True)
+        await bulkio.run(head.unlink, missing_ok=True)
     if built.outcome == "built":
         body = {"build_id": build_id, "outcome": "built", "size": built.size, "sha256": built.sha256}
     else:
@@ -218,7 +240,7 @@ async def carry(context: Any, order: Mapping[str, Any], spool: Path, kept: State
 async def upload(context: Any, order: Mapping[str, Any], path: Path, kept: State) -> None:
     """The image archive to the executor; once it has it, the placement counts as uploaded and the spool drops it."""
     await buildseams.upload_image(context, order, path)
-    path.unlink(missing_ok=True)
+    await bulkio.run(path.unlink, missing_ok=True)
     kept.uploaded.add((str(order["build_id"]), int(order["placement"])))
 
 
@@ -246,9 +268,13 @@ async def _forget(kept: State, spool: Path, ordered: set[Key]) -> None:
         kept.outcomes.pop(key, None)
         kept.uploaded.discard(key)
     held = {build_id for build_id, _placement in (*ordered, *kept.tasks)}
-    for path in spool.iterdir():
-        if path.suffix in ARCHIVES and path.is_file() and path.stem not in held:
-            path.unlink(missing_ok=True)
+    for path in await bulkio.run(_left_over, spool, held):
+        await bulkio.run(path.unlink, missing_ok=True)
+
+
+def _left_over(spool: Path, held: set[str]) -> list[Path]:
+    """The head and image archives in the spool of no held build (`_forget`; in the file pool, off the event loop)."""
+    return [path for path in spool.iterdir() if path.suffix in ARCHIVES and path.is_file() and path.stem not in held]
 
 
 async def device_step(run: Run) -> None:

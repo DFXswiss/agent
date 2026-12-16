@@ -279,6 +279,52 @@ def test_a_build_whose_fixed_task_has_no_main_session_is_not_placed_and_ends_no_
         assert _rows(connection)[-1][0] == "judge"
 
 
+OTHER_TASK = "01a27e33-0000-7000-8000-0000000000e8"
+"""A fixed task the hub does not hold: nobody would bear a build of it."""
+
+
+def _of_task(version: int, task: str) -> dict[str, Any]:
+    return {**item(version), "rule": {**RULE, "task": task}}
+
+
+@pytest.mark.parametrize(
+    ("built", "newest", "state"),
+    [
+        (TASK_ID, OTHER_TASK, "building"),  # the build's own version is payable: placed, whatever the newest names
+        (OTHER_TASK, TASK_ID, "error"),  # its own version names nobody: never placed, though the newest has owners
+    ],
+)
+def test_the_owner_of_a_build_is_its_own_rule_versions_task_after_a_re_signed_rule(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    built: str,
+    newest: str,
+    state: str,
+) -> None:
+    """The no-owner check reads the same rule version as the device's order (`_item_of`), so a re-signed rule naming
+    another task neither ends a payable build nor places one that nobody bears."""
+    _room(monkeypatch, runner)
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        wired[:] = [_of_task(1, built)]
+        build = _fetched(desk, connection, executor)
+        wired[:] = [_of_task(2, newest)]  # re-signed while the build of version 1 waits for its placement
+        monkeypatch.setattr(seams, "item", lambda connection, rule_id, version: _of_task(version, built))
+        _decide(desk, connection, {})
+        assert _rows(connection)[-1][0] == state
+        orders = [order["build_id"] for order in store.device_orders(connection, UUID(runner.id))]
+        assert orders == ([build] if state == "building" else [])
+        if state == "building":  # a placed build whose own version names nobody any more stops at the next pass
+            connection.execute("DELETE FROM hub.session WHERE task_id = %s", (TASK_ID,))
+            _decide(desk, connection, {})
+            assert _rows(connection)[-1][:2] == ("error", store.NO_OWNER)
+
+
 def test_a_placed_build_whose_fixed_task_lost_its_main_sessions_ends_no_owner(
     desk: Desk,
     executor: Actor,

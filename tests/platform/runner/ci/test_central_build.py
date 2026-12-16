@@ -142,6 +142,57 @@ def test_every_failure_of_a_build_is_reported_failed(
     assert not (tmp_path / f"{BUILD_ID}.head").exists()
 
 
+@pytest.mark.parametrize(("stopped", "workvm_id"), [("fetch_head", None), ("run_build", "wvm-0123abcd")])
+def test_a_build_the_hub_no_longer_orders_ends_its_job_row_withdrawn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hub: Hub,
+    audited: list[Mapping[str, Any]],
+    *,
+    stopped: str,
+    workvm_id: str | None,
+) -> None:
+    """`_forget` cancels the build while its head is fetched (no VM yet) or while it runs in its VM: the `ci.job` row
+    ends `failed` with the reason `withdrawn`, the duration and the VM the build had, before the cancel goes on; the
+    hub gets no report (it moved the placement on already) and the head leaves the spool."""
+    begun = asyncio.Event()
+
+    async def fetch(context: Any, order: Mapping[str, Any], target: Path) -> None:
+        target.write_bytes(b"head")
+        if stopped == "fetch_head":
+            begun.set()
+            await asyncio.Event().wait()
+
+    async def build(context: Any, order: Mapping[str, Any], head: Path) -> central_build.Built:
+        begun.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError as cancelled:
+            raise central_build.Withdrawn("wvm-0123abcd") from cancelled
+        raise AssertionError("never ends")
+
+    monkeypatch.setattr(buildseams, "fetch_head", fetch)
+    monkeypatch.setattr(buildseams, "run_build", build)
+    ticks = iter([1.0, 4.25])
+
+    async def main() -> None:
+        running = asyncio.ensure_future(
+            central_build.carry(None, ORDER, tmp_path, central_build.State(), clock=lambda: next(ticks))
+        )
+        await begun.wait()
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    asyncio.run(main())
+    assert hub.posted == [{"build_id": BUILD_ID, "outcome": "started"}]
+    assert [row["detail"]["stage"] for row in audited] == ["accepted", "ended"]
+    ended = audited[-1]
+    assert (ended["result"], ended["detail"]["result"], ended["detail"]["reason"]) == ("failed", "failed", "withdrawn")
+    assert (ended["detail"]["duration_ms"], ended["detail"]["workvm_id"]) == (3250, workvm_id)
+    assert not (tmp_path / f"{BUILD_ID}.head").exists()
+
+
 async def _missing(*args: Any) -> Any:
     raise buildseams.Missing("archive_channel")
 

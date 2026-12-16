@@ -2047,7 +2047,8 @@ def test_a_cancelled_central_build_deletes_its_vm_and_leaves_no_image(
     world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The hub no longer orders the build (or the daemon stops) while its archive is copied: the cancel reaches the
-    build's task, whose end deletes the VM before the cancel goes on, and no partial image is left for an upload."""
+    build's task, whose end deletes the VM before the cancel goes on, and no partial image is left for an upload. The
+    cancel names the VM the build had, for the `ci.job` row `withdrawn` of `carry`."""
     world.scripts[build_command(SHA)] = (b"", "exited", 0)
     world.built = BUILT
     copying = asyncio.Event()
@@ -2059,18 +2060,23 @@ def test_a_cancelled_central_build_deletes_its_vm_and_leaves_no_image(
     world.on_copy = hang
     head = spool / f"{BUILD_ID}.head"
     head.write_bytes(head_archive())
+    withdrawn: list[str | None] = []
 
     async def main(workvms: WorkVms) -> list[Any]:
         monkeypatch.setattr(central_build, "workvms_for", lambda found: workvms)
         running = asyncio.ensure_future(central_build.build(SimpleNamespace(log=io.StringIO()), central_order(), head))
         await copying.wait()
+        built = [vm.id for vm in await records.live(workvms.deps.db) if vm.scope == "ci"]
         running.cancel()
-        with pytest.raises(asyncio.CancelledError):
+        with pytest.raises(central_build.Withdrawn) as ended:
             await running
+        withdrawn.extend([ended.value.workvm_id, *built])
         return [vm for vm in await records.live(workvms.deps.db) if vm.scope == "ci"]
 
     assert world.run(main) == []  # the VM was deleted before the cancel went on
     assert not (spool / f"{BUILD_ID}.image").exists()
+    assert withdrawn[0] is not None
+    assert withdrawn[0] == withdrawn[1]  # the VM the build had
 
 
 def test_a_former_attempts_image_is_replaced_and_a_device_without_work_vms_fails(

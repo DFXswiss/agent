@@ -312,8 +312,9 @@ def device_for(
     online_seconds: int,
     placed: Mapping[str, tuple[int, int]] | None = None,
 ) -> str | None:
-    """The device a build is placed on (module docstring, point 4); None while none has room. `placed` are the builds
-    and cores already placed on each device and not ended, which its report may not count yet: they take their room."""
+    """The device a build is placed on (module docstring, point 4); None while none has room. `rule` is the build's own
+    rule version (`_version_of`): its fixed task's workgroup and its cores. `placed` are the builds and cores already
+    placed on each device and not ended, which its report may not count yet: they take their room."""
     from agent_hub.scheduler import load  # noqa: PLC0415 - the scheduler imports the central area
 
     row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
@@ -389,11 +390,6 @@ def _losses(
             builds[rule_id] = changes.add(connection, changed, now)
 
 
-def _cores(rules: Mapping[str, RuleView], build: loop.Build) -> int:
-    view = rules.get(build.rule_id)
-    return 0 if view is None or view.removed else int(view.field("cpus"))
-
-
 def decide(
     connection: Connection, root_key: bytes, heads: Mapping[str, Read], now: datetime, online_seconds: int
 ) -> Changes:
@@ -437,19 +433,19 @@ def _advance(
     changes: Changes,
 ) -> None:
     """Steps 3 and 4 of the module docstring: a waiting build to its executor, a placing one to a device with room."""
+    own = {  # the build's own rule version, as its device order names it (`device_orders`), not the newest one
+        rule_id: _version_of(connection, rules.get(rule_id), build)
+        for rule_id, build in builds.items()
+        if build.state == loop.PLACING or build.state in loop.ON_DEVICE
+    }
     placed: dict[str, tuple[int, int]] = {}
-    for build in builds.values():
+    for rule_id, build in builds.items():
+        version = own.get(rule_id)
         if build.state in loop.ON_DEVICE and build.device is not None:
             count, cores = placed.get(build.device, (0, 0))
-            placed[build.device] = (count + 1, cores + _cores(rules, build))
-    owned = {
-        rule_id: str(view.field("task"))
-        for rule_id, build in builds.items()
-        if (build.state == loop.PLACING or build.state in loop.ON_DEVICE)
-        and (view := rules.get(rule_id)) is not None
-        and not view.removed
-    }
-    held = owners(connection, owned.values())
+            placed[build.device] = (count + 1, cores + (0 if version is None else int(version.field("cpus"))))
+    owned = {rule_id: None if version is None else str(version.field("task")) for rule_id, version in own.items()}
+    held = owners(connection, (task for task in owned.values() if task is not None))
     for rule_id, task in sorted(owned.items()):
         build = builds[rule_id]
         if build.state in loop.ON_DEVICE and task not in held:  # its task lost its owners after the placement
@@ -464,20 +460,29 @@ def _advance(
         if build.state == loop.WAITING:
             others = [other for key, other in builds.items() if key != rule_id]
             started = loop.start(build, executor_for(connection, view, executors), others)
-        elif str(view.field("task")) not in held:  # nobody would bear its VM: never placed (`with_owners`)
+        elif owned[rule_id] not in held:  # nobody would bear its VM: never placed (`with_owners`)
             builds[rule_id] = changes.add(connection, loop.ended(build, loop.ERROR, NO_OWNER), now)
             continue
         else:
-            device = device_for(connection, view, now, online_seconds, placed)
+            version = own[rule_id]
+            assert version is not None  # a version without a task is not held
+            device = device_for(connection, version, now, online_seconds, placed)  # its workgroup and cores
             started = None if device is None else loop.place(build, device)
             if device is not None:
                 count, cores = placed.get(device, (0, 0))
-                placed[device] = (count + 1, cores + int(view.field("cpus")))
+                placed[device] = (count + 1, cores + int(version.field("cpus")))
         if started is not None:
             builds[rule_id] = changes.add(connection, started, now)
 
 
 # -- the orders ------------------------------------------------------------------------------------------------------
+
+
+def _version_of(connection: Connection, rule: RuleView | None, build: loop.Build) -> RuleView | None:
+    """The build's own rule version (`_item_of`), the one its device order names - its fixed task, workgroup and cores;
+    None when the hub holds no such version (or it is a removal)."""
+    item = _item_of(connection, rule, build)
+    return RuleView(item) if item is not None and isinstance(item.get("rule"), Mapping) else None
 
 
 def _item_of(connection: Connection, rule: RuleView | None, build: loop.Build) -> Mapping[str, Any] | None:
