@@ -116,8 +116,7 @@ ADR-538 moves `dfx.debug` to the central executor (P4), which runs on the hub ho
 4. Generate the platform wallet offline and sign its sign-in message (`curl -s "https://api.dfx.swiss/v1/auth/signMessage?address=<address>"`), then sign up with it and note the account id it gets.
    Order the backend migration that gives that account the KYC designation of section 1, and, once the backend change of D-1252-1 is in Production, the activation pull request of `debugReaderRole`, one line per environment (`stg.ts`, `prd.ts`).
    After both are deployed, ask an API admin to set the role `DebugReader` on that user (`PUT /v1/user/:id`).
-5. This step runs only after the owner has decided where the key is plugged in and how the executor in the hub host's VM reaches it (section 2, "Host"; open decisions).
-   Then plug the host key in where that decision says, so that it serves the central executor; install `yubikey-manager`, `ykcs11` and OpenSSH 10.1 or newer (`ssh -V` must show `OpenSSH_10.1` or later).
+5. Once the owner has decided where the key is plugged in and how the executor in the hub host's VM reaches it (section 2, "Host"; open decisions), plug the host key in where that decision says, so that it serves the central executor; install `yubikey-manager`, `ykcs11` and OpenSSH 10.1 or newer (`ssh -V` must show `OpenSSH_10.1` or later).
    As the executor's service user, start the agent and load the key: `ssh-agent -a "$HOME/.dfx-hk/agent.sock"` and `SSH_AUTH_SOCK="$HOME/.dfx-hk/agent.sock" ssh-add -s /usr/lib/x86_64-linux-gnu/libykcs11.so` (it asks for the PIN); `ssh-add -L` must list one `ssh-ed25519` key.
 6. Register the key for the platform account, on that host and as that user, with the signature on standard input: `printf '%s\n' "$SIGNATURE" | python -m agent_runner.dfxdebug.key_check enroll --api-url https://api.dfx.swiss/v1 --address <address> --sock "$HOME/.dfx-hk/agent.sock"`.
    Repeat with the spare key plugged in instead (`ssh-add -e` and `-s` of the provider), then put the spare away offline.
@@ -158,4 +157,4 @@ Mitigations on the platform side: the key serves only the hardened central execu
   Decided by the owner on 2026-12-16: the hub host.
   This decides the executor's host only, not where the key is plugged in (next entry).
 - **Place of the key (open)** Where the host key is plugged in and how the central executor in the hub host's VM reaches it (section 2, "Host"): the Mac signs on behalf of the guest over a local channel; a USB passthrough that the VM type would first have to offer; or a network-attached signer.
-  Open for the owner; step 5 of section 4 and the steps after it run only after that decision.
+  Open for the owner; no step of section 4 runs until that decision (section 2, "Host").
