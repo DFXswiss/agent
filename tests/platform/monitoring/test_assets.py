@@ -14,7 +14,9 @@ import jsonschema
 import pytest
 import yaml
 from agent_monitoring import assets, sample
+from agent_monitoring import rules as agent_rules
 
+from agent_hub.http import timing
 from agent_runner import threads
 from agent_runner.metrics import textfile
 from agent_runner.model.operator import STATES, Summary
@@ -31,6 +33,7 @@ LABELS = {
     "kind", "level", "account", "resource", "type", "endpoint", "outcome", "lane", "device", "identity", "app", "owner",
     "route", "le",  # the histogram of the reads of the core pull requests (ADR-1137 section 7) and its buckets
     "event",
+    "method", "statement", "sql",  # the durations of hub requests and statements (08 section 3.1, ADR-1191)
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -148,7 +151,8 @@ ALERT_SCHEMA: dict[str, Any] = {
                                         "description": {"type": "string", "minLength": 40},
                                     },
                                 },
-                                "data": {"type": "array", "minItems": 3, "maxItems": 3, "items": _QUERY},
+                                # A, B, C; D and E only for a figure the rule shows (agent_monitoring.rules)
+                                "data": {"type": "array", "minItems": 3, "maxItems": 5, "items": _QUERY},
                             },
                         },
                     },
@@ -203,6 +207,8 @@ SPEC_RULES = {
     "agent-hub-github-app-events-missing": "0m",  # ADR-1051: the App's own word, read hourly
     "agent-hub-github-hook-silent": "0m",  # ADR-1051: the hub counts the 30 minutes itself
     "agent-hub-github-handoff-failed": "0m",  # ADR-1137: one failed hand-off within 15 minutes is enough
+    "agent-hub-request-over-budget": "0m",  # ADR-1191 section 7: one request over 100 ms is enough
+    "agent-hub-statement-over-budget": "0m",  # ADR-1191 section 7: one statement over 100 ms is enough
 }
 
 
@@ -409,6 +415,46 @@ def test_the_task_wipe_rule_fires_on_a_failed_wipe_of_the_last_two_hours() -> No
     assert found[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [0]}
 
 
+HUB_METRIC_RE = re.compile(r"\bagent_hub_[a-z_]+\b")
+
+
+def test_the_alarms_of_the_100_ms_rule_read_what_the_hub_writes() -> None:
+    """ADR-1191 section 7: one alarm per route and one per statement shape and owner, at the hub's own bound, on the
+    metrics `agent_hub.http.timing` writes; the open calls are left out by the hub's own list; only the statements of a
+    request alarm; the count each shows (D) is checked by a promtool expression test."""
+    found = rules(alert_doc())
+    written = "\n".join(timing.prom_lines(timing.Timings().snapshot()))
+    names = set(re.findall(r"^# TYPE (\S+) ", written, re.MULTILINE))
+    names |= {f"{name}_{suffix}" for name in names for suffix in ("bucket", "sum", "count")}
+    test_doc = yaml.safe_load((MONITORING / "alerting" / "agent-platform.test.yaml").read_text(encoding="utf-8"))
+    cases = [case for test in test_doc["tests"] for case in test.get("promql_expr_test", [])]
+    expression_tests = {" ".join(case["expr"].split()) for case in cases}
+    owner = re.compile("(GET|HEAD|POST|PUT|DELETE|OTHER) .+")
+    for uid in ("agent-hub-request-over-budget", "agent-hub-statement-over-budget"):
+        data = {item["refId"]: item for item in found[uid]["data"]}
+        assert set(data) == {"A", "B", "C", "D", "E"}
+        evaluator = data["C"]["model"]["conditions"][0]["evaluator"]
+        assert evaluator == {"type": "gt", "params": [timing.BUDGET_SECONDS]}
+        for ref in ("A", "D"):
+            assert set(HUB_METRIC_RE.findall(data[ref]["model"]["expr"])) <= names, (uid, ref)
+        assert agent_rules.shown(found[uid]) in expression_tests, uid
+        if uid == "agent-hub-statement-over-budget":
+            assert f'owner=~"{owner.pattern}"' in data["A"]["model"]["expr"]
+    assert "unless on (server, method, route) agent_hub_request_open_call" in " ".join(
+        found["agent-hub-request-over-budget"]["data"][0]["model"]["expr"].split()
+    )
+    # the owners that are requests match, the other work of the hub does not (ADR-1191 section 3)
+    request = timing.Owner("POST", "/v1/tasks")
+    assert owner.fullmatch(request.name)
+    request.answered = True
+    assert owner.fullmatch(request.name)
+    assert owner.fullmatch(timing.Owner(timing.OTHER, timing.UNMATCHED).name)
+    for kind in timing.OWNER_KINDS:
+        assert not owner.fullmatch(timing.Owner("", "storage.textfile", kind).name)
+    assert not owner.fullmatch(timing.UNATTRIBUTED)
+    assert set(owner.pattern[1:].split(")")[0].split("|")) == {*timing.METHODS, timing.OTHER}
+
+
 def test_absence_rule_has_its_own_zero_fallback_per_device() -> None:
     assert ALERT_TEXT.count(assets.PLACEHOLDER) == 2
     expr = rules(alert_doc(["runner-a", "runner-b"]))["agent-runner-textfile-absent"]["data"][0]["model"]["expr"]
@@ -481,6 +527,8 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-hub-github-app-events-missing",
         "agent-hub-github-hook-silent",
         "agent-hub-github-handoff-failed",
+        "agent-hub-request-over-budget",
+        "agent-hub-statement-over-budget",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 

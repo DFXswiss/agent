@@ -1086,3 +1086,92 @@ tests:
       - eval_time: 25m
         alertname: agent-hub-github-handoff-failed
         exp_alerts: []
+
+  # Requests over 100 ms (ADR-1191 section 7). The hub writes its file every minute, so a request's maximum stands in
+  # four samples. /v1/tasks/{task} has one request of 150 ms at minute 2: it fires from the next evaluation and clears
+  # once the request left the 15-minute window. /v1/example/new is a route whose first request after a hub start is the
+  # slow one (its series begins with it): the maximum fires although increase() of the new counter counts nothing.
+  # /v1/example/stream is a stream that is no open call: the kind decides nothing, it fires. The outbox, an open call of
+  # section 5, is slow all the time and never fires; a request of exactly 100 ms is within the bound.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/tasks/{task}", kind="plain"}'
+        values: '0.02x7 0.15x3 0.02x100'
+      - series: 'agent_hub_requests_over_budget_total{server="hub-host", method="GET", route="/v1/tasks/{task}", kind="plain"}'
+        values: '0x7 1x103'
+      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="POST", route="/v1/example/new", kind="plain"}'
+        values: '_x7 0.15x3 0.02x100'
+      - series: 'agent_hub_requests_over_budget_total{server="hub-host", method="POST", route="/v1/example/new", kind="plain"}'
+        values: '_x7 1x103'
+      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/example/stream", kind="stream"}'
+        values: '0.02x7 0.2x3 0.02x100'
+      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="POST", route="/v1/device/outbox", kind="plain"}'
+        values: '0.5x110'
+      - series: 'agent_hub_requests_over_budget_total{server="hub-host", method="POST", route="/v1/device/outbox", kind="plain"}'
+        values: '0+1x110'
+      - series: 'agent_hub_request_open_call{server="hub-host", method="POST", route="/v1/device/outbox"}'
+        values: '1x110'
+      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/example/bound", kind="plain"}'
+        values: '0.1x110'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-hub-request-over-budget
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-hub-request-over-budget
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: GET, route: "/v1/tasks/{task}", kind: plain }
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: POST, route: /v1/example/new, kind: plain }
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: GET, route: /v1/example/stream, kind: stream }
+      - eval_time: 18m
+        alertname: agent-hub-request-over-budget
+        exp_alerts: []
+    promql_expr_test:
+      # the count the alert shows (D): the outbox is left out, the new series counts nothing at first
+      - expr: >-
+          sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))
+          unless on (server, method, route) agent_hub_request_open_call
+        eval_time: 16m
+        exp_samples:
+          - labels: '{server="hub-host", method="GET", route="/v1/tasks/{task}", kind="plain"}'
+            value: 1
+          - labels: '{server="hub-host", method="POST", route="/v1/example/new", kind="plain"}'
+            value: 0
+
+  # Statements over 100 ms (ADR-1191 section 3): a statement of a request of 120 ms at minute 2 fires with the start of
+  # its text and clears after the window; a statement of a job of 500 ms is no call and never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_statement_duration_seconds_max{server="hub-host", owner="GET /v1/tasks/{task}", statement="0123456789ab"}'
+        values: '0.01x7 0.12x3 0.01x100'
+      - series: 'agent_hub_statements_over_budget_total{server="hub-host", owner="GET /v1/tasks/{task}", statement="0123456789ab"}'
+        values: '0x7 1x103'
+      - series: 'agent_hub_statement_duration_seconds_max{server="hub-host", owner="job storage.textfile", statement="ba9876543210"}'
+        values: '0.5x110'
+      - series: 'agent_hub_statements_over_budget_total{server="hub-host", owner="job storage.textfile", statement="ba9876543210"}'
+        values: '0+1x110'
+      - series: 'agent_hub_statement_info{server="hub-host", statement="0123456789ab", sql="SELECT ? FROM hub.task"}'
+        values: '1x110'
+      - series: 'agent_hub_statement_info{server="hub-host", statement="ba9876543210", sql="SELECT count(*) FROM hub.task"}'
+        values: '1x110'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-hub-statement-over-budget
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-hub-statement-over-budget
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, owner: "GET /v1/tasks/{task}", statement: 0123456789ab, sql: "SELECT ? FROM hub.task" }
+      - eval_time: 18m
+        alertname: agent-hub-statement-over-budget
+        exp_alerts: []
+    promql_expr_test:
+      # the count the alert shows (D): only the statement of the request
+      - expr: >-
+          sum by (server, owner, statement) (increase(
+          agent_hub_statements_over_budget_total{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m]))
+          * on (server, statement) group_left (sql) max by (server, statement, sql) (agent_hub_statement_info)
+        eval_time: 16m
+        exp_samples:
+          - labels: '{server="hub-host", owner="GET /v1/tasks/{task}", statement="0123456789ab", sql="SELECT ? FROM hub.task"}'
+            value: 1
