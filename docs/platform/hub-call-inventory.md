@@ -20,6 +20,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - `open, section 5` marks exactly the open calls of ADR-1191 section 5 at its snapshot fc514f6 that still exist: the test holds them as a frozen list derived from that commit (every route section 5 names, its five WebSockets and every route of the web build of fc514f6), so a route that entered `develop` later can never be marked open here (section 6: only the owner adds one).
   The test also checks that its list equals `agent_hub.http.open_calls.OPEN_CALLS` (#1379), so the two copies cannot drift.
 - A pull request that repairs a violation, or measures a call, changes the call's state and entry here in the same pull request, with its figures and their source.
+- The volume test (`tests/platform/hub/volume/test_hub_calls_at_volume.py`, marker `volume`) names each of its calls and each of its known violations (`KNOWN_OVER`) by an entry of this file; `tests/platform/test_volume_known_over.py` fails when one names an entry this file does not have.
 
 ## Coverage
 
@@ -28,6 +29,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Partly measured: 7 rows.
 - Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
+- Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
+- Partly measured: 4 rows.
+- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 
 ## Violations
 
@@ -35,13 +40,51 @@ A violation is a call with at least one measured request over 100 ms in a cell.
 Cells (as the pull requests name them): warm, a request to a running hub; audit cold, PostgreSQL and the hub restarted and the page cache emptied, then every table and index of schema hub except hub.audit loaded; fully cold, the same without that load.
 Figures are median, p95 and the slowest request, with the number of requests over 100 ms; "Repair" is the pull request that repairs it, or none yet.
 
+The volume test of #1382 (`tests/platform/hub/volume/test_hub_calls_at_volume.py`, 2026-12-16) measured ten calls on work VMs with 8 CPUs and 15.6 GiB, in two cells: warm, and on fresh connections of the hub's pool (the page cache warm in both).
+An entry gives, per run, "warm / fresh": the requests over 100 ms of those sent, the slowest request and the slowest statement; its "Measured" line names no figure of its own, so it cannot disagree with them.
+Runs 1 to 7 had 12,035,898 audit rows, 5,385,500 session transitions and 1,625 tasks, as far as a run printed its counts (runs 1, 2, 3, 5 and 6).
+Runs 8 and 9 had 12,045,781 audit rows, 5,392,116 session transitions and 1,627 tasks (the copies and the two templates of V6 and V8); runs 10 and 11 had 12,045,776 audit rows (no second workgroup) and the same transitions and tasks.
+The runs and what else their scenes had:
+
+- Run 1, head 8286b60: failed; a machine slow overall (V1's 30 reads of context objects 84.3 ms in all, against 7.4 ms in run 2), no baseline yet; a database of 16,578 MiB.
+- Run 2, head 8286b60: passed; 16,642 MiB.
+- Run 3, head a9246d0: passed; baseline `SELECT 1` median 0.12 ms, an indexed read median 0.14 ms.
+- Run 4, head bc562fb: no figures and no verdict on 100 ms (`POST /v1/tasks` answered `429 rate_limited`: the rate limiter refills with the test's clock, which stands still; lifted since 2633a82).
+- Run 5, head 2633a82: failed; baseline `SELECT 1` median 0.11 ms, worst 0.29 ms; 16,679 MiB; the measured device offline from V2's pushes on (the test's clock passed the presence window).
+- Runs 1 to 5: the writer had 2,617,875 unread notifications, copied from the template (1,611 × 1,625; counted at 50 tasks, not printed by the runs).
+- Run 6, head 55c30f5: passed; baseline `SELECT 1` median 0.14 ms, worst 0.24 ms; 15,829 MiB; 0 notifications; every device online before every request.
+- Run 7, head 55c30f5: passed; baseline `SELECT 1` median 0.14 ms, worst 0.46 ms; 0 notifications; its database size was not kept.
+- Runs 1 to 7: one call's writes landed in objects later calls read, in the test's order (the table in the test's module docstring, since #1382's sixth round): V4 read the session V2 had just moved, V8 used the template task's queue after V6's follow-ups, V12's and M7's pages led with or were the tasks V7 had just created; those figures are no evidence for those calls, and each entry says so.
+- Run 8, head 65aabb8: passed; baseline `SELECT 1` median 0.08 ms, worst 0.27 ms, an indexed read median 0.08 ms; 15,847 MiB; 0 notifications; every call on objects of its own, the reading calls' objects asserted as built before each request.
+- Run 9, head 65aabb8: failed (V12 over); baseline `SELECT 1` median 0.17 ms, worst 0.43 ms, an indexed read median 0.18 ms, worst 0.61 ms; 15,788 MiB; the same scene as run 8.
+- Runs 8 and 9: V7 created its tasks in a second workgroup whose only device had no sessions, a small database for its scheduler and rights reads, so they are no evidence for V7.
+- Run 10, head 539a5dc: passed; baseline `SELECT 1` median 0.17 ms, worst 0.36 ms, an indexed read median 0.18 ms, worst 0.54 ms; 15,749 MiB; 0 notifications; 12,045,776 audit rows, 5,392,116 session transitions, 1,627 tasks; V7 in the scene's workgroup and measured last, the order asserted; V12 listed, so measured with 370 warm requests.
+- Run 11, head 539a5dc: passed; baseline `SELECT 1` median 0.17 ms, worst 0.42 ms, an indexed read median 0.16 ms, worst 0.44 ms; 15,853 MiB; the same scene as run 10.
+
+Whether a request over 100 ms is the code or the machine is not known for any run; a run on a dedicated runner decides.
+
 ### V1
 
 - Call: `GET /v1/device/state` of a device with a large batch (30 tasks, 420 main sessions, 48,750 prompts).
 - Cells over 100 ms: audit cold 123 ms, p95 138 ms, slowest 144 ms, 19 of 20; fully cold 218 ms, p95 267 ms, slowest 289 ms, 20 of 20.
-- Warm it holds: 54 ms, p95 68 ms, slowest 75 ms, 0 of 50.
+- Warm at the volume below it held: 54 ms, p95 68 ms, slowest 75 ms, 0 of 50.
 - Volume: 4,072,203 audit rows, 2,060,960 transitions, 1,007,500 prompt events, 8,680 sessions in 620 tasks.
 - Measured: 2026-12-16, by #1341 at its final code (head 517dbfd); KONZEPT part D, row "Die Routen des Routings der Prompts nach Pull Request #1190".
+- Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 105 to 155 ms, 0 of 370 in one run and 6 of 370 in the next (slowest 154.7 ms); the request runs about 106 statements, their sum and single stalls of one of them (a read of context objects 88.7 ms) make the violation.
+- Measured: 2026-12-16 by #1382 (head ae7052b), with the volume test `tests/platform/hub/volume/test_hub_calls_at_volume.py`, two runs on one work VM.
+- Volume test run 1 on 8286b60: 32 of 370, 252.2 ms, 67.1 ms / 5 of 5, 154.0 ms, 14.1 ms.
+- Volume test run 2 on 8286b60: 5 of 370, 148.7 ms, 42.4 ms / 0 of 5, 94.3 ms, 9.6 ms.
+- Volume test run 3 on a9246d0: 2 of 370, 110.2 ms, 52.8 ms / 1 of 5, 105.6 ms, 10.9 ms.
+- Volume test run 5 on 2633a82: 9 of 370, 159.4 ms, 60.6 ms / 1 of 5, 115.2 ms, 10.6 ms.
+- Volume test run 6 on 55c30f5: 4 of 370, 165.3 ms, 126.2 ms (a `COMMIT`) / 0 of 5, 79.0 ms, 9.2 ms.
+- Volume test run 7 on 55c30f5: 3 of 370, 115.8 ms, 37.1 ms / 0 of 5, 75.2 ms, 8.4 ms.
+- Volume test run 8 on 65aabb8: 1 of 370, 105.7 ms, 46.2 ms / 2 of 5, 109.8 ms, 12.0 ms.
+- Volume test run 9 on 65aabb8: 4 of 370, 126.6 ms, 40.0 ms / 1 of 5, 148.5 ms, 9.5 ms.
+- Volume test run 10 on 539a5dc: 3 of 370, 132.4 ms, 44.6 ms / 0 of 5, 91.6 ms, 8.9 ms.
+- Volume test run 11 on 539a5dc: 2 of 370, 114.1 ms, 46.2 ms / 1 of 5, 104.9 ms, 8.6 ms.
+- Read on no rows in the volume test's scene: 29 tables (production has rows, how many is not known here; the list in `tests/platform/hub/volume/scene.py`).
+- Their reads are per-task, per-session and per-device index probes, per-workgroup ranges (`monitor_wake`, `monitor`) and whole-table reads (`central_certificate`, `subscription_use` with `subscription_account` and `credential`, `hosted_orchestrator`, `dfx_issuer`, `price_list`), whose cost on production's rows the test does not show.
+- Measured: 2026-12-16 by #1382, the volume test runs above (heads and scenes in this section's introduction); V1 runs first, and the only call that writes its batch (V7 with sessions it places on the measured device) runs last, so every run measured its declared scene.
 - Repair: none yet; #1341 (merged 2026-12-16) repaired the warm cell (296 ms before).
 - Warm at the volume of `tests/platform/hub/monitorops/test_notices_timing.py` (200,000 ended main sessions, 100 monitor tasks), 100 requests on a shared 4-core work VM, slowest, p99 and median: base 5f61542 180.5, 136.9 and 97.0 ms.
 - The same with #1417 (head 30c5a39): 188.7, 137.2 and 107.1 ms, no measurable change by #1417; measured 2026-12-16 by its Review 1.
@@ -53,6 +96,20 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - `idle` of a session whose task carries `move_after_turn`: fully cold 386 ms, p95 552 ms, slowest 769 ms, 20 of 20.
 - Volume: as V1; the `move_after_turn` cell at 4,010,980 audit rows and 7,824 sessions in 902 tasks.
 - Measured: 2026-12-16 by #1341 (head 517dbfd); the `move_after_turn` cell 2026-12-15 by #1190 (head 422a84d, merged 2026-12-15); KONZEPT part D, same row as V1.
+- Volume test run 1 on 8286b60 (one transition of a live session of the measured device): 1 of 20, 121.0 ms, 23.1 ms / 3 of 5, 126.8 ms, 27.3 ms.
+- Volume test run 2 on 8286b60: 0 of 20, 74.6 ms, 46.2 ms / 0 of 5, 41.0 ms, 3.7 ms.
+- Volume test run 3 on a9246d0: 0 of 20, 66.5 ms, 20.4 ms / 0 of 5, 45.7 ms, 3.5 ms.
+- Volume test run 5 on 2633a82: 0 of 370, 93.1 ms, 57.2 ms / 0 of 5, 53.6 ms, 4.0 ms.
+- Volume test run 6 on 55c30f5: 0 of 370, 64.8 ms, 10.1 ms / 0 of 5, 31.1 ms, 2.8 ms.
+- Volume test run 7 on 55c30f5: 0 of 370, 75.7 ms, 52.0 ms / 0 of 5, 44.1 ms, 3.3 ms.
+- Volume test run 8 on 65aabb8 (one transition of a session of its own on another device): 0 of 20, 85.1 ms, 48.7 ms / 0 of 5, 50.2 ms, 4.0 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 55.1 ms, 7.2 ms / 0 of 5, 49.5 ms, 3.8 ms.
+- Volume test run 10 on 539a5dc: 0 of 20, 60.9 ms, 8.0 ms / 0 of 5, 51.9 ms, 3.3 ms.
+- Volume test run 11 on 539a5dc: 0 of 20, 59.3 ms, 8.6 ms / 0 of 5, 48.7 ms, 3.1 ms.
+- Read on no rows in the volume test's scene: `operation`, `pr_link`, `task_key`, `task_mode`, `monitor`, `work_log`, `urgency_hold`, `org_device` and `vm` (production has rows, how many is not known here).
+- Their reads are per-task and per-session index probes, `org_device` per organization and a range over the device's VMs, so what runs 8 to 11 show for this call rests on that limit and does not cover the VM range at production's rows.
+- Measured: 2026-12-16 by #1382, the volume test runs above; runs 1 to 7 measured a session of the measured device, since #1382's sixth round the test measures a session of its own on another device.
+- Not known: whether the requests over 100 ms of run 1, on a machine slow overall, are the code or the machine; a run on a dedicated runner decides.
 - Repair: none yet.
 
 ### V3
@@ -61,6 +118,19 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Cells over 100 ms: fully cold 78 ms, p95 110 ms, slowest 113 ms, 2 of 20.
 - Warm 19 ms and audit cold 41 ms (slowest 58 ms) hold.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
+- Volume test run 1 on 8286b60: 1 of 20, 100.3 ms, 21.3 ms / 0 of 5, 33.1 ms, 5.0 ms.
+- Volume test run 2 on 8286b60: 0 of 20, 31.2 ms, 6.2 ms / 0 of 5, 20.0 ms, 4.0 ms.
+- Volume test run 3 on a9246d0: 0 of 20, 63.4 ms, 4.1 ms / 0 of 5, 23.0 ms, 4.0 ms.
+- Volume test run 5 on 2633a82 (the measured device offline, from V2's pushes on): 1 of 370, 108.1 ms, 9.8 ms / 0 of 5, 24.7 ms, 4.4 ms.
+- Volume test run 6 on 55c30f5: 0 of 370, 59.4 ms, 3.6 ms / 0 of 5, 27.6 ms, 3.6 ms.
+- Volume test run 7 on 55c30f5: 0 of 370, 85.0 ms, 3.8 ms / 0 of 5, 27.4 ms, 5.1 ms.
+- Volume test run 8 on 65aabb8: 0 of 370, 62.7 ms, 4.9 ms / 0 of 5, 24.7 ms, 4.2 ms.
+- Volume test run 9 on 65aabb8: 0 of 370, 71.7 ms, 4.1 ms / 0 of 5, 33.5 ms, 4.2 ms.
+- Volume test run 10 on 539a5dc: 0 of 370, 77.2 ms, 4.7 ms / 0 of 5, 34.2 ms, 4.6 ms.
+- Volume test run 11 on 539a5dc: 0 of 370, 74.3 ms, 3.9 ms / 0 of 5, 30.2 ms, 4.9 ms.
+- Read on no rows in the volume test's scene: none; every table its statements name has rows.
+- Measured: 2026-12-16 by #1382, the volume test runs above; no call before V3 wrote the template task's queue, so every run measured its declared scene.
+- Not known: whether a single request over 100 ms (run 1 on a slow machine, run 5 on a quiet one, no statement over 100 ms) is the code or the machine; a run on a dedicated runner decides.
 - Repair: none yet.
 
 ### V4
@@ -69,6 +139,14 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Cells over 100 ms: fully cold 102 ms, p95 117 ms, slowest 117 ms, 11 of 20 (before #1341 8 of 20).
 - Warm 9 ms and audit cold 41 ms hold.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
+- Volume test runs 1 to 7 measured a session V2 had just moved (25 transitions in runs 1 to 3, 375 in runs 5 to 7), not the declared scene, so they are no evidence for this entry, either way.
+- Their figures: run 1 0 of 20, 37.8 ms / 0 of 5, 29.8 ms; run 2 0 of 20, 22.8 ms / 0 of 5, 20.4 ms; run 3 0 of 20, 24.5 ms / 0 of 5, 21.9 ms; run 5 0 of 20, 30.7 ms / 0 of 5, 27.3 ms; run 6 0 of 20, 18.1 ms / 0 of 5, 22.0 ms; run 7 0 of 20, 24.8 ms / 0 of 5, 36.2 ms.
+- Volume test run 8 on 65aabb8 (the declared session, asserted): 0 of 20, 23.0 ms, 1.8 ms / 0 of 5, 21.1 ms, 2.6 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 26.4 ms, 2.6 ms / 0 of 5, 28.3 ms, 2.0 ms.
+- Volume test run 10 on 539a5dc: 0 of 20, 32.7 ms, 2.7 ms / 0 of 5, 29.8 ms, 1.6 ms.
+- Volume test run 11 on 539a5dc: 0 of 20, 30.6 ms, 2.1 ms / 0 of 5, 27.2 ms, 1.8 ms.
+- Read on no rows in the volume test's scene: `usage_counter`, `subscription_usage` with `credential`, and `platform_entry` (production has rows, how many is not known here); the reads are per-session index probes and the newest entry by its key, so what runs 8 to 11 show for this call rests on the measurement at this volume with that limit.
+- Measured: 2026-12-16 by #1382, the volume test runs above; the entry rests on #1341's cells, and runs 8 to 11 held warm and on fresh connections.
 - Repair: none yet.
 
 ### V5
@@ -85,6 +163,22 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Cells over 100 ms, to a live main session: audit cold 89 ms, p95 111 ms, slowest 115 ms, 5 of 20; fully cold 277 ms, p95 394 ms, 10 of 10.
 - Cells over 100 ms, when it creates a main session: warm 1 of 50 (slowest 148 ms); audit cold 109 ms, p95 119 ms, 15 of 20; fully cold 380 ms, p95 424 ms, 10 of 10.
 - Volume and measurement: as V1 (#1341, 2026-12-16), with 150 tasks of other devices whose newest main session ended.
+- Volume test run 1 on 8286b60 (a follow-up to the template task's live session, the device online): 0 of 20, 69.9 ms, 10.8 ms / 0 of 5, 66.9 ms, 4.0 ms.
+- Volume test run 2 on 8286b60: 0 of 20, 49.2 ms, 4.4 ms / 0 of 5, 45.5 ms, 2.8 ms.
+- Volume test run 3 on a9246d0: 0 of 20, 52.3 ms, 4.4 ms / 0 of 5, 46.6 ms, 3.9 ms.
+- Volume test run 6 on 55c30f5: 0 of 20, 27.6 ms, 2.7 ms / 0 of 5, 57.8 ms, 3.1 ms.
+- Volume test run 7 on 55c30f5: 0 of 20, 42.2 ms, 3.1 ms / 0 of 5, 45.1 ms, 2.7 ms.
+- Volume test run 8 on 65aabb8 (a follow-up to a template of its own on another device): 0 of 20, 39.5 ms, 3.8 ms / 0 of 5, 38.4 ms, 2.7 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 60.0 ms, 4.3 ms / 0 of 5, 51.0 ms, 3.2 ms.
+- Volume test run 10 on 539a5dc: 0 of 20, 58.2 ms, 5.5 ms / 0 of 5, 54.7 ms, 3.3 ms.
+- Volume test run 11 on 539a5dc: 0 of 20, 61.2 ms, 5.8 ms / 0 of 5, 54.2 ms, 3.0 ms.
+- Read on no rows in the volume test's scene: 13 tables (production has rows, how many is not known here; the list in `tests/platform/hub/volume/scene.py`).
+- Their reads are per-task and per-session index probes (`operation`, `pr_link`, `task_key`, `task_mode`, `monitor`, `work_log`, `urgency_hold`), `org_device` per organization, `device_vm_queue` per device in a time window and the newest `platform_entry`.
+- One more is a range over the workgroup's open pull request links (`pr_link` with `pr_link_watch`, `pr_involvement`, `auto_merge_state`), so what runs 8 to 11 show for this call does not cover that range at production's rows.
+- Measured: 2026-12-16 by #1382, the volume test runs above; since #1382's sixth round the test follows up a task of its own on another device.
+- A follow-up while the device is offline (volume test run 5 on head 2633a82, not a path the test's row measures): warm 20 of 20, slowest 639.2 ms, of which one count of the recipient's unread notifications (statement [A10](#a10)) 578.6 ms; on fresh connections 5 of 5, slowest 133.1 ms.
+- That run measured an artifact of its scene as much as the call: the device was offline only because V2's 375 outbox pushes moved the test's clock past the presence window (fixed since #1382's fifth round).
+- The recipient's 2,617,875 unread notifications came from copying the template's 1,611 to all 1,625 copies, which keep the one writer as recipient (no longer since that round); production's largest unread count of a user is not known.
 - Repair: none yet.
 
 ### V7
@@ -92,6 +186,22 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Call: `POST /v1/tasks`.
 - Cells over 100 ms: warm 1 of 50 (slowest 113 ms); audit cold 94 ms, p95 124 ms, 8 of 20; fully cold 147 ms, p95 190 ms, 19 of 20.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
+- Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 1 of 370 in one run and 3 of 370 in the next (slowest 200.0 ms), from single stalls of one statement (a read of credentials and their pool 105.8 ms).
+- Measured: 2026-12-16 by #1382 (head ae7052b), as V1.
+- Volume test run 1 on 8286b60 (tasks in the scene's workgroup, placed on the measured device): 51 of 370, 267.5 ms, 98.4 ms / 5 of 5, 120.6 ms, 4.7 ms.
+- Volume test run 2 on 8286b60: 4 of 370, 123.5 ms, 49.9 ms / 0 of 5, 94.6 ms, 3.5 ms.
+- Volume test run 3 on a9246d0: 1 of 370, 119.0 ms, 52.3 ms / 0 of 5, 70.5 ms, 2.9 ms.
+- Volume test run 5 on 2633a82: 6 of 370, 173.8 ms, 91.4 ms / 0 of 5, 73.3 ms, 3.1 ms.
+- Volume test run 6 on 55c30f5: 1 of 370, 112.8 ms, 5.8 ms / 0 of 5, 62.1 ms, 2.9 ms.
+- Volume test run 7 on 55c30f5: 1 of 370, 101.5 ms, 63.1 ms / 0 of 5, 91.6 ms, 4.0 ms.
+- Runs 8 and 9 on 65aabb8 created its tasks in a second workgroup whose only device had no sessions, so the scheduler's reads (every device of the workgroup with its sessions) and the rights checks saw a small database, no proof (ADR-1191 section 6); they are no evidence for this entry, either way: run 8 0 of 20, 52.5 ms / 0 of 5, 69.5 ms; run 9 0 of 20, 84.5 ms / 0 of 5, 73.7 ms.
+- Volume test run 10 on 539a5dc (tasks in the scene's workgroup, V7 measured last): 1 of 370, 220.3 ms, 168.8 ms (a `COMMIT`) / 0 of 5, 78.1 ms, 3.4 ms.
+- Volume test run 11 on 539a5dc: 2 of 370, 113.6 ms, 5.8 ms / 0 of 5, 70.6 ms, 3.0 ms.
+- Read on no rows in the volume test's scene: 20 tables (production has rows, how many is not known here; the list in `tests/platform/hub/volume/scene.py`).
+- Their reads are per-task probes of its new task, per-user and per-organization lookups, ranges over the workgroup's VMs (`vm`) and over the devices' failed starts (`operation`), and whole-table reads (`subscription_use` with `credential`, `price_list`), whose cost on production's rows the test does not show.
+- Measured: 2026-12-16 by #1382, the volume test runs above; runs 1 to 7 and, since #1382's seventh round, every run create the tasks in the scene's workgroup, and since that round V7 is measured last, so its tasks reach no other call's object.
+- The scheduler reads the workgroup's devices (`hub.wg_device`) and each device's sessions: in runs 1 to 11 the workgroup had two devices, with the sessions of 31 and 3 tasks (the other copies ran on device IDs no device row had); since #1382's Review 2 at 57c58a1 it has 42 devices, which carry every session of the scene (asserted).
+- Runs 6 and 7 are the evidence of its row in `KNOWN_OVER`: the call ran in the scene's workgroup with every device online, and the only new tasks its requests met were its own earlier ones, as in production.
 - Repair: none yet.
 
 ### V8
@@ -100,6 +210,14 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Cells over 100 ms: fully cold 98 ms, p95 110 ms, slowest 120 ms, 7 of 20.
 - Warm 22 ms and audit cold 39 ms hold.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
+- Volume test runs 1 to 7 withdrew prompts of the template task's queue after V6's follow-ups to that task (25 more waiting prompts), not the declared scene, so they are no evidence for this entry, either way.
+- Their figures: run 1 0 of 20, 47.0 ms / 0 of 5, 64.1 ms; run 2 0 of 20, 31.1 ms / 0 of 5, 42.9 ms; run 3 0 of 20, 34.9 ms / 0 of 5, 30.8 ms; run 5 (the device offline) 0 of 20, 39.2 ms / 1 of 5, 126.8 ms; run 6 0 of 20, 23.5 ms / 0 of 5, 41.8 ms; run 7 0 of 20, 43.1 ms / 0 of 5, 46.7 ms.
+- Volume test run 8 on 65aabb8 (a waiting prompt of a template of its own on another device): 0 of 20, 24.7 ms, 3.3 ms / 0 of 5, 51.9 ms, 4.3 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 32.1 ms, 3.4 ms / 0 of 5, 50.8 ms, 4.6 ms.
+- Volume test run 10 on 539a5dc: 0 of 20, 35.9 ms, 3.6 ms / 0 of 5, 43.6 ms, 4.5 ms.
+- Volume test run 11 on 539a5dc: 0 of 20, 33.2 ms, 3.9 ms / 0 of 5, 43.6 ms, 3.9 ms.
+- Read on no rows in the volume test's scene: `agent` (production has rows, how many is not known here), by its primary key, so what runs 8 to 11 show for this call rests on the measurement at this volume with that limit.
+- Measured: 2026-12-16 by #1382, the volume test runs above; the entry rests on #1341's cells, and runs 8 to 11 held warm and on fresh connections.
 - Repair: none yet.
 
 ### V9
@@ -131,7 +249,26 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
 
-## Held in every measured cell
+### V12
+
+- Call: `GET /v1/orgs/{org}/session-starts`, as a member who reads the scene's workgroup (its 200 tasks of the newest activity).
+- Cells over 100 ms: warm in runs 9 to 11 of the volume test of #1382 and on fresh connections in run 10 (the runs below); in run 9 (head 65aabb8) the slowest request ran 26 statements in 83.0 ms, one of them the page's read of the listed tasks (`SELECT l.pinned_at, ...`) 62.3 ms, against 6.9 ms in run 8.
+- Volume test run 8 on 65aabb8 (the declared page, asserted): 0 of 20, 81.0 ms, 10.1 ms / 0 of 5, 41.9 ms, 8.1 ms.
+- Volume test run 9 on 65aabb8: 2 of 20, 170.9 ms, 62.3 ms / 0 of 5, 55.5 ms, 10.7 ms.
+- Volume test run 10 on 539a5dc (listed, 370 warm requests): 20 of 370, 127.8 ms, 13.3 ms / 1 of 5, 130.8 ms, 9.3 ms; its slowest warm request ran 20 statements in 29.5 ms, so about 98 ms lay outside them.
+- Volume test run 11 on 539a5dc: 7 of 370, 161.5 ms, 56.1 ms / 0 of 5, 49.0 ms, 9.8 ms; its slowest warm request ran 26 statements in 77.1 ms.
+- Read on no rows in the volume test's scene: `pr_link` (three reads per listed task), `task_key`, `task_mode`, `monitor`, `work_log`, the reader's `task_pin`, `operation` and `agent` (production has rows, how many is not known here); the reads are per-task index probes for each of its 200 tasks and point lookups.
+- Measured: 2026-12-16 by #1382, the volume test runs above, on the declared scene (every call on objects of its own, this page restored and asserted before each request).
+- Before: 1,000 requests, median 31.3 ms, p99 47.4 ms, slowest 50.9 ms, measured by #1300 (merged 2026-12-15) on its scene, as the entry M6 (held) until run 9.
+- The volume test's runs 1 to 7 read a page that led with the tasks V7 had just created, as the org's founder, not the declared scene, so they are no evidence, either way: run 1 1 of 20, 101.3 ms; run 2 0 of 20, 48.6 ms; run 3 0 of 20, 33.9 ms; run 5 2 of 370, 111.6 ms; run 6 0 of 370, 84.5 ms; run 7 1 of 370, 115.7 ms (warm).
+- Not known: whether its requests over 100 ms are the code or the machine (run 9: about 88 ms of the slowest outside its statements, its machine's baseline twice run 8's; run 10: about 98 ms outside them, no statement over 14 ms); a run on a dedicated runner decides.
+- Repair: none yet.
+
+## Held
+
+A call held is a call measured per request whose current code had no request over 100 ms in any cell of the measurements its entry rests on.
+As for [V9](#v9), a measurement at a volume like production's decides: a figure of the same call on another scene is named in its entry with the reason it does not count, and does not decide its state.
+The volume test's scene leaves some tables empty; an entry that rests on it names the tables its call reads on no rows and the kind of read, and holds only where those reads are probes by a key, not ranges or whole-table reads.
 
 ### M1
 
@@ -161,15 +298,37 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Call: `GET /v1/me/invitees`: the first request after a start 19.5 to 25.1 ms, after a new platform log entry 6.1 to 6.9 ms.
 - Measured by #1300 (merged 2026-12-15); no series of warm requests.
 
-### M6
-
-- Call: `GET /v1/orgs/{org}/session-starts`: 1,000 requests, median 31.3 ms, p99 47.4 ms, slowest 50.9 ms.
-- Measured by #1300 (merged 2026-12-15).
-
 ### M7
 
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
 - Measured by #1300 (merged 2026-12-15).
+- The volume test of #1382 listed this call as the violation V13 from 2026-12-16 until its sixth round: its runs 1 to 7 read a page of tasks V7 had just created (25 of 50 in runs 1 to 3, all 50 in runs 5 to 7), without the copies' histories, so they are no evidence for this entry, either way.
+- Their figures, warm / fresh: run 1 1 of 20, 144.4 ms (a `COMMIT` of 121.2 ms) / 0 of 5, 33.0 ms; run 2 0 of 20, 26.3 ms / 0 of 5, 24.3 ms; run 3 0 of 20, 25.4 ms / 0 of 5, 17.4 ms; run 5 0 of 370, 30.0 ms / 0 of 5, 30.0 ms; run 6 0 of 370, 17.0 ms / 0 of 5, 24.7 ms; run 7 0 of 370, 88.2 ms / 0 of 5, 27.3 ms.
+- Volume test run 8 on 65aabb8 (the declared page, asserted), warm / fresh: 0 of 20, 19.5 ms, 3.4 ms / 0 of 5, 23.9 ms, 3.8 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 27.8 ms, 4.0 ms / 0 of 5, 33.8 ms, 5.9 ms.
+- Volume test run 10 on 539a5dc: 0 of 20, 31.9 ms, 3.5 ms / 0 of 5, 30.2 ms, 5.7 ms.
+- Volume test run 11 on 539a5dc: 0 of 20, 24.4 ms, 3.3 ms / 0 of 5, 27.6 ms, 4.2 ms.
+- Read on no rows in the volume test's scene: `pr_link` (three reads per listed task), `task_key`, `task_mode`, `monitor` and `work_log` (production has rows, how many is not known here); the reads are per-task index probes for each of its 50 tasks and their child tasks, so its held state rests on runs 8 to 11 at this volume with that limit.
+- Held, by the rule of [V9](#v9) (a measurement at a volume like production's decides): runs 8 to 11 read the declared page at that volume (the newest copied tasks, each with the template's history, asserted) and had no request over 100 ms in either cell; with #1300's measurement on its own scene the entry rests on them.
+- Run 1's one request over 100 ms (144.4 ms, a `COMMIT` of 121.2 ms) does not count against it: it read a page of 25 tasks V7 had just created and 25 copies, not the declared page, on a machine slow overall.
+
+### M8
+
+- Call: `GET /v1/me/host`.
+- Volume test run 1 on 8286b60 (section [Violations](#violations)): 0 of 20, 25.6 ms, 2.2 ms / 0 of 5, 19.0 ms, 2.3 ms.
+- Volume test run 2 on 8286b60: 0 of 20, 17.3 ms, 1.4 ms / 0 of 5, 12.7 ms, 2.8 ms.
+- Volume test run 3 on a9246d0: 0 of 20, 11.9 ms, 1.0 ms / 0 of 5, 13.6 ms, 1.3 ms.
+- Volume test run 5 on 2633a82: 0 of 20, 23.5 ms, 2.1 ms / 0 of 5, 20.3 ms, 4.7 ms.
+- Volume test run 6 on 55c30f5: 0 of 20, 8.7 ms, 1.1 ms / 0 of 5, 16.4 ms, 3.3 ms.
+- Volume test run 7 on 55c30f5: 0 of 20, 11.9 ms, 1.0 ms / 0 of 5, 19.3 ms, 1.9 ms.
+- Volume test run 8 on 65aabb8: 0 of 20, 10.8 ms, 1.0 ms / 0 of 5, 14.9 ms, 1.2 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 16.1 ms, 1.6 ms / 0 of 5, 20.6 ms, 1.6 ms.
+- Volume test run 10 on 539a5dc: 0 of 20, 18.2 ms, 1.8 ms / 0 of 5, 24.0 ms, 4.2 ms.
+- Volume test run 11 on 539a5dc: 0 of 20, 9.3 ms, 1.0 ms / 0 of 5, 18.7 ms, 1.9 ms.
+- Read on no rows in the volume test's scene: `host_bridge` and `host_release` (production has rows, how many is not known here), by the user, so its held state rests on runs 1 to 11 at this volume with that limit.
+- Measured: 2026-12-16 by #1382, the volume test runs above; no call writes the writer's host bridge, so every run measured its declared scene: the current code per request at a volume like production's, so the call is no longer only partly measured.
+- Before, as the entry P3 until #1382: measured warm by #1199 on the hub suite's scene (small), work VM with 4 vCPU; on the code of fc514f6, before #1199's recording, 160.8 ms in an earlier three-run measurement (300 requests per call and run) and a slowest request of 128.8 ms in the run at 2147f95; after the recording the slowest request of that run 43.1 ms.
+- Not measured: a cold page cache; the cause of the slow requests on the code before #1199 is not examined.
 
 ### M8
 
@@ -194,12 +353,7 @@ A call measured per request only on an older version of its code, only before it
 - Before #1315 (merged 2026-12-15): p95 of `pulls` 122.8 ms and of the summary 88.6 ms (heavy suite run 49555973701).
 - After #1315 their timing tests passed at the 95th percentile on develop b95144a; no figure per request is published (#1315).
 
-### P3
-
-- Call: `GET /v1/me/host`, measured warm by #1199 before and after its recording of the durations, on the hub suite's scene (small), work VM with 4 vCPU.
-- Before the recording (the code of fc514f6): 160.8 ms in an earlier three-run measurement (300 requests per call and run), and the slowest request of 128.8 ms in the run at 2147f95.
-- After the recording: the slowest request of the run at 2147f95 43.1 ms; for the run at 70f64ff #1199 gives no slowest value of this route, only that no measured sample of that run came near the bound.
-- So the requests over 100 ms were measured only on the code before #1199, and the code since then only on a small scene; the cause of the slow requests is not examined.
+There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume like production's and is the entry M8.
 
 ### P4
 
@@ -276,6 +430,15 @@ The reads of `capacity/stuck.py` and `scheduler/load.py` named in earlier review
 ### A9
 
 - `agent_hub.analysis.reads`: the counts per action and result of a workgroup over a period (`_groups`), over every row of the workgroup in the period.
+
+A read of another table that no index fits, found by #1382 (2026-12-16); its cost was measured on a small scene, its reach in production is not known.
+
+### A10
+
+- `agent_hub.push.store.unread`: `SELECT count(*) FROM hub.notification WHERE recipient_id = %s AND read_at IS NULL AND org_id IS NOT NULL`, the unread count of a user, in `GET /v1/me`, in marking notifications read, in `agent_hub.notifications.rules.publish_rows` after every route that writes notifications (V6's follow-up to an offline device among them) and in the offline signal job.
+- No index covers `read_at` or `org_id` (the recipient's index is `notification_recipient (recipient_id, created_at DESC, id DESC)`), so it reads every notification of the user, read ones too; nothing caps a user's notifications or removes them except the cleanup of an orphaned user (`agent_hub.auth.jobs.USER_ROWS`).
+- Measured by #1382 on head 2633a82 through the hub's pool, N unread rows of one recipient, median of 30: 1,000 0.39 ms (index scan), 10,000 1.29 ms (bitmap heap scan), 100,000 7.50 ms (parallel seq scan).
+- In the volume test's run 5 it took 578.6 ms at 2,617,875 unread rows of one recipient, a count that came from copying the scene's template (V6); how many notifications production's users have is not known.
 
 ## Candidates the owner must decide
 
@@ -570,7 +733,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | PUT | `/v1/me/credentials/{kind}` | browser | plain | not measured |
 | GET | `/v1/me/devices` | browser | plain | not measured |
 | GET | `/v1/me/github-identities` | browser | plain | not measured |
-| GET | `/v1/me/host` | browser | plain | partly measured [P3](#p3) |
+| GET | `/v1/me/host` | browser | plain | holds [M8](#m8) |
 | PUT | `/v1/me/host` | browser | plain | not measured |
 | POST | `/v1/me/host/answer` | browser | plain | not measured |
 | POST | `/v1/me/host/poll` | browser | long_poll | open, section 5 |
@@ -673,7 +836,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | PUT | `/v1/orgs/{org}/resolutions/{resolution}` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/archive` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/unarchive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/session-starts` | browser | plain | holds [M6](#m6) |
+| GET | `/v1/orgs/{org}/session-starts` | browser | plain | violation [V12](#v12) |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |

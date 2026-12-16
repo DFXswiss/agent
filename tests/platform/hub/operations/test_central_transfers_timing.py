@@ -1,10 +1,16 @@
-"""E-87 / ADR-1191 for the six routes of the operation protocol (ADR-538 section 4b; `agent_hub.central.transfers`):
-every single request holds the bound of 100 ms at a volume like production's.
+"""E-87 / ADR-1191 for the six routes of the operation protocol (ADR-538 section 4b; `agent_hub.central.transfers`) and
+the registration of a hand-over (`POST /v1/device/operations` with `handover`, which reads the operation's newest route
+and the executors that may take it, `agent_hub.central.store.route_operation`): every single request holds the bound
+of 100 ms at a volume like production's.
 
 The scene is the real one of `test_central_transfers.Scene`: certified platform devices, a root-signed central
 certificate and a live executor, so the route and the registration run `store.candidates` and `store.route_operation`
 themselves. The tables the routes read are seeded first: `hub.operation` with `OPERATIONS` ended operations routed to
-the executor (default one million), each with one row in `hub.central_route` and `TRANSFERS_PER_OPERATION` rows in
+the executor (default one million), spread round-robin over `SESSIONS` sessions of `TASKS` tasks of the scene's
+workgroup on the scene's device - the volume of V1 in docs/platform/hub-call-inventory.md (#1341), like production's,
+so the registration's reads of its task (the attention of `agent_hub.attention.store`) see a task of about 1,600
+operations as there, and the scene's own task and session are one of them -, each with one row in
+`hub.central_route` and `TRANSFERS_PER_OPERATION` rows in
 `hub.central_transfer` (a pre-check request, its answer, a result and its take), so a statement that read more than
 the record of its own operation would show. The tables of the executor's routing (`store.candidates`) are seeded as
 well: `DEVICES` further certified platform devices (a few hundred, enrolled and certified in the platform log),
@@ -47,6 +53,11 @@ from tests.platform.hub.operations.test_central_transfers import (
 from tests.platform.hub.orgs.support import Actor, new_id
 
 OPERATIONS = int(os.environ.get("AGENT_HUB_TRANSFER_VOLUME_OPERATIONS", "1000000"))
+TASKS = 620
+SESSIONS = 8_680
+"""The tasks and sessions the operations are spread over: the volume docs/platform/hub-call-inventory.md records for
+V1, like production's (#1341: 8,680 sessions in 620 tasks at about two million transitions), so a task holds about
+1,600 operations and a session about 115, as there; not every operation in one task, which no production task holds."""
 TRANSFERS_PER_OPERATION = 4
 DEVICES = 300
 EXECUTORS = 3
@@ -54,7 +65,8 @@ MEMBERSHIP_ENTRIES = 100_000
 ORGS = 1_000
 RUNS = 100
 BOUND_S = 0.100
-PATHS = frozenset({ROUTE, CHECKS, ANSWER, PEEK, TAKE, REDELIVER})
+REGISTER = "/v1/device/operations"
+PATHS = frozenset({ROUTE, CHECKS, ANSWER, PEEK, TAKE, REDELIVER, REGISTER})
 V7 = (
     "(substr(md5(random()::text), 1, 12) || '7' || substr(md5(random()::text), 1, 3) || '8'"
     " || substr(md5(random()::text), 1, 15))::uuid"
@@ -63,17 +75,21 @@ V7 = (
 
 
 class HubTime:
-    """ADR-1191 section 2 at the hub, per route of `PATHS` (as `test_dispatch_volume.HubTime`)."""
+    """ADR-1191 section 2 at the hub, per route of `PATHS` (as `test_dispatch_volume.HubTime`); a registration under
+    the kind `label` names (`REGISTER (handover)`, `(lost)`, `(none)`), so each kind shows its own figures."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
         self.seconds: dict[str, list[float]] = defaultdict(list)
+        self.label = ""
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["path"] not in PATHS:
             await self.app(scope, receive, send)
             return
         begun, path = time.perf_counter(), scope["path"]
+        if path == REGISTER and self.label:
+            path = f"{REGISTER} ({self.label})"
 
         async def timed_send(message: Message) -> None:
             await send(message)
@@ -83,31 +99,69 @@ class HubTime:
         await self.app(scope, receive, timed_send)
 
 
-def seed(ops: Ops, scene: Scene, session: str) -> None:
-    """`OPERATIONS` ended operations of `session` routed to the executor, with their routes and records."""
+def seed_sessions(ops: Ops, session: str) -> list[str]:
+    """`TASKS - 1` further tasks of the scene's workgroup and `SESSIONS - 1` further ended sessions on the scene's
+    device, spread round-robin over the scene's task and the new ones (module docstring); every session, the scene's
+    first."""
     task, wg = ops.scene.sessions[session]
-    org = ops.desk.rows("SELECT org_id::text FROM hub.session WHERE id = %s", session)[0][0]
-    owner = ops.desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)[0][0]
+    org, owner, device = ops.desk.rows(
+        "SELECT org_id::text, owner_id::text, device_id::text FROM hub.session WHERE id = %s", session
+    )[0]
+    ops.desk.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number)"
+        f" SELECT {V7}, %s, %s, %s, 'idle', now(), now(), now(),"
+        " (SELECT coalesce(max(number), 0) FROM hub.task WHERE org_id = %s) + i FROM generate_series(1, %s) i",
+        org,
+        wg,
+        owner,
+        org,
+        TASKS - 1,
+    )
+    others = ops.desk.rows("SELECT id::text FROM hub.task WHERE wg_id = %s AND id <> %s ORDER BY id", wg, task)
+    tasks = [task, *[row[0] for row in others][: TASKS - 1]]
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        f" SELECT {V7}, (%s::uuid[])[1 + j %% %s], %s, %s, %s, %s, 0, 'stopped', now()"
+        " FROM generate_series(1, %s) j",
+        tasks,
+        len(tasks),
+        org,
+        wg,
+        owner,
+        device,
+        SESSIONS - 1,
+    )
+    stopped = ops.desk.rows(
+        "SELECT id::text FROM hub.session WHERE device_id = %s AND state = 'stopped' AND id <> %s ORDER BY id",
+        device,
+        session,
+    )
+    return [session, *[row[0] for row in stopped][: SESSIONS - 1]]
+
+
+def seed(ops: Ops, scene: Scene, session: str) -> None:
+    """`OPERATIONS` ended operations routed to the executor, spread round-robin over `SESSIONS` sessions of `TASKS`
+    tasks (the scene's own among them), with their routes and records."""
+    sessions = seed_sessions(ops, session)
     ops.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
         " created_at, decided_at, finished_at, executor_id)"
-        f" SELECT {V7}, %s, %s, %s, %s, %s, %s, 'github.commit', 'succeeded', now() - make_interval(secs => n),"
-        " now() - make_interval(secs => n), now() - make_interval(secs => n), %s FROM generate_series(1, %s) n",
-        org,
-        wg,
-        task,
-        session,
-        scene.device.id,
-        owner,
+        f" SELECT {V7}, s.org_id, s.wg_id, s.task_id, s.id, s.device_id, s.owner_id, 'github.commit', 'succeeded',"
+        " now() - make_interval(secs => n), now() - make_interval(secs => n), now() - make_interval(secs => n), %s"
+        " FROM generate_series(1, %s) n"
+        " JOIN (SELECT k - 1 AS k, x.id FROM unnest(%s::uuid[]) WITH ORDINALITY AS x(id, k)) m ON m.k = n %% %s"
+        " JOIN hub.session s ON s.id = m.id",
         scene.executor.id,
         OPERATIONS,
+        sessions,
+        len(sessions),
     )
     ops.desk.execute(
         "INSERT INTO hub.central_route (operation_id, session_id, device_id, type, executor_id, executor_seq,"
         " routed_at) SELECT id, session_id, device_id, type, executor_id, %s, created_at FROM hub.operation"
-        " WHERE session_id = %s AND executor_id IS NOT NULL",
+        " WHERE executor_id = %s",
         scene.seq(scene.executor),
-        session,
+        scene.executor.id,
     )
     ops.desk.execute(
         "INSERT INTO hub.central_transfer (operation_id, session_id, step, kind, device_id, executor_id, at)"
@@ -198,7 +252,13 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
         assert scene.answer(operation, "check", **scene.sealed()).status_code == 200
         scene.peek(scene.device, operation, "check")
         scene.take(scene.device, operation, "check")
-        assert scene.register(session, operation)["executor_id"] == scene.executor.id
+        hub_time.label = "handover"
+        assert scene.register(session, operation)["executor_id"] == scene.executor.id  # the hand-over
+        hub_time.label = "lost"
+        assert scene.register(session, new_id())["error_code"] == store.LOST  # a hand-over without a route
+        hub_time.label = "none"
+        assert "executor_id" not in scene.register(session, new_id(), handed=False)  # no hand-over
+        hub_time.label = ""
         assert scene.answer(operation, "result", **scene.sealed()).status_code == 200
         scene.peek(scene.device, operation, "result")
         scene.take(scene.device, operation, "result")
@@ -206,7 +266,10 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
         assert scene.redeliver(scene.device, operation).status_code == 200
         assert scene.peek(scene.device, operation, "result") == {"pending": True}
     found = {path: figures(path, seconds) for path, seconds in sorted(hub_time.seconds.items())}
-    assert set(found) == PATHS
+    assert {path.split(" (")[0] for path in found} == PATHS
+    assert {path for path in found if path.startswith(f"{REGISTER} (")} == {
+        f"{REGISTER} ({kind})" for kind in ("handover", "lost", "none")
+    }
     over = [
         f"{path}: request {index + 1} of {len(shown['all_ms'])} took {ms:.2f} ms"
         for path, shown in found.items()

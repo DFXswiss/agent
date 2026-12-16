@@ -404,6 +404,47 @@ def test_the_older_forms_of_merge_release_base() -> None:
     assert guest_features.RELEASES.name == "MERGE-RELEASE-BASE"
 
 
+def test_a_guest_without_params_lost_reads_it_as_upstream_error(rig: Rig) -> None:
+    """`subagents.guest_features.LOST`: a guest without the change PARAMS-LOST knows no `params_lost` (a hand-over the
+    hub could not route, ADR-538 section 4b); it reads `upstream_error` with the same message in `get_operation` and
+    `list_operations`, a guest with the change the code itself."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = await _received(k, sid, "github.commit", error_code="params_lost")
+        error = {"code": "params_lost", "message": "Nothing was done; ask again."}
+        async with k.env.pool.connection() as conn:
+            answer = {"operation_id": op_id, "status": "rejected", "error": error}
+            await op_records.update(conn, op_id, answer=answer)
+        found: list[object] = []
+        others = ["ADR-631", "HOST-BRIDGE", "ADR-983", "ADR-1145", "MERGE-RELEASE-BASE", "RUNNER-OUTDATED"]
+        for changes in (others, [*others, "PARAMS-LOST"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.golden SET guest_version = '0.70.0', guest_changes = %s", (changes,))
+            found.append((await k.ok(sid, "get_operation", {"operation_id": op_id}))["error"])
+            found.append((await k.ok(sid, "list_operations"))["operations"][0]["error_code"])
+        older = {**error, "code": "upstream_error"}
+        assert found == [older, "upstream_error", error, "params_lost"]
+
+    run(rig, body)
+
+
+def test_the_older_forms_of_params_lost() -> None:
+    """`without_lost_codes`, `lost_code` and `code_for` name `params_lost` `upstream_error` for a guest without `LOST`
+    and leave everything else."""
+    refused = {"operation_id": "x", "status": "rejected", "error": {"code": "params_lost", "message": "m"}}
+    older = {**refused, "error": {"code": "upstream_error", "message": "m"}}
+    assert guest_features.without_lost_codes(refused) == older
+    assert guest_features.without_lost_codes({"status": "pending"}) == {"status": "pending"}
+    assert guest_features.lost_code(None) is None
+    assert guest_features.lost_code("timeout") == "timeout"
+    assert [guest_features.code_for("params_lost", forks=True, moves=True, lost=lost) for lost in (True, False)] == [
+        "params_lost",
+        "upstream_error",
+    ]
+    assert guest_features.LOST.name == "PARAMS-LOST"
+
+
 def test_the_older_forms_of_host_offline() -> None:
     """`without_host_codes` and `code_for` name `host_offline` `upstream_error` and leave the rest."""
     failed = {"operation_id": "x", "status": "failed", "error": {"code": "host_offline", "message": "m"}}

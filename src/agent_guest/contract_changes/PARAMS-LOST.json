@@ -1,0 +1,6 @@
+{
+  "summary": "The operation error code params_lost, with which the hub rejects a registration that hands an operation to a central executor it cannot route: the executor that kept the parameters of the pre-check no longer serves the session, so nothing ran and a new attempt starts with a new route (ADR-538 section 4b); the guest itself never writes it.",
+  "parts": [
+    "contracts/common.json#/$defs/operation_error_code"
+  ]
+}
