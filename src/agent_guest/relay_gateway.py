@@ -31,8 +31,8 @@ Each request goes through these steps; the first that fails answers ``{"error": 
    budget and journal one ``usage`` record per request, as the first program's gateway does in both of its forms
    (ADR-538 section 3a, steps 5 and 7); one it answered itself (``400 model_not_allowed``, ``403
    turn_unconfirmed``, ``429 budget_exceeded``, ``502 unavailable``) carries ``gateway_refusal: true``, as every answer
-   the first program's gateway gives itself. The relay form of a relay-only program journals nothing: the relay
-   reports.
+   the first program's gateway gives itself. Known gap, issue #1398: the relay form of the relay-only program skips
+   the slot, the turn gate and the budget and journals no usage, and the relay reports no usage either.
 
 The control process unreachable is ``503 unavailable`` (``api_routes/model.py``).
 """
@@ -295,8 +295,8 @@ def _gated(credential: Credential, call: RelayCall) -> bool:
     """The gateway's own checks and its usage journal apply to the call (module docstring, step 3): the direct form,
     and the relay form of a wire whose program also has a direct form (the second program, ``relay.DIRECT_WIRES``) -
     in either form exactly as the first program's gateway applies them in both of its forms (ADR-538 section 3a, steps
-    5 and 7: the gateway keeps every check, and the usage of a request stays the guest's usage record). The relay form
-    of a relay-only program keeps the relay's reports alone."""
+    5 and 7: the gateway keeps every check, and the usage of a request stays the guest's usage record). Known gap,
+    issue #1398: the relay form of a relay-only program is not gated yet (its wire has no usage meter in the guest)."""
     return not credential.relay or call.wire.name in DIRECT_WIRES.values()
 
 
@@ -307,7 +307,7 @@ def through_relay(call: RelayCall) -> Response:
     (``gateway.Gateway.model_slot``; none free: ``529 overloaded``), passes the turn and budget checks
     (``_direct_refusal``) and journals one ``usage`` record per request (``_Metered``), as the first program's requests
     do; its own ``400 model_not_allowed`` and ``502 unavailable`` are journaled with ``gateway_refusal``
-    (``_own_refusal``). The relay form of a relay-only program journals nothing, the relay reports."""
+    (``_own_refusal``). Known gap, issue #1398: the relay form of a relay-only program gets none of this."""
     gateway = gateway_for(call.control, call.peer_table)
     found = gateway.provisioned(call.session_id)
     if found is None or not (found[0].relay or _direct(found[0], call)):
@@ -363,7 +363,7 @@ def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: An
     content_type = upstream.getheader("Content-Type") or "application/json"
     body: _Body
     if slot is None:
-        body = _Body(connection, upstream)  # a relay-only program: the relay reports (ADR-538 section 3a)
+        body = _Body(connection, upstream)  # a relay-only program: unmetered, known gap (issue #1398)
     else:
         streaming = content_type.lower().startswith("text/event-stream")
         meter = ResponsesMeter(streaming=streaming, status=upstream.status)

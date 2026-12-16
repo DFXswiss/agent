@@ -290,7 +290,7 @@ def test_a_model_outside_the_provisioning_never_reaches_the_relay(
         400,
         True,
     )
-    # the relay form of the relay-only program journals nothing: the relay reports (05-runner.md section 10.2a)
+    # the relay form of the relay-only program journals nothing: the known gap of issue #1398, pinned until fixed
     only = gateway(monkeypatch, provisioning(relayed.port, "gemini"))
     target = "/model/google/v1beta/models/gemini-other:streamGenerateContent?alt=sse"
     status, raw = post(api_port, target, {"contents": []}, {"x-goog-api-key": SESSION_TOKEN})
@@ -311,7 +311,7 @@ def test_an_unreachable_relay_is_unavailable(api_port: int, session: Session, mo
     [(kind, usage, sid)] = found.journaled
     assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 502, True)
     assert (found.slots.taken, found.slots.given, found.slots.free) == (1, 1, 4)
-    # the relay-only program's relay form journals nothing and takes no slot
+    # the relay-only program's relay form journals nothing and takes no slot (known gap, issue #1398)
     only = gateway(monkeypatch, provisioning(port, "gemini"))
     status, raw = post(api_port, GOOGLE, {"contents": []}, {"x-goog-api-key": SESSION_TOKEN})
     assert (status, error(raw)["code"]) == (502, "unavailable")
@@ -586,9 +586,11 @@ def test_the_relay_form_of_the_second_program_journals_the_usage_of_each_request
     assert (found.slots.taken, found.slots.given, found.slots.free) == (1, 1, 4)  # the slot was taken and came back
 
 
-def test_the_relay_form_of_the_relay_only_program_journals_no_usage_the_relay_reports(
+def test_the_relay_form_of_the_relay_only_program_journals_no_usage_known_gap(
     api_port: int, session: Session, context: Any, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Pins today's behaviour, the known gap of issue #1398 (no rule: ADR-538 section 3a steps 5 and 7 require the
+    checks and the usage record); the fix of that issue changes this test."""
     found = gateway(monkeypatch, provisioning(relayed.port, "gemini"))
     assert post(api_port, GOOGLE, {"contents": []}, {"x-goog-api-key": SESSION_TOKEN})[0] == 200
     time.sleep(0.2)
