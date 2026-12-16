@@ -2541,7 +2541,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the starts of the prompt routing: a main session whose predecessor ended and hands it nothing (ADR-1191,
     # migration 20261215234412_prompt_route_start)
-    "prompt_route_start": [("session_id", U), ("task_id", U), ("created_at", TS), ("recorded_at", TS)],
+    "prompt_route_start": [
+        ("session_id", U),
+        ("task_id", U),
+        ("created_at", TS),
+        ("seq_mark", BI),
+        ("sessions_before", INT),
+        ("recorded_at", TS),
+    ],
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
@@ -2654,6 +2661,9 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "task_transition": ("task_id", "seq"),
     "session_transition": ("session_id", "seq"),
     "session_release": ("session_id", "seq"),
+    # a start of the prompt routing with the fingerprint it was recorded with (ADR-1191, migration
+    # 20261215234412_prompt_route_start)
+    "prompt_route_start": ("session_id", "seq_mark", "sessions_before"),
     "operation_transition": ("operation_id", "seq"),
     "dedupe_slot": ("wg_id", "epoch", "tag"),
     "device_response": ("request_id", "seq"),
@@ -3223,6 +3233,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # 20261215234413_prompt_route_start_index): a task's starts, and its prompts from the index alone
         ("prompt_route_start", "(task_id, created_at, session_id)"),
         ("event", "(task_id, received_at) INCLUDE (id, scope_id, scope_seq, author_id) WHERE (kind = 'prompt'::text)"),
+        ("event", "(task_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:

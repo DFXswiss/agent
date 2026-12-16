@@ -6,7 +6,9 @@ The hub keeps no prompt table: everything is derived from rows it already has (a
   to the main session that was current when the hub received it: the newest session of depth 0 with `created_at <=
   received_at` (a new main session and the prompt that caused it are stored in one transaction with the same hub time;
   `agent_hub.tasks.service.add_prompt` serialises the follow-ups of a task and reads the hub time after that, later
-  than the newest main session, so a prompt is never received before a session a concurrent follow-up created).
+  than the newest main session, so a prompt is never received before a session a concurrent follow-up created; a
+  session created outside that lock can still come after a prompt's time was read, and the prompt then belongs to the
+  session before it, "Starts").
   **Carry-over (KOR-11, NA-04).** A main session that ended `stopping`/`stopped` hands the prompts it did not deliver
   to the next main session of the task (before that session's own prompts, in event order), so a follow-up routed to a
   session that the device ends in the same instant is not lost. A `failed` session keeps them: the task shows the
@@ -59,15 +61,32 @@ The hub keeps no prompt table: everything is derived from rows it already has (a
 - **Starts (ADR-1191, KONZEPT E-87).** The routing of a main session depends on the ones before it only through what
   its predecessor hands on. A main session whose predecessor ended (`stopped`/`failed`) and hands it nothing is a
   **start**: it and every later main session are routed alike from it on, with the prompts the hub received since its
-  creation, without the sessions and prompts before it. That stays so: the predecessor's prompts and its next session
-  are fixed once that session exists (a prompt belongs to the session that was current when the hub received it, and
-  `redeliver_event_id` is set before the next session is created), and what can still reach an ended session - a late
-  refusal, a confirmed withdrawal - only removes prompts from its lists. `record_starts` stores the starts
-  (`hub.prompt_route_start`) in the transaction that creates the next main session (`agent_hub.sessions.lifecycle`)
-  or that ends the predecessor while the next one exists (`agent_hub.sessions.transitions`); the job
-  `prompts.route_starts` (`agent_hub.sessions.jobs`) stores those of the history before. `routing_of` routes asked
-  main sessions from the newest start before them on: `GET /v1/device/state` read and routed every prompt of the
-  device's tasks on every request before (about 48,000 for 30 tasks, 300 ms warm and seconds cold, 2026-12-15).
+  creation, without the sessions and prompts before it. A start `F` recorded from a committed state stays one exactly
+  while nothing is added before it - this is the condition a reader checks, not an assumption about the writers:
+  1. No prompt event of the task with a receive time before `F.created_at` appears after the record. The writers do
+     not exclude it: `add_prompt` reads its time under the task's prompt lock (`tasks.service._prompt_time`) but a main
+     session may be created outside that lock while the prompt's transaction is still open (a device failure's
+     successor, a carry-over, an attempt: they hold only the task lock), and `POST /v1/events` stores a prompt with the
+     hub clock and no lock of the task at all. So each start keeps `seq_mark`, the highest `scope_seq` of the task's
+     prompts it saw; events of one scope commit in the order of their `scope_seq` (the scope head row is held from the
+     number to the commit, `agent_hub.events.store`), so every prompt it did not see has a higher one, and a start is
+     used only while no prompt event of the task above its mark was received before it.
+  2. No main session ordered before `F` appears after the record: each start keeps `sessions_before`, the number of
+     main sessions before it, and is used only while that number holds.
+  3. Every main session from the start before on up to `F`'s predecessor has ended (`stopped`/`failed`) when the start
+     is recorded (`record_starts`): such a session takes no further transition (`derive.TRANSITIONS`), its
+     `redeliver_event_id` is final (it is written only in the transaction that ends that session: `carry_over`,
+     `failover.successor`, `recovery.start` after the end their caller records), and what can still reach it - a late
+     refusal, a confirmed withdrawal - only removes prompts from its lists, which never makes a fully delivered list
+     pending again (a step more never delivers less; a prompt less never leaves a later one undelivered).
+  The starts read before the routing (`_marks`), so a row's fingerprint is never newer than what the routing saw.
+  `record_starts` stores them (`hub.prompt_route_start`) in the transaction that creates the next main session
+  (`agent_hub.sessions.lifecycle`) or that ends the predecessor while the next one exists
+  (`agent_hub.sessions.transitions`), and the job `prompts.route_starts` (`agent_hub.sessions.jobs`) those of the
+  history; each first tries the task's prompt lock and skips the task while a follow-up holds it (its prompt would fail
+  check 1 at once). `routing_of` routes asked main sessions from the newest start before them that passes checks 1 and
+  2 (`STARTS_OF_SESSIONS_SQL`): `GET /v1/device/state` read and routed every prompt of the device's tasks on every
+  request before (about 48,000 for 30 tasks, 300 ms warm and seconds cold, 2026-12-15).
 
 `pending_prompts` lists the undelivered prompts of live, not stopping sessions; `delivered_prompt_event_ids` the last
 100 delivered prompt IDs of every listed session (a runner after a store wipe never delivers them again).
@@ -374,25 +393,46 @@ def routing(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str,
 
 
 ENDED = frozenset({STOPPED, FAILED})
-"""End states after which a main session's routing is final once the next main session exists (`record_starts`)."""
+"""End states after which a main session takes no transition (`record_starts`, module docstring "Starts" check 3)."""
+STILL_A_START = (
+    " AND NOT EXISTS (SELECT 1 FROM hub.event e WHERE e.task_id = r.task_id AND e.kind = 'prompt'"
+    " AND e.scope_seq > r.seq_mark AND e.received_at < r.created_at)"
+    " AND (SELECT count(*) FROM hub.session b WHERE b.task_id = r.task_id AND b.depth = 0"
+    " AND (b.created_at, b.id) < (r.created_at, r.session_id)) = r.sessions_before"
+)
+"""SQL over a row `r` of `hub.prompt_route_start`: it is still a start (module docstring, "Starts", checks 1 and 2): no
+prompt event of the task numbered after its mark was received before it (through `event_task_prompt_seq`: only the
+prompts numbered after the mark), and as many main sessions lie before it as when it was recorded (through
+`session_task`)."""
 STARTS_OF_SESSIONS_SQL = (
     "SELECT w.task_id, r.created_at, r.session_id FROM (SELECT DISTINCT ON (s.task_id) s.task_id, s.created_at, s.id"
     " FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id) w"
     " LEFT JOIN LATERAL (SELECT r.created_at, r.session_id FROM hub.prompt_route_start r WHERE r.task_id = w.task_id"
-    " AND (r.created_at, r.session_id) <= (w.created_at, w.id) ORDER BY r.created_at DESC, r.session_id DESC LIMIT 1)"
-    " r ON true"
+    f" AND (r.created_at, r.session_id) <= (w.created_at, w.id){STILL_A_START}"
+    " ORDER BY r.created_at DESC, r.session_id DESC LIMIT 1) r ON true"
 )
 """For the main sessions asked for: per task the newest start of the routing (`hub.prompt_route_start`) that is not
-later than the oldest of them, NULL without one (`routing_of`)."""
+later than the oldest of them and is still a start (`STILL_A_START`), NULL without one (`routing_of`)."""
 STARTS_OF_TASKS_SQL = (
     "SELECT w.task_id, r.created_at, r.session_id FROM unnest(%s::uuid[]) AS w(task_id)"
     " LEFT JOIN LATERAL (SELECT r.created_at, r.session_id FROM hub.prompt_route_start r WHERE r.task_id = w.task_id"
-    " ORDER BY r.created_at DESC, r.session_id DESC LIMIT 1) r ON true"
+    f"{STILL_A_START} ORDER BY r.created_at DESC, r.session_id DESC LIMIT 1) r ON true"
 )
-"""Per task its newest start of the routing, NULL without one (`record_starts`)."""
+"""Per task its newest start of the routing that is still a start, NULL without one (`record_starts`)."""
+MARKS_SQL = (
+    "SELECT w.task_id::text, COALESCE((SELECT max(e.scope_seq) FROM hub.event e WHERE e.task_id = w.task_id"
+    " AND e.kind = 'prompt'), 0), ARRAY(SELECT s.id::text FROM hub.session s WHERE s.task_id = w.task_id"
+    " AND s.depth = 0 ORDER BY s.created_at, s.id) FROM unnest(%s::uuid[]) AS w(task_id)"
+)
+"""Per task what `record_starts` keeps with a start, read before the routing: the highest `scope_seq` of its prompt
+events and its main sessions in their order (module docstring, "Starts", checks 1 and 2)."""
+TRY_PROMPT_LOCK_SQL = "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))"
+"""The task's prompt lock (`agent_hub.tasks.service.PROMPT_LOCK`), tried and never waited for: `record_starts` runs
+under the task lock, which a follow-up takes after the prompt lock."""
 START_SQL = (
-    "INSERT INTO hub.prompt_route_start (session_id, task_id, created_at, recorded_at)"
-    " SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::timestamptz[], %s::timestamptz[]) ON CONFLICT DO NOTHING"
+    "INSERT INTO hub.prompt_route_start (session_id, task_id, created_at, seq_mark, sessions_before, recorded_at)"
+    " SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::timestamptz[], %s::bigint[], %s::int[], %s::timestamptz[])"
+    " ON CONFLICT DO NOTHING"
 )
 FOLLOWED_SQL = (
     "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session n ON n.task_id = s.task_id AND n.depth = 0"
@@ -439,27 +479,49 @@ def routing_of(connection: Connection, session_ids: Sequence[UUID | str]) -> dic
     return {item.session_id: item for _mains, routed in _tails(connection, starts).values() for item in routed}
 
 
+def _free(connection: Connection, task_ids: Sequence[UUID]) -> list[UUID]:
+    """The tasks whose prompt lock this transaction holds now or got (`TRY_PROMPT_LOCK_SQL`): no follow-up of theirs
+    is between its receive time and its commit, except in this transaction."""
+    from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415 - the tasks area imports this module
+
+    return [
+        task
+        for task in task_ids
+        if cast(tuple[bool], connection.execute(TRY_PROMPT_LOCK_SQL, (PROMPT_LOCK, str(task))).fetchone())[0]
+    ]
+
+
 def record_starts(connection: Connection, task_ids: Sequence[UUID | str], now: datetime) -> int:
-    """Store every new start of the routing of the tasks (module docstring, "Starts"): each main session whose
-    predecessor ended (`stopped`/`failed`) and hands it nothing (`hands_on`), found by routing the tasks from their
-    newest start on. Such a predecessor hands nothing on for good: its prompts and its next session are fixed, and
-    what can still change - a late refusal, a confirmed withdrawal - only removes prompts from its lists. A repeated
-    start changes nothing. The number of new starts."""
-    if not task_ids:
+    """Store every new start of the routing of the tasks (module docstring, "Starts"), the number stored.
+
+    A task whose prompt lock a follow-up holds is skipped (its prompt would make the start unusable at once; the job or
+    the next end stores it later). For the others, first their fingerprint (`MARKS_SQL`), then the routing from their
+    newest start that is still one: a main session is stored as a start when every main session from that start up to
+    its predecessor has ended (`stopped`/`failed`, check 3), its predecessor hands it nothing (`hands_on`), and it was
+    among the main sessions of the fingerprint, with that fingerprint (`seq_mark`, `sessions_before`: its position
+    there). A start recorded again with the same fingerprint changes nothing."""
+    tasks = _free(connection, [UUID(str(task)) for task in task_ids])
+    if not tasks:
         return 0
-    tasks = [UUID(str(task)) for task in task_ids]
+    marks = {
+        str(row[0]): (int(row[1]), {session: position for position, session in enumerate(row[2])})
+        for row in connection.execute(MARKS_SQL, (tasks,)).fetchall()
+    }
     tails = _tails(connection, _starts(connection.execute(STARTS_OF_TASKS_SQL, (tasks,)).fetchall()))
-    new: list[tuple[UUID, UUID, datetime]] = []
+    new: list[tuple[UUID, UUID, datetime, int, int]] = []
     for task, (mains, routed) in tails.items():
+        mark, positions = marks[task]
         for index, (main, item) in enumerate(zip(mains[:-1], routed, strict=False)):
+            if main.state not in ENDED:
+                break  # check 3: every session before a start has ended, so none after this one is a start
             follower = mains[index + 1]
-            if main.state in ENDED and not hands_on(main, item, follower):
-                new.append((UUID(follower.session_id), UUID(task), follower.created_at))
+            if follower.session_id in positions and not hands_on(main, item, follower):
+                before = positions[follower.session_id]
+                new.append((UUID(follower.session_id), UUID(task), follower.created_at, mark, before))
     if not new:
         return 0
-    connection.execute(
-        START_SQL, ([row[0] for row in new], [row[1] for row in new], [row[2] for row in new], [now] * len(new))
-    )
+    columns = list(zip(*new, strict=True))
+    connection.execute(START_SQL, (*[list(column) for column in columns], [now] * len(new)))
     return len(new)
 
 

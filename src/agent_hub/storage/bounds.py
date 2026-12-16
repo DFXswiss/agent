@@ -586,7 +586,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
         "prompt_route_start": (
             "record",
-            "at most one row per main session: a start of the prompt routing, append-only (ADR-1191)",
+            "a start of the prompt routing per main session, again only when its fingerprint no longer holds (a prompt"
+            " or session added before it), append-only (ADR-1191)",
         ),
         "operation_transition": ("record", "the state changes of an operation"),
         "access_observation": (

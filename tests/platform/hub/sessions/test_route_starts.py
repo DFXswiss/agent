@@ -196,8 +196,10 @@ def _starts(connection: psycopg.Connection[Any]) -> set[str]:
 
 def _late(rng: random.Random, admin: psycopg.Connection[Any], history: History, now: datetime) -> list[UUID]:
     """What can still reach the tasks after their starts were stored: refusals of ended sessions, confirmed and new
-    withdrawals, prompts and steps of the newest sessions, and for some tasks the end of the newest session and a new
-    main session after it (with the redelivery set before it, as the hub sets it). The tasks that got a new session."""
+    withdrawals, prompts committed late with a receive time in an earlier session's window, main sessions committed
+    late and ordered before newer ones, prompts and steps of the newest sessions, and for some tasks the end of the
+    newest session and a new main session after it (with the redelivery set before it, as the hub sets it). The tasks
+    that got a new session."""
     admin.execute("SET session_replication_role = replica")
     renewed: list[UUID] = []
     for task in history.tasks:
@@ -214,7 +216,27 @@ def _late(rng: random.Random, admin: psycopg.Connection[Any], history: History, 
                     " COALESCE(hub.prompt_withdrawal.withdrawn_at, EXCLUDED.withdrawn_at)",
                     (event, task, OWNER, now - timedelta(days=5), now),
                 )
-        newest = sessions[-1]
+        first, newest = sessions[0], sessions[-1]
+        span = max(1, int((newest["created"] - first["created"]).total_seconds()))
+        if rng.random() < 0.3:
+            # a prompt whose transaction read its receive time long before and commits only now (a follow-up of
+            # `POST /v1/events`, or one whose session came after its time was read): numbered after every stored one,
+            # received in an earlier session's window
+            history.events.append((task, uuid4(), first["created"] + timedelta(seconds=rng.randint(0, span))))
+        if rng.random() < 0.15 and len(sessions) > 1:
+            # a main session that commits only now, ordered before newer ones (its time read before theirs)
+            moment = first["created"] + timedelta(seconds=rng.randint(1, span))
+            late = uuid4()
+            history.sessions.insert(
+                history.sessions.index(first),
+                {"id": late, "task": task, "created": moment, "state": "stopped", "redeliver": None},
+            )
+            admin.execute(
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, 0, 'stopped', %s)",
+                (late, task, ORG, WG, OWNER, moment),
+            )
+            history.transitions.append((late, 1, "requested", None, moment))
         later = now + timedelta(minutes=rng.randint(1, 50))
         for _ in range(rng.randint(0, 3)):
             history.events.append((task, uuid4(), later))
@@ -336,17 +358,24 @@ def _backfill() -> str:
 def test_the_backfill_of_the_migration_stores_only_true_starts(
     migrated_db: HubDatabase, histories: tuple[random.Random, History]
 ) -> None:
-    _rng, history = histories
+    rng, history = histories
+    assert history.latest is not None
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
         owner.execute(_backfill())
     with migrated_db.connect(migrated_db.writer_role) as writer:
         backfilled = _starts(writer)
         assert backfilled, "the histories hold failed sessions without an attempt after them"
         assert _same(writer, history.tasks) == len(history.sessions)
-        prompts.record_starts(writer, history.tasks, _since(writer))
+        writer.rollback()
+    with migrated_db.admin() as admin:
+        # what an older hub still serving during the rollout, or any later writer, adds after the backfill
+        _late(rng, admin, history, history.latest + timedelta(hours=1))
+    with migrated_db.connect(migrated_db.writer_role) as writer:
+        assert _same(writer, history.tasks) == len(history.sessions)
+        assert prompts.record_starts(writer, history.tasks, _since(writer)) > 0
         writer.commit()
-        # the routing finds every start the backfill stored, and more
-        assert _starts(writer) > backfilled
+        assert _starts(writer) >= backfilled
+        assert _same(writer, history.tasks) == len(history.sessions)
 
 
 def test_the_backfill_names_the_reasons_of_the_attempts_that_take_over() -> None:
@@ -358,7 +387,12 @@ def test_the_backfill_names_the_reasons_of_the_attempts_that_take_over() -> None
 
 
 def _start_rows(desk: Desk, task: str) -> list[str]:
-    return [str(row[0]) for row in desk.rows("SELECT session_id FROM hub.prompt_route_start WHERE task_id = %s", task)]
+    return [
+        str(row[0])
+        for row in desk.rows(
+            "SELECT session_id FROM hub.prompt_route_start WHERE task_id = %s ORDER BY created_at, session_id", task
+        )
+    ]
 
 
 def test_the_hub_stores_a_start_after_an_end_that_hands_nothing_on(desk: Desk) -> None:
@@ -408,3 +442,172 @@ def test_an_end_while_the_next_session_exists_stores_the_start(desk: Desk) -> No
     desk.hub.clock.advance(1)
     desk.transition(first, "stopped")
     assert _start_rows(desk, task) == [second]
+
+
+# --- races: what commits after a start was recorded ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Scene:
+    """One task with main session `main` (created at `at`): prompt `first` delivered by a step, `later` pending."""
+
+    task: UUID
+    main: UUID
+    at: datetime
+    first: UUID
+    later: UUID | None
+
+
+def _scene(db: HubDatabase, *, pending: bool) -> Scene:
+    with db.admin() as admin:
+        at = _since(admin) + timedelta(days=1)
+        task, main, first = uuid4(), uuid4(), uuid4()
+        later = uuid4() if pending else None
+        history = History(tasks=[task])
+        history.sessions.append({"id": main, "task": task, "created": at, "state": "idle", "redeliver": None})
+        history.transitions += [(main, 1, "requested", None, at), (main, 2, "working", None, at + timedelta(seconds=2))]
+        history.events.append((task, first, at + timedelta(seconds=1)))
+        if later is not None:
+            history.events.append((task, later, at + timedelta(seconds=3)))
+        write(admin, history, 700_000)
+    return Scene(task, main, at, first, later)
+
+
+def _prompt(connection: psycopg.Connection[Any], task: UUID, moment: datetime) -> UUID:
+    """A prompt event of the task received at `moment`, numbered next in the workgroup's scope (in the caller's
+    transaction: the next number is taken while the transaction is open, as the scope head is held)."""
+    event = uuid4()
+    connection.execute(
+        "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, author_id, author_kind, kind,"
+        " ref, epoch, ts, lh, header_text, ct, sig, size, received_at) SELECT %s, COALESCE(max(scope_seq), 0) + 1,"
+        " %s, 'wg', %s, %s, %s, %s, 'user', 'prompt', 'r', 1, %s, 0, '', '', %s, 0, %s FROM hub.event"
+        " WHERE scope_id = %s",
+        (WG, event, ORG, WG, task, OWNER, moment, bytes(64), moment, WG),
+    )
+    return event
+
+
+def _successor(connection: psycopg.Connection[Any], scene: Scene, created: datetime, reason: str | None) -> UUID:
+    """What a path that holds only the task lock does (a device failure's successor, `failover.successor`): the main
+    session ends `failed` and the next one is created with the first transition's `reason`."""
+    following = uuid4()
+    connection.execute("UPDATE hub.session SET state = 'failed', ended_at = %s WHERE id = %s", (created, scene.main))
+    connection.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, 0, 'requested', %s)",
+        (following, scene.task, ORG, WG, OWNER, created),
+    )
+    connection.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+        " VALUES (%s, 1, 'requested', %s, %s, %s)",
+        (following, reason, created, created),
+    )
+    return following
+
+
+def _routed_alike(db: HubDatabase, scene: Scene, session: UUID) -> prompts.Routed:
+    with db.connect(db.writer_role) as writer:
+        full = prompts.routing(writer, [scene.task])[str(session)]
+        # the reader of the device state, `device_pending`, `device_holder` and `carry_over`
+        assert prompts.routing_of(writer, [session])[str(session)] == full
+        return full
+
+
+@pytest.mark.parametrize("locked", [True, False], ids=["follow-up", "events-route"])
+def test_a_prompt_committed_after_the_start_was_recorded_is_routed(migrated_db: HubDatabase, locked: bool) -> None:
+    """The order of the review of #1341: a follow-up stores its prompt at t_p and waits for the task lock; meanwhile a
+    path that holds only the task lock ends the main session and creates the successor of a device failure at t_p + 20
+    ms, which takes over what the ended session did not deliver; the follow-up commits after it. The prompt lies in
+    the ended session's window and goes to the successor. With the follow-up's prompt lock held (`add_prompt`) no start
+    is recorded; a prompt of `POST /v1/events`, which takes no lock of the task, lets a start be recorded, and the
+    reader does not use it (`prompts.STILL_A_START`, check 1). Either way the successor gets the prompt."""
+    from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415
+
+    scene = _scene(migrated_db, pending=False)
+    t_p = scene.at + timedelta(minutes=5)
+    with migrated_db.admin(autocommit=False) as follow_up, migrated_db.connect(migrated_db.writer_role) as hub:
+        if locked:
+            follow_up.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(scene.task)))
+        prompt = _prompt(follow_up, scene.task, t_p)
+        successor = _successor(hub, scene, t_p + timedelta(milliseconds=20), "device_failed")
+        assert prompts.record_starts(hub, [scene.task], t_p) == (0 if locked else 1)
+        hub.commit()
+        follow_up.commit()
+    routed = _routed_alike(migrated_db, scene, successor)
+    assert [item.event_id for item in routed.pending] == [str(prompt)]
+    with migrated_db.connect(migrated_db.writer_role) as writer:
+        # the ended session hands the prompt on, so the successor is no start; nothing new is stored
+        assert prompts.record_starts(writer, [scene.task], t_p) == 0
+
+
+def test_a_main_session_committed_after_the_start_was_recorded_is_routed(migrated_db: HubDatabase) -> None:
+    """A start after a failed session whose successor takes nothing over; then a main session ordered between them
+    commits (its time was read before): an attempt that takes over the failed session's pending prompt and, ended
+    `stopped`, hands it to the start. The reader does not use the start any more (`prompts.STILL_A_START`, check 2)."""
+    scene = _scene(migrated_db, pending=True)
+    assert scene.later is not None
+    created = scene.at + timedelta(minutes=5)
+    with migrated_db.connect(migrated_db.writer_role) as hub:
+        start = _successor(hub, scene, created, None)
+        assert prompts.record_starts(hub, [scene.task], created) == 1
+        hub.commit()
+    assert _routed_alike(migrated_db, scene, start).pending == ()
+    with migrated_db.admin() as late:
+        between = uuid4()
+        moment = created - timedelta(minutes=1)
+        late.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, 0, 'stopped', %s)",
+            (between, scene.task, ORG, WG, OWNER, moment),
+        )
+        late.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+            " VALUES (%s, 1, 'requested', 'device_failed', %s, %s)",
+            (between, moment, moment),
+        )
+    routed = _routed_alike(migrated_db, scene, start)
+    assert [item.event_id for item in routed.pending] == [str(scene.later)]
+
+
+def test_no_start_after_a_main_session_that_has_not_ended(migrated_db: HubDatabase) -> None:
+    """Check 3: an earlier main session that has not ended (here `idle`, holding an undelivered prompt it hands on to
+    nobody) may still end `stopping` and hand that prompt on through the ended sessions after it; so no session after
+    it is recorded as a start, and the routing stays alike after it ends."""
+    with migrated_db.admin() as admin:
+        at = _since(admin) + timedelta(days=1)
+        task, idle, ended, newest, prompt = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+        history = History(tasks=[task])
+        for session, state, offset in ((idle, "idle", 0), (ended, "stopped", 10), (newest, "idle", 20)):
+            created = at + timedelta(minutes=offset)
+            row = {"id": session, "task": task, "created": created, "state": state, "redeliver": None}
+            history.sessions.append(row)
+            history.transitions.append((session, 1, "requested", None, created))
+        history.events.append((task, prompt, at + timedelta(minutes=1)))
+        write(admin, history, 800_000)
+    with migrated_db.connect(migrated_db.writer_role) as hub:
+        assert prompts.record_starts(hub, [task], at + timedelta(minutes=30)) == 0
+        hub.commit()
+    with migrated_db.admin() as admin:
+        admin.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", (idle,))
+    scene = Scene(task, idle, at, prompt, None)
+    assert [item.event_id for item in _routed_alike(migrated_db, scene, newest).pending] == [str(prompt)]
+
+
+def test_a_start_whose_prompt_lock_is_held_is_stored_later(migrated_db: HubDatabase) -> None:
+    """A follow-up of another transaction holds the task's prompt lock: `record_starts` skips the task without waiting
+    for it; once the lock is free (the follow-up rolled back) the next record stores the start."""
+    from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415
+
+    scene = _scene(migrated_db, pending=False)
+    created = scene.at + timedelta(minutes=5)
+    with migrated_db.connect(migrated_db.writer_role) as hub:
+        start = _successor(hub, scene, created, None)
+        hub.commit()
+        with migrated_db.admin(autocommit=False) as follow_up:
+            follow_up.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(scene.task)))
+            assert prompts.record_starts(hub, [scene.task], created) == 0
+            hub.commit()
+            follow_up.rollback()
+        assert prompts.record_starts(hub, [scene.task], created) == 1
+        hub.commit()
+    assert _routed_alike(migrated_db, scene, start).pending == ()
