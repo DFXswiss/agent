@@ -63,7 +63,7 @@
         },
         "ci": {
           "type": "boolean",
-          "description": "true: add ci, the task's newest runs of the platform's own CI checks with state, exit code and the failure tail of each red check"
+          "description": "true: add ci, one page of the task's ci.check events of the platform's own CI checks, newest first, each with its run, state, exit code and the failure tail of a red check, and next_before for the older ones"
         },
         "ci_check": {
           "type": "string",
