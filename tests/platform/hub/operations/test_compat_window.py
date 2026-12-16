@@ -90,6 +90,10 @@ CARRIER = {
     "child_model": "subagent.request",
     "mac_booking": "mac.request",
     "review_once": "github.comment",
+    # ADR-538 section 4b point 1: a credential operation is executed by the session's device without the hand-over
+    "handover": "github.commit",
+    "boot_key": "github.commit",
+    "boot_sig": "github.commit",
 }
 """For every `OPTIONAL` and `GATED` field, a type whose registration carries it."""
 WINDOW = sorted(name for name, fact in compat.FACTS.items() if fact.when_missing in (compat.OPTIONAL, compat.GATED))

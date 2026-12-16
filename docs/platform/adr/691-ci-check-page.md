@@ -35,6 +35,7 @@ every capture failed (`runner.ci capture_failed`).
    session that bears the check; `ref` = the run, one head as the CI controller follows it (`Head.run`, a UUIDv7 drawn
    anew for every head the controller accepts).
    Never the command, its environment or a line of output.
+   Clarified 2026-12-16 (owner decision, [ADR-080](080-test-runs-as-operations.md) clarification): the final event of a check that ended `failed`, `timed_out` or `error` also carries `tail`, the last 8 KiB of its output with secrets masked by the runner; never the command or its environment.
    Like every
    event it is sealed with the workgroup key and signed by the device; the hub sees its header only, as for every
    event (`04-crypto.md` §7 is unchanged: the pull request number, commit and check name stay inside the ciphertext).

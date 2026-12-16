@@ -1,0 +1,13 @@
+{
+  "owner_id": "0193000a-0000-7000-8000-00000000000a",
+  "family": "claude",
+  "windows": [
+    {
+      "window": "five_hour",
+      "used_percent": 42,
+      "resets_at": null,
+      "severity": null
+    }
+  ],
+  "fetched_at": "2026-12-16T12:00:00.000Z"
+}

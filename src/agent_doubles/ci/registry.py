@@ -15,7 +15,8 @@ realm="<realm>",service="<service>",scope="repository:<image>:pull,push"` (`erro
 lacks the action):
 
 - `GET /v2/`: `401` with the realm and service (no scope) without a valid token, else `200 {}`;
-- `HEAD /v2/<image>/blobs/<digest>`: `200` with its length when the blob exists, else `404`;
+- `HEAD` and `GET /v2/<image>/blobs/<digest>`: `200` with its length (and the content for `GET`) when the blob
+  exists, else `404`;
 - `POST /v2/<image>/blobs/uploads/`: `202` with `Location` `https://<host>/v2/<image>/blobs/uploads/<id>?_state=<id>`
   as Docker Hub answers (only the path with `relative_location`);
 - `PUT <location>&digest=<digest>`: the body must have that SHA-256 (`400 DIGEST_INVALID`), `201` with the blob's
@@ -212,14 +213,15 @@ class Registry:
                 return self._put_manifest(image, match.group(2), headers, body)
             if pattern is MANIFEST and method in ("GET", "HEAD"):
                 return self._get_manifest(method, image, match.group(2))
-            if pattern is BLOB and method == "HEAD":
+            if pattern is BLOB and method in ("HEAD", "GET"):
                 fault = self._fault("blob")
                 if fault is not None:
                     return fault
                 blob = self.blobs.get((image, match.group(2)))
                 if blob is None:
                     return self._json(404, {"errors": [{"code": "BLOB_UNKNOWN"}]})
-                return 200, {"content-length": str(len(blob)), "docker-content-digest": match.group(2)}, b""
+                answer = {"content-length": str(len(blob)), "docker-content-digest": match.group(2)}
+                return 200, answer, b"" if method == "HEAD" else blob
             if pattern is UPLOADS and method == "POST":
                 fault = self._fault("upload")
                 if fault is not None:

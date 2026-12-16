@@ -3,7 +3,8 @@
 
 `{"api": 1, "tasks": {task_id: [{mode, version, chosen_by, way, changed_at, driver}]}}`: the modes that are on for
 every task with a session placed on the device that has not ended, in a workgroup the device is assigned to, each
-with the driver state last reported (`driver`, null before the first report). The runner gives the session the brief
+with the driver state last reported (`driver`, null before the first report, and always null for a mode without a
+device driver, whose state the hub keeps for itself, `catalog.driven`). The runner gives the session the brief
 of each mode and runs its drivers; a device that takes a task over goes on from the reported state (ADR-087). A task
 without a mode is not listed. The section's presence tells a runner that this hub knows modes.
 """
@@ -15,6 +16,7 @@ from typing import Any
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.modes import catalog
 
 API = 1
 
@@ -37,7 +39,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
                 "chosen_by": str(chosen_by),
                 "way": way,
                 "changed_at": format_time(changed_at),
-                "driver": driver,
+                # a mode the hub runs itself keeps its state at the hub (ADR-1417): the device gets none
+                "driver": driver if catalog.driven(mode) else None,
             }
         )
     return {"task_modes": {"api": API, "tasks": tasks}}

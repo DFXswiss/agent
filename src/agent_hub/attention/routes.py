@@ -26,6 +26,7 @@ from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
+from agent_hub.features import MULTI_AGENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -124,7 +125,12 @@ def _summary_across(context: HubContext, user: UUID, since: datetime | None) -> 
         found = read.summary_across(connection, user, since, now)
         # the subscriptions that ask their owner to act, counted from the database (owner rule 2026-12-10)
         platform = platform_state(connection, context.config.platform_root_key)
-        return {**found, "subscription_requests": owner_requests(connection, user, platform, now)}
+        # with the switch `multi_agent` on also the caller's own subscription login of the second agent program
+        programs = context.config.features.enabled(MULTI_AGENT)
+        return {
+            **found,
+            "subscription_requests": owner_requests(connection, user, platform, now, programs=programs),
+        }
 
 
 @router.get("/v1/me/attention/summary", auth="browser", right="user", read_resource="me.attention.summary")

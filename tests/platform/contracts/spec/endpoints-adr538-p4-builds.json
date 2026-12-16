@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints added by ADR-538 section 4c (step P4, question Q3, part B): the central executor's reports of the steps of a central image build and the runner device's reports of the build placed on it (03-api.md section 6.1).",
+  "rights": [
+    "device:session"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/central-builds/steps",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-builds/reports",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

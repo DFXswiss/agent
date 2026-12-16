@@ -45,6 +45,7 @@ their vectors: [key model](../key-model.md)** (§11).
 - Item: Body JSON
   - Rule: Plaintext inside ciphertext (event bodies, credential bodies, request bodies): UTF-8 JSON with sorted keys and no whitespace, non-ASCII allowed (`ensure_ascii=False`).
     Only *canonical JSON* is used for anything signed or used as AAD/info in clear.
+    A parser refuses invalid UTF-8, repeated keys, NaN/Infinity and any value nested deeper than 64 levels below the root with `header_invalid` in all three implementations (`parse_json`, `parseJson`, #1367); the guest's handover refuses such an opened plaintext (`parse`) and such a params body before sealing (`seal_item`) as `request_invalid` at its pointer.
 - Item: Signed ciphertext
   - Rule: Every signature that covers a ciphertext covers the **raw** ciphertext bytes (b64u-decoded), never the b64u text.
 - Item: IDs
@@ -1374,6 +1375,9 @@ The guest's part is built with the guest change `ADR-538-P4-transfer` (`agent_gu
   The sender draws a data key `K` of 32 random bytes for one transfer and never uses it for another.
   `header = {"bytes", "direction", "kind", "operation_id", "parts", "session_id", "sha256", "v": 1}`: `direction` `down` (executor to guest) or `up` (guest to executor), `kind` as below, `bytes` and `sha256` (b64u) of the whole plaintext, `parts` its number of parts.
   `kind` is one of `checkout`, `bundle`, `merge_base`, `keeper_import`, `result` (`down`; `result` the whole body above, at most 64 MiB) or `commit_snapshot`, `workspace_listing`, `keeper_export` (`up`), and `gitstate` in both directions (a git metadata item of §4.15g upwards, a git metadata answer downwards, each above 256 KiB).
+  The image builds of ADR-538 §4c point 4 add `ci_head` (`down`): the tarball of a branch head, at most 512 MiB, the key item of `K` sealed to the device key of the device the hub placed the build on, each part signed by the executor with `archive-channel`.
+  They add `ci_image` (`up`): the OCI image archive, at most 64 GiB (the largest `max_bytes` of a build rule), the key item sealed to the executor's device key, each request signed by the device.
+  In the headers of both the build ID takes the place of `operation_id` and the device of the build's placement that of `session_id` (`agent_runner.central.builds.build_header`).
   `commit_snapshot` is the plain tar of the one snapshot of a `github.commit` with its modes, `workspace_listing` the export of a `github.merge_base` as canonical lines `path\0blob\0mode` without content, `keeper_export` the plain tar of the keeper's export (ADR-538 §4b points 5 and 7; the keeper's kinds are used only if ADR-1316 D-4 gives its merge commit to the central executor).
   `K` is sealed once to each recipient: the single-shot HPKE seal of §1 to the boot key (`down`), to the device `kem` of the session's runner (`down`, kind `gitstate`), or to the device `kem` of the central executor the hub named for the operation or the keeper's round (`up`, §4.15g), `info = P‖"transfer-key\0"‖canonical(header + {"recipient"})`, empty AAD, body `K`.
   `recipient` is `"boot"` for the guest, the device ID of the session's runner for a downward `gitstate`, and the device ID of the central executor for `up` and for the executor's own copy of a key.
@@ -2266,7 +2270,8 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 
 - Attacker: Passive hub operator / database theft
   - Protection: All content encrypted; codes, PRF, scope keys never reach the hub
-  - Residual risk: Metadata of §7; traffic analysis; from attestation and slot uploads a likely guess which users have no recovery code (ADR-055)
+  - Residual risk: Metadata of §7; traffic analysis; from attestation and slot uploads a likely guess which users have no recovery code (ADR-055).
+    This row holds for the hub application and its database; an operator who controls the hub host also reaches the central executor that runs there since 2026-12-16 (D-538-2 as changed, ADR-538 §8 "Compromised hub host").
 - Attacker: Active hub: inject member, swap keys, forge wraps, forge events
   - Protection: Clients verify log against founder key; `inv_sig` binds invitee keys to the code; wrap info binds recipient/epoch/scope; wraps and events signed; a platform device's own join (ADR-471) needs that device's certified key, and its device is excluded wherever the verifier's platform log gives the org no platform access
   - Residual risk: Withholding data; storing an honest platform device's join in an org without platform access (the device is excluded there, gets no key and is unassigned by the next admin batch with the rotation of R; it joins again only once the org has platform access); serving an old log (L9 detects rollback per client; cross-client fork detection via `lh`);
@@ -2322,7 +2327,8 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 - Attacker: Full root on the hub device: database **and** `AGENT_HUB_OPAQUE_SETUP` (ADR-563 §13)
   - Protection: one Argon2id run (64 MiB, 3 passes, 4 lanes) per guess and account; the strength minimum of ADR-563 §8; passkey (PRF) and access-key slots cannot be guessed
   - Residual risk: offline guessing of a weak password or passphrase is not prevented by any software-only scheme; strong ones hold.
-    The credential records of every user are readable by whoever controls a certified platform device (platform key, ADR-470): the named exception AUTH-X1 (ADR-563 §12)
+    The credential records of every user are readable by whoever controls a certified platform device (platform key, ADR-470): the named exception AUTH-X1 (ADR-563 §12).
+    Once the central executor runs on the hub host (D-538-2 as changed on 2026-12-16), full root on the hub device also reaches the central executor's keys and every credential and organization key they open (ADR-538 §8 "Compromised hub host").
 - Attacker: Email takeover, server-side reset, a method added by the hub (ADR-563)
   - Protection: a handle opens nothing and is no recovery path; no reset endpoint; every new method or slot needs `method_sig` of the identity (§4.18)
   - Residual risk: denial: a hub can delete records and slots, or withhold the verification mail

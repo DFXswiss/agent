@@ -18,7 +18,9 @@ tool's.
   (`categories`, with `free_again` and `not_recovering`: per reason `reason`, `count` and, from a hub that names them,
   `subscriptions` - each `id` (the hub's key) and `name` as in `accounts`, and `next`, the command that logs it in
   again, exactly when its entry of `subscriptions list` has that command as `next` (`login_command`); none for one the
-  platform renews, the primary record, a token file or a shared one), with
+  platform renews, the primary record, a token file or a shared one; `preview_lines`: every line of the category's
+  preview, one per provider, each with its own `free_again` and `not_recovering` - with several lines the category's
+  two lists hold every line's items, each with its `provider`, and its line names each provider, `_per_line`), with
   every subscription: its net free figure, usable or not and when
   (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is left for Fable (the
   switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only, nothing is left out):
@@ -80,11 +82,15 @@ ROUTE = "/v1/me/subscriptions/summary"
 OPERATOR = "operator"
 SHARED = "shared"
 """The source of a subscription of another owner the user's sessions may use (ADR-703)."""
+PROGRAM = "program"
+"""The source of the user's own subscription login of the second agent program (while the hub has `multi_agent` on)."""
 SORTS = ("name", "least-free", "usable-again")
 """The choices of "Sorted by" (2026-12-04), the page's default first."""
 HUB_ORDER = {"least-free": "least_free", "usable-again": "usable_again"}
 CATEGORY_NAMES = {"workspace": "DFX Workspace", "view": "View only"}
-PROVIDER_NAMES = {"claude": "Claude"}
+PROVIDER_NAMES = {"claude": "Claude", "openai": "ChatGPT"}
+"""A provider by ID: its name (`PROVIDERS` of `web/src/core/subscriptions/subscriptions.ts`); unknown IDs name
+themselves."""
 RANGES = {
     "1h": (3_600, 300),
     "5h": (18_000, 300),
@@ -174,11 +180,16 @@ def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def _name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
     """The name of a subscription as the page names it: a token file by its label, a record by its name, one that does
     not verify never by what it claims, one of another owner (ADR-703) by its label of `subscriptions list`, never
-    by its owner."""
+    by its owner, the user's own login of the second agent program by its provider (its record is sealed under the
+    owner's `CK` like the first program's, and `subscriptions list` does not open it; `rowName` of the page)."""
     if item["source"] == "operator":
         return str(item["key"]).removeprefix("operator:")
     if item["source"] == SHARED:
         return shared_label(str(item["key"]))
+    if item["source"] == PROGRAM:
+        if item["verdict"] == "unverifiable":
+            return "not verifiable"
+        return f"Your {PROVIDER_NAMES.get(item['provider'], item['provider'])} subscription"
     entry = entries.get(item["key"], {})
     if item["verdict"] == "unverifiable" or entry.get("status") == "unverifiable":
         return "not verifiable"
@@ -243,9 +254,11 @@ def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[s
     }
 
 
-def _milestones(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
-    lines = variant.get("preview", {}).get("lines", [])
-    return next((line["milestones"] or [] for line in lines if line["category"] == category), [])
+def _preview_lines(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
+    """Every line of the hub's preview of a category, in the hub's order: one per provider (the first program's and,
+    while the hub has `multi_agent` on, the second agent program's own login)."""
+    lines: list[dict[str, Any]] = variant.get("preview", {}).get("lines", [])
+    return [line for line in lines if line["category"] == category]
 
 
 Json = dict[str, Any]
@@ -257,10 +270,28 @@ HELD_TEXTS: dict[str, tuple[str, str | None]] = {
 the action it needs, if any."""
 
 
-def _held(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
-    """The subscriptions of a category that do not recover without an action, per reason (an older hub: none)."""
-    lines = variant.get("preview", {}).get("lines", [])
-    return next((line.get("held", []) for line in lines if line["category"] == category), [])
+def _preview_line(
+    line: dict[str, Any], items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """One line of the preview of a category as `summary` shows it: its provider and the provider's name (`_line`),
+    when it is free again (the hub's milestones, none without a figure or from an older hub) and the subscriptions that
+    do not recover without an action (`_not_recovering` of the hub's `held`; an older hub: none)."""
+    return {
+        "provider": line["provider"],
+        "name": _line(line)["name"],
+        "free_again": line.get("milestones") or [],
+        "not_recovering": _not_recovering(line.get("held", []), items, entries),
+    }
+
+
+def _per_line(lines: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
+    """`free_again` or `not_recovering` of a category: the one line's as it is, or - a category with a line per provider
+    (the second agent program's own login while the hub has `multi_agent` on) - every line's items in the hub's order,
+    each with its `provider`, so none of them is missing and none stands for the whole category."""
+    if len(lines) == 1:
+        found: list[dict[str, Any]] = lines[0][field]
+        return found
+    return [{**item, "provider": line["provider"]} for line in lines for item in line[field]]
 
 
 def login_command(record_id: str) -> str:
@@ -342,11 +373,31 @@ def _held_text(item: dict[str, Any]) -> str:
     return f"{item['count']} {text}" + (f" ({': '.join(details)})" if details else "")
 
 
+def _preview_parts(milestones: list[dict[str, Any]], held: list[dict[str, Any]] | None, prefix: str = "") -> list[str]:
+    """When a line is free again and what of it does not recover without an action, as the line of a category says
+    it; `prefix` names the provider of the line ("ChatGPT: ") when its category has several lines."""
+    parts = []
+    reached = [f"{item['mark']}% at {item['at']}" for item in milestones if item["at"] is not None]
+    if reached:
+        parts.append(f"{prefix}free again without further use: " + ", ".join(reached))
+    if held:
+        parts.append(
+            f"{prefix}not recovering without an action (left out of the preview): "
+            + ", ".join(_held_text(item) for item in held)
+        )
+    return parts
+
+
 def _sentence(
-    section: dict[str, Any], milestones: list[dict[str, Any]], held: list[dict[str, Any]] | None = None
+    section: dict[str, Any],
+    milestones: list[dict[str, Any]],
+    held: list[dict[str, Any]] | None = None,
+    lines: list[dict[str, Any]] | None = None,
 ) -> str:
     """The line of a category: the figures as the page shows them, and per reason of `held` the subscriptions behind it
-    by name (`_held_text`, the tool's own: the page's sentence gives the count per reason)."""
+    by name (`_held_text`, the tool's own: the page's sentence gives the count per reason). With `lines` (the lines of
+    a category that has one per provider, `_preview_line`) the milestones and `held` of each line follow, each named by
+    its provider, in place of `milestones` and `held`."""
     count = len(section["subscriptions"])
     parts = [f"{count} subscription{'s' if count != 1 else ''}"]
     if section["counted"] > 0:
@@ -357,14 +408,11 @@ def _sentence(
         parts.append(f"next release {section['next_release']}")
     if section["unverifiable"] > 0:
         parts.append(f"{section['unverifiable']} not verifiable")
-    reached = [f"{item['mark']}% at {item['at']}" for item in milestones if item["at"] is not None]
-    if reached:
-        parts.append("free again without further use: " + ", ".join(reached))
-    if held:
-        parts.append(
-            "not recovering without an action (left out of the preview): "
-            + ", ".join(_held_text(item) for item in held)
-        )
+    if lines is None:
+        parts += _preview_parts(milestones, held)
+    else:
+        for line in lines:
+            parts += _preview_parts(line["free_again"], line["not_recovering"], f"{line['name']}: ")
     return f"{CATEGORY_NAMES.get(section['category'], section['category'])}: " + ", ".join(parts)
 
 
@@ -377,13 +425,14 @@ def overview(answer: dict[str, Any], entries: list[dict[str, Any]], *, fable: bo
     for section in variant["sections"]:
         keys = _order([part["key"] for part in section["subscriptions"]], variant, sort, by_id)
         headline = section["headline"]
-        milestones = _milestones(variant, section["category"])
-        held = _not_recovering(_held(variant, section["category"]), items, by_id)
+        # every line of the category's preview, one per provider: none is left out, none stands for the category
+        lines = [_preview_line(line, items, by_id) for line in _preview_lines(variant, section["category"])]
+        milestones, held = _per_line(lines, "free_again"), _per_line(lines, "not_recovering")
         categories.append(
             {
                 "category": section["category"],
                 "name": CATEGORY_NAMES.get(section["category"], section["category"]),
-                "line": _sentence(section, milestones, held),
+                "line": _sentence(section, milestones, held, lines if len(lines) > 1 else None),
                 "subscriptions": len(section["subscriptions"]),
                 "usable": section["usable"],
                 "counted": section["counted"],
@@ -394,6 +443,7 @@ def overview(answer: dict[str, Any], entries: list[dict[str, Any]], *, fable: bo
                 "unverifiable": section["unverifiable"],
                 "free_again": milestones,
                 "not_recovering": held,
+                "preview_lines": lines,
                 "accounts": [_account(items[key], by_id) for key in keys],
             }
         )

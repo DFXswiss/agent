@@ -1131,6 +1131,21 @@ finds something new.
    `monitor.mute`.
    Then end your turn; the platform wakes you again.
 
+## Working mode: coordinator
+
+A person chose that the platform runs the pull-request process of this task (ADR-1417): the hub decides every step -
+the reviews, the CI, the conflicts, the closing comment and Ready - and you write the code.
+
+1. Open the draft pull request as section "A task that changes a repository" says and do the work of the instruction.
+   Then end your turn; never start the reviews, wait for checks or decide what comes next yourself.
+2. The platform then gives you one job at a time as a prompt of the platform (not a person) that starts with
+   `Platform job` and names the pull request, the head and the job's steps: start a review run, fix review findings,
+   fix red checks, resolve a conflict, post the closing comment, or ask the person.
+   Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
+3. Never merge, close or replace the pull request, and never open a second one for the same change.
+4. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above
+   apply again.
+
 ## Process analysis
 
 When the context of this session says that it is the process analysis of its task, you analyse how this workgroup

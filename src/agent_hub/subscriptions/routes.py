@@ -18,6 +18,8 @@
 While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
 `agent_hub.urgency.store.summary_holds`), read in the route's transaction from the database at the request; switched
 off the field is absent and the rule is not asked.
+While the switch `multi_agent` is on, the summary also has a row of the caller's own subscription login of the second
+agent program (`summary.program_rows`); switched off it is not read.
 
 A browser write is signed by the caller's identity or the caller's own-identity agent (ADR-082 section 9.5) and sealed
 under the caller's current `CK` epoch (`agent_hub.credentials.records.put_identity` with kind `claude_subscription`): a
@@ -65,7 +67,7 @@ from agent_hub.credentials.eligibility import holds, is_eligible
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.features import URGENCY_QUOTA_PAUSE, WORKSPACE_USAGE
+from agent_hub.features import MULTI_AGENT, URGENCY_QUOTA_PAUSE, WORKSPACE_USAGE
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.models import occasions
@@ -275,11 +277,12 @@ async def get_subscriptions_summary(
     }
     query = summary.checked(params, now)
     held = context.config.features.enabled(URGENCY_QUOTA_PAUSE)
+    programs = context.config.features.enabled(MULTI_AGENT)
 
     def work(connection: Any) -> tuple[summary.Inputs, dict[str, Any] | None]:
         platform = platform_state(connection, context.config.platform_root_key)
         holds = urgency.summary_holds(connection, user, now) if held else None
-        return summary.read(connection, user, query, platform, now), holds
+        return summary.read(connection, user, query, platform, now, programs=programs), holds
 
     # the reads in the transaction; the computation (the course of up to 400 steps) and its encoding after it, off the
     # event loop

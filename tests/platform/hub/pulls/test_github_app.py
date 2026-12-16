@@ -553,12 +553,16 @@ def test_the_rate_limit_is_read_from_the_answer(app: GitHubApp, github: GitHub) 
         "/graphql",
         httpx.Response(
             200,
-            headers={"x-ratelimit-remaining": "4000", "x-ratelimit-reset": str(int(NOW) + 100)},
+            headers={
+                "x-ratelimit-remaining": "4000",
+                "x-ratelimit-reset": str(int(NOW) + 100),
+                "x-ratelimit-limit": "5000",
+            },
             json={"data": rate(950, iso(NOW + 1200))},
         ),
     )
     query(app)
-    assert (app.guard.remaining, app.guard.reset_at) == (950, NOW + 1200)
+    assert (app.guard.remaining, app.guard.reset_at, app.guard.limit) == (950, NOW + 1200, 5000)
     assert app.status() == {"reader": "ok", "reconcile_seconds": 300}
 
 

@@ -22,7 +22,7 @@ from decimal import Decimal
 from typing import Any
 
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, HubConfig
-from agent_hub.features import OFF, Switches
+from agent_hub.features import MULTI_AGENT, OFF, Switches
 
 _lock = threading.Lock()
 _state: dict[str, Any] = {}
@@ -71,3 +71,11 @@ def features() -> Switches:
     a `quota` item of an owner of the second program's login alone is refused until the switches are known."""
     found: Switches = _state.get("features", OFF)
     return found
+
+
+def family_ignored(family: str | None) -> bool:
+    """A `quota` item of the second program's login (`family`) is ignored while `multi_agent` is off in the bound
+    switches (condition 3 of the owner decision of 2026-12-14): the one predicate of the usage area's handler
+    (`agent_hub.usage.outbox.handle_quota`, nothing stored) and of the models area's (`agent_hub.models.outbox.
+    quota_read`, no limit ended and no decision left), so the two cannot drift apart."""
+    return family is not None and not features().enabled(MULTI_AGENT)

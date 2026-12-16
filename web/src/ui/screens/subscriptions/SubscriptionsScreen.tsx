@@ -111,7 +111,8 @@ function useSubscriptionsPage(rangeId: string | null) {
   const [round, setRound] = useState(0);
   const onLogin = useCallback<OnLogin>(
     (row) => {
-      if (row.primary) {
+      // the own subscription and the second agent program's login log in on "Model access" (`loginPath`)
+      if (row.primary || row.source === 'program') {
         void navigate(loginPath(row));
       } else {
         setLoginKey(row.key);

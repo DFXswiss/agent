@@ -150,6 +150,42 @@ def test_the_command_reads_the_change_against_the_target_branch(
     assert PLAN.main(["measured", "extra"], env, root) == 2
 
 
+def test_the_plan_fails_for_a_test_file_without_measured_seconds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A test file the shard table lacks, or a file with a test marked `timing` the timing table lacks, would be dealt
+    out at the plugin's default of 12 s (run 49758868584: part 2 of `timing` and shard 7 ran out of their 9 minutes):
+    the plan names each with its table and fails."""
+    root = tmp_path / "tests/platform"
+    (root / "hub").mkdir(parents=True)
+    (root / "test_known.py").write_text("def test_a(): ...\n")
+    (root / "test_new.py").write_text("def test_b(): ...\n")
+    (root / "hub/test_slow.py").write_text("@pytest.mark.timing\ndef test_c(): ...\n")
+    shards = {"files": {"test_known.py": 3, "hub/test_slow.py": 40}}
+    (root / "shard_seconds.json").write_text(json.dumps(shards), encoding="utf-8")
+    (root / "timing_seconds.json").write_text(json.dumps({"files": {}}), encoding="utf-8")
+    push = {"EVENT": "push", "BASE_REF": ""}
+    assert PLAN.main(["platform"], push, tmp_path) == 1
+    out, err = capsys.readouterr()
+    assert out == ""  # no matrix from a guessed figure
+    tail = ": no measured seconds; add its entry before the plan deals it out"
+    assert err.splitlines() == [
+        f"tests/platform/test_new.py (shard_seconds.json){tail}",
+        f"tests/platform/hub/test_slow.py (timing_seconds.json){tail}",
+    ]
+    # with both entries the plan deals every file out by its measured seconds
+    (root / "shard_seconds.json").write_text(json.dumps({"files": {**shards["files"], "test_new.py": 2}}))
+    (root / "timing_seconds.json").write_text(json.dumps({"files": {"hub/test_slow.py": 30}}), encoding="utf-8")
+    assert PLAN.main(["platform"], push, tmp_path) == 0
+    assert "timing_count=1\n" in capsys.readouterr().out
+
+
+def test_the_committed_tables_name_every_test_file_of_the_plan() -> None:
+    """Every test file of `tests/platform` has its measured worker-seconds, every file with a test marked `timing` its
+    measured seconds: the whole suite's plan deals nothing out on a guessed figure."""
+    assert PLAN.affected_tests.unmeasured(REPO_ROOT, [PLAN.affected_tests.TESTS]) == []
+
+
 def _coverage_of(root: Path, *modules: str) -> None:
     """Combined coverage data at `root/.coverage` that measured `modules` (paths below `root`), and nothing else."""
     data = CoverageData(basename=str(root / ".coverage"))
