@@ -15,6 +15,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
@@ -226,6 +227,45 @@ def test_reclaim_skips_a_busy_table(migrated_db: HubDatabase) -> None:
     finally:
         release.set()
         thread.join(20)
+
+
+def test_reclaim_skips_no_table_for_the_databases_frozen_id_step(migrated_db: HubDatabase) -> None:
+    """The database-wide step after a table's `VACUUM` waits for whoever holds the database's row of `pg_database`
+    (an autovacuum worker updating it, here a `GRANT ON DATABASE` in an open transaction): a table that is not busy is
+    vacuumed and reported, the step's lock timeout is reported on its own and skips no table (`reclaim`'s module
+    docstring). Red before 2026-12-16: `context_chunk` was reported `skipped`, as in the busy-table test's flake."""
+    holding, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with migrated_db.connect(migrated_db.owner_role) as connection, connection.transaction():
+            connection.execute(
+                sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                    sql.Identifier(migrated_db.name), sql.Identifier(migrated_db.writer_role)
+                )
+            )
+            holding.set()
+            release.wait(20)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    try:
+        assert holding.wait(20)
+        out = io.StringIO()
+        with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
+            skipped = reclaim.reclaim(connection, out, tables=("context_chunk",), lock_timeout_ms=100)
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert skipped == 0, lines
+        assert [line.get("table") for line in lines] == ["context_chunk", None]
+        assert "after" in lines[0]
+        assert lines[1] == {"step": "database_stats", "skipped": "lock_timeout"}
+    finally:
+        release.set()
+        thread.join(20)
+    # without the holder the step runs and prints nothing of its own
+    out = io.StringIO()
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
+        assert reclaim.reclaim(connection, out, tables=("context_chunk",), lock_timeout_ms=100) == 0
+    assert [json.loads(line)["table"] for line in out.getvalue().splitlines()] == ["context_chunk"]
 
 
 def test_reclaim_reports_a_missing_table(migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]) -> None:

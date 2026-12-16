@@ -25,6 +25,17 @@ cleanup the tables stop growing at once; the files keep their size until a table
 It runs as the database owner (`AGENT_HUB_OWNER_DATABASE`, like `agent-hub migrate`): only the owner may vacuum the
 hub's tables. One JSON line per table on stdout: `{"table", "before", "after", "seconds"}` or `{"table", "skipped":
 "lock_timeout"}`.
+
+**The database's frozen-ID bookkeeping is a step of its own.** A plain `VACUUM` of a table ends with a database-wide
+step after the table's work is committed: it updates the database's oldest unfrozen transaction (`datfrozenxid`, its
+row of `pg_database`) under the database's frozen-ID lock. That step waits for any other session that does the same at
+that moment - above all an autovacuum worker, which holds the lock while it waits for the database's row itself - and
+its wait counts against `lock_timeout` like the table's. Before 2026-12-16 such a wait reported a table that was not
+busy and whose rewrite was already done as `skipped` (the busy-table test of `tests/platform/hub/storage/test_cleanup`
+in run 49758868584). So each table is vacuumed with `SKIP_DATABASE_STATS` (PostgreSQL 16, as `vacuumdb` does it) and
+the step runs once at the end, `VACUUM (ONLY_DATABASE_STATS)`, after at least one table was vacuumed. Its lock timeout
+is reported as `{"step": "database_stats", "skipped": "lock_timeout"}` and skips no table: the next `VACUUM` of the
+database, an autovacuum worker's or the next run's, makes up for it.
 """
 
 from __future__ import annotations
@@ -70,9 +81,11 @@ def reclaim(
     full: bool = True,
     lock_timeout_ms: int = DEFAULT_LOCK_TIMEOUT_MS,
 ) -> int:
-    """Vacuum the tables one by one on an autocommit owner connection (module docstring); the number skipped."""
+    """Vacuum the tables one by one on an autocommit owner connection, then the database's frozen-ID step once (module
+    docstring); the number of tables skipped."""
     skipped = 0
-    statement = "VACUUM (FULL, ANALYZE) {}" if full else "VACUUM (ANALYZE) {}"
+    vacuumed = False
+    statement = "VACUUM (FULL, ANALYZE, SKIP_DATABASE_STATS) {}" if full else "VACUUM (ANALYZE, SKIP_DATABASE_STATS) {}"
     connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, false)", (f"{lock_timeout_ms}ms",))
     for table in tables:
         found = connection.execute("SELECT pg_catalog.to_regclass(%s) IS NOT NULL", (f"hub.{table}",)).fetchone()
@@ -87,6 +100,7 @@ def reclaim(
             skipped += 1
             print(json.dumps({"table": table, "skipped": "lock_timeout"}), file=out, flush=True)
             continue
+        vacuumed = True
         record = {
             "table": table,
             "before": before,
@@ -94,4 +108,9 @@ def reclaim(
             "seconds": round(time.monotonic() - started, 3),
         }
         print(json.dumps(record, separators=(",", ":")), file=out, flush=True)
+    if vacuumed:
+        try:
+            connection.execute("VACUUM (ONLY_DATABASE_STATS)")
+        except psycopg.errors.LockNotAvailable:
+            print(json.dumps({"step": "database_stats", "skipped": "lock_timeout"}), file=out, flush=True)
     return skipped
