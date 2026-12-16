@@ -2261,6 +2261,11 @@
   },
   "src/agent_runner/notices/delivery.py": {
    "TEXT_MAX": "size"
+  },
+  "src/agent_hub/dates/timeline.py": {
+   "LINKS_MAX": "answer",
+   "PAGE_MAX": "page",
+   "WINDOW_MAX": "time"
   }
  },
  "slices": {
@@ -4438,6 +4443,14 @@
   "contracts/api/device-notices.response.json": {
    "/properties/notices/items/properties/covers/maxItems": "answer",
    "/properties/notices/maxItems": "page"
+  },
+  "contracts/api/topic-timeline.response.json": {
+   "/properties/links/maxItems": "answer",
+   "/properties/readers/maxItems": "page",
+   "/properties/rows/maxItems": "page"
+  },
+  "contracts/audit/task.due.json": {
+   "/properties/notified/maximum": "integer"
   }
  }
 }
