@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.admission import Admission
 from agent_runner.sessions.extensions import StateObserver
 from agent_runner.sessions.records import FINAL, LocalSession
@@ -28,7 +29,9 @@ STATES = ["created", "starting", "working", "waiting", "stopping", "stopped", "f
 
 class RecordingWorkVms(WorkVms):
     def __init__(self, gate: asyncio.Event | None = None) -> None:
-        super().__init__(cast(Deps, SimpleNamespace(admission=Admission())))
+        # the manager reads the disk of a pool clone from the size table of the device class (#1304)
+        settings = SimpleNamespace(sizes=vm_size.catalogue(vm_size.DEFAULT_CLASS))
+        super().__init__(cast(Deps, SimpleNamespace(admission=Admission(), settings=settings)))
         self.ended: list[LocalSession] = []
         self.paused: list[tuple[LocalSession, str, bool]] = []
         self.reasons: list[str] = []
