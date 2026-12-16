@@ -65,6 +65,7 @@ UIDS = [
     "agent-hub-github-hook-silent",
     "agent-hub-github-handoff-failed",
     "agent-hub-request-over-budget",
+    "agent-hub-open-call-over-budget",
     "agent-hub-statement-over-budget",
 ]
 

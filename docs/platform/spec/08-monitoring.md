@@ -467,13 +467,15 @@ There is one hub process per database ([hub-operation.md §1](../runbooks/hub-op
 - `agent-hub-request-over-budget` (§5) fires per route (`server`, `method`, `route`, `kind`) while the longest request of the last 15 minutes is above 100 ms.
   The condition reads `agent_hub_request_duration_seconds_max`, the longest request the hub kept per file, so one request is enough, also the first of a route after a hub start, which `increase()` of a new series does not count.
   It shows the worst duration and, as its second figure, the requests over 100 ms of the window.
-- The open calls of ADR-1191 section 5 (`agent_hub_request_open_call`) are left out of that alarm: they are open until the owner decides, not exempt, and the view shows them apart.
-  The kind decides nothing: every `stream`, `long_poll` and `websocket` route of the snapshot is an open call, and such a route that enters later has the full duty (ADR-1191 section 6).
+- The open calls of ADR-1191 section 5 (`agent_hub_request_open_call`) are open until the owner decides, not exempt: they fire `agent-hub-open-call-over-budget`, the same condition for them only, so a notification policy can route the two rules apart and no call is silent.
+  The kind decides nothing: every `stream`, `long_poll` and `websocket` route of the snapshot is an open call, and such a route that enters later has the full duty (ADR-1191 section 6) and fires the first rule.
+- What the open-call rule reads: a `stream` is measured to its response start and a `websocket` to its accept or close, so they fire only when their opening is slow; a `long_poll` is measured to the last body message of its answer, so a long poll that holds on purpose (up to 20 s, `POST /v1/me/host/poll` and `POST /v1/device/host/request`) fires on every hold.
+  That is what the rule, read strictly, produces until the owner decides on those calls; it is not suppressed here.
 - `agent-hub-statement-over-budget` fires per statement shape and owner, with the start of the shape's text (`sql`), for the statements of requests (owners `GET /v1/x`, also `(late)` and `(open)`): a statement over the bound breaks the rule also when its route answers in time (ADR-1191 section 3).
   The statements of jobs, signal workers, threads and tasks are no calls and are only shown.
 - An alert stays firing while its route or statement keeps breaking the bound and clears 15 minutes after the last time: one alert per route or statement, never one per request.
   No switch, no threshold above 100 ms and no silence: a known violation fires from the start.
-- The view is the dashboard `agent-platform-hub` (§5), over the chosen time range: the routes the alarm names, the open calls over 100 ms, the statements of requests and those of the other work.
+- The view is the dashboard `agent-platform-hub` (§5), over the chosen time range: the other calls and the open calls over 100 ms (as the two rules split them), the statements of requests and those of the other work.
   Each row has its count over 100 ms, the worst duration and the last minute over the bound; a route also its requests, median and 95th percentile (from its histogram, an aid for reports, never the bound), a statement its runs and mean (the hub keeps no histogram per statement).
 
 ## 4. Sink B – hub (web display and user-owned devices)
@@ -681,6 +683,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
   - For: 0m
 - Rule: `agent-hub-request-over-budget` (warning, ADR-1191 section 7)
   - Expression (sketch): `max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m])) unless on (server, method, route) agent_hub_request_open_call > 0.1` - one alert per route; it also shows the requests over 100 ms of the window (`increase` of `agent_hub_requests_over_budget_total`, a second figure the rule shows, §3.1)
+  - For: 0m
+- Rule: `agent-hub-open-call-over-budget` (warning, ADR-1191 section 7)
+  - Expression (sketch): the same as `agent-hub-request-over-budget` with `and on (server, method, route) agent_hub_request_open_call` - one alert per open call of ADR-1191 section 5 (§3.1: a long poll fires on every hold)
   - For: 0m
 - Rule: `agent-hub-statement-over-budget` (warning, ADR-1191 section 7)
   - Expression (sketch): `max by (server, owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m])) * on (server, statement) group_left (sql) agent_hub_statement_info > 0.1` - one alert per statement shape and owner of a request; it also shows the runs over 100 ms of the window

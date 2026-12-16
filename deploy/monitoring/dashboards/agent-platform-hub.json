@@ -26,7 +26,7 @@
     {
       "id": 1,
       "title": "Routes over 100 ms (alarmed)",
-      "description": "Routes with a request over 100 ms in the chosen time range (rule E-87, ADR-1191 section 7), the open calls of section 5 left out: these fire agent-hub-request-over-budget. Requests and the count over 100 ms in the range; p50 and p95 from the histogram's buckets (an aid for reports, never the bound); worst: the longest request the hub kept per minute; last over 100 ms: the last minute that held one. Counters reset at a hub start; increase() spans it.",
+      "description": "Routes with a request over 100 ms in the chosen time range (rule E-87, ADR-1191 section 7), without the open calls of section 5 (next table): these fire agent-hub-request-over-budget. Requests and the count over 100 ms in the range; p50 and p95 from the histogram's buckets (an aid for reports, never the bound); worst: the longest request the hub kept per minute; last over 100 ms: the last minute that held one. Counters reset at a hub start; increase() spans it.",
       "type": "table",
       "gridPos": {
         "h": 10,
@@ -208,8 +208,8 @@
     },
     {
       "id": 2,
-      "title": "Open calls of ADR-1191 section 5 over 100 ms (shown, not alarmed)",
-      "description": "The open calls of ADR-1191 section 5 (agent_hub_request_open_call, the frozen list of agent_hub.http.open_calls) with a request over 100 ms: open until the owner decides, not exempt, so they are shown here and raise no alarm. Stream and WebSocket figures end at the response start or accept (08-monitoring.md section 3.1).",
+      "title": "Open calls of ADR-1191 section 5 over 100 ms (alarmed apart)",
+      "description": "The open calls of ADR-1191 section 5 (agent_hub_request_open_call, the frozen list of agent_hub.http.open_calls) with a request over 100 ms: open until the owner decides, not exempt, so they fire agent-hub-open-call-over-budget, apart from the other calls. A stream is measured to its response start, a WebSocket to its accept or close, a long poll to its answer, so a long poll that holds on purpose shows every hold (08-monitoring.md section 3.1).",
       "type": "table",
       "gridPos": {
         "h": 10,

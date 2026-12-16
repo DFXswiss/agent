@@ -1092,7 +1092,9 @@ tests:
   # once the request left the 15-minute window. /v1/example/new is a route whose first request after a hub start is the
   # slow one (its series begins with it): the maximum fires although increase() of the new counter counts nothing.
   # /v1/example/stream is a stream that is no open call: the kind decides nothing, it fires. The outbox, an open call of
-  # section 5, is slow all the time and never fires; a request of exactly 100 ms is within the bound.
+  # section 5, has one request of 500 ms at minute 2: it fires agent-hub-open-call-over-budget and not the rule of the
+  # other calls (open is not exempt, it is alarmed apart); so does the long poll of the laptop bridge, which holds 20 s
+  # on purpose (measured to its answer). A request of exactly 100 ms is within the bound.
   - interval: 15s
     input_series:
       - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/tasks/{task}", kind="plain"}'
@@ -1106,10 +1108,18 @@ tests:
       - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/example/stream", kind="stream"}'
         values: '0.02x7 0.2x3 0.02x100'
       - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="POST", route="/v1/device/outbox", kind="plain"}'
-        values: '0.5x110'
+        values: '0.02x7 0.5x3 0.02x100'
       - series: 'agent_hub_requests_over_budget_total{server="hub-host", method="POST", route="/v1/device/outbox", kind="plain"}'
-        values: '0+1x110'
+        values: '0x7 1x103'
       - series: 'agent_hub_request_open_call{server="hub-host", method="POST", route="/v1/device/outbox"}'
+        values: '1x110'
+      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="POST", route="/v1/me/host/poll", kind="long_poll"}'
+        values: '0.02x7 20x3 0.02x100'
+      - series: 'agent_hub_request_open_call{server="hub-host", method="POST", route="/v1/me/host/poll"}'
+        values: '1x110'
+      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/stream", kind="stream"}'
+        values: '0.01x110'
+      - series: 'agent_hub_request_open_call{server="hub-host", method="GET", route="/v1/stream"}'
         values: '1x110'
       - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/example/bound", kind="plain"}'
         values: '0.1x110'
@@ -1126,7 +1136,26 @@ tests:
       - eval_time: 18m
         alertname: agent-hub-request-over-budget
         exp_alerts: []
+      - eval_time: 1m
+        alertname: agent-hub-open-call-over-budget
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-hub-open-call-over-budget
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: POST, route: /v1/device/outbox, kind: plain }
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: POST, route: /v1/me/host/poll, kind: long_poll }
+      - eval_time: 18m
+        alertname: agent-hub-open-call-over-budget
+        exp_alerts: []
     promql_expr_test:
+      # the count the open-call alert shows (D): only the open calls with a counter
+      - expr: >-
+          sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))
+          and on (server, method, route) agent_hub_request_open_call
+        eval_time: 16m
+        exp_samples:
+          - labels: '{server="hub-host", method="POST", route="/v1/device/outbox", kind="plain"}'
+            value: 1
       # the count the alert shows (D): the outbox is left out, the new series counts nothing at first
       - expr: >-
           sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))

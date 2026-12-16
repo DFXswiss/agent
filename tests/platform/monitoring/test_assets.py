@@ -208,6 +208,7 @@ SPEC_RULES = {
     "agent-hub-github-hook-silent": "0m",  # ADR-1051: the hub counts the 30 minutes itself
     "agent-hub-github-handoff-failed": "0m",  # ADR-1137: one failed hand-off within 15 minutes is enough
     "agent-hub-request-over-budget": "0m",  # ADR-1191 section 7: one request over 100 ms is enough
+    "agent-hub-open-call-over-budget": "0m",  # ADR-1191 section 7: open is not exempt, the open calls apart
     "agent-hub-statement-over-budget": "0m",  # ADR-1191 section 7: one statement over 100 ms is enough
 }
 
@@ -323,7 +324,8 @@ def test_dashboard_files_are_canonical_json() -> None:
 
 def test_the_hub_dashboard_shows_what_broke_the_bound() -> None:
     """ADR-1191 section 7: the operator's view of the routes and statements over 100 ms, on the metrics the hub writes;
-    the routes and statements the alarms name apart from the open calls and the other work, which are only shown."""
+    the other calls and the open calls in two tables, as the two request alarms split them, and the statements of
+    requests apart from those of the other work, which are only shown."""
     data = assets.dashboard("agent-platform-hub")
     written = "\n".join(timing.prom_lines(timing.Timings().snapshot()))
     names = set(re.findall(r"^# TYPE (\S+) ", written, re.MULTILINE))
@@ -338,7 +340,7 @@ def test_the_hub_dashboard_shows_what_broke_the_bound() -> None:
         return [target["expr"] for target in panels[title]["targets"]]
 
     routes = exprs("Routes over 100 ms (alarmed)")
-    open_calls = exprs("Open calls of ADR-1191 section 5 over 100 ms (shown, not alarmed)")
+    open_calls = exprs("Open calls of ADR-1191 section 5 over 100 ms (alarmed apart)")
     assert all("unless on (method, route) agent_hub_request_open_call" in expr for expr in routes)
     assert all("and on (method, route) agent_hub_request_open_call" in expr for expr in open_calls)
     assert timing.BUDGET_SECONDS == 0.1
@@ -456,8 +458,9 @@ HUB_METRIC_RE = re.compile(r"\bagent_hub_[a-z_]+\b")
 
 def test_the_alarms_of_the_100_ms_rule_read_what_the_hub_writes() -> None:
     """ADR-1191 section 7: one alarm per route and one per statement shape and owner, at the hub's own bound, on the
-    metrics `agent_hub.http.timing` writes; the open calls are left out by the hub's own list; only the statements of a
-    request alarm; the count each shows (D) is checked by a promtool expression test."""
+    metrics `agent_hub.http.timing` writes; the open calls alarm too, apart, by the hub's own list (open is not exempt:
+    the two request rules split the routes, none is left out); only the statements of a request alarm; the count each
+    shows (D) is checked by a promtool expression test."""
     found = rules(alert_doc())
     written = "\n".join(timing.prom_lines(timing.Timings().snapshot()))
     names = set(re.findall(r"^# TYPE (\S+) ", written, re.MULTILINE))
@@ -466,7 +469,7 @@ def test_the_alarms_of_the_100_ms_rule_read_what_the_hub_writes() -> None:
     cases = [case for test in test_doc["tests"] for case in test.get("promql_expr_test", [])]
     expression_tests = {" ".join(case["expr"].split()) for case in cases}
     owner = re.compile("(GET|HEAD|POST|PUT|DELETE|OTHER) .+")
-    for uid in ("agent-hub-request-over-budget", "agent-hub-statement-over-budget"):
+    for uid in ("agent-hub-request-over-budget", "agent-hub-open-call-over-budget", "agent-hub-statement-over-budget"):
         data = {item["refId"]: item for item in found[uid]["data"]}
         assert set(data) == {"A", "B", "C", "D", "E"}
         evaluator = data["C"]["model"]["conditions"][0]["evaluator"]
@@ -476,9 +479,16 @@ def test_the_alarms_of_the_100_ms_rule_read_what_the_hub_writes() -> None:
         assert agent_rules.shown(found[uid]) in expression_tests, uid
         if uid == "agent-hub-statement-over-budget":
             assert f'owner=~"{owner.pattern}"' in data["A"]["model"]["expr"]
-    assert "unless on (server, method, route) agent_hub_request_open_call" in " ".join(
-        found["agent-hub-request-over-budget"]["data"][0]["model"]["expr"].split()
+
+    def expr(uid: str) -> str:
+        return " ".join(found[uid]["data"][0]["model"]["expr"].split())
+
+    # the same condition, split by the open-call list into two rules: every route falls into exactly one
+    split = " on (server, method, route) agent_hub_request_open_call"
+    assert expr("agent-hub-request-over-budget").replace(f"unless{split}", f"and{split}") == expr(
+        "agent-hub-open-call-over-budget"
     )
+    assert expr("agent-hub-request-over-budget").endswith(f"unless{split}")
     # the owners that are requests match, the other work of the hub does not (ADR-1191 section 3)
     request = timing.Owner("POST", "/v1/tasks")
     assert owner.fullmatch(request.name)
@@ -564,6 +574,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-hub-github-hook-silent",
         "agent-hub-github-handoff-failed",
         "agent-hub-request-over-budget",
+        "agent-hub-open-call-over-budget",
         "agent-hub-statement-over-budget",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for

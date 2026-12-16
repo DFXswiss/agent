@@ -39,7 +39,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_statement_duration_seconds_max` | gauge | `owner`, `statement` (longest since the copy before) |
 | `agent_hub_statement_info` | gauge | `statement`, `sql` (the first 80 characters of the shape) |
 | `agent_hub_timing_failures_total` | counter | - (failures of the measurement; the work went on) |
-| `agent_hub_request_open_call` | gauge | `method`, `route` (1 for each open call of ADR-1191 section 5) |
+| `agent_hub_request_open_call` | gauge | `method`, `route` (1 per open call of ADR-1191 section 5, alarmed apart) |
 | `agent_hub_urgency_holds` | gauge | `urgency` (`low`, `normal`, `high`: open holds of live sessions, ADR-1148) |
 | `agent_hub_urgency_holds_total` | counter | `urgency` (every hold so far; the rows are never deleted) |
 
@@ -48,10 +48,11 @@ for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, 
 The alert rule `agent-hub-pulls-read-failing` fires while the pull reader fails more than 5 times within 15 minutes, for
 15 minutes (ADR-1316 P5; the counter `agent_hub.pulls.metrics.READ_FAILURES`, cumulative in the hub process).
 
-The alert rules `agent-hub-request-over-budget` and `agent-hub-statement-over-budget` fire per route, and per statement
-shape and owner of a request, while the longest of the last 15 minutes is above 100 ms (ADR-1191 section 7; the
-durations of `agent_hub.http.timing`); the open calls of ADR-1191 section 5 (`agent_hub_request_open_call`) are left
-out, and the dashboard `agent-platform-hub` shows all of them.
+The alert rules `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` and `agent-hub-statement-over-budget`
+fire per route, and per statement shape and owner of a request, while the longest of the last 15 minutes is above
+100 ms (ADR-1191 section 7; the durations of `agent_hub.http.timing`); the open calls of ADR-1191 section 5
+(`agent_hub_request_open_call`) fire the second rule, apart from the other calls, and the dashboard
+`agent-platform-hub` shows all of them.
 
 The two lines of the urgency rule (ADR-1148 section 8 point 3) are written only while its switch `urgency_quota_pause`
 is on (`urgency_holds`; switched off the rule is not asked). No alert: a hold is the intended behaviour.

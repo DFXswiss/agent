@@ -72,6 +72,7 @@ RULE_UIDS = (
     "agent-hub-github-hook-silent",
     "agent-hub-github-handoff-failed",
     "agent-hub-request-over-budget",
+    "agent-hub-open-call-over-budget",
     "agent-hub-statement-over-budget",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")

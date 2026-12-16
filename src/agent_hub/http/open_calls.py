@@ -7,11 +7,12 @@ method and path, the five WebSockets it names, and every route of the web build 
 (`agent_hub.static_routes`: its files, the page for every route of its `SPA_ROUTES` and the catch-all) - and two of its
 pages no longer exist (`/o/{org}/repos/manage`, `/o/{org}/repos/{watch}`).
 
-An open call is open, not exempt: its requests are timed like every other one and shown apart
-(`agent_hub_request_open_call`, 08-monitoring.md section 3.1); the alarm for a request over the bound
-(`agent-hub-request-over-budget`) leaves them out, because only the owner decides on them. The kind of a route
-(`agent_hub.http.timing.KINDS`) does not decide it: every `stream`, `long_poll` and `websocket` route of the snapshot
-is in this list, and such a route that enters later has the full duty.
+An open call is open, not exempt (only the owner exempts a call): its requests are timed like every other one, a
+request over the bound alarms like every other one, and the list only tells them apart
+(`agent_hub_request_open_call`, 08-monitoring.md section 3.1): the open calls fire `agent-hub-open-call-over-budget`,
+every other call `agent-hub-request-over-budget`, so the two can be routed apart and none is silent. The kind of a
+route (`agent_hub.http.timing.KINDS`) does not decide it: every `stream`, `long_poll` and `websocket` route of the
+snapshot is in this list, and such a route that enters later has the full duty.
 
 Each entry is `(method, route template)` as `agent_hub.http.timing` labels a request: a WebSocket has the method `GET`
 (its scope carries no method), and a static page has the template of its route.

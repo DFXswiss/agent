@@ -340,11 +340,21 @@
 # in seconds, E the requests over 100 ms of the window (increase of
 # agent_hub_requests_over_budget_total). The open calls of ADR-1191 section 5
 # (agent_hub_request_open_call, the frozen list of agent_hub.http.open_calls)
-# are left out: they are open until the owner decides, not exempt, and the
-# dashboard agent-platform-hub shows them apart. The kind decides nothing: a
-# stream, long poll or WebSocket that entered after the snapshot has the full
-# duty. No threshold above 100 ms, no switch and no silence: a known violation
-# fires from the start, as the rule asks.
+# fire the next rule instead, so the two can be routed apart; none is silent.
+# The kind decides nothing: a stream, long poll or WebSocket that entered after
+# the snapshot has the full duty and fires this rule. No threshold above
+# 100 ms, no switch and no silence: a call over the bound fires, as the rule
+# asks.
+#
+# agent-hub-open-call-over-budget (warning, 0m). The same condition for the
+# open calls of ADR-1191 section 5 only (and on agent_hub_request_open_call):
+# open is not exempt, only the owner exempts a call. One alert per route.
+# What the hub measures there (agent_hub.http.timing): a stream to its
+# response start, a WebSocket to its accept or close, a long poll to the last
+# body message of its answer, so a long poll that holds on purpose (up to 20 s,
+# POST /v1/me/host/poll and POST /v1/device/host/request) fires on every hold
+# until the owner decides on those calls; a plain open call (a large body, a
+# chunk, a file, the log query) to the end of its answer.
 #
 # agent-hub-statement-over-budget (warning, 0m). A database statement of a
 # request took longer than 100 ms within the last 15 minutes (ADR-1191 section
@@ -2750,10 +2760,11 @@ groups:
             (B, seconds); E is the number of its requests over 100 ms in that
             time. Rule E-87: every API call of the hub answers within 100 ms, and
             a call over the bound is a bug, repaired in its own pull request
-            (ADR-1191 section 6). The open calls of ADR-1191 section 5 are left
-            out and shown on the dashboard agent-platform-hub, which also gives
-            the route's median, 95th percentile and last time over the bound.
-            The hub log lines hub.request with budget=over name each request.
+            (ADR-1191 section 6). The open calls of ADR-1191 section 5 fire
+            agent-hub-open-call-over-budget instead. The dashboard
+            agent-platform-hub gives the route's median, 95th percentile and
+            last time over the bound; the hub log lines hub.request with
+            budget=over name each request.
         data:
           - refId: A
             relativeTimeRange: { from: 900, to: 0 }
@@ -2800,6 +2811,86 @@ groups:
               expr: >-
                 sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))
                 unless on (server, method, route) agent_hub_request_open_call
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: E
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: E
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: D
+              reducer: last
+
+      - uid: agent-hub-open-call-over-budget
+        title: Agent hub open call over 100 ms
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A request of an open call of the hub took longer than 100 ms in the last 15 minutes
+          description: >-
+            The longest request of this route within 15 minutes is above 100 ms
+            (B, seconds); E is the number of its requests over 100 ms in that
+            time. The route is an open call of ADR-1191 section 5: open until
+            the owner decides on it, not exempt. A stream is measured to its
+            response start, a WebSocket to its accept or close, a long poll to
+            the last body message of its answer, so a long poll that holds on
+            purpose fires on every hold until the owner decides on the call.
+            The dashboard agent-platform-hub lists the open calls apart.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m]))
+                and on (server, method, route) agent_hub_request_open_call
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.1] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+          - refId: D
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: D
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))
+                and on (server, method, route) agent_hub_request_open_call
               instant: true
               range: false
               intervalMs: 1000
