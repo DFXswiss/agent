@@ -162,7 +162,7 @@ and the pull request through the API, check out no code of it and build or test 
    head dispatch twice, and the light group keeps the newer run.
 3. **Cancel on a new commit without a runner.**
    `ci-cancel.yml` ([ADR-957](957-fewer-ci-runs-per-head.md): one run
-   per push instead of one per target) runs on a push to every branch and on the close of a pull request.
+   per push instead of one per target) runs on a push to every branch but the merge queue's `gh-readonly-queue/**` ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)) and on the close of a pull request.
    It has one
    job per light workflow and per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`,
    `platform-web-e2e.yml`, which a person may start on a branch), each with exactly the target's group on that branch

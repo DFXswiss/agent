@@ -109,7 +109,7 @@ SCRIPT = re.compile(
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "ec3434d1cb67f039bdcad548008ac36f59aa8c449955bdd4dc6fbcc77ab19e38",
-    f"{WF}ci-cancel.yml": "ce4b4b415cddf37a7f651d151b3dc477acb8dc5a14a14b7f5ef31393944c59f9",
+    f"{WF}ci-cancel.yml": "d171985d4f361b1c694b8f9b32f80929652030edd28f1cfeb5152ad028a0b97e",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
     f"{WF}{RELEASE_GATE_FILE}": "6c00ec49571d6ce4e03324ecdcc7b0b4db44387039f06905116144eeb7bff18e",
@@ -371,7 +371,7 @@ LIGHT_TRIGGER_SET = {
 }
 SIGNAL_TYPES = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
 CANCEL_TRIGGER_SET = {"push": CANCEL_PUSH, "pull_request": {"types": ["closed"]}}
-"""The canceller: a push to every branch and the close of a pull request."""
+"""The canceller: a push to every branch but the merge queue's (ADR-1458) and the close of a pull request."""
 CANCEL_EXPRESSION = (
     "github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && "
     "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && "
@@ -934,7 +934,8 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
 
 
 def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, dict[Any, Any]]) -> list[str]:
-    """X: the canceller (ADR-957) runs once on a push of any branch and on a closed pull request; each of its jobs joins
+    """X: the canceller (ADR-957) runs once on a push of any branch but the merge queue's `gh-readonly-queue/**`
+    (ADR-1458) and on a closed pull request; each of its jobs joins
     exactly one target's group on that branch, cancels, takes no runner (it only calls `ci-cancel-nothing.yml`, whose
     one job is skipped) and never carries a required check name. Every job, light or heavy, leaves develop, staging and
     main alone (`CANCEL_KEY`)."""
@@ -2226,8 +2227,10 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d.update({"permissions": {"actions": "write"}}),
         "canceller with permissions",
     ),
-    # the canceller's trigger stays every branch, develop, staging and main included: its groups decide what a push
-    # cancels (`CANCEL_KEY`), so no branch filter may move that decision into the trigger
+    # the canceller's trigger stays every branch, develop, staging and main included, but the merge queue's
+    # `gh-readonly-queue/**` (ADR-1458: a queue branch is no branch of a person's push, and its canceller run would
+    # cancel the queue's check): for every other branch its groups decide what a push cancels (`CANCEL_KEY`), so no
+    # other branch filter may move that decision into the trigger
     *[
         (
             f"X-canceller-push-{label}",

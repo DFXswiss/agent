@@ -55,7 +55,7 @@ comment and two guard runs of the light completions.
    `staging` of this repository as a release head's run, and a completed run of event `workflow_dispatch` (the light
    runs after Review 1), as before; a cancelled or skipped run and a failed release head's run start no guard job.
 3. **One canceller run per push.**
-   `ci-cancel.yml` runs on a push to every branch and on the close of a pull request.
+   `ci-cancel.yml` runs on a push to every branch but the merge queue's `gh-readonly-queue/**` (ADR-1458) and on the close of a pull request.
    It has no workflow-level group; its job `<target>` (`platform-static`, `platform-pr-check`, `test`,
    `platform-runner`, `platform-web`, `platform-web-e2e`) has the job-level group of its target, exactly the group the
    six canceller workflows had, with `cancel-in-progress: true`, and only calls `ci-cancel-nothing.yml`.

@@ -1,5 +1,6 @@
 # No CI before Review 1 (ADR-902), "a newer commit cancels everything of the older one at once", in one run per
-# push (ADR-957): a push to any branch, or the close of a pull request, starts one run of this workflow, and each of
+# push (ADR-957): a push to any branch but the merge queue's gh-readonly-queue/** (ADR-1458), or the close of a pull
+# request, starts one run of this workflow, and each of
 # its jobs enters the concurrency group of one light workflow or heavy suite on that branch with
 # `cancel-in-progress: true`, so it cancels that target's running or waiting run. A job-level group shares its names
 # with the workflow-level groups of the targets (`<workflow name>-<ref>`). No job takes a runner: each job only calls

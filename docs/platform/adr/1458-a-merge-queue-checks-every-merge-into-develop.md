@@ -33,7 +33,7 @@ The first run on the combined content was the push run of develop, after the mer
 
 ## 3. Decision
 
-1. `platform-pr-check.yml` names the event `merge_group` (`types: [checks_requested]`, `branches: [develop]`); its job runs for a queue run of develop (`startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/')`), and its fail-closed first step compares that branch with case, like the push and dispatch cases.
+1. `platform-pr-check.yml` names the event `merge_group` (`types: [checks_requested]`, `branches: [develop]`); its job runs for a queue run of develop (`startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/')`), and its fail-closed first step compares that branch with case, as the push case compares its branch (the dispatch case compares the head with the branch's tip).
 2. `platform-static.yml` does not name the event.
    The gate dispatches it for a pull request only when the change touches its platform paths, so `static` cannot be a required check: the ruleset would block every pull request without such a run.
    A queue run of a check that is not required would gate nothing and only take a runner.
