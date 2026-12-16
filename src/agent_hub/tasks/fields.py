@@ -316,6 +316,7 @@ def update(
     actor: Actor,
     effects: Effects,
     workflows: bool = False,
+    current: Mapping[str, Any] | None = None,
 ) -> TaskRow:
     """`PUT /v1/tasks/{task}/fields` on a locked, writable task (module docstring); the caller checked the values'
     form (`requested`), this runs each named field's check against the stored data (person and topic against the
@@ -323,13 +324,15 @@ def update(
     completed task through `stop`. `workflows` (the feature `work_management` is on): the status of the request is
     settled in the workflow of the task's topic first, with its transition and conditions
     (`agent_hub.workflows.status.settle`, ADR-906 section 1); without it a status code is written as before the
-    feature and the row's trigger leaves the task in the default status of its category."""
+    feature and the row's trigger leaves the task in the default status of its category. `current`: the stored values
+    the caller read already under the task's row lock (`agent_hub.watchers.changes.snapshot`), not read again."""
     known = registered()
     for name, value in changes.items():
         check = known[name].check
         if check is not None:
             check(connection, task, value, f"/{name}")
-    current = stored(connection, task.id)
+    if current is None:
+        current = stored(connection, task.id)
     changes = _settled(connection, task, current, changes, workflows, actor)
     if TOPIC in changes and changes[TOPIC] != current[TOPIC]:
         changes = _after_move(connection, task, changes)
@@ -404,7 +407,10 @@ def put_fields(
         task = task_for_write(connection, user, task_id)
         before = watched.snapshot(connection, switches, task_id)
         on = switches.enabled(WORK_MANAGEMENT)
-        update(connection, task, changes, now=now, actor=Actor("user", user), effects=effects, workflows=on)
+        # the stored values the watchers' snapshot read under the row lock are the ones `update` starts from
+        current = None if before is None else before[0]
+        actor = Actor("user", user)
+        update(connection, task, changes, now=now, actor=actor, effects=effects, workflows=on, current=current)
         # the watchers hear of the change, and a new assignee watches the task (ADR-906 section 9)
         watched.changed(connection, switches, task, before, user=user, now=now, effects=effects)
         # the areas' last steps, after every other row of the request (`TASK_FINISH`)
