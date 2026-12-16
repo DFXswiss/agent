@@ -294,7 +294,7 @@ def test_losses_and_the_removal_of_a_rule(
     records: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds: runner.id)
+    monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds, placed: runner.id)
     with records(executor, *BOTH) as connection:
         now, me = desk.hub.clock(), UUID(executor.id)
         _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
@@ -331,6 +331,68 @@ def test_a_build_of_a_replaced_version_is_ordered_through_the_seam(
         monkeypatch.setattr(seams, "item", lambda connection, rule_id, version: item(version))
         [order] = store.executor_orders(connection, UUID(executor.id))
         assert order["rule"]["version"] == 1
+
+
+def test_two_builds_placed_in_one_pass_count_against_the_room_of_a_device(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A device with room for one build of four cores gets one of two builds placed in the same pass."""
+    other = "01a27e33-0000-7000-8000-0000000000e9"
+    wired.append({**item(rule_id=other, label="api-stg"), "rule": {**RULE, "image": "example-org/web"}})
+    room = Capacity(vm_memory_budget_mib=10240, vm_memory_used_mib=0, vm_slots_total=4, vm_slots_free=4)
+    monkeypatch.setattr(
+        load,
+        "candidates",
+        lambda connection, wg, now, seconds: [Candidate(device_id=runner.id, online=True, capacity=room)],
+    )
+    with records(executor, *BOTH) as connection:
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'idle', now(), now(), now())",
+            (TASK_ID, WG_ID, WG_ID, WG_ID),
+        )
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD), other: store.Read(NEWER)})
+        now, me = desk.hub.clock(), UUID(executor.id)
+        for order in store.executor_orders(connection, me):
+            store.step_report(connection, me, order["build_id"], step="judge", outcome="build", reason=None, now=now)
+            store.step_report(connection, me, order["build_id"], step="fetch", outcome="fetched", reason=None, now=now)
+        _decide(desk, connection, {})
+        states = sorted(build.state for build in store.newest(connection, [RULE_ID, other]).values())
+        assert states == [loop.BUILDING, loop.PLACING]  # 10 GiB: room for one build of 4 cores only
+
+
+def test_the_writers_of_a_build_take_one_lock(desk: Desk, migrated_db: HubDatabase) -> None:
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        store.lock(connection)
+        with migrated_db.admin() as other:
+            assert other.execute("SELECT pg_try_advisory_lock(%s)", (store.LOCK,)).fetchone() == (False,)
+
+
+def test_an_unanswered_step_is_ordered_again_at_the_next_poll(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    with records(executor, *BOTH) as connection:
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        [order] = store.executor_orders(connection, UUID(executor.id))
+        now = desk.hub.clock()
+        store.step_report(
+            connection, UUID(executor.id), order["build_id"], step="judge", outcome="unreachable", reason=None, now=now
+        )
+        changes = _decide(desk, connection, {})
+        assert changes.rows == 0
+        assert changes.told == {executor.id}  # told at the poll, the step's attempt 1
+        [again] = store.executor_orders(connection, UUID(executor.id))
+        assert (again["step"], again["attempt"]) == ("judge", 1)
+        reads = connection.execute(
+            "SELECT detail FROM hub.audit WHERE action = 'central_build.read' ORDER BY seq"
+        ).fetchall()
+        assert [row[0]["head"] for row in reads] == [HEAD]
 
 
 def test_the_build_loop_keeps_one_commit_of_one_image_once(

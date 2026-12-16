@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/central_build.read.json",
+  "title": "audit detail central_build.read",
+  "description": "detail of audit rows with action central_build.read: the hub's read of a build rule's branch gave another result than the read before (ADR-538 section 4c point 2, agent_hub.centralbuilds.store.record_read): the rule's label and the head, or GitHub's code (failure, for example not_found or not_configured; its message stays in hub.central_build_read). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "label": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "head": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "failure": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "label",
+    "head",
+    "failure"
+  ],
+  "additionalProperties": false
+}

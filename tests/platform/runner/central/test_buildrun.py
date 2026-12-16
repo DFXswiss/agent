@@ -43,6 +43,8 @@ def test_the_seams_give_nothing_before_the_other_pull_requests() -> None:
     with pytest.raises(buildseams.Missing):
         buildseams.record(None, "github_app", "example-builds")
     assert buildseams.channel_ready(None) is False
+    assert buildseams.refusal(RULE) is None
+    assert buildseams.conflict(RULE, [RULE]) is None
 
 
 def test_the_setting() -> None:

@@ -3159,6 +3159,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
+    "central_build.read": {
+        "properties": {
+            "label": [{"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}],
+            "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}],
+            "failure": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+        },
+        "required": ["label", "head", "failure"],
+    },
     "central_build.state": {
         "properties": {
             "build_id": [

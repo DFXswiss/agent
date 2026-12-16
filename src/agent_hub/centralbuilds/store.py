@@ -37,6 +37,7 @@ that does not fit the build's state changes nothing. Every row the hub appends w
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -60,6 +61,10 @@ DEVICE_FEATURE = "ci.central_build"
 MIB_PER_CORE = 2048
 RULE_REMOVED = "rule_removed"
 AUDIT = "central_build.state"
+READ_AUDIT = "central_build.read"
+LOCK = 538_0005
+"""The transaction lock of the builds (`lock`)."""
+LOG = logging.getLogger("agent_hub.centralbuilds")
 NOT_FOUND = "not_found"
 COLUMNS = (
     "id, rule_id, version, label, image, head, state, reason, executor_id, device_id, placements, retries, size, sha256"
@@ -203,14 +208,37 @@ def to_read(connection: Connection) -> list[RuleView]:
     return [view for view in views(connection).values() if not view.removed]
 
 
-def record_read(connection: Connection, rule_id: str, found: Read, now: datetime) -> bool:
-    """Keep what the read gave when it differs from the newest record of the rule (module docstring)."""
-    last = connection.execute(LAST_READ, (rule_id,)).fetchone()
+def lock(connection: Connection) -> None:
+    """The transaction lock of the builds (`LOCK`): the job's pass and every report take it before they read a build,
+    so no two writers append a row to one build from the same read."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+
+
+def record_read(connection: Connection, rule: RuleView, found: Read, now: datetime) -> bool:
+    """Keep what the read gave when it differs from the newest record of the rule (module docstring), with a log line
+    and the audit row `central_build.read` (GitHub's code, its message stays in the table), so a failed read is shown
+    without a query."""
+    last = connection.execute(LAST_READ, (rule.id,)).fetchone()
     value = (found.head, found.code, found.message)
     if last is not None and tuple(last) == value:
         return False
-    connection.execute(READ_INSERT, (rule_id, *value, now))
+    connection.execute(READ_INSERT, (rule.id, *value, now))
+    LOG.info("centralbuilds.read label=%s head=%s failure=%s", rule.label, found.head, found.code)
+    detail: dict[str, str | int | bool | None] = {
+        "label": rule.label,
+        "head": found.head,
+        "failure": found.code,
+    }
+    append_audit(connection, AuditRow(at=now, actor_kind="hub", action=READ_AUDIT, result="ok", detail=detail))
     return True
+
+
+def present(connection: Connection, device: str, now: datetime, online_seconds: int) -> bool:
+    """The device has a live connection with a recent heartbeat (the plain presence rule of
+    `agent_hub.stream.presence`, without the minimum runner version: running work is never stopped for it, E-89)."""
+    from agent_hub.stream import presence  # noqa: PLC0415 - the stream area imports the device areas
+
+    return bool(presence.online_devices(connection, [UUID(device)], now, online_seconds))
 
 
 def serving(connection: Connection, root_key: bytes, now: datetime, online_seconds: int) -> list[UUID]:
@@ -233,14 +261,27 @@ def executor_for(connection: Connection, rule: RuleView, executors: list[UUID]) 
     return None if found is None else str(found)
 
 
-def device_for(connection: Connection, rule: RuleView, now: datetime, online_seconds: int) -> str | None:
-    """The device a build is placed on (module docstring, point 4); None while none has room."""
+def device_for(
+    connection: Connection,
+    rule: RuleView,
+    now: datetime,
+    online_seconds: int,
+    placed: Mapping[str, tuple[int, int]] | None = None,
+) -> str | None:
+    """The device a build is placed on (module docstring, point 4); None while none has room. `placed` are the builds
+    and cores already placed on each device and not ended, which its report may not count yet: they take their room."""
     from agent_hub.scheduler import load  # noqa: PLC0415 - the scheduler imports the central area
 
     row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
     if row is None:
         return None
-    cores = int(rule.field("cpus"))
+    cores, taken = int(rule.field("cpus")), placed or {}
+
+    def room(candidate: Any) -> bool:
+        builds, used = taken.get(candidate.device_id, (0, 0))
+        free = candidate.capacity.vm_memory_budget_mib - candidate.capacity.vm_memory_used_mib - used * MIB_PER_CORE
+        return bool(candidate.capacity.vm_slots_free - builds >= 1 and free >= cores * MIB_PER_CORE)
+
     found = [
         candidate
         for candidate in load.candidates(connection, row[0], now, online_seconds)
@@ -248,8 +289,7 @@ def device_for(connection: Connection, rule: RuleView, now: datetime, online_sec
         and not candidate.below_minimum
         and not candidate.unpaid
         and not candidate.refused
-        and candidate.capacity.vm_slots_free >= 1
-        and candidate.capacity.vm_memory_budget_mib - candidate.capacity.vm_memory_used_mib >= cores * MIB_PER_CORE
+        and room(candidate)
     ]
     announced = {
         str(device)
@@ -279,37 +319,52 @@ class Changes:
 def _losses(
     connection: Connection,
     builds: dict[str, loop.Build],
-    executors: list[UUID],
+    root_key: bytes,
     *,
     now: datetime,
     online_seconds: int,
     changes: Changes,
 ) -> None:
+    """A running build whose executor is no valid central executor any more or not present, or whose device is not
+    present while it builds or uploads (the plain presence rule: never the minimum runner version, E-89)."""
     for rule_id, build in sorted(builds.items()):
         changed = None
-        if build.running and build.executor is not None and UUID(build.executor) not in executors:
+        executor = build.executor
+        if (
+            build.running
+            and executor is not None
+            and not (
+                central.is_executor(connection, UUID(executor), root_key)
+                and present(connection, executor, now, online_seconds)
+            )
+        ):
             changed = loop.on_executor_lost(build)
         elif build.state in loop.ON_DEVICE and build.device is not None:
-            online = central.online(connection, [UUID(build.device)], now=now, online_seconds=online_seconds)
-            changed = None if online else loop.on_device_lost(build)
+            changed = None if present(connection, build.device, now, online_seconds) else loop.on_device_lost(build)
         if changed is not None:
             builds[rule_id] = changes.add(connection, changed, now)
+
+
+def _cores(rules: Mapping[str, RuleView], build: loop.Build) -> int:
+    view = rules.get(build.rule_id)
+    return 0 if view is None or view.removed else int(view.field("cpus"))
 
 
 def decide(
     connection: Connection, root_key: bytes, heads: Mapping[str, Read], now: datetime, online_seconds: int
 ) -> Changes:
     """One pass of the loop over what the job read (module docstring)."""
+    lock(connection)
     changes = Changes()
     rules = views(connection)
     builds = newest(connection, rules)
     executors = serving(connection, root_key, now, online_seconds)
-    _losses(connection, builds, executors, now=now, online_seconds=online_seconds, changes=changes)
+    _losses(connection, builds, root_key, now=now, online_seconds=online_seconds, changes=changes)
     for rule in sorted(rules.values(), key=lambda view: view.id):
         found = heads.get(rule.id)
         if rule.removed or found is None:
             continue
-        record_read(connection, rule.id, found, now)
+        record_read(connection, rule, found, now)
         if found.head is None:
             continue
         current = builds.get(rule.id)
@@ -317,6 +372,31 @@ def decide(
         last = current if current is not None and current.state in loop.ENDED else None
         for row in loop.on_head(rule.loop_rule(), found.head, active, last, str(uuid7())):
             builds[rule.id] = changes.add(connection, row, now)
+    _advance(connection, rules, builds, executors, now=now, online_seconds=online_seconds, changes=changes)
+    for build in builds.values():
+        if build.step is not None and build.reason == loop.UNREACHABLE and build.executor is not None:
+            changes.told.add(build.executor)  # its step is ordered again at this poll (no hint at the report)
+    if not changes.rows:
+        recorder.unchanged()
+    return changes
+
+
+def _advance(
+    connection: Connection,
+    rules: Mapping[str, RuleView],
+    builds: dict[str, loop.Build],
+    executors: list[UUID],
+    *,
+    now: datetime,
+    online_seconds: int,
+    changes: Changes,
+) -> None:
+    """Steps 3 and 4 of the module docstring: a waiting build to its executor, a placing one to a device with room."""
+    placed: dict[str, tuple[int, int]] = {}
+    for build in builds.values():
+        if build.state in loop.ON_DEVICE and build.device is not None:
+            count, cores = placed.get(build.device, (0, 0))
+            placed[build.device] = (count + 1, cores + _cores(rules, build))
     for rule_id, build in sorted(builds.items()):
         view = rules.get(rule_id)
         if build.state not in (loop.WAITING, loop.PLACING):
@@ -328,13 +408,13 @@ def decide(
             others = [other for key, other in builds.items() if key != rule_id]
             started = loop.start(build, executor_for(connection, view, executors), others)
         else:
-            device = device_for(connection, view, now, online_seconds)
+            device = device_for(connection, view, now, online_seconds, placed)
             started = None if device is None else loop.place(build, device)
+            if device is not None:
+                count, cores = placed.get(device, (0, 0))
+                placed[device] = (count + 1, cores + int(view.field("cpus")))
         if started is not None:
             builds[rule_id] = changes.add(connection, started, now)
-    if not changes.rows:
-        recorder.unchanged()
-    return changes
 
 
 # -- the orders ------------------------------------------------------------------------------------------------------
@@ -415,6 +495,7 @@ def step_report(
     connection: Connection, executor: UUID, build_id: str, *, step: str, outcome: str, reason: str | None, now: datetime
 ) -> dict[str, Any]:
     """The executor's report of a step (module docstring); `404 not_found` for a build that is not its own."""
+    lock(connection)
     build = build_of(connection, build_id)
     if build is None or build.executor != str(executor):
         raise HubError("not_found")
@@ -425,6 +506,7 @@ def device_report(
     connection: Connection, device: UUID, build_id: str, body: Mapping[str, Any], now: datetime
 ) -> dict[str, Any]:
     """The device's report (module docstring); `404 not_found` for a build not placed on it."""
+    lock(connection)
     build = build_of(connection, build_id)
     if build is None or build.device != str(device):
         raise HubError("not_found")

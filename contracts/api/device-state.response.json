@@ -1993,15 +1993,7 @@
                                 "maxLength": 128
                               },
                               "cpus": {
-                                "type": "integer",
-                                "enum": [
-                                  1,
-                                  2,
-                                  4,
-                                  8,
-                                  12,
-                                  16
-                                ]
+                                "$ref": "../common.json#/$defs/vm_cpus"
                               },
                               "timeout_seconds": {
                                 "type": "integer",
@@ -2185,15 +2177,7 @@
                 "$ref": "../common.json#/$defs/uuid"
               },
               "cpus": {
-                "type": "integer",
-                "enum": [
-                  1,
-                  2,
-                  4,
-                  8,
-                  12,
-                  16
-                ]
+                "$ref": "../common.json#/$defs/vm_cpus"
               },
               "timeout_seconds": {
                 "type": "integer",

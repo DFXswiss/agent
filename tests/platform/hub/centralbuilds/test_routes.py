@@ -1,4 +1,4 @@
-"""U-HUB-centralbuilds (ADR-538 section 4c; 03-api.md section 4.16a): the routes of the executor's steps and the
+"""U-HUB-centralbuilds (ADR-538 section 4c; 03-api.md section 6.1): the routes of the executor's steps and the
 device's reports, the job of the loop and the fields of the desired state, through the hub's application."""
 
 from __future__ import annotations

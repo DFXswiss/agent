@@ -1,7 +1,7 @@
 -- 20261216134418_central_builds: the central image builds of the build rules (ADR-538 section 4c)
 --
 -- The hub runs the loop of the build rules (ADR-538 section 4c point 2, rule E-88): every head of a rule's branch it
--- builds is a build, and every state of a build is one row of `central_build` (`agent_hub.central.buildloop`), appended
+-- builds is a build, and every state of a build is one row of `central_build` (`agent_hub.centralbuilds.loop`), appended
 -- and never changed or deleted (E-66); the newest row of a build counts. A row names the rule (its ID, the version in
 -- force and its label), the image (two rules of one image build one commit once), the head, the state with its
 -- reason, the executor and the device of the build's placement, the counts of placements and retries the section bounds

@@ -154,8 +154,9 @@ async def carry(context: Any, order: Mapping[str, Any], spool: Path, kept: State
 
 
 async def upload(context: Any, order: Mapping[str, Any], path: Path, kept: State) -> None:
-    """The image archive to the executor; the placement counts as uploaded only after it succeeded."""
+    """The image archive to the executor; once it has it, the placement counts as uploaded and the spool drops it."""
     await buildseams.upload_image(context, order, path)
+    path.unlink(missing_ok=True)
     kept.uploaded.add((str(order["build_id"]), int(order["placement"])))
 
 

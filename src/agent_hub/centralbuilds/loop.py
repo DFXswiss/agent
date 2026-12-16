@@ -1,8 +1,8 @@
 """The states of a central image build and their transitions (ADR-538 section 4c points 2 and 3, step P4, question Q3).
 
-A **build** is one head of one build rule. The hub keeps it in `hub.central_build` (`agent_hub.central.builds`), one
-row per state, appended and never changed or deleted (E-66); this module decides the next row from the newest one and
-what happened, without a database, so every rule of the section is one function here:
+A **build** is one head of one build rule. The hub keeps it in `hub.central_build` (`agent_hub.centralbuilds.store`),
+one row per state, appended and never changed or deleted (E-66); this module decides the next row from the newest one
+and what happened, without a database, so every rule of the section is one function here:
 
 - `on_head` - the poll read the head of the rule's branch: a new head becomes a build `waiting`; a newer head replaces
   a waiting one that did not start (`superseded`); a running build is never cancelled for a newer head, the newer one

@@ -34,6 +34,7 @@ no longer ordered (`Spool.keep`).
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -51,8 +52,9 @@ WAITING = "waiting"
 """No outcome yet: the image archive is not complete; nothing is reported."""
 CONTAINED = frozenset({"identical", "behind"})
 """GitHub's comparison of the branch's current head (base) with the built head: the branch still contains it."""
-FAILING = frozenset({"unreachable", "server_error", "rate_limited", "timeout"})
-"""The codes of a call that did not answer: the hub orders the step again."""
+FAILING = frozenset({"unreachable", "server_error", "server", "rate_limited", "timeout"})
+"""The codes of a call that did not answer: GitHub's (`agent_runner.github.client.KINDS`) and the publisher's
+(`publish._status_reason`: `server` for a 5xx, `unreachable` for a transport failure); the hub orders the step again."""
 
 
 class Refused(Exception):
@@ -91,27 +93,60 @@ class Registry(Protocol):
     def revision(self, image: str, tag: str) -> str | None: ...
 
 
+def _no_refusal(*args: Any) -> str | None:
+    del args
+    return None
+
+
 @dataclass
 class Rules:
-    """The highest verified version per label (module docstring, **The rule**)."""
+    """The highest verified version per label with its rule (module docstring, **The rule**), kept in the executor's
+    local store (`path`, written atomically on every change and read before the first order), so a restart forgets no
+    removal and the hub cannot replay an older version after it. `refusal` and `conflict` are the content check and
+    the check across the rules of the format (`buildrule.rule_refusal`, `buildrule.conflict`, #1397): an order of a
+    rule they refuse, or that conflicts with a rule in force of another label held here, is refused with their code."""
 
     verify: Callable[[Mapping[str, Any]], Mapping[str, Any]]
-    seen: dict[str, tuple[int, bool]] = field(default_factory=dict)
+    path: Path | None = None
+    refusal: Callable[[Mapping[str, Any]], str | None] = _no_refusal
+    conflict: Callable[[Mapping[str, Any], list[Mapping[str, Any]]], str | None] = _no_refusal
+    seen: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """Label -> `{version, removed, rule}` of the highest version verified."""
+
+    def __post_init__(self) -> None:
+        if self.path is not None and self.path.is_file():
+            self.seen = dict(json.loads(self.path.read_text(encoding="utf-8")))
+
+    def _save(self) -> None:
+        if self.path is None:
+            return
+        partial = self.path.with_suffix(".part")
+        partial.write_text(json.dumps(self.seen, sort_keys=True), encoding="utf-8")
+        os.replace(partial, self.path)
 
     def check(self, item: Mapping[str, Any]) -> Mapping[str, Any]:
-        """The verified rule of an order; `Refused` with `rule_invalid` or `rule_stale`."""
+        """The verified rule of an order; `Refused` with `rule_invalid`, `rule_stale` or the code of the content check
+        or the conflict."""
         try:
             verified = self.verify(item)
         except Exception:  # every refusal of the format is one code here
             raise Refused(RULE_INVALID) from None
         label, version, removed = str(verified["label"]), int(verified["version"]), bool(verified["removed"])
         highest = self.seen.get(label)
-        if highest is not None and (version < highest[0] or (version == highest[0] and highest[1])):
+        if highest is not None and (
+            version < highest["version"] or (version == highest["version"] and highest["removed"])
+        ):
             raise Refused(RULE_STALE)
-        if highest is None or version > highest[0]:
-            self.seen[label] = (version, removed)
+        if highest is None or version > highest["version"]:
+            self.seen[label] = {"version": version, "removed": removed, "rule": verified["rule"]}
+            self._save()
         if removed:
             raise Refused(RULE_STALE)
+        rule = verified["rule"]
+        others = [held["rule"] for name, held in self.seen.items() if name != label and not held["removed"]]
+        reason = self.refusal(rule) or self.conflict(rule, others)
+        if reason is not None:
+            raise Refused(reason)
         return verified
 
 
@@ -246,6 +281,31 @@ def build_header(*, kind: str, build_id: str, device: str, size: int, parts: int
     direction = "down" if kind == "ci_head" else "up"
     return handover.transfer_header(
         direction=direction, kind=kind, operation_id=build_id, session_id=device, size=size, parts=parts, sha256=sha256
+    )
+
+
+CHANNEL_STATES = {"ci_head": "building", "ci_image": "upload"}
+"""The state of the build in which the executor serves each kind over its archive channel."""
+
+
+def placed(orders: Iterable[Mapping[str, Any]], build_id: str, device: str, kind: str) -> Mapping[str, Any]:
+    """The executor's check of a transfer of its archive channel (ADR-538 section 4c point 4), by the placement in its
+    own desired state (`central.builds`): it gives the head archive (`ci_head`) only to the device of the build's
+    current placement while that device builds, and takes the image archive (`ci_image`) only from it while it
+    uploads; the order, else `Refused` with `not_placed`. The channel's transport calls it with the device that signed
+    the request (#1384)."""
+    wanted = CHANNEL_STATES[kind]
+    for order in orders:
+        if order["build_id"] == build_id and order.get("device") == device and order["state"] == wanted:
+            return order
+    raise Refused("not_placed")
+
+
+def placement_header(order: Mapping[str, Any], kind: str, *, size: int, parts: int, sha256: str) -> dict[str, object]:
+    """The header of a transfer of `order`'s build, bound to its current placement (`build_header` with the order's
+    device)."""
+    return build_header(
+        kind=kind, build_id=str(order["build_id"]), device=str(order["device"]), size=size, parts=parts, sha256=sha256
     )
 
 

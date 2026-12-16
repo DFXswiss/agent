@@ -711,6 +711,12 @@ packages that add them.
   - Why it is needed: the session cannot become the main orchestrator: not a running main session of the user's own task in the user's private organization on a platform device (ADR-082 §9.6, `detail.reason`); or `POST /v1/tasks` creates no hosted orchestrator: outside the user's private organization (`not_private`) or because the user has one already (`exists`, ADR-763)
   - Handling: the step the platform starts (E-05): the page offers the step only where the hub admits it; the user opens such a session or connects the agent from a computer; the page `/orchestrator` reads the existing hosted orchestrator again and opens it
   - Started by: user
+- Code: `not_placed`
+  - Where: operation
+  - Class: `third_party`
+  - Why it is needed: the central executor gives a build's head archive only to the device the hub placed the build on and takes its image archive only from it, so no other device reads the code or pushes an image (ADR-538 section 4c point 4)
+  - Handling: the step the platform starts (E-05): the request over the archive channel is refused; the device of the current placement takes the archive by its own order
+  - Started by: runner
 - Code: `oversized`
   - Where: operation
   - Class: `technical`

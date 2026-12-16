@@ -157,8 +157,10 @@ def test_the_passes_of_a_build_and_its_upload(tmp_path: Path, monkeypatch: pytes
         carried.append(str(order["build_id"]))
         kept.outcomes[(BUILD_ID, 2)] = ended
 
+    archive = tmp_path / central_build.SPOOL / f"{BUILD_ID}.image"
+
     async def upload(context: Any, order: Mapping[str, Any], path: Path) -> None:
-        uploads.append(path == tmp_path / central_build.SPOOL / f"{BUILD_ID}.image")
+        uploads.append(path == archive and path.exists())  # a failed upload keeps the archive for the next one
         if len(uploads) == 1:
             raise buildseams.Missing("archive_channel")  # the first one fails
 
@@ -172,6 +174,8 @@ def test_the_passes_of_a_build_and_its_upload(tmp_path: Path, monkeypatch: pytes
             await asyncio.sleep(0)
 
         await one(None)
+        archive.parent.mkdir(mode=0o700)
+        archive.write_bytes(b"image")
         building = {"central_builds": [ORDER]}
         await one(building)
         await one(building)  # the outcome is sent again
@@ -185,6 +189,7 @@ def test_the_passes_of_a_build_and_its_upload(tmp_path: Path, monkeypatch: pytes
     assert carried == [BUILD_ID]
     assert hub.posted == [ended, ended]
     assert uploads == [True, True]  # failed once, sent again once, then done
+    assert not archive.exists()  # the executor has it
     kept = central_build.state_of(context)
     assert kept.uploaded == {(BUILD_ID, 2)}
     assert kept.outcomes == {}

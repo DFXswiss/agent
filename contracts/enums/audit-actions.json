@@ -630,6 +630,10 @@
       "group": "platform"
     },
     {
+      "action": "central_build.read",
+      "group": "platform"
+    },
+    {
       "action": "read.platform.central",
       "group": "read"
     },

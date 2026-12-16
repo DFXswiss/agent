@@ -17,7 +17,7 @@ from agent_runner.central import builds, handover
 from agent_runner.ci import publish
 from agent_runner.crypto.errors import CryptoError
 
-from ..ci.oci import facts, image_entries, write_tar
+from ..ci.oci import facts, image_entries, publisher, registry, write_tar
 
 HEAD, OLDER, NEWER, ELSEWHERE = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 BUILD_ID = "01a27e33-0000-7000-8000-0000000000b1"
@@ -107,6 +107,35 @@ def test_a_rule_is_refused_when_it_does_not_verify_or_is_stale(tmp_path: Path) -
     assert run(found, order("judge", rule=item(4))) == ("build", None)  # the rule came back
 
 
+def test_the_versions_are_kept_in_the_local_store_and_the_rules_checked(tmp_path: Path) -> None:
+    """A restarted executor reads the highest versions before its first order, so a removal stays a removal; a rule the
+    content check refuses or that conflicts with a held rule of another label is refused with their code."""
+    path = tmp_path / "rules.json"
+    first = builds.Rules(lambda item: item, path=path)
+    first.check(item(2))
+    with pytest.raises(builds.Refused, match="rule_stale"):
+        first.check(item(3, removed=True))
+    again = builds.Rules(lambda item: item, path=path)  # a restart
+    assert again.seen["api-beta"]["removed"] is True
+    with pytest.raises(builds.Refused, match="rule_stale"):
+        again.check(item(3))
+    assert not path.with_suffix(".part").exists()
+
+    def refusal(rule: Mapping[str, Any]) -> str | None:
+        return "build_branch_production" if rule["branch"] == "main" else None
+
+    def conflict(rule: Mapping[str, Any], others: list[Mapping[str, Any]]) -> str | None:
+        return "build_rule_conflict" if any(other["image"] == rule["image"] for other in others) else None
+
+    checked = builds.Rules(lambda item: item, refusal=refusal, conflict=conflict)
+    checked.check(item(label="api-stg"))
+    with pytest.raises(builds.Refused, match="build_rule_conflict"):
+        checked.check(item(label="api-beta"))  # the same image as the held rule api-stg
+    with pytest.raises(builds.Refused, match="build_branch_production"):
+        checked.check({**item(label="api-web"), "rule": {**RULE, "branch": "main", "image": "example-org/web"}})
+    assert builds._no_refusal(RULE) is None
+
+
 def test_judge(tmp_path: Path) -> None:
     reads, registry = Reads(), Registry()
     found = steps(tmp_path, reads, registry)
@@ -153,6 +182,24 @@ def test_the_head_and_the_failures_of_a_step(tmp_path: Path) -> None:
     assert run(found, order("judge")) == (builds.UNREACHABLE, None)
     registry.failure = publish.PublishError("state", "forbidden")
     assert run(found, order("judge")) == ("error", "state_forbidden")
+
+
+@pytest.mark.parametrize(
+    ("fault", "outcome"), [((503, {}), (builds.UNREACHABLE, None)), ((403, {}), ("error", "state_denied"))]
+)
+def test_a_registry_that_does_not_answer_is_ordered_again(
+    tmp_path: Path, fault: tuple[int, Any], outcome: tuple[str, str | None]
+) -> None:
+    """With the registry double: a 5xx (`server`) is a call that did not answer, a refusal is an error."""
+    double = registry(RULE["image"])
+    double.faults["manifest_head"] = [fault]
+    found = builds.Steps(
+        rules=builds.Rules(lambda item: item),
+        spool=builds.Spool(tmp_path),
+        reads=lambda rule: Reads(),
+        registry=lambda rule: publisher(double),
+    )
+    assert run(found, order("judge")) == outcome
 
 
 def test_fetch_writes_the_head_into_the_spool(tmp_path: Path) -> None:
@@ -232,6 +279,26 @@ def test_the_archive_channel_kinds_of_a_build() -> None:
     assert builds.build_header(kind="ci_image", build_id=BUILD_ID, device=DEVICE, size=large, parts=600, sha256=sha)
     with pytest.raises(CryptoError):
         builds.build_header(kind="ci_head", build_id=BUILD_ID, device=DEVICE, size=large, parts=600, sha256=sha)
+
+
+def test_the_archive_channel_serves_only_the_current_placement() -> None:
+    other = "01a27e33-0000-7000-8000-0000000000f3"
+    orders = [
+        {"build_id": BUILD_ID, "device": DEVICE, "state": "building", "placement": 2},
+        {"build_id": "b2", "device": DEVICE, "state": "upload", "placement": 1},
+    ]
+    assert builds.placed(orders, BUILD_ID, DEVICE, "ci_head")["placement"] == 2
+    assert builds.placed(orders, "b2", DEVICE, "ci_image")["placement"] == 1
+    for build, device, kind in (
+        (BUILD_ID, other, "ci_head"),  # another device than the placement's
+        (BUILD_ID, DEVICE, "ci_image"),  # the build does not upload yet
+        ("b2", DEVICE, "ci_head"),  # it uploads: no head any more
+        ("b3", DEVICE, "ci_head"),  # not ordered
+    ):
+        with pytest.raises(builds.Refused, match="not_placed"):
+            builds.placed(orders, build, device, kind)
+    header = builds.placement_header(orders[0], "ci_head", size=4, parts=1, sha256=handover.digest(b"head"))
+    assert (header["operation_id"], header["session_id"]) == (BUILD_ID, DEVICE)
 
 
 def test_the_spool(tmp_path: Path) -> None:

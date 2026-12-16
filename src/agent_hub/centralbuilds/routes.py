@@ -1,4 +1,4 @@
-"""The reports of the central image builds (ADR-538 section 4c points 2, 3 and 5; 03-api.md section 4.16a):
+"""The reports of the central image builds (ADR-538 section 4c points 2, 3 and 5; 03-api.md section 6.1):
 
 - `POST /v1/device/central-builds/steps` (the build's central executor): `{build_id, step, outcome, reason?}` - the end
   of a step it was ordered (`judge`: `build`, `unchanged`, `retagged`; `fetch`: `fetched`; `publish`: `received`,
@@ -8,7 +8,8 @@
   (`exit`, `timeout`, `oversized`).
 
 Both answer `{state}`, the build's state after the report (`agent_hub.centralbuilds.store`), `404 not_found` for a
-build that is not the caller's; the build's executor and device are told to read their desired state (`reconcile`).
+build that is not the caller's; the build's executor and device are told to read their desired state (`reconcile`) -
+except after `unreachable`, whose step the job orders again at its next poll.
 """
 
 from __future__ import annotations
@@ -72,13 +73,15 @@ class DeviceReport(Closed):
         return self
 
 
-async def _run(context: HubContext, work: Callable[[Any], dict[str, Any]], build_id: str) -> dict[str, Any]:
+async def _run(
+    context: HubContext, work: Callable[[Any], dict[str, Any]], build_id: str, *, tell: bool = True
+) -> dict[str, Any]:
     def run() -> tuple[dict[str, Any], loop.Build | None]:
         with transaction(context.pool) as connection:
             return work(connection), store.build_of(connection, build_id)
 
     answer, build = await asyncio.to_thread(run)
-    for who in () if build is None else (build.executor, build.device):
+    for who in () if build is None or not tell else (build.executor, build.device):
         if who is not None:
             hint(UUID(who), "reconcile")
     return answer
@@ -94,6 +97,7 @@ async def post_step(context: Context, principal: ActiveDevice, body: StepReport)
             connection, executor, body.build_id, step=body.step, outcome=body.outcome, reason=body.reason, now=now
         ),
         body.build_id,
+        tell=body.outcome != "unreachable",  # the step is ordered again at the job's next poll, not at once
     )
 
 

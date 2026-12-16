@@ -126,11 +126,16 @@ def registry_of(record: Mapping[str, Any], host: str) -> publish.Publisher:
     )
 
 
+RULES = "rules.json"
+"""The executor's local store of the verified rule versions (`builds.Rules`), beside the spool."""
+
+
 @dataclass
 class State:
-    """What the executor keeps between passes: the verified rule versions and the attempts it reported."""
+    """What the executor keeps between passes: the verified rule versions (also in its local store) and the attempts
+    it reported."""
 
-    rules: builds.Rules = field(default_factory=lambda: builds.Rules(buildseams.verify))
+    rules: builds.Rules
     reported: set[tuple[str, str, int]] = field(default_factory=set)
 
 
@@ -138,7 +143,20 @@ _state: dict[int, State] = {}
 
 
 def state_of(context: Any) -> State:
-    return _state.setdefault(id(context), State())
+    """The executor's state, made on the first pass: the verified rule versions are read from its local store before
+    the first order."""
+    found = _state.get(id(context))
+    if found is None:
+        home = Path(context.config.home)
+        home.mkdir(parents=True, exist_ok=True)
+        rules = builds.Rules(
+            buildseams.verify,
+            path=home / RULES,
+            refusal=buildseams.refusal,
+            conflict=buildseams.conflict,
+        )
+        found = _state.setdefault(id(context), State(rules))
+    return found
 
 
 def steps_of(context: Any, kept: State) -> builds.Steps:
