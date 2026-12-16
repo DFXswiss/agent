@@ -130,7 +130,8 @@ Nothing is told while a required light workflow has no run on the head and no ch
 
 ## Missing light checks
 
-A finished head in a class (ADR-1276; a head in no class waits `not_eligible` first and gets no start) with a clean Review 1 whose light checks never ran (no run of a workflow the trusted `lifecycle` requires, `platform-pr-check`) gets them started once: the hub orders the device to start `ci-after-review-1.yml` with `pr=<n>` with the merge account (audit event `dispatched`), and merges once they are green.
+A finished head in a class with a clean Review 1 whose light checks never ran (no run of a workflow the trusted `lifecycle` requires, `platform-pr-check`) gets them started once: the hub orders the device to start `ci-after-review-1.yml` with `pr=<n>` with the merge account (audit event `dispatched`), and merges once they are green.
+A head in no class waits `not_eligible` first and gets no start (ADR-1276).
 A red check never starts it; an order whose answer was lost is not repeated for the same head: a new head, or a person who starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), goes on.
 The hub's start is a `workflow_dispatch`, whose job condition always holds; the gate's script then reads the Review 1 block as strict JSON, so a spaced `"defects": 0` starts the light checks like the compact form (only the `issue_comment` trigger asks for the compact text).
 What still differs is how the poster is judged: the hub counts Review 1 as the guard does, a comment of the pull request's author, while the gate counts a comment of a person whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of an allowlisted platform App, and never another bot.

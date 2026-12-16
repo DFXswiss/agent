@@ -82,7 +82,8 @@ Before a defect-free Review 1 comment names the current head, only a person sets
 The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
 So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
 Once the light checks of the head passed, the guard marks the draft ready, and leaving draft starts nothing.
-The hub's Ready step of auto-merge comes earlier ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14): a draft whose head is in a class of auto-merge ([ADR-1276](platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)) with both reviews clean on its head and no red check is marked ready by the hub so that its light checks can run, and the hub merges it only once they passed; a draft whose head is in no class waits `not_eligible`, and the person who merges it marks it ready and has its light checks started.
+The hub's Ready step of auto-merge comes earlier ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14): a draft whose head is in a class of auto-merge (ADR-1276) with both reviews clean on its head and no red check is marked ready by the hub so that its light checks can run, and the hub merges it only once they passed.
+A draft whose head is in no class waits `not_eligible`, and the person who merges it marks it ready and has its light checks started.
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
 Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
