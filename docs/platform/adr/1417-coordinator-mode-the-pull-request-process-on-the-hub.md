@@ -46,6 +46,7 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 ### 2. Where it runs: only on the hub
 
 - The job `coordinator.sweep` of the hub (`agent_hub.coordinator.jobs`) decides every task with the mode on once a minute, each task in a transaction of its own, so no request waits behind it longer than one decision (ADR-1191 section 3).
+  It takes at most 500 tasks a pass, each pass going on after the last task of the one before, so none starves.
 - It reads only the hub's own tables (section "Context"); it calls no device and reads nothing on GitHub itself.
 - It keeps its state in `hub.task_mode.driver_state` of the task's mode row: the step, the pull request, the head, the round counter, the tries of a review run, the time the step began, whether the head got its closing comment, and the current job.
   The hub deletes nothing (E-66): the history of the row keeps every earlier state.
@@ -69,12 +70,14 @@ The steps, in the order of today's process:
 - Step: `review_1`, `review_2`
   - The hub: no valid Review 1 (then Review 2) comment names the head.
     It gives the job `review_1` / `review_2`.
+    As today, a review run posts its A38 comment only without a defect: its findings go to the session in the job, which fixes them and pushes a new head, whose review the hub orders again.
     No result within `REVIEW_WAIT`, or an invalid record posted after the job, gives the job once more; the second time it asks the person (`no_verdict`).
 - Step: `fixing`
-  - The hub: a review comment of the head reports defects (job `fix_review`), or a check of the head failed (job `fix_checks`); each counts a round.
+  - The hub: a review comment of the head reports defects (job `fix_review`; a Review 2 record or one a person posted), or a check of the head failed (job `fix_checks`); each counts a round.
     No new head within `FIX_WAIT` after the job asks the person (`no_push`).
 - Step: `checks`
   - The hub: both reviews of the head are clean and its checks are pending or not started; after `CHECKS_WAIT` it asks the person (`checks`).
+    The checks of the head are those auto-merge judges (`hub.core_pull_facts`, ADR-1316 P5): the light checks of the trusted lifecycle ran and passed, and a skipped, neutral or cancelled check fails; the raw rollup `hub.core_pull.ci`, which counts the cancellers' skipped runs, never decides.
 - Step: `closing`, `done`
   - The hub: both reviews are clean and the checks of the head passed: the job `closing` once per head, then `done`.
     From there the existing auto-merge of the hub takes over where it applies (ADR-695, ADR-1276); a person merges everything else.
@@ -90,6 +93,7 @@ Every new head goes through both review runs again, as today; the reduced review
 
 `ROUNDS` 10, `REVIEW_TRIES` 2, `REVIEW_WAIT` 4 hours, `FIX_WAIT` 2 hours, `CHECKS_WAIT` 6 hours, one pass a minute.
 They are the hub's decisions, constants of version 1, the values of ADR-840; they become settings with the first mode version that has settings (ADR-098 §4).
+A wait counts from the delivery of the job that started its step, since a job waits for a session whose turn has ended.
 
 ### 5. The jobs and how they reach the session
 

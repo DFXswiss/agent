@@ -1,6 +1,6 @@
 """The facts and the driver state of the working mode `coordinator` (ADR-1417 section 2).
 
-- `candidates`: the tasks with the mode on that are not closed.
+- `candidates`: the tasks with the mode on that are not closed, in turn by their IDs.
 - `facts`: what the hub holds of the task's pull request - ADR-1137's central state (`hub.core_pull`, `hub.core_repo`,
   `hub.core_review`, `hub.core_pull_task`) - and of its newest main session (`hub.session`). The task's pull request is
   the highest number among the pull requests it opened (`created`) or names in its title; a task without one, or one
@@ -44,14 +44,21 @@ _ROW = (
     " AND t.state <> 'closed' FOR UPDATE OF tm SKIP LOCKED"
 )
 _PULL = (
-    "SELECT p.id, r.full_name, p.number, p.state, p.head_sha, p.draft, p.labels, coalesce(r.private, true), p.ci,"
-    " p.mergeable,"
+    "SELECT p.id, r.full_name, p.number, p.state, p.head_sha, p.draft, p.labels, coalesce(r.private, true),"
+    " f.facts ->> 'checks', coalesce((f.facts ->> 'light_missing')::boolean, false), p.mergeable,"
     " coalesce(p.mergeable IS NOT NULL AND p.mergeable_head_sha = p.head_sha AND p.mergeable_current, false),"
     " p.repo_id FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha"
+    " AND f.checks_read"
     " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
     " AND r.unlisted_at IS NULL ORDER BY p.number DESC, p.read_at DESC LIMIT 1"
 )
+CHECKS = {"success": "success", "failure": "failure"}
+"""The checks of the head as auto-merge judges them (`hub.core_pull_facts.facts.checks`, ADR-1316 P5: the light
+checks of the trusted lifecycle ran and passed, a skipped, neutral or cancelled check fails, a documented skip is left
+out), never the raw rollup of `hub.core_pull.ci`. Every other state - `pending`, `none`, a head whose light checks have
+no run yet (`light_missing`) or facts not built for this head - is `pending` for the machine."""
 _REVIEWS = (
     "SELECT DISTINCT ON (run) run, result, comment_id, at FROM hub.core_review WHERE repo_id = %s AND number = %s"
     " AND head_sha = %s ORDER BY run, at DESC, comment_id DESC"
@@ -70,15 +77,23 @@ class Stepped:
     device: UUID | None
 
 
-def candidates(connection: Connection, limit: int) -> list[UUID]:
-    """The tasks with the mode on that are not closed, the one decided longest ago (or never) first."""
-    rows = connection.execute(
-        "SELECT tm.task_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id WHERE tm.mode = %s"
-        " AND tm.state = 'on' AND t.state <> 'closed' ORDER BY tm.driver_state ->> 'at' NULLS FIRST, tm.task_id"
-        " LIMIT %s",
-        (MODE, limit),
-    ).fetchall()
-    return [cast(UUID, row[0]) for row in rows]
+_CANDIDATES = (
+    "SELECT tm.task_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id WHERE tm.mode = %s"
+    " AND tm.state = 'on' AND t.state <> 'closed' AND tm.task_id > %s ORDER BY tm.task_id LIMIT %s"
+)
+FIRST = UUID(int=0)
+
+
+def candidates(connection: Connection, limit: int, after: UUID = FIRST) -> list[UUID]:
+    """At most `limit` tasks with the mode on that are not closed, in the order of their IDs from the one after `after`
+    on, going round to the first ones when fewer follow: a pass that names the last task of the pass before as `after`
+    takes every task in turn, whether its state changed or not, so none starves (`jobs.sweep`)."""
+    rows = connection.execute(_CANDIDATES, (MODE, after, limit)).fetchall()
+    found = [cast(UUID, row[0]) for row in rows]
+    if len(found) < limit and after != FIRST:
+        more = connection.execute(_CANDIDATES, (MODE, FIRST, limit - len(found))).fetchall()
+        found += [cast(UUID, row[0]) for row in more if row[0] not in found]
+    return found
 
 
 def facts(connection: Connection, task_id: UUID, switches: Switches | None) -> tuple[machine.Facts, UUID | None] | None:
@@ -86,7 +101,10 @@ def facts(connection: Connection, task_id: UUID, switches: Switches | None) -> t
     pull = connection.execute(_PULL, (task_id,)).fetchone()
     if pull is None:
         return None
-    pull_id, repo, number, state, head, draft, labels, private, ci, mergeable, current, repo_id = pull
+    pull_id, repo, number, state, head, draft, labels, private, checks, light_missing, mergeable, current, repo_id = (
+        pull
+    )
+    ci = "pending" if light_missing else CHECKS.get(checks, "pending")
     reviews = {
         row[0]: machine.Review(result=row[1], comment_id=row[2], at=row[3])
         for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()

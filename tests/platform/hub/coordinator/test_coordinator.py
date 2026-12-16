@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+from psycopg.types.json import Jsonb
+
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import jobs, machine, store, texts
 from agent_hub.crypto.ids import uuid7
@@ -84,6 +86,21 @@ def _pull(ops: Ops, task: str, **columns: Any) -> str:
 def _set(ops: Ops, repo: str, **columns: Any) -> None:
     for name, value in columns.items():
         ops.desk.execute(f"UPDATE hub.core_pull SET {name} = %s WHERE repo_id = %s", value, repo)
+
+
+def _checks(ops: Ops, repo: str, checks: str, *, light_missing: bool = False, head: str = HEAD) -> None:
+    """Auto-merge's facts of the head as the hub built them (`hub.core_pull_facts`, ADR-1316 P5)."""
+    facts = Jsonb({"checks": checks, "light_missing": light_missing})
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, now(), now()) ON CONFLICT (repo_id, number) DO"
+        " UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
+        repo,
+        NUMBER,
+        ops.desk.org,
+        head,
+        facts,
+    )
 
 
 def _review(ops: Ops, repo: str, run: int, result: str, *, comment: int, at: datetime, head: str = HEAD) -> None:
@@ -174,6 +191,11 @@ def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: M
     assert _post(ops, job["id"], session).json() == {"state": "delivered"}  # a repeat changes nothing
     assert _jobs(ops) == []
     assert _state(ops, task).order.delivered_at is not None  # type: ignore[union-attr]
+    _reviewed_and_closed(ops, task, session, repo, now)
+
+
+def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: datetime) -> None:
+    """Review 1, Review 2, the checks as auto-merge judges them, the closing comment and `done`."""
     _review(ops, repo, 1, "no_defect", comment=501, at=now)
     assert _sweep(ops, now + timedelta(minutes=5)) == 1
     review2 = _state(ops, task).order
@@ -181,10 +203,15 @@ def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: M
     assert (review2.kind, review2.comments, review2.labels, review2.report) == ("review_2", (501,), ("ci",), False)
     _post(ops, str(review2.id), session)
     _review(ops, repo, 2, "no_defect", comment=502, at=now)
-    _set(ops, repo, ci="pending", labels=["ci"])
+    # the raw rollup counts the cancellers' skipped runs as success: never a reason to close
+    _set(ops, repo, ci="success", labels=["ci"])
     assert _sweep(ops, now + timedelta(minutes=10)) == 0
     assert _state(ops, task).step == "checks"
-    _set(ops, repo, ci="success")
+    _checks(ops, repo, "success", light_missing=True)  # the light checks have no run on the head yet
+    assert _sweep(ops, now + timedelta(minutes=12)) == 0
+    _checks(ops, repo, "pending", head="d" * 40)  # facts of another head count for nothing
+    assert _sweep(ops, now + timedelta(minutes=13)) == 0
+    _checks(ops, repo, "success")
     assert _sweep(ops, now + timedelta(minutes=15)) == 1
     closing = _state(ops, task).order
     assert closing is not None
@@ -274,3 +301,17 @@ def test_a_job_that_is_no_longer_current_is_not_delivered(ops: Ops) -> None:
         assert not store.delivered(
             connection, UUID(task), UUID(str(uuid7())), UUID(session), now, device=UUID(str(ops.device.id))
         )
+
+
+def test_the_sweep_takes_every_task_in_turn(ops: Ops) -> None:
+    """More tasks than one pass takes: each pass goes on after the last task of the pass before and round to the first
+    ones, whether a task's state changed or not, so none starves."""
+    tasks = sorted(UUID(_on(ops)[0]) for _ in range(3))
+    with ops.hub.pool.connection() as connection:
+        assert store.candidates(connection, 2) == tasks[:2]
+        assert store.candidates(connection, 2, tasks[1]) == [tasks[2], tasks[0]]
+        assert store.candidates(connection, 5, tasks[1]) == [tasks[2], tasks[0], tasks[1]]  # each task once
+        assert store.candidates(connection, 2, tasks[2]) == tasks[:2]
+    jobs._after[0] = tasks[1]
+    _sweep(ops, _now(ops))
+    assert jobs._after[0] == tasks[1]  # taken as tasks[2], tasks[0], tasks[1]: the next pass starts after the last one

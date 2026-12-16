@@ -20,14 +20,23 @@ END = (
     " never open another pull request for it, and fix everything on its branch."
 )
 RUN_TITLE = {1: "Review 1", 2: "Review 2"}
-REVIEW_PROMPT = (
-    "{title} (A38 review run {run}) of pull request {repo}#{number} at head {head}. Read CONTRIBUTING.md and REVIEW.md"
-    " of the repository at the base revision of the pull request and review the change of exactly this head against"
-    " them (a clone of github.bundle with the head and the base). Change no file and push nothing. Post the result as"
-    ' the A38 review comment of run {run} for this head with github.comment and "a38_review": true, then give'
-    " review.verdict for exactly this head: passed only without any defect. If the pull request's head is no longer"
-    " {head}, stop and say so."
+REMINDER = (
+    "Read CONTRIBUTING.md and REVIEW.md at the base revision. Review this pull request against those files and against"
+    " the linked issue. Do not change any files."
 )
+"""The reminder every pass lane's prompt carries (REVIEW.md, "What the review reports")."""
+QUALITY = "Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent)."
+"""The sentence of A38's pull request quality rules every pass lane's prompt carries (REVIEW.md)."""
+REVIEW_PROMPT = (
+    "{title} (A38 review run {run}) of pull request {repo}#{number} at head {head} (a clone of github.bundle with the"
+    " head and the base). " + REMINDER + " " + QUALITY + " Push nothing. If you find any defect, post nothing on"
+    " GitHub: answer with the numbered list of the defects, each with its file and line, the rule or the failing"
+    " behaviour and the fix you expect. Only after a complete pass of both lanes without any defect, post the A38"
+    ' review comment of run {run} for exactly this head with github.comment and "a38_review": true and give'
+    " review.verdict passed for exactly this head. If the pull request's head is no longer {head}, stop and say so."
+)
+"""The fixed prompt of a review run: Review 1 runs until it finds no defect and only then posts its comment, as today
+(images/harness/RULES.md before ADR-1417); the same holds for Review 2."""
 REASON_TEXT = {
     machine.ROUNDS_REASON: f"it took {machine.ROUNDS} rounds of fixes (review findings, red checks, conflicts)"
     " without finishing",
@@ -121,10 +130,18 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
             "---",
             prompt,
             "---",
-            "2. The hub reads the review comment the subagent posts; you wait for nothing.",
+            *REVIEW_LOOP,
         )
     )
     return steps
+
+
+REVIEW_LOOP = (
+    "2. Wait for the subagent's answer (the platform wakes you when its turn ends).",
+    "3. When it lists defects, fix every one on the pull request's branch, run the targeted tests of the files you"
+    " changed, commit and push to the same branch: the hub orders the review of the new head.",
+    "4. When it posted the review comment, there is nothing more to do: the hub reads the comment.",
+)
 
 
 def _ask(order: Order, repo: str, number: int) -> list[str]:

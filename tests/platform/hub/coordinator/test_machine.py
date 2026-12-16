@@ -97,8 +97,20 @@ def test_an_invalid_record_after_the_job_starts_the_run_again_at_once() -> None:
     assert (again.step, again.tries) == ("review_1", 2)
 
 
-def test_review_findings_are_fixed_and_a_missing_push_is_asked() -> None:
-    found = facts(review1=Review(machine.DEFECTS, 41, NOW))
+def test_a_late_delivery_starts_the_wait() -> None:
+    """A job waits for a session whose turn has ended; its wait counts from its delivery, not from its order."""
+    ordered = step(facts(), State())
+    assert ordered.order is not None
+    handed = replace(ordered.order, delivered_at=NOW + timedelta(hours=5), session_id=UUID(int=7))
+    late = replace(ordered, order=handed)
+    assert step(facts(), late, timedelta(hours=8)) == late  # 3 hours after the delivery: within REVIEW_WAIT
+    assert step(facts(), late, timedelta(hours=9, seconds=1)).tries == 2
+
+
+def test_review_2_findings_in_its_comment_are_fixed_and_a_missing_push_is_asked() -> None:
+    """Review 1 posts only a clean record (its findings go to the session in the review job's loop); a Review 2 record
+    may carry defects, and so may any record a person posts."""
+    found = facts(review1=clean(1), review2=Review(machine.DEFECTS, 41, NOW))
     fixing = step(found, State())
     assert fixing.order is not None
     assert (fixing.step, fixing.rounds, fixing.order.kind, fixing.order.comment_id) == ("fixing", 1, "fix_review", 41)
@@ -208,8 +220,19 @@ def test_every_job_has_the_hub_s_text() -> None:
     review1 = texts.text(_order("review_1", run=1), REPO, 7)
     assert review1.startswith(head)
     assert "agent a38 review-scope" in review1
-    assert f"Review 1 (A38 review run 1) of pull request {REPO}#7 at head {HEAD}." in review1
+    assert f"Review 1 (A38 review run 1) of pull request {REPO}#7 at head {HEAD} (a clone" in review1
     assert review1.endswith(texts.END)
+    # REVIEW.md "What the review reports": both sentences verbatim in every pass lane's prompt
+    reminder = (
+        "Read CONTRIBUTING.md and REVIEW.md at the base revision. Review this pull request against those files and"
+        " against the linked issue. Do not change any files."
+    )
+    quality = "Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent)."
+    assert reminder in review1
+    assert quality in review1
+    # today's loop: findings go to the session, the comment only without a defect
+    assert "If you find any defect, post nothing on GitHub" in review1
+    assert all(line in review1 for line in texts.REVIEW_LOOP)
     review2 = texts.text(_order("review_2", run=2, comments=(101,), labels=("x", "ci"), report=True), REPO, 7)
     assert "(comment 101)" in review2
     assert '["x", "ci"]' in review2
