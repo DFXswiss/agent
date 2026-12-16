@@ -31,10 +31,12 @@ from agent_hub.models import access, limits
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import store
 from agent_hub.usage import binding
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
-from tests.platform.hub.models.test_program_limits_timing import AFTER_ONLY, BOUND, _estate, _slowest
+from tests.platform.hub.models.test_program_limits_timing import AFTER_ONLY, BOUND, SEEDED, _estate, _slowest
+from tests.platform.hub.quiet import quiet
 
 _READINGS = """
 INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)
@@ -73,7 +75,7 @@ def _body(keys: Keys, seconds: float, used: float) -> dict[str, Any]:
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume(
-    keys: Keys, owner: psycopg.Connection[Any]
+    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     _record(keys, "subscription")
@@ -84,6 +86,7 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
     with keys.hub.pool.connection() as connection, connection.transaction():
         connection.execute(_READINGS, {"now": now, "device": keys.device.id, "writer": writer})
     owner.execute("ANALYZE hub.subscription_quota")
+    quiet(migrated_db, *SEEDED, "hub.subscription_quota")  # the seed's checkpoints and autovacuum before the first call
     meter = keys.bill.meter
     meter.desk.online(meter.low)  # the polling device of the writer
     counter = iter(range(1, 10_000))
@@ -117,5 +120,10 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
         on_key = limits.sessions_on(connection, [limits.own_key(writer, FAMILY)])
     assert UUID(codex) in on_key, on_key
     figures["POST /v1/device/outbox (quota with family, used up)"] = _slowest(used_up)
-    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
-    assert all(seconds < BOUND for seconds in figures.values()), figures
+    print(
+        "".join(
+            f"\nE-87 {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"
+            for name, found in figures.items()
+        )
+    )
+    assert all(max(found) < BOUND for found in figures.values()), figures

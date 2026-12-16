@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.agents import combinations
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access, limits, moves, occasions
@@ -170,8 +171,18 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
     assert _held(keys, second) == [("blocked", None, None)]
     assert _held(keys, first) == [("exhausted", until, None)]
     assert _current(keys, codex)[1:4] == ("subscription", "own", None)
-    # another session of the second program does not run on the refused record: it is tried (`_unblocked`)
-    assert _pinned(keys, "subscription")
+    # another session of the second program is not placed on the refused record (ADR-818 amendment 2026-12-16): its
+    # pinned combination has no record it could run on, and it fails visibly instead of with `401`
+    fresh = _session(keys)
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, 'codex-app-server', %s, 'subscription', %s FROM hub.session WHERE id = %s",
+        FAMILY,
+        _now(keys),
+        fresh,
+    )
+    unavailable = Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)
+    assert _decide(keys, fresh, _now(keys), applied=True) == unavailable
     # a `401` of the first program blocks the first program's record only
     assert _observe(keys, other, "401") == ("ok", None)
     assert [row[0] for row in _held(keys, first)] == ["exhausted", "blocked"]
@@ -365,7 +376,7 @@ def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys)
         assert found == access.Step(access.USED_UP, until=later)
         # a block of its provider: refused, with the release besides it
         _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
-        assert access.program_step(connection, facts) == access.Step(access.REFUSED, until=soon)
+        assert access.program_step(connection, facts) == access.Step(access.REFUSED, until=soon, why=access.BLOCKED)
     # the session that runs on it keeps its order, as the first program's session does while its own record is
     # refused by its provider with a mark besides it (the first program's limits above): its runner continues it on
     # the renewed record - no wait, no other access, and the stored order stays as it was
@@ -374,7 +385,8 @@ def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys)
         assert _decide(keys, session, now, again=True) == Order("subscription", "own")
         assert _current(keys, session)[1:5] == ("subscription", "own", None, None)
         assert _decisions(keys, session) == made
-    # a new session tries it on its release
+    # a new session is not placed on the refused record, nor waits on it (ADR-818 amendment 2026-12-16): its pinned
+    # combination has no record it could run on
     fresh = _session(keys)
     keys.execute(
         "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
@@ -383,4 +395,5 @@ def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys)
         now,
         fresh,
     )
-    assert _decide(keys, fresh, now, applied=True) == Order("subscription", "own", None, soon)
+    unavailable = Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)
+    assert _decide(keys, fresh, now, applied=True) == unavailable

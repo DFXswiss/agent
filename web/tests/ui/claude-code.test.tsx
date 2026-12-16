@@ -103,6 +103,30 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     }
   });
 
+  it('shows a task at the address of a page of no organization, with its tabs there and its own "Back"', async () => {
+    // the hosted orchestrator's page (`/orchestrator`, ADR-763): the task of the private org without its org in the path
+    const t = await taskWorld();
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({
+      task: taskRow(t),
+      sessions: [{ session: sessionRow(t, { state: 'working' }), transitions: [] }],
+    }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, next_after: null, head: 0 }));
+    const { router } = mount(
+      t,
+      [{ path: '/orchestrator', element: <TaskScreen taskId={TASK} back="/app" /> }],
+      '/orchestrator?tab=terminal',
+    );
+    await screen.findByTestId('task.screen');
+    expect(screen.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('task.back')).toHaveAttribute('href', '/app');
+    expect(await screen.findByTestId('terminal.input')).toBeInTheDocument();
+    // its tabs stay at the page's address
+    expect(screen.getByTestId('task.tabs.chat')).toHaveAttribute('href', '/orchestrator?tab=chat');
+    fireEvent.click(screen.getByTestId('task.tabs.chat'));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=chat'));
+    expect(router.state.location.pathname).toBe('/orchestrator');
+  });
+
   it('shows prompts, outputs, tool calls, file changes, hook decisions and status lines as text', async () => {
     const t = await taskWorld();
     await taskPage(t);

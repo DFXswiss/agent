@@ -388,6 +388,7 @@ A pull request whose floor value is above `fail_under` raises `fail_under` to it
 Tests marked `timing` assert wall-clock bounds.
 Coverage tracing slows the measured code, so CI runs them in a separate step without it.
 The platform suite runs them in the job `timing` of `platform-runner`, one at a time (`-n 0`) and never next to the four workers of a shard; their calls run without the tracer there (`tests/platform/conftest.py`).
+A hub test that seeds a volume calls `quiet` of `tests/platform/hub/quiet.py` after its seed and before its first timed call (`VACUUM (ANALYZE)` of the seeded tables, a wait for autovacuum, `CHECKPOINT`), so the server's checkpoints and autovacuum of the seed do not fall into the measurement.
 Run the same measurement locally with:
 
 ```sh

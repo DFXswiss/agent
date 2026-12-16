@@ -11,6 +11,8 @@ import { RequestError } from '../../src/core/requests/client';
 import { createStore } from '../../src/core/store';
 import { noteSession, setLiveState, setOnline } from '../../src/core/store/slices/connection';
 import { blockOrg } from '../../src/core/store/slices/orgs';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { taskRow } from '../core/tasks/world';
 import { boot } from '../../src/ui/app/boot';
 import { CATEGORIES } from '../../src/ui/categories';
 import { useAppEnv } from '../../src/ui/shell/context';
@@ -251,6 +253,57 @@ describe('layout', () => {
     act(() =>
       blockOrg(harness.app.store, 'x', { code: 'log_rollback', stored: null, served: { seq: 2, hash: 'g' }, lh: null }),
     );
+  });
+
+  it('opens an old link to the hosted orchestrator below the private org at its own address, keeping the active org', async () => {
+    let org = '';
+    const harness = await renderApp('/settings', {}, async (made) => {
+      org = (await onboard(made)).org!;
+    });
+    await screen.findByTestId('settings.page');
+    await waitFor(() => expect(harness.live).toHaveBeenCalledOnce());
+    // the user works in another org (DFX); the orchestrator's task lies in the private one
+    const other = '0190f000-0000-7000-8000-0000000000dd';
+    act(() => harness.app.store.update('session', (session) => ({ ...session, activeOrg: other })));
+    const task = '0190f000-0000-7000-8000-0000000000e1';
+    const me = { id: harness.app.userId! } as never;
+    act(() =>
+      putTasks(harness.app.store, [
+        taskRow(
+          { org, wg: org, me },
+          { task_id: task, agent_profile: { name: 'orchestrator', operations: [], reads: 'all' } },
+        ) as TaskRow,
+      ]),
+    );
+    await act(async () => harness.router.navigate(`/o/${org}/t/${task}?tab=chat#end`));
+    await waitFor(() => expect(harness.router.state.location.pathname).toBe('/orchestrator'));
+    expect(harness.router.state.location.search).toBe('?tab=chat');
+    expect(harness.router.state.location.hash).toBe('#end');
+    expect(harness.app.store.getState().session.activeOrg).toBe(other);
+    expect(harness.live).toHaveBeenCalledOnce();
+  });
+
+  it('makes the private org active for its other tasks and for a task that cannot be read', async () => {
+    let org = '';
+    const harness = await renderApp('/settings', {}, async (made) => {
+      org = (await onboard(made)).org!;
+    });
+    await screen.findByTestId('settings.page');
+    await waitFor(() => expect(harness.live).toHaveBeenCalledOnce());
+    const other = '0190f000-0000-7000-8000-0000000000dd';
+    const me = { id: harness.app.userId! } as never;
+    // a task of the private org without the orchestrator's profile, and one the hub does not know (its load fails)
+    const own = '0190f000-0000-7000-8000-0000000000e2';
+    const unknown = '0190f000-0000-7000-8000-0000000000e3';
+    act(() => putTasks(harness.app.store, [taskRow({ org, wg: org, me }, { task_id: own }) as TaskRow]));
+    for (const task of [own, unknown]) {
+      await act(async () => harness.router.navigate('/settings'));
+      act(() => harness.app.store.update('session', (session) => ({ ...session, activeOrg: other })));
+      await act(async () => harness.router.navigate(`/o/${org}/t/${task}`));
+      await waitFor(() => expect(harness.app.store.getState().session.activeOrg).toBe(org));
+      expect(harness.router.state.location.pathname).toBe(`/o/${org}/t/${task}`);
+    }
+    expect(harness.app.store.getState().chat.loads[unknown]?.status).toBe('error');
   });
 
   it('names a missing event head of a blocked org as none, like a missing log head', async () => {

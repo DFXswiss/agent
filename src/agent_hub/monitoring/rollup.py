@@ -7,7 +7,8 @@ Per bucket the rollup keeps
 
 - gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`; the CPU health of CPU-HEALTH:
   `cpu_busy_ratio`, `cpu_job_busy_ratio`, `cpu_psi_some_avg10`, `load1`; the memory inside a VM, `MEMORY_GAUGES`):
-  the average and the maximum of the non-null values (null when the bucket has none);
+  the average and the maximum of the non-null values (null when the bucket has none); `cpu_ratio` of the cores a
+  sample measured (`cores`: the host value, else the guest's busy share times the vCPUs);
 - counters (`net_rx_bytes`, `net_tx_bytes`, `cpu_psi_some_total_usec`, `oom_kills` of the memory inside a VM) and
   `uptime_seconds`: the value of the newest sample that has one;
 - `reachable`, `state` and `device_id`: the newest sample's value; `samples`: the number of samples.
@@ -132,12 +133,27 @@ the `float8` average of subnormal `real` samples (a forged tiny value) cannot be
 every rollup pass. `cpu_ratio` and `free_vm_slots` keep their plain `avg`."""
 
 
+def cores(sample: str) -> str:
+    """The cores the raw sample `sample` (an alias, or empty for the bare columns) measured, 1.0 = one core: the
+    runner's host value `cpu_ratio`, else the busy share of the vCPUs measured inside the guest (`cpu_busy_ratio`) times
+    the configured vCPUs (`cpus`) - the only CPU figure of a work VM or CI VM whose host process the runner cannot read
+    (slot accounts, `agent_runner.metrics.workvm`); null when the sample has neither. Every reader of the cores of a raw
+    sample and the 5-minute rollup's `cpu_ratio_*` take this one expression, so a work VM counts as a session counts."""
+    prefix = f"{sample}." if sample else ""
+    return f"coalesce({prefix}cpu_ratio, ({prefix}cpu_busy_ratio * {prefix}cpus)::real)"
+
+
+def _value(name: str) -> str:
+    """The value of the gauge `name` of a raw sample `s`: its column, the cores for `cpu_ratio` (`cores`)."""
+    return cores("s") if name == "cpu_ratio" else f"s.{name}"
+
+
 def _average(name: str) -> str:
     if name in _ROUNDED_AVERAGES:
-        return f"round(avg(s.{name})::numeric, 6)::real"
+        return f"round(avg({_value(name)})::numeric, 6)::real"
     if name in _REAL_AVERAGES:
-        return f"avg(s.{name})"
-    return f"round(avg(s.{name}))::bigint"
+        return f"avg({_value(name)})"
+    return f"round(avg({_value(name)}))::bigint"
 
 
 def bucket_start(moment: datetime) -> datetime:
@@ -151,7 +167,7 @@ def _aggregates() -> tuple[list[str], list[str]]:
     values: list[str] = []
     for name in GAUGES:
         columns += [f"{name}_avg", f"{name}_max"]
-        values += [_average(name), f"max(s.{name})"]
+        values += [_average(name), f"max({_value(name)})"]
     for name in LAST_VALUES:
         columns.append(name)
         values.append(f"(array_agg(s.{name} ORDER BY s.ts DESC) FILTER (WHERE s.{name} IS NOT NULL))[1]")

@@ -503,6 +503,43 @@ def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: 
     assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
 
 
+def test_a_refused_own_subscription_offers_the_free_pool_but_no_paid_dfx_access(keys: Keys) -> None:
+    """ADR-818 amendment 2026-12-16, as the decision: the own subscription refused by its provider offers nothing, the
+    organization's free subscriptions serve without the fallback setting - and the paid DFX access stays
+    `dfx_setting` until the owner allows it."""
+    writer = keys.bill.scene.writer
+    keys.bill.platform(keys.issuer)
+    snapshot = [_subscription("max-01", "usable")]
+    assert keys.status("operator_quota", {"at": keys.bill.meter.time(-1), "subscriptions": snapshot}) == ("ok", None)
+    _grant_operator_subscriptions(keys)
+    keys.online(keys.issuer)
+    _record(keys, writer.id, "claude_subscription")
+    _task, refused = keys.bill.scene.start_session(None)
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, org_id, session_id, created_at, at, device_id)"
+        " VALUES (%s, %s, 'blocked', %s, %s, %s, %s, %s)",
+        uuid7(),
+        limits.own_key(writer.id),
+        keys.org,
+        refused,
+        keys.hub.clock(),
+        keys.hub.clock() - timedelta(seconds=1),
+        keys.issuer.id,
+    )
+    found = _models(keys)
+    assert _access(found, "claude-opus-4-8")["subscription"] == (False, "no_access", None)
+    assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
+    assert _access(found, PLATFORM[0])["platform"] == (False, "dfx_setting", None)
+    assert _summary(found, PLATFORM[0]) == ("dfx_setting", None, False)
+    # the explicit opt-in of the owner allows the paid access, as before
+    keys.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx)"
+        " VALUES (%s, 'auto', NULL, 'en', now(), true)",
+        writer.id,
+    )
+    assert _summary(_models(keys), PLATFORM[0]) == ("available", None, True)
+
+
 def test_the_crossing_rules_of_the_list() -> None:
     """`_crossing`: an own access the preference walks bars the DFX accesses without `own_to_dfx`; a used-up pool bars
     `platform` without `operator_to_platform`; an access that offers nothing keeps its reason."""
