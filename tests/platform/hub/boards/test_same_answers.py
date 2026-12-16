@@ -1,14 +1,16 @@
 """U-HUB-boards (ADR-906 section 3; E-87): the board's statements read the status a task stands in through the map of
 the organization's statuses (`view.STATUS_KEY`, `view.STATUS_MAP`) and the epic of a card from its parent
 (`view.LANE_SQL`, `view.LANE_JOIN`) instead of calling `hub.board_status_key` and `hub.task_level` for every task. On a
-seeded board - own statuses of a workflow, one of them archived with a successor, default statuses, every swimlane, an
-epic of an own type, tasks in a workgroup the reader cannot read - the view, every page of
+seeded board - own statuses of a workflow, one of them archived with a successor, default statuses, a column no task
+stands in, every swimlane, an epic of an own type, tasks in a workgroup the reader cannot read, a query - the view,
+every page of
 every column's cards and every page of the lanes answer value for value what the statements of before answered
 (`_before_cards`, `_before_view_figures`: the statements of develop 1ae552d, six for the view), for a reader and for
 an admin, with and without a lane. The view's figures come from one read of the topic now (`view._view_figures`)."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
@@ -131,14 +133,18 @@ def _pages(actor: Actor, path: str, **params: Any) -> list[Json]:
     raise AssertionError(path)
 
 
+QUERY = json.dumps({"where": {"field": "priority", "op": "=", "value": "high"}})
+"""A query of the hub part that filters every figure but the WIP count."""
+
+
 def _everything(desk: Desk, actor: Actor, boards: Sequence[str], lanes: Sequence[str | None]) -> Json:
     """The view, every page of every live column's cards (two a page) and every page of the lanes (one a page) of
-    each board, without a lane and with each of `lanes`."""
+    each board, without a lane, with each of `lanes` and under `QUERY`."""
     found: Json = {}
     for board in boards:
         base = f"/v1/orgs/{desk.org}/boards/{board}"
-        for lane in (None, *lanes):
-            asked = {} if lane is None else {"lane": lane}
+        for lane in (None, *lanes, "query"):
+            asked = {} if lane is None else {"query": QUERY} if lane == "query" else {"lane": lane}
             shown = actor.browser.get(f"{base}/view", params=asked or None)
             if shown.status_code == 400:  # a lane of another kind than the board's swimlane
                 found[f"{board}/{lane}"] = shown.json()
@@ -149,6 +155,7 @@ def _everything(desk: Desk, actor: Actor, boards: Sequence[str], lanes: Sequence
                 found[f"{board}/{lane}/{entry['column_id']}"] = _pages(
                     actor, f"{base}/columns/{entry['column_id']}/cards", limit="2", **asked
                 )
+        found[f"{board}/lanes/query"] = _pages(actor, f"{base}/lanes", limit="1", query=QUERY)
         lane_pages = _pages(actor, f"{base}/lanes", limit="1")
         found[f"{board}/lanes"] = lane_pages
         last = lane_pages[-1]["lanes"]
@@ -164,9 +171,17 @@ def _everything(desk: Desk, actor: Actor, boards: Sequence[str], lanes: Sequence
 def test_the_board_answers_what_it_answered_before(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     scene = desk.scene
     subject = topic(desk)
-    kept, gone, waiting = new_id(), new_id(), new_id()
-    flow = Flow(desk, statuses=[status(kept, "inProgress"), status(gone, "inProgress"), status(waiting, "todo")])
-    flow.transitions = [move(new_id(), None, found) for found in (kept, gone, waiting)]
+    kept, gone, waiting, spare = new_id(), new_id(), new_id(), new_id()
+    flow = Flow(
+        desk,
+        statuses=[
+            status(kept, "inProgress"),
+            status(gone, "inProgress"),
+            status(waiting, "todo"),
+            status(spare, "todo"),
+        ],
+    )
+    flow.transitions = [move(new_id(), None, found) for found in (kept, gone, waiting, spare)]
     flow = flow.saved()
     hidden = second_wg(desk, scene.writer)
     epic = task_of(desk, "epic")
@@ -218,6 +233,7 @@ def test_the_board_answers_what_it_answered_before(desk: Desk, monkeypatch: pyte
             column(new_id(), "todo", waiting, wip_max=2),
             column(new_id(), kept, "inProgress"),
             column(new_id(), "completed"),
+            column(new_id(), spare),  # a column no task stands in
             swimlane=swimlane,
         )[0]
         for swimlane in ("epic", "assignee", "urgency", "none")

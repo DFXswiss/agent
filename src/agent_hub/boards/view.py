@@ -87,6 +87,19 @@ STATUS_MAP = (
     " WHERE s.org_id = %s) m ON m.status_id = t.status_id"
 )
 """The statuses of the board's organization with the key each stands in for the board's topic (`STATUS_KEY`)."""
+MAP_CTE = (
+    "m AS MATERIALIZED (SELECT s.id AS status_id, hub.board_status_key(%s, s.id, NULL) AS key"
+    " FROM hub.workflow_status s WHERE s.org_id = %s)"
+)
+"""`STATUS_MAP`'s statuses as a CTE `m` of a statement that reads them more than once."""
+STATUS_KEY_ROW = (
+    "CASE WHEN t.status_id IS NULL THEN t.status"
+    " WHEN EXISTS (SELECT 1 FROM m WHERE m.status_id = t.status_id)"
+    " THEN COALESCE((SELECT m.key FROM m WHERE m.status_id = t.status_id), t.status)"
+    " ELSE hub.board_status_key(t.topic_id, t.status_id, t.status) END"
+)
+"""`STATUS_KEY` for one task `t` at a time, over the CTE `m` (`MAP_CTE`): no join, so a walk of the topic's tasks in the
+order of an index (`task_topic_rank`) keeps that order and stops at its limit."""
 
 
 @dataclass(frozen=True)
@@ -189,7 +202,9 @@ def _view_figures(
     (the cards of `_cards`). The WIP count of a column is over all of them - every workgroup, without the request's
     filters, the same for every reader of the board, the exception of a bound that ADR-906 section 12, invariant 2
     names for it; it tells a number, never a task. Every other figure is over the shown ones only, the lanes in the
-    order of `_lanes`: the figures six statements answered before, from one scan of the topic instead of six."""
+    order of `_lanes`: the figures six statements answered before, from one grouped pass over the topic (a group per
+    column, category, lane and `shown`) instead of six scans, and each column's first cards from a walk of the index
+    `task_topic_rank` that stops after `CARDS` (`STATUS_KEY_ROW`)."""
     columns, keys = _keys(board)
     lane = LANE_SQL.get(board["swimlane"], "NULL::text")
     shown = ["t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
@@ -199,33 +214,44 @@ def _view_figures(
     elif asked.lane is not None:
         shown.append(f"{lane} = %s")
         shown_params.append(asked.lane)
+    shown_sql = f"COALESCE(({' AND '.join(shown)}), false)"
+    joined = LANE_JOIN.get(board["swimlane"], "")
     roomy(connection)
     found = connection.execute(
-        f"WITH c AS MATERIALIZED (SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category,"
-        f" ({' AND '.join(shown)}) AS shown FROM hub.task t{STATUS_MAP}"
-        f" JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key) ON k.key = {STATUS_KEY}"
-        f"{LANE_JOIN.get(board['swimlane'], '')} WHERE t.topic_id = %s),"
-        " g AS (SELECT lane, count(*) AS n FROM c WHERE shown GROUP BY lane)"
+        f"WITH {MAP_CTE},"
+        # the topic's tasks once, grouped: a group per column, category, lane and whether the caller is shown them
+        f" g AS (SELECT k.column_id, t.status AS category, {lane} AS lane, {shown_sql} AS shown, count(*) AS n"
+        " FROM hub.task t LEFT JOIN m ON m.status_id = t.status_id"
+        f" JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key) ON k.key = {STATUS_KEY}{joined}"
+        " WHERE t.topic_id = %s GROUP BY 1, 2, 3, 4),"
+        " l AS (SELECT lane, sum(n)::bigint AS n FROM g WHERE shown GROUP BY lane)"
         " SELECT (SELECT COALESCE(jsonb_object_agg(column_id, n), '{}')"
-        " FROM (SELECT column_id, count(*) AS n FROM c WHERE shown GROUP BY column_id) x),"
+        " FROM (SELECT column_id, sum(n)::bigint AS n FROM g WHERE shown GROUP BY column_id) x),"
+        # each column's first cards along `task_topic_rank`, in the order of the rank, up to `CARDS`: a walk of the
+        # index that stops at the limit, for the columns that have a card
         " (SELECT COALESCE(jsonb_agg(jsonb_build_array(f.column_id, f.id) ORDER BY f.column_id, f.rank), '[]')"
-        " FROM unnest(%s::text[]) AS live(column_id) CROSS JOIN LATERAL (SELECT c.column_id, c.id, c.rank FROM c"
-        " WHERE c.shown AND c.column_id = live.column_id ORDER BY c.rank LIMIT %s) f),"
+        " FROM (SELECT DISTINCT column_id FROM g WHERE shown) live CROSS JOIN LATERAL"
+        f" (SELECT live.column_id, t.id, t.rank FROM hub.task t{joined} WHERE t.topic_id = %s AND {shown_sql}"
+        f" AND {STATUS_KEY_ROW} IN (SELECT k.key FROM unnest(%s::text[], %s::text[]) AS k(column_id, key)"
+        " WHERE k.column_id = live.column_id) ORDER BY t.rank LIMIT %s) f),"
         " (SELECT COALESCE(jsonb_object_agg(category, n), '{}')"
-        " FROM (SELECT category, count(*) AS n FROM c WHERE shown GROUP BY category) x),"
+        " FROM (SELECT category, sum(n)::bigint AS n FROM g WHERE shown GROUP BY category) x),"
         " (SELECT COALESCE(jsonb_agg(jsonb_build_array(lane, n) ORDER BY (lane IS NULL), n DESC, lane), '[]')"
-        " FROM (SELECT lane, n FROM g ORDER BY (lane IS NULL), n DESC, lane LIMIT %s) x),"
-        " (SELECT count(*) FROM g),"
+        " FROM (SELECT lane, n FROM l ORDER BY (lane IS NULL), n DESC, lane LIMIT %s) x),"
+        " (SELECT count(*) FROM l),"
         " (SELECT COALESCE(jsonb_object_agg(column_id, n), '{}')"
-        " FROM (SELECT column_id, count(*) AS n FROM c GROUP BY column_id) x)",
+        " FROM (SELECT column_id, sum(n)::bigint AS n FROM g GROUP BY column_id) x)",
         (
-            *shown_params,
             board["topic_id"],
             org,
+            *shown_params,
             columns,
             keys,
             board["topic_id"],
-            list(dict.fromkeys(columns)),
+            board["topic_id"],
+            *shown_params,
+            columns,
+            keys,
             CARDS,
             LANES,
         ),
