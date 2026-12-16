@@ -1,12 +1,13 @@
 """U-HUB-tasks (completion, HOT-53; the owner on 2026-12-16: "es sollte nicht notwendig sein dass du die tasks manuell
 schliessen musst"): a task whose pull requests all ended closes by itself, also when no report arrives after its
 agent went idle (the job `contexts.pulls_done`, `agent_hub.tasks.completion.pulls_ended`) and when the device that
-opened a pull request does not report it (the watch's `merged` or `closed`, `completion.settle_watched`).
+opened a pull request does not report its merge (the watch's `merged`, `completion.settle_watched`; its `closed` is
+left to the device, so a reopened pull request stays watched).
 
 Red on the old state: the rule ran only when a device reported an outcome (`POST /v1/device/pr-outcomes`). A report
 that came while the agent still worked - the merge notice wakes it - answered `agent`, and the task stayed open until
-the device reported again, which a gone device never did; and the watch's read of a merged or closed pull request was
-booked only for a link no device reports (a `github.merge_base` row), so the pull request stayed "open" (`pr_open`).
+the device reported again, which a gone device never did; and the watch's read of a merged pull request was booked only
+for a link no device reports (a `github.merge_base` row), so the pull request stayed "open" (`pr_open`).
 """
 
 from __future__ import annotations

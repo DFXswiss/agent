@@ -60,7 +60,9 @@ let it close on a Review 2 without a defect: it stays `review` until a device's 
 A fix pull request is another pull request of the same task whose merge came after the Review 2 defect was first seen
 (`defect_at`, the first `facts` step with `review2` `defects`), whenever it was opened: a link of the task merged after
 it (`outcome_at`), or a core pull request of the same repository into the same base whose task links name the task,
-merged after it (`merged_at`). A pull request that merged before the defect was known fixes nothing. The base of a
+merged after it (`merged_at`). A pull request that merged before the defect was known fixes nothing. A link whose
+`outcome_at` may be the hub's time of a read of the conflict watch is no fix (`_FIX`): a link no device reports
+(`HUB_OUTCOME`), and a merged link that waits for its review facts (`_UNREAD`). The base of a
 link is repository data that stays on the device; the task's pull requests target the base branch (CONTRIBUTING.md).
 The obligation closes (`met`) only in that state; it is never removed.
 
