@@ -279,6 +279,35 @@ describe('confirmPairing', () => {
     expect(await codeOf(() => confirmPairing(other.context, prepared))).toBe('header_invalid');
   });
 
+  it('asks the gate right before each request, tells it the answer, and sends nothing when it refuses', async () => {
+    const t = await confirmWorld();
+    const bot = await actor('first bot');
+    t.world.add(bot);
+    const prepared = await prepare(t, bot, 1);
+    const seen: string[] = [];
+    const gate = {
+      before: () => void seen.push(`before ${t.confirm.bodies.length}`),
+      answered: (accepted: boolean) => void seen.push(`answered ${accepted}`),
+    };
+    // a refused first attempt (seq_conflict), then the accepted one
+    t.confirm.before.push(new HubError('seq_conflict', 409));
+    await confirmPairing(t.context, prepared, gate);
+    expect(seen).toEqual(['before 0', 'answered false', 'before 1', 'answered true']);
+    // a gate that refuses (the pairing expired meanwhile): no request, its refusal ends the confirmation
+    const late = await confirmWorld();
+    late.world.add(bot);
+    const answered: boolean[] = [];
+    const refusing = {
+      before: () => {
+        throw new HubError('unavailable', 0, { stop: 'expired' });
+      },
+      answered: (accepted: boolean) => void answered.push(accepted),
+    };
+    expect(await errorOf(() => confirmPairing(late.context, prepared, refusing))).toBe('unavailable');
+    expect(late.confirm.bodies).toHaveLength(0);
+    expect(answered).toEqual([]);
+  });
+
   it('reads the logs again after a repeat the hub answered alike without applying its batch', async () => {
     const t = await confirmWorld();
     const [first, second] = [await actor('first bot'), await actor('second bot')];
