@@ -397,11 +397,8 @@ class Calls:
         """Answer one call in the background (`ending`: the session or its main session was released or cut here and
         is stored `stopping`, read by the journal handler, `moving.session_moving` - the call is refused like one the
         gate or the leaving mark refuses)."""
-        if pending_id in self.answered:
+        if not self._take(pending_id):
             return None
-        self.answered[pending_id] = None
-        while len(self.answered) > PENDING_MEMORY:
-            del self.answered[next(iter(self.answered))]
         # the move of the task (ADR-631): the gate of a cut decision or the leaving mark refuses the call, and a call
         # that begins is counted at once - both without an await, so a decision sees every call that began
         moves = moves_of(env.context)
@@ -425,14 +422,21 @@ class Calls:
         task.add_done_callback(self.tasks.discard)
         return task
 
-    def elsewhere(self, env: Any, vm: VmRow, *, pending_id: str, tool: str) -> asyncio.Task[None] | None:
-        """Answer a call of a session that does not run on `vm` with the tool error `unavailable` (`ELSEWHERE`) in the
-        background, once; nothing of the call runs (module docstring)."""
+    def _take(self, pending_id: str) -> bool:
+        """Whether the call is new (a pending call is taken once, also when its page is read again); it is
+        remembered, the oldest beyond `PENDING_MEMORY` forgotten."""
         if pending_id in self.answered:
-            return None
+            return False
         self.answered[pending_id] = None
         while len(self.answered) > PENDING_MEMORY:
             del self.answered[next(iter(self.answered))]
+        return True
+
+    def elsewhere(self, env: Any, vm: VmRow, *, pending_id: str, tool: str) -> asyncio.Task[None] | None:
+        """Answer a call of a session that does not run on `vm` with the tool error `unavailable` (`ELSEWHERE`) in the
+        background, once; nothing of the call runs (module docstring)."""
+        if not self._take(pending_id):
+            return None
         env.log(f"runner.workvm call_elsewhere vm_id={vm.id} pending_id={pending_id} tool={tool}")
         answer = _error("unavailable", ELSEWHERE)
         task = asyncio.ensure_future(

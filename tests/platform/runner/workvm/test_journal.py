@@ -826,6 +826,29 @@ def test_a_pending_call_is_taken_once(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [pending_id for pending_id, _ in env.answers] == [pending(1), pending(2), pending(3), pending(1)]
 
 
+def test_a_call_answered_elsewhere_is_taken_once_in_the_same_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Calls.elsewhere` takes a call like `spawn` (`Calls._take`): once, in the same bounded memory."""
+    monkeypatch.setattr(journal, "PENDING_MEMORY", 2)
+    env, workvms = FakeEnv(), FakeWorkVms()
+    calls = calls_with(workvms)
+
+    async def run() -> list[bool]:
+        taken = []
+        for n in (1, 1, 2, 3, 1):
+            task = calls.elsewhere(env, VM, pending_id=pending(n), tool="workvm_status")
+            taken.append(task is not None)
+        again = calls.spawn(env, VM, session(), pending_id=pending(3), tool="workvm_status", arguments={})
+        taken.append(again is not None)
+        await settle(calls)
+        return taken
+
+    # the third ID evicts the first, which is then taken again; a call answered elsewhere is not run by `spawn`
+    assert asyncio.run(run()) == [True, False, True, True, True, False]
+    assert list(calls.answered) == [pending(3), pending(1)]
+    assert workvms.calls == []
+    assert [pending_id for pending_id, _ in env.answers] == [pending(1), pending(2), pending(3), pending(1)]
+
+
 def test_calls_per_session_are_limited() -> None:
     release = asyncio.Event()
 

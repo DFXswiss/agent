@@ -105,6 +105,18 @@ def test_an_answer_that_arrives_at_the_end_of_the_wait_is_returned_not_ended(
     assert errors(context) == []
 
 
+def test_ending_an_unknown_or_foreign_call_is_refused(context: ControlContext, session: Session) -> None:
+    """`unanswered` ends only a call of the session that asks: an unknown ID or another session's call is
+    `not_found`, and nothing is ended or journaled."""
+    pending_id = query(context)
+    with pytest.raises(StateError, match="not_found"):
+        context.pending.unanswered("01a1ee56-5e00-7004-8f1b-340691d9ffff", SESSION_ID)
+    with pytest.raises(StateError, match="not_found"):
+        context.pending.unanswered(pending_id, "01a1ee56-5e00-7004-8f1b-340691d9fffe")
+    assert rows(context) == [(pending_id, "waiting")]
+    assert errors(context) == []
+
+
 def test_the_control_process_expires_at_start_and_in_its_prune_loop(
     guest_config: GuestConfig, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

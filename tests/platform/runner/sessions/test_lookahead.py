@@ -342,6 +342,31 @@ def test_a_hand_over_that_fails_is_left_to_the_loop(rig: Rig, error: Exception) 
     run_queries(rig, body)
 
 
+def test_the_lane_leaves_a_read_of_a_session_on_another_vm_to_the_loop(rig: Rig) -> None:
+    """Only the kinds of `ELSEWHERE_KINDS` of a session on another VM are answered by the lane; a read of such a
+    session reaches no handler and gets no answer from the lane (the loop logs it, `foreign_session`)."""
+
+    async def body(kit: RKit) -> None:
+        sid = await kit.session(1)
+        row = await kit.skit.ops.vm()
+        async with await psycopg.AsyncConnection.connect(rig.dsn, autocommit=True) as conn:
+            await conn.execute("UPDATE runner.session SET vm_id = NULL WHERE id = %s", (sid,))
+        called: list[Any] = []
+
+        async def handler(*args: Any) -> None:
+            called.append(args)
+
+        journal = VmJournal(kit.skit.ops.kit.session_env, row, handlers={"platform.query": handler})
+        lane = lookahead.Lookahead(journal, 0)
+        lane.spawn(record(1, "platform.query", sid=sid))
+        await asyncio.gather(*list(lane.tasks))
+        assert called == []
+        assert kit.skit.guest.answers() == []
+        assert "platform.query" not in lookahead.ELSEWHERE_KINDS
+
+    run_queries(rig, body)
+
+
 def test_the_lane_survives_its_guest_connection_and_a_replaced_journal(monkeypatch: pytest.MonkeyPatch) -> None:
     async def main() -> None:
         monkeypatch.setattr(lookahead, "BACKOFF_S", 0)
