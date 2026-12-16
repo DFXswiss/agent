@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-unarchive.request.json",
+  "title": "POST /v1/orgs/{org}/sprints/{sprint}/unarchive request",
+  "description": "Body of POST /v1/orgs/{org}/sprints/{sprint}/unarchive (03-api.md section 4.6.13, ADR-906 section 4): empty; it restores an archived planned sprint.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

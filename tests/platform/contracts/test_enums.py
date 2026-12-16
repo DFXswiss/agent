@@ -309,6 +309,8 @@ WM16A_AUDIT = "task.watch task.unwatch task.mention"
 # ADR-906 section 9 (contracts/changes/WM-16b.md): work was logged on a task (also an edit, which voids the log it
 # replaces), a work log was voided; the read comes from INDEX.json.
 WM16B_AUDIT = "task.worklog task.worklog_void"
+# ADR-906 section 4 (contracts/changes/WM-07.md): sprints; the reads come from INDEX.json
+WM07_AUDIT = "sprint.put sprint.start sprint.complete sprint.archive sprint.unarchive"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -428,6 +430,8 @@ SPEC_EVENT_MATRIX = [
     ("topic.key", "org", "user", "org_admin"),
     # ADR-906 section 3 (contracts/changes/WM-05.md)
     ("board.profile", "org", "user", "org_admin"),
+    # ADR-906 section 4 (contracts/changes/WM-07.md): planning is every member's (D-906-2)
+    ("sprint.profile", "org", "user", "org_member"),
     # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
     ("milestone.profile", "org", "user", "org_member"),
     ("milestone.profile", "wg", "user", "wg_write"),
@@ -498,6 +502,7 @@ SPEC_EVENT_KINDS = (
     " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
     " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
     " board.profile"  # ADR-906 section 3 (contracts/changes/WM-05.md)
+    " sprint.profile"  # ADR-906 section 4 (contracts/changes/WM-07.md)
     " pr.fix_instruction"  # ADR-1088 section 10 (contracts/changes/PR-AUTO-FIX.md)
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)

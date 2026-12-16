@@ -4950,6 +4950,19 @@
           "task": "empty",
           "wg": "empty"
         },
+        "kind": "sprint.profile",
+        "right": "org_member",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
         "kind": "milestone.profile",
         "right": "org_member",
         "scope": "org"

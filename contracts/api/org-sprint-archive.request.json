@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-archive.request.json",
+  "title": "POST /v1/orgs/{org}/sprints/{sprint}/archive request",
+  "description": "Body of POST /v1/orgs/{org}/sprints/{sprint}/archive (03-api.md section 4.6.13, ADR-906 section 4): empty; it archives a planned sprint, its tasks going to the backlog.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

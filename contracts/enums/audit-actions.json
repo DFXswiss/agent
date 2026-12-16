@@ -1980,6 +1980,46 @@
     {
       "action": "read.org.board.lanes",
       "group": "read"
+    },
+    {
+      "action": "sprint.put",
+      "group": "settings"
+    },
+    {
+      "action": "sprint.start",
+      "group": "settings"
+    },
+    {
+      "action": "sprint.complete",
+      "group": "settings"
+    },
+    {
+      "action": "sprint.archive",
+      "group": "settings"
+    },
+    {
+      "action": "sprint.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "read.org.board.sprints",
+      "group": "read"
+    },
+    {
+      "action": "read.org.sprint",
+      "group": "read"
+    },
+    {
+      "action": "read.org.sprint.health",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board.backlog",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board.backlog.tasks",
+      "group": "read"
     }
   ]
 }

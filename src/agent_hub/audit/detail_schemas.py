@@ -282,6 +282,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "swimlane": [{"type": "string", "enum": ["none", "assignee", "epic", "urgency"]}],
             "columns": [{"type": "integer", "minimum": 1, "maximum": 10}],
             "created": [{"type": "boolean"}],
+            "estimate_unit": [{"type": "string", "enum": ["points", "time", "tasks"]}],
         },
         "required": ["topic_id", "version", "mode", "swimlane", "columns", "created"],
     },
@@ -747,6 +748,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "type.profile",
                         "topic.key",
                         "board.profile",
+                        "sprint.profile",
                         "milestone.profile",
                         "milestone.item",
                         "task.worklog",
@@ -2775,7 +2777,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
-    "read.device.notices": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
@@ -2783,6 +2784,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.model_credential": {"properties": {}, "required": []},
     "read.device.monitor.check": {"properties": {}, "required": []},
     "read.device.monitor.run": {"properties": {}, "required": []},
+    "read.device.notices": {"properties": {}, "required": []},
     "read.device.orchestrator": {"properties": {}, "required": []},
     "read.device.personal_rules": {"properties": {}, "required": []},
     "read.device.platform_key": {"properties": {}, "required": []},
@@ -2851,9 +2853,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.audit": {"properties": {}, "required": []},
     "read.org.audit.verify": {"properties": {}, "required": []},
     "read.org.billing": {"properties": {}, "required": []},
+    "read.org.board.backlog": {"properties": {}, "required": []},
+    "read.org.board.backlog.tasks": {"properties": {}, "required": []},
     "read.org.board.column.cards": {"properties": {}, "required": []},
     "read.org.board": {"properties": {}, "required": []},
     "read.org.board.lanes": {"properties": {}, "required": []},
+    "read.org.board.sprints": {"properties": {}, "required": []},
     "read.org.board.view": {"properties": {}, "required": []},
     "read.org.catch_up": {"properties": {}, "required": []},
     "read.org.costs": {"properties": {}, "required": []},
@@ -2880,6 +2885,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.repo_watches": {"properties": {}, "required": []},
     "read.org.resolutions": {"properties": {}, "required": []},
     "read.org.session_starts": {"properties": {}, "required": []},
+    "read.org.sprint.health": {"properties": {}, "required": []},
+    "read.org.sprint": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
     "read.org.task_handling": {"properties": {}, "required": []},
     "read.org.tasks.counts": {"properties": {}, "required": []},
@@ -3741,6 +3748,67 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["model_access", "model_id", "locale"],
     },
+    "sprint.archive": {
+        "properties": {
+            "board_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "cause": [{"type": "string", "enum": ["board_archived", "board_kanban"]}],
+        },
+        "required": ["board_id"],
+    },
+    "sprint.complete": {
+        "properties": {
+            "board_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "to_sprint_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["board_id", "to_sprint_id"],
+    },
+    "sprint.put": {
+        "properties": {
+            "board_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "number": [{"type": "integer", "minimum": 1, "maximum": 2000}],
+            "start_date": [
+                {"type": "string", "pattern": "^(19|2[0-9])[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"},
+                {"type": "null"},
+            ],
+            "end_date": [
+                {"type": "string", "pattern": "^(19|2[0-9])[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"},
+                {"type": "null"},
+            ],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["board_id", "number", "start_date", "end_date", "created"],
+    },
+    "sprint.start": {
+        "properties": {
+            "board_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "start_date": [
+                {"type": "string", "pattern": "^(19|2[0-9])[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"}
+            ],
+            "end_date": [
+                {"type": "string", "pattern": "^(19|2[0-9])[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"}
+            ],
+        },
+        "required": ["board_id", "start_date", "end_date"],
+    },
+    "sprint.unarchive": {
+        "properties": {
+            "board_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["board_id"],
+    },
     "support.name": {"properties": {}, "required": []},
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},
@@ -3767,6 +3835,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "type.profile",
                         "topic.key",
                         "board.profile",
+                        "sprint.profile",
                         "milestone.profile",
                         "milestone.item",
                         "task.worklog",
@@ -3882,7 +3951,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "from_status_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
-            "cause": [{"type": "string", "enum": ["status_archived", "workflow_change", "parent_moved"]}],
+            "cause": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "status_archived",
+                        "workflow_change",
+                        "parent_moved",
+                        "sprint_complete",
+                        "sprint_archived",
+                        "board_archived",
+                        "board_kanban",
+                        "parent_sprint",
+                    ],
+                }
+            ],
             "issue_type": [{"type": "string", "enum": ["epic", "story", "task", "bug", "subtask", "custom"]}],
             "type_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
@@ -3906,6 +3989,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "estimate_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
             "remaining_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+            "sprint_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "points": [{"type": "integer", "minimum": 0, "maximum": 999}, {"type": "null"}],
         },
         "required": [],
     },

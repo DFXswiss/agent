@@ -174,13 +174,18 @@
             "conflict_fixes": {
               "type": "boolean",
               "description": "pr.conflict_unfixable (ADR-1088 section 8, contracts/changes/PR-AUTO-FIX.md): only while the feature auto_fix_conflicts is on as well"
+            },
+            "sprint": {
+              "type": "boolean",
+              "description": "sprint.state (WM-07): the start and the end of a sprint"
             }
           },
           "required": [
             "assigned",
             "status",
             "changed",
-            "mentioned"
+            "mentioned",
+            "sprint"
           ],
           "additionalProperties": false
         }
@@ -600,6 +605,28 @@
         "time": {
           "$ref": "objects.json#/$defs/task_time",
           "description": "the two time estimates and the time spent (ADR-906 section 9); only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "sprint_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the sprint the task is in, null for none (ADR-906 section 4; contracts/changes/WM-07.md); only while the hub serves work management"
+        },
+        "points": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/story_points"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the task's story points, null for none (ADR-906 section 4); only while the hub serves work management"
         }
       },
       "required": [
@@ -802,7 +829,7 @@
     },
     "task_reader": {
       "type": "object",
-      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03), time_children and time_total (WM-16b), time_children and time_total (WM-16b), time_children and time_total (WM-16b)",
+      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03), time_children and time_total (WM-16b), time_children and time_total (WM-16b), time_children and time_total (WM-16b), points_children and points_total (WM-07)",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -822,6 +849,32 @@
         "time_total": {
           "$ref": "objects.json#/$defs/task_time_sums",
           "description": "the task's own time plus that of its children (ADR-906 section 9); every task of an answer has it while the hub serves work management"
+        },
+        "points_children": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the sum of the story points of the task's children that hold points, null when none does (ADR-906 section 4); every task of an answer has it while the hub serves work management"
+        },
+        "points_total": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the task's own story points plus those of its children, null when neither has any (ADR-906 section 4); every task of an answer has it while the hub serves work management"
         }
       },
       "required": [
@@ -2572,7 +2625,8 @@
         "task.changed",
         "task.mentioned",
         "message.direct",
-        "pr.conflict_unfixable"
+        "pr.conflict_unfixable",
+        "sprint.state"
       ]
     },
     "notification_ref": {
@@ -2643,6 +2697,11 @@
         },
         {
           "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?:(started|completed):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "description": "sprint.state (ADR-906 section 9, WM-07): <by>:<started|completed>:<sprint ID>, by the person who started or completed the sprint"
         }
       ],
       "description": "kept for clients of before E-58; clients read detail instead"
@@ -3159,6 +3218,38 @@
             "order_id",
             "pull_id",
             "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "sprint.state (WM-07): who started or completed the sprint, the state and the sprint",
+          "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "started",
+                "completed"
+              ]
+            },
+            "sprint_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "by",
+            "state",
+            "sprint_id"
           ],
           "additionalProperties": false
         }
@@ -9622,6 +9713,10 @@
           },
           "maxItems": 103,
           "description": "the live statuses of the topic's workflow that stand in no live column"
+        },
+        "estimate_unit": {
+          "$ref": "../common.json#/$defs/estimate_unit",
+          "description": "the unit every figure of the board, its backlog and its sprints counts in (ADR-906 section 4); tasks for the computed default board and for a board stored without one"
         }
       },
       "required": [
@@ -9638,7 +9733,8 @@
         "updated_at",
         "archived_at",
         "columns",
-        "unmapped"
+        "unmapped",
+        "estimate_unit"
       ],
       "additionalProperties": false,
       "description": "a board of a topic (ADR-906 section 3, hub.board): its mode, swimlane, place among the topic's boards, version and every stored column in its order; the computed default board has version 0 and no author. Names and quick filters are the sealed board.profile of ref board_id"
@@ -9690,6 +9786,12 @@
           },
           "maxItems": 10,
           "description": "the first ten cards by rank"
+        },
+        "estimate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "the hub's figure of the same cards as count in the board's unit (ADR-906 section 4, per reader)"
         }
       },
       "required": [
@@ -9699,7 +9801,8 @@
         "count",
         "wip_count",
         "over_limit",
-        "cards"
+        "cards",
+        "estimate"
       ],
       "additionalProperties": false,
       "description": "a live column of the board view (ADR-906 section 3)"
@@ -9758,11 +9861,30 @@
             "completed"
           ],
           "additionalProperties": false
+        },
+        "estimate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "the hub's figure of the board's cards in the board's unit, under the request's filters (per reader)"
+        },
+        "sprint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/sprint_health"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the health of the sprint a Scrum board shows, for the reader (ADR-906 section 4); null for a board of another mode and for a Scrum board without a sprint to show"
         }
       },
       "required": [
         "total",
-        "by_category"
+        "by_category",
+        "estimate",
+        "sprint"
       ],
       "additionalProperties": false,
       "description": "the number of the board's cards and of its cards per category, under the request's filters (ADR-906 section 3)"
@@ -10452,6 +10574,250 @@
         "chat",
         "rehand_after_s",
         "hold_s"
+      ],
+      "additionalProperties": false
+    },
+    "sprint": {
+      "type": "object",
+      "description": "a sprint of a board (ADR-906 section 4; contracts/changes/WM-07.md): its number on the board, its state, its UTC days, who started, completed and archived it and when; the name and the goal are the sealed event sprint.profile whose ref is sprint_id",
+      "properties": {
+        "sprint_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "board_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/sprint_state"
+        },
+        "start_date": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/sprint_day"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/sprint_day"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completed_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completed_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sprint_id",
+        "board_id",
+        "number",
+        "state",
+        "start_date",
+        "end_date",
+        "started_at",
+        "started_by",
+        "completed_at",
+        "completed_by",
+        "created_at",
+        "created_by",
+        "archived_at",
+        "archived_by"
+      ],
+      "additionalProperties": false
+    },
+    "sprint_health": {
+      "type": "object",
+      "description": "sprint health (ADR-906 section 4): over the current tasks of the sprint the reader reads, the estimate in the board's unit and the number of tasks, in all and per category, and the sprint's days - its first and last day counted - with those begun on the reader's day (the time zone of the request, UTC without one) and those left; days null for a sprint without days",
+      "properties": {
+        "sprint_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/sprint_state"
+        },
+        "unit": {
+          "$ref": "../common.json#/$defs/estimate_unit"
+        },
+        "estimate": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "todo": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "inProgress": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "completed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "total",
+            "todo",
+            "inProgress",
+            "completed"
+          ],
+          "additionalProperties": false
+        },
+        "tasks": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "todo": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "inProgress": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "completed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "total",
+            "todo",
+            "inProgress",
+            "completed"
+          ],
+          "additionalProperties": false
+        },
+        "days": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "total": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 366
+                },
+                "elapsed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 366
+                },
+                "remaining": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 366
+                }
+              },
+              "required": [
+                "total",
+                "elapsed",
+                "remaining"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sprint_id",
+        "state",
+        "unit",
+        "estimate",
+        "tasks",
+        "days"
       ],
       "additionalProperties": false
     }

@@ -149,6 +149,10 @@ HUB_FIELDS: Mapping[str, Field] = {
         NUMBER, nullable=True, row="time.remaining", order=True, aliases=("remainingestimate",)
     ),
     "time_spent": Field(NUMBER, row="time.spent", aliases=("timespent",)),
+    # the sprint and the story points of a task (ADR-906 section 4, WM-07): a sprint is named by its ID or by one of
+    # the list functions of the sprints below
+    "sprint": Field(ID, nullable=True, row="sprint_id", group=True),
+    "points": Field(NUMBER, nullable=True, row="points", order=True, aliases=("storypoints",)),
 }
 CLIENT_FIELDS: Mapping[str, Field] = {
     "title": Field(TEXT, CLIENT, nullable=True, row="title", aliases=("summary",), sort=True),
@@ -226,6 +230,10 @@ FUNCTIONS: Mapping[str, Function] = {
     "watchedBy": Function(TASK, args=(USER,), is_list=True),
     # the children of a task (work package WM-03, `agent_hub.workitems.query_fields`)
     "childrenOf": Function(TASK, args=(TASK,), is_list=True),
+    # the sprints that are planned or active, planned, closed (work package WM-07, `agent_hub.sprints.query_fields`)
+    "openSprints": Function(ID, is_list=True),
+    "futureSprints": Function(ID, is_list=True),
+    "closedSprints": Function(ID, is_list=True),
 }
 _FUNCTION_NAMES = {name.lower(): name for name in FUNCTIONS}
 

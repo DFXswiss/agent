@@ -559,6 +559,50 @@
           "empty",
           "not_empty"
         ]
+      },
+      {
+        "name": "sprint",
+        "aliases": [],
+        "kind": "id",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "sprint_id",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "points",
+        "aliases": [
+          "storypoints"
+        ],
+        "kind": "number",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "points",
+        "group": false,
+        "order": true,
+        "operators": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
       }
     ],
     "functions": [
@@ -658,6 +702,33 @@
         "args": [
           "task"
         ],
+        "optional": 0,
+        "codes": [],
+        "reader": false
+      },
+      {
+        "name": "openSprints",
+        "list": true,
+        "result": "id",
+        "args": [],
+        "optional": 0,
+        "codes": [],
+        "reader": false
+      },
+      {
+        "name": "futureSprints",
+        "list": true,
+        "result": "id",
+        "args": [],
+        "optional": 0,
+        "codes": [],
+        "reader": false
+      },
+      {
+        "name": "closedSprints",
+        "list": true,
+        "result": "id",
+        "args": [],
         "optional": 0,
         "codes": [],
         "reader": false

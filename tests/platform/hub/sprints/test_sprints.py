@@ -1,0 +1,220 @@
+"""U-HUB-sprints (ADR-906 section 4, invariants 5 and 8; work package WM-07): a sprint's life - created on a Scrum
+board, started with its days, completed, archived and restored -, its bounds and refusals, and the reads of sprints."""
+
+from __future__ import annotations
+
+import pytest
+
+from agent_hub.sprints import store
+from tests.platform.hub.sprints.support import (
+    END,
+    START,
+    act,
+    active,
+    audited,
+    board_of,
+    get,
+    new_id,
+    ok,
+    put_sprint,
+    refusal,
+    scrum,
+    sprint_of,
+    start,
+    state,
+    topic,
+)
+from tests.platform.hub.tasks.support import Desk
+
+
+def test_a_sprint_is_created_numbered_and_read(desk: Desk) -> None:
+    board, _topic = scrum(desk)
+    first = new_id()
+    created = ok(put_sprint(desk, first, board_id=board))["sprint"]
+    assert (created["sprint_id"], created["board_id"], created["number"], created["state"]) == (first, board, 1, "planned")
+    assert (created["start_date"], created["end_date"], created["started_at"], created["archived_at"]) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    assert created["created_by"] == desk.scene.writer.id
+    second = sprint_of(desk, board, start_date=START, end_date=END)
+    read = ok(get(desk, f"/sprints/{second}"))["sprint"]
+    assert (read["number"], read["start_date"], read["end_date"]) == (2, START, END)
+    # a repetition changes nothing, and is no new number
+    assert ok(put_sprint(desk, first, board_id=board))["sprint"] == created
+    assert [row[3] for row in audited(desk, "sprint.put")] == [
+        {"board_id": board, "number": 1, "start_date": None, "end_date": None, "created": True},
+        {"board_id": board, "number": 2, "start_date": START, "end_date": END, "created": True},
+    ]
+
+
+def test_a_sprint_takes_only_a_live_scrum_board_of_the_organization(desk: Desk) -> None:
+    topic_id = topic(desk)
+    kanban, _found = board_of(desk, topic_id)
+    assert refusal(put_sprint(desk, new_id(), board_id=kanban)) == (409, "conflict", {"reason": "board_not_scrum"})
+    assert refusal(put_sprint(desk, new_id(), board_id=new_id())) == (
+        400,
+        "request_invalid",
+        {"pointers": ["/board_id"]},
+    )
+    assert refusal(put_sprint(desk, new_id())) == (400, "request_invalid", {"pointers": ["/board_id"]})
+    board, _topic = scrum(desk)
+    assert ok(desk.scene.admin.browser.post(f"/v1/orgs/{desk.org}/boards/{board}/archive", json={}))
+    assert refusal(put_sprint(desk, new_id(), board_id=board)) == (409, "conflict", {"reason": "archived"})
+    # a sprint ID is a UUIDv7 the client chooses; another form is no sprint
+    assert put_sprint(desk, "0193a000-0000-4000-8000-000000000001", board_id=board).status_code == 404
+
+
+def test_days_are_both_or_neither_in_order_and_bounded(desk: Desk) -> None:
+    board, _topic = scrum(desk)
+    sprint = sprint_of(desk, board)
+    cases = [
+        ({"start_date": START}, "/end_date"),
+        ({"end_date": END}, "/start_date"),
+        ({"start_date": END, "end_date": START}, "/end_date"),
+        ({"start_date": "2026-01-01", "end_date": "2027-01-01"}, "/end_date"),
+        ({"start_date": "2026-02-30", "end_date": END}, "/start_date"),
+    ]
+    for body, pointer in cases:
+        assert refusal(put_sprint(desk, sprint, **body)) == (400, "request_invalid", {"pointers": [pointer]}), body
+    longest = ok(put_sprint(desk, sprint, start_date="2026-01-01", end_date="2026-12-31"))["sprint"]
+    assert (longest["start_date"], longest["end_date"]) == ("2026-01-01", "2026-12-31")
+    cleared = ok(put_sprint(desk, sprint, start_date=None, end_date=None))["sprint"]
+    assert cleared["start_date"] is None
+    assert refusal(put_sprint(desk, sprint, board_id=scrum(desk)[0])) == (
+        400,
+        "request_invalid",
+        {"pointers": ["/board_id"]},
+    )
+
+
+def test_one_active_sprint_per_board(desk: Desk) -> None:
+    board, _topic = scrum(desk)
+    first = active(desk, board)
+    second = sprint_of(desk, board)
+    assert refusal(act(desk, second, "start", start_date=START, end_date=END)) == (
+        409,
+        "conflict",
+        {"reason": "sprint_active"},
+    )
+    started = ok(get(desk, f"/sprints/{first}"))["sprint"]
+    assert (started["state"], started["started_by"], started["start_date"]) == ("active", desk.scene.writer.id, START)
+    # starting the active sprint again with its days changes nothing; other days or a closed sprint are refused
+    assert start(desk, first)["sprint"] == started
+    assert refusal(act(desk, first, "start", start_date=START, end_date="2026-11-30")) == (
+        409,
+        "conflict",
+        {"reason": "state"},
+    )
+    # an active sprint keeps both days
+    assert refusal(put_sprint(desk, first, start_date=None, end_date=None)) == (
+        400,
+        "request_invalid",
+        {"pointers": ["/start_date"]},
+    )
+    moved = ok(put_sprint(desk, first, start_date=START, end_date="2026-12-06"))["sprint"]
+    assert moved["end_date"] == "2026-12-06"
+    assert [row[3] for row in audited(desk, "sprint.start")] == [{"board_id": board, "start_date": START, "end_date": END}]
+
+
+def test_a_sprint_starts_empty_and_completes_into_a_closed_sprint(desk: Desk) -> None:
+    board, _topic = scrum(desk)
+    sprint = active(desk, board)
+    done = ok(act(desk, sprint, "complete"))
+    assert (done["sprint"]["state"], done["moved"], done["to_backlog"]) == ("closed", 0, 0)
+    assert done["sprint"]["completed_by"] == desk.scene.writer.id
+    assert state(desk, sprint) == ("closed", False)
+    # a closed sprint is not started, completed, archived or changed again
+    assert refusal(act(desk, sprint, "complete")) == (409, "conflict", {"reason": "state"})
+    assert refusal(act(desk, sprint, "start", start_date=START, end_date=END)) == (409, "conflict", {"reason": "state"})
+    assert refusal(act(desk, sprint, "archive")) == (409, "conflict", {"reason": "state"})
+    assert refusal(put_sprint(desk, sprint, start_date=START, end_date=END)) == (409, "conflict", {"reason": "closed"})
+    assert [row[3] for row in audited(desk, "sprint.complete")] == [{"board_id": board, "to_sprint_id": None}]
+    # the next sprint of the board can start now
+    assert start(desk, sprint_of(desk, board))["sprint"]["state"] == "active"
+
+
+def test_a_planned_sprint_is_archived_and_restored(desk: Desk) -> None:
+    board, _topic = scrum(desk)
+    sprint = sprint_of(desk, board)
+    archived = ok(act(desk, sprint, "archive"))
+    assert (archived["sprint"]["archived_by"], archived["to_backlog"]) == (desk.scene.writer.id, 0)
+    assert ok(act(desk, sprint, "archive")) == archived  # a repetition changes nothing
+    assert refusal(act(desk, sprint, "start", start_date=START, end_date=END)) == (
+        409,
+        "conflict",
+        {"reason": "state"},
+    )
+    assert refusal(put_sprint(desk, sprint, start_date=START, end_date=END)) == (
+        409,
+        "conflict",
+        {"reason": "archived"},
+    )
+    restored = ok(act(desk, sprint, "unarchive"))
+    assert (restored["sprint"]["archived_at"], restored["to_backlog"]) == (None, 0)
+    assert ok(act(desk, sprint, "unarchive")) == restored
+    running = active(desk, board)
+    assert refusal(act(desk, running, "archive")) == (409, "conflict", {"reason": "state"})
+    assert [row[2] for row in audited(desk, "sprint.archive")] == [sprint]
+    assert [row[3] for row in audited(desk, "sprint.unarchive")] == [{"board_id": board}]
+
+
+def test_the_sprints_of_a_board_are_listed_page_by_page(desk: Desk) -> None:
+    board, _topic = scrum(desk)
+    made = [sprint_of(desk, board) for _ in range(5)]
+    start(desk, made[0])
+    ok(act(desk, made[0], "complete"))
+    ok(act(desk, made[4], "archive"))
+    listed = ok(get(desk, f"/boards/{board}/sprints", limit="2"))
+    assert ([s["number"] for s in listed["sprints"]], listed["next_before"], listed["total"]) == ([4, 3], 3, 4)
+    rest = ok(get(desk, f"/boards/{board}/sprints", before="3"))
+    assert ([s["number"] for s in rest["sprints"]], rest["next_before"]) == ([2, 1], None)
+    everything = ok(get(desk, f"/boards/{board}/sprints", archived="true"))
+    assert [s["sprint_id"] for s in everything["sprints"]] == made[::-1]
+    closed = ok(get(desk, f"/boards/{board}/sprints", state="closed"))
+    assert [s["sprint_id"] for s in closed["sprints"]] == [made[0]]
+    for params in ({"state": "future"}, {"archived": "false"}, {"before": "0"}, {"before": "2001"}, {"limit": "201"}):
+        assert get(desk, f"/boards/{board}/sprints", **params).status_code == 400, params
+    assert get(desk, f"/boards/{new_id()}/sprints").status_code == 404
+
+
+def test_the_bounds_of_a_board_s_sprints(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    board, _topic = scrum(desk)
+    monkeypatch.setattr(store, "LIVE_SPRINTS", 2)
+    first, _second = sprint_of(desk, board), sprint_of(desk, board)
+    assert refusal(put_sprint(desk, new_id(), board_id=board)) == (
+        413,
+        "quota_exceeded",
+        {"quota": {"scope": "board", "limit": 2, "used": 2}},
+    )
+    ok(act(desk, first, "archive"))
+    third = sprint_of(desk, board)
+    assert refusal(act(desk, first, "unarchive")) == (
+        413,
+        "quota_exceeded",
+        {"quota": {"scope": "board", "limit": 2, "used": 2}},
+    )
+    monkeypatch.setattr(store, "STORED_SPRINTS", 3)
+    ok(act(desk, third, "archive"))
+    assert refusal(put_sprint(desk, new_id(), board_id=board)) == (
+        413,
+        "quota_exceeded",
+        {"quota": {"scope": "board", "limit": 3, "used": 3}},
+    )
+
+
+def test_reading_is_a_member_s_and_planning_a_member_s_with_write(desk: Desk) -> None:
+    board, _topic = scrum(desk)
+    sprint = sprint_of(desk, board)
+    # every member reads; an unknown or a malformed sprint is answered alike
+    assert ok(get(desk, f"/sprints/{sprint}", desk.scene.reader))["sprint"]["sprint_id"] == sprint
+    for missing in (new_id(), "x", "0" * 36):
+        assert get(desk, f"/sprints/{missing}").status_code in (404, 400)
+    outsider = desk.scene.world.person("stranger")
+    assert get(desk, f"/sprints/{sprint}", outsider).status_code == 404
+    assert put_sprint(desk, new_id(), outsider, board_id=board).status_code == 404
+    assert act(desk, sprint, "start", outsider, start_date=START, end_date=END).status_code == 404
+    # a reader of the organization plans like every member (D-906-2): planning is the writers' of the tasks
+    assert start(desk, sprint, desk.scene.reader)["sprint"]["state"] == "active"
