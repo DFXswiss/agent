@@ -847,7 +847,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - `agent-hub platform secret` writes both kinds; it reads the token or the key only from standard input (`--file -`) or from a file, never from an argument, and a new version replaces the old one for every executor.
 - A **build rule** is no secret: the hub reads it, because it runs the loop.
 - It is a record the operator signs with the platform root (`agent-hub platform build-rule`), stored in clear at the hub, appended and never changed or deleted (E-66); a new version of the same label replaces the old one, and a version with `removed` ends the rule.
-- Its fields: `label`, `repo`, `branch`, `app` (the slug of a `github_app` record), `registry` (the host of a `registry_token` record), `image`, `tag`, `cpus`, `timeout_seconds` (default 3600, at most 14400) and `max_bytes` (default 8 GiB, at most 16 GiB), the bounds of `build_timeout_seconds` and `build_max_bytes` of today.
+- Its fields: `label`, `repo`, `branch`, `app` (the slug of a `github_app` record), `registry` (the host of a `registry_token` record), `image`, `tag`, `cpus`, `timeout_seconds` (default 3600, from 60 to 21600) and `max_bytes` (default 8 GiB, from 1 MiB to 64 GiB), the defaults and bounds of `build_timeout_seconds` and `build_max_bytes` of today (`agent_runner.ci.repos`).
 - The operator CLI refuses before it signs, the hub refuses when it stores, and the executor refuses when it is ordered: a `branch` that is `main`, `master`, `HEAD` or any ref form (in any case), a `tag` that is `latest` or has the form of a commit SHA, a `cpus` that is no size of the package catalogue (`contracts/vm/packages.json`), and a field outside its bounds.
 - Across the rules in force, as ADR-865 requires: a pair of image and tag is named once, and an image is published from one repository only; the CLI and the hub refuse a rule that breaks this, and the executor refuses every order of rules that do.
 - The executor verifies the root's signature of the rule version named in every order (point 2), so the hub can neither add a rule nor change an image, a tag or a repository; a rule the root did not sign does not exist for the executor.
@@ -860,6 +860,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - Two rules of the same image whose branches stand on one commit (after a release) do not build it twice: the second waits and is judged once the first ended.
 - The hub assigns each build to one central executor: the online valid central executor with the smallest device ID among those that announced `central.builds` and hold a `registry_token` and a `github_app` record of the rule's names, the rule of the measurement's election (section 7 step 3).
 - It orders that executor's steps in its desired state (`central.builds[]`: the build ID, the rule's label and version with its signature, the head, the step), and the executor reports each step's end to the hub; the executor keeps no time of its own and decides no order (rule E-76).
+- In the steps `judge` and `fetch` the executor first reads the head of the rule's branch itself, with an installation token of the rule's App, and refuses an order whose head is not that head (`head_moved`); so the hub cannot have another commit built or a channel tag moved back to an older commit, and a refused order ends `superseded` for the hub's next poll.
 - Step `judge`: the executor asks the registry, as the CI controller decides today (`publish.Publisher.state`): commit tag and channel tag name the same manifest - `unchanged`; only the commit tag exists - it moves the channel tag (`retagged`, no build); else `build`.
 - Step `fetch`: the executor downloads the head's tarball from GitHub with an installation token of the rule's App, which it mints from the `github_app` record and keeps in memory only, for at most its lifetime; the tarball goes into its spool, at most 512 MiB.
 - Step `publish`, once the image archive is complete (point 5).
@@ -873,7 +874,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - The device runs the platform's fixed build command (`agent_runner.ci.build.command`) in a fresh CI VM of scope `ci`, as its CI area runs a build today: no credential enters the VM, base images are pulled anonymously, and the VM writes an OCI archive and nothing else.
 - It applies only the limits of the order and reports to the hub `started`, then `built` with the size and SHA-256 of the archive, or `failed` with its reason (the build's exit, `timeout`, `oversized`).
 - A build whose device goes offline before it reported `built` or `failed` is `lost`, which the hub decides by its presence rule; the hub then places it again on another device, at most three times per head, and the executor gives the head archive to the new placement.
-- After the third loss the head ends `error` with the reason `lost`.
+- A head is so placed at most four times in all; after the fourth loss it ends `error` with the reason `lost`.
 - The device decides nothing about a build: what, when and where come from the hub, and a build it cannot carry out fails visibly (rule E-76).
 
 **4. The archives over the archive channel.**
@@ -905,7 +906,8 @@ Until then they stay with the CI controller on the pool device, which takes no b
 **7. Hub, records and new names.**
 
 - Reused: `publish.check_archive` and `publish.Publisher` (state, retag, publish), `agent_runner.ci.build.command`, `agent_hub.scheduler.load`, the central secrets of 04-crypto.md §4.15e, the archive channel of section 4b point 3 with `central_channel`, and the chunked form of 04-crypto.md §4.15f.
-- New: the secret kinds `registry_token` and `github_app`, the signed build rule with `agent-hub platform build-rule`, `hub.central_build`, the executor's steps in `central.builds[]`, the device's `central_builds[]`, the features `central.builds` and `ci.central_build`, the transfer kinds `ci_head` and `ci_image`, the refusal `build_rule_central` and the warning `ci.build_rules_ignored`.
+- New: the secret kinds `registry_token` and `github_app`, the signed build rule with `agent-hub platform build-rule`, `hub.central_build`, the executor's steps in `central.builds[]`, the device's `central_builds[]`, the features `central.builds` and `ci.central_build`, the transfer kinds `ci_head` and `ci_image`.
+- New as well: the refusals `build_rule_central` and `head_moved`, and the warning `ci.build_rules_ignored`.
 - The routes and their bounds are fixed in 03-api.md with the code; every call of them answers within 100 ms ([E-87](../KONZEPT.md#e-87)).
 
 **8. The CI controller on the pool device and its runbook.**
@@ -1430,7 +1432,8 @@ path is removed only after every running session moved over by itself.
   - A runner device the hub places a build on controls its VM and can hand up an image of its own choice; the executor checks the form of the archive, not that it was built from the head, and publishes it under the channel tag, which is code execution on DEV or STG - as on the pool device today.
   - Bounds of that: only the channel tags of the signed rules, never a production branch, and builds go to any device the hub chooses, so the reach is not tied to one device; remedy: decertify the device, and the next head of the branch replaces the image.
   - A build of each head on two devices with a comparison of the digests would close it; it needs reproducible builds and is not part of this step.
-  - A compromised hub, which runs the loop, can withhold or delay builds, order an older head of a rule's branch and place a build on a device of its choice, but it can neither name another repository, image or tag nor add a rule: the executor takes only rules the root signed.
+  - A compromised hub, which runs the loop, can withhold or delay builds and place a build on a device of its choice, but it can neither name another repository, image or tag nor add a rule (the executor takes only rules the root signed), nor have a commit built or tagged that is not the current head of the rule's branch (the executor reads the head itself, section 4c point 2).
+  - A head the branch had only for the moments between the executor's read and the push is still published; the next head replaces it.
   - The executor's spool holds at most one head archive and one image archive per rule and removes them with the head's outcome (section 4c point 4); these files are code and images, no credential.
   - The App key at the executor reads every repository the App "agent CI" is installed on; it never reaches a device or a VM.
   - Whoever can push to a branch of a rule decides the image of DEV or STG, as today.
