@@ -22,6 +22,9 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `answer_pending(pending_id, answer)` | `POST /v1/pending/{id}/answer` |
 | `monitor_check(session_id, path)` | `POST /v1/sessions/{id}/monitor/check` (a check's file, ADR-940) |
 | `monitor_run(session_id, request, timeout_s)` | `POST /v1/sessions/{id}/monitor/run` (a monitor's run, ADR-940) |
+| `handover_executor(session_id, operation_id, request)` | `PUT /v1/sessions/{id}/handover/{operation_id}` (ADR-538) |
+| `handover_params(session_id, operation_id, params)` | `POST /v1/sessions/{id}/handover/{operation_id}/params` |
+| `handover_result(session_id, operation_id, sealed)` | `POST /v1/sessions/{id}/handover/{operation_id}/result` |
 | `orchestrator_keys(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/keys` (05-runner.md section 17.3) |
 | `orchestrator_handover(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/handover` |
 | `orchestrator_export(session_id)` | `POST /v1/sessions/{id}/orchestrator/export` (ADR-320 section 4) |
@@ -495,6 +498,26 @@ class GuestClient:
         target = f"/v1/sessions/{_segment(session_id, 'monitor')}/monitor/run"
         timeout = float(timeout_s) + MONITOR_MARGIN_S
         return await self._json("monitor", "POST", target, json=dict(request), timeout=timeout)
+
+    def _handover_path(self, session_id: str, operation_id: str) -> str:
+        return f"/v1/sessions/{_segment(session_id, 'handover')}/handover/{_segment(operation_id, 'handover')}"
+
+    async def handover_executor(self, session_id: str, operation_id: str, request: Mapping[str, Any]) -> None:
+        """Hand the guest the central executor the hub named for an operation, `{executor, seq, kem, type}`, as the
+        runner checked it against its verified platform log (ADR-538 section 4b, guest change `ADR-538-P4-transfer`)."""
+        await self._json("handover", "PUT", self._handover_path(session_id, operation_id), json=dict(request))
+
+    async def handover_params(self, session_id: str, operation_id: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        """The `params` item the guest sealed to the operation's executor (`{item}`, 04-crypto.md section 4.15g); the
+        runner carries it to the hub unopened."""
+        path = f"{self._handover_path(session_id, operation_id)}/params"
+        return await self._json("handover", "POST", path, json={"params": dict(params)})
+
+    async def handover_result(self, session_id: str, operation_id: str, sealed: str) -> dict[str, Any]:
+        """Hand the guest the result the executor sealed to the boot key, its signature verified by the runner:
+        `{state}` - `opened`, `archive`, `large` or `stale` with this start's `boot_key` (03-api.md section 7.1)."""
+        path = f"{self._handover_path(session_id, operation_id)}/result"
+        return await self._json("handover", "POST", path, json={"sealed": sealed})
 
     async def orchestrator_keys(self, session_id: str, request: Mapping[str, Any]) -> dict[str, Any]:
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/keys"
