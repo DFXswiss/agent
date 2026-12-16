@@ -1,10 +1,15 @@
 // U-WEB-task-page-off (ADR-906 section 12, invariant 11; work package WM-08): while the hub has work management off -
 // and for a hub from before the switch - the task page renders exactly as before, compared as markup, not as pixels.
-// The files `off-*.txt` and `older-*.txt` were written by this test on the base of the package (develop before WM-08,
-// 1ae552d4), with the same world; the package must leave them byte for byte as they are - React's generated IDs
-// included, so a part that only calls a hook while the switch is off shows up as well. The task carries the work fields a hub with the switch
-// on would send, so a part that looks at them while the switch is off shows up here as well, and nothing of work
-// management is requested.
+// The files `off-*.txt` and `older-*.txt` are the references: written once on the base of the package (develop before
+// WM-08, 1ae552d4) by this test with the same world, in an earlier form that let vitest write a file it did not find
+// (`toMatchFileSnapshot` into an empty directory), and committed as they came. The test now only reads them: no run,
+// also none with `vitest -u`, can write them again, so a change of the markup fails and never updates its reference.
+// The package must leave the markup byte for byte as it is - React's generated IDs included, so a part that only calls
+// a hook while the switch is off shows up as well. The task carries the work fields a hub with the switch on would
+// send, so a part that looks at them while the switch is off shows up here as well, and nothing of work management is
+// requested.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { putEvents } from '../../../src/core/store/slices/events';
@@ -76,6 +81,9 @@ async function markup(): Promise<string> {
 
 const WORK_ROUTES = /\/transitions|\/issue-types|\/topics\/|\/resolutions|\/tasks\/rank|[?&]query=/;
 
+/** The reference markup of develop (module comment), read only. */
+const reference = (file: string): string => readFileSync(join(import.meta.dirname, file), 'utf8');
+
 describe('the task page while work management is off', () => {
   for (const [name, on, file] of [
     ['switched off', false, 'off'],
@@ -83,20 +91,20 @@ describe('the task page while work management is off', () => {
   ] as const) {
     it(`renders the tab Details exactly as before (${name})`, async () => {
       const t = await page(on, 'details');
-      await expect(await markup()).toMatchFileSnapshot(`./${file}-details.txt`);
+      expect(await markup()).toBe(reference(`${file}-details.txt`));
       expect(t.client.calls.filter((call) => WORK_ROUTES.test(call.target))).toEqual([]);
     });
 
     it(`renders another tab with the fields panel exactly as before (${name})`, async () => {
       const t = await page(on, 'sessions');
-      await expect(document.body.innerHTML).toMatchFileSnapshot(`./${file}-sessions.txt`);
+      expect(document.body.innerHTML).toBe(reference(`${file}-sessions.txt`));
       expect(t.client.calls.filter((call) => WORK_ROUTES.test(call.target))).toEqual([]);
     });
   }
 
   it('renders the tab Details of a reader exactly as before', async () => {
     const t = await page(false, 'details', false);
-    await expect(await markup()).toMatchFileSnapshot('./off-details-reader.txt');
+    expect(await markup()).toBe(reference('off-details-reader.txt'));
     expect(t.client.calls.filter((call) => WORK_ROUTES.test(call.target))).toEqual([]);
   });
 });
