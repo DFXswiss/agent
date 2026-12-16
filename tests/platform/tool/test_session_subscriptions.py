@@ -6,6 +6,8 @@ session with the title of each task the user reads, and narrows to one session o
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from agent_platform import subscriptions
@@ -20,6 +22,7 @@ from .hubfake import HubFake, Json, User
 from .seeding import default_wg, new_task
 from .test_subscriptions import body, reading, sealed
 
+CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 SPAN = {"first_at": "2026-12-04T10:00:00.000Z", "last_at": "2026-12-04T10:05:00.000Z"}
 FIGURES = {"requests": 2, "input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 80, "cache_write_tokens": 5}
 
@@ -294,6 +297,41 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
 
 
+def test_session_show_lists_the_owners_own_subscription_as_a_candidate_without_a_name(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-818 amendments 2026-12-16: a decision lists the session owner's own subscription as a candidate of source
+    `own`, without a name - excluded as refused or needing a login, or eligible when it competed with the
+    organization's subscriptions and lost. The tool shows it like a candidate the reader may not see by name, and the
+    hub's answer of the contract fixture `subscriptions-decision-own-refused.json` is no malformed one."""
+    task = new_task(tool, default_wg(hub, account))
+    session = add_session(hub, task)
+    fixture = CONTRACTS / "fixtures/api/session-get.response/valid/subscriptions-decision-own-refused.json"
+    decision = json.loads(fixture.read_text(encoding="utf-8"))["subscriptions"]["decision"]
+    sessions_of(hub).served[session] = {**_block("subscription", None), "decision": decision}
+    code, found = tool.run("session", "show", "--session", session)
+    assert code == 0, found
+    refused = found["subscriptions"]["decision"]["candidates"][0]
+    assert (refused["source"], refused["eligible"], refused["reason"]) == ("own", False, "token")
+    assert (refused["own"], refused["name"], refused["label"], refused["net_free"]) == (False, None, None, None)
+    # eligible, with its figure, when it competed and lost
+    competed = _candidate(32.5, source="own")
+    sessions_of(hub).served[session] = {
+        **_block("subscription", None),
+        "decision": _decision(_candidate(36.0, source="file", label="max-01"), competed),
+    }
+    code, found = tool.run("session", "show", "--session", session)
+    assert code == 0, found
+    [shown] = found["subscriptions"]["decision"]["candidates"]
+    assert (shown["source"], shown["eligible"], shown["name"], shown["label"], shown["net_free"]) == (
+        "own",
+        True,
+        None,
+        None,
+        "32.5%",
+    )
+
+
 def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
@@ -335,7 +373,7 @@ def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided
 
 
 MALFORMED_CANDIDATE: tuple[tuple[str, object], ...] = (
-    ("source", "own"),
+    ("source", "pool"),
     ("subscription_id", 7),
     ("label", 7),
     ("reason", 7),

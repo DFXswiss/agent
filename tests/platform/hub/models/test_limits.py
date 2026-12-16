@@ -1278,6 +1278,38 @@ def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by
     assert _held(keys, own) == [("blocked", None, at)]
     ended = keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s AND kind = 'blocked'", own)
     assert ended == [("reading",)]
+    # bounded flapping (Review 2 of #1426): a block of the same version within `CONFIRMED_WITHIN` after that end is
+    # confirmed - the next reading does not end it, only the next version does
+    _wait(keys, 120)
+    assert _observe(keys, session, "401") == ("ok", None)
+    assert _held(keys, own)[-1] == ("blocked", None, None)
+    meter.desk.online(meter.low)
+    later = _wait(keys, 5)
+    assert meter.quota(writer.id, window("five_hour", 20, format_time(LATER)), fetched=format_time(later)) == (
+        "ok",
+        None,
+    )
+    assert _held(keys, own)[-1] == ("blocked", None, None)
+    # the next version (a renewal): its stored record ends the block, and a later block of the new version is ended by
+    # a reading again - the end before the version was written confirms nothing of the new one
+    keys.execute(
+        "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE owner_id = %s AND is_primary",
+        _wait(keys, 1),
+        writer.id,
+    )
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        limits.renewed(connection, writer.id, _now(keys))
+    assert all(row[2] is not None for row in _held(keys, own))
+    _wait(keys, 120)
+    assert _observe(keys, session, "403") == ("ok", None)
+    assert _held(keys, own)[-1] == ("blocked", None, None)
+    meter.desk.online(meter.low)
+    fresh = _wait(keys, 5)
+    assert meter.quota(writer.id, window("five_hour", 20, format_time(LATER)), fetched=format_time(fresh)) == (
+        "ok",
+        None,
+    )
+    assert _held(keys, own)[-1] == ("blocked", None, fresh)
 
 
 def test_a_refusal_is_judged_by_the_record_version_its_gateway_held(keys: Keys) -> None:

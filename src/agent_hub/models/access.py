@@ -269,7 +269,8 @@ REFUSED = "refused"
 version needs a login (`NEEDS_LOGIN`): no access for any session until its record changes (`walk`, module
 docstring)."""
 OWN_CANDIDATE = "own"
-"""The key and source of the owner's own subscription in the decision log while it is refused (`Reader.logged`)."""
+"""The key and source of the owner's own subscription in the decision log (`Reader.logged`): excluded while it is
+refused or needs a login, or eligible when it competed with the organization's subscriptions and lost."""
 NOT_ELIGIBLE, NOT_RELEASED, TOKEN, BLOCKED, DEFERRED = "not_eligible", "not_released", "token", "blocked", "deferred"
 REFUSES_MODEL, RUNNER_REFUSED = "refuses_model", "runner_refused"
 REASONS = (USED_UP, BLOCKED, DEFERRED, REFUSES_MODEL, TOKEN, NOT_RELEASED, NOT_ELIGIBLE, RUNNER_REFUSED)

@@ -721,20 +721,36 @@ def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> 
     elif key.startswith(OWN):
         family, owner = owned(key)
         kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
-        values = {"at": fetched, "cause": ENDED_BY_READING, "key": key, "owner": owner, "kind": kind}
+        values = {
+            "at": fetched,
+            "cause": ENDED_BY_READING,
+            "key": key,
+            "owner": owner,
+            "kind": kind,
+            "within": CONFIRMED_WITHIN,
+        }
         ended += connection.execute(_OWN_WORKS, values).rowcount
     return ended
 
 
 _OWN_WORKS = (
-    "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s WHERE l.access_key = %(key)s"
-    " AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s AND EXISTS (SELECT 1 FROM hub.credential c"
-    " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s)"
+    "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s FROM hub.credential c"
+    " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s"
+    " AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s"
+    " AND NOT EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key AND p.kind = 'blocked'"
+    " AND p.ended_by IS NOT NULL AND p.ended_at <= l.at AND p.ended_at > l.at - %(within)s"
+    " AND p.ended_at >= c.updated_at)"
 )
 """End the blocks of the owner's own subscription whose primary record's current version worked at `at` (a readable
 reading of it, `read`): made before `at`, while that version was written before `at`. The usage endpoint accepted the
 token of the current version, so a block made of one wrong `401`/`403` keeps no session of the owner away beyond the
-next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session."""
+next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session.
+
+Only a block that is not confirmed, as a record of the organization (`_UNCONFIRMED`, "Bounded flapping" of the module
+docstring): a block made within `CONFIRMED_WITHIN` after a reading or an answered request ended an earlier block of
+the same version - ended since the record's current version was written - is confirmed, and only the next version (a
+renewal or a login, `renewed`) ends it. So an own subscription whose usage endpoint answers while its requests are
+refused costs one more refused session per version and day, not one after every reading (Review 2 of #1426)."""
 
 
 _IN_EFFECT = (
