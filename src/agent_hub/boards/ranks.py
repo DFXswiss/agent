@@ -67,13 +67,14 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention.read import readable_workgroups
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.boards import rank
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit_row
 
 Connection = psycopg.Connection[Any]
 RANK_LOCK = 906005
@@ -381,7 +382,12 @@ def audit_spread(connection: Connection, task: TaskRow, *, shifted: int, actor: 
     that changes a rank writes exactly one, as its last audit row, whether a spread happened or not, so the number of
     the chain's rows a move writes, and where they stand, depend on the moved tasks alone (ADR-906 section 12,
     invariant 2); no list answers the row (`agent_hub.audit.query.HIDDEN`)."""
-    audit(connection, actor, "task.rank", task, now, detail={"cause": SPREAD, "shifted": shifted})
+    append_audit(connection, spread_row(task, shifted=shifted, actor=actor, now=now))
+
+
+def spread_row(task: TaskRow, *, shifted: int, actor: Actor, now: datetime) -> AuditRow:
+    """The row `audit_spread` appends, for a request that appends it together with its other rows (`move_many`)."""
+    return audit_row(actor, "task.rank", task, now, detail={"cause": SPREAD, "shifted": shifted})
 
 
 def anchor_detail(anchor: Anchor, anchor_wg: UUID, task: TaskRow) -> dict[str, str]:
@@ -454,24 +460,19 @@ def move_many(
     if place is None:
         raise HubError("not_found")
     found, anchor_wg = place
-    locked = [
-        TaskRow(*row)
+    # the rows locked with their ranks as the organization's lock of its ranks leaves them (one read, not two)
+    locked = {
+        row[0]: (TaskRow(*row[:-1]), str(row[-1]))
         for row in connection.execute(
-            f"SELECT {_ROW} FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (list(tasks),)
+            f"SELECT {_ROW}, rank FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (list(tasks),)
         ).fetchall()
-    ]
-    by_id = {task.id: task for task in locked}
-    current = [
-        str(row[1])
-        for row in sorted(
-            connection.execute("SELECT id, rank FROM hub.task WHERE id = ANY(%s::uuid[])", (list(tasks),)).fetchall(),
-            key=lambda row: tasks.index(row[0]),
-        )
-    ]
+    }
+    by_id = {task_id: task for task_id, (task, _rank) in locked.items()}
+    current = [locked[task_id][1] for task_id in tasks]
     low, high = gap(connection, org, found, anchor.after, tasks, readable=readable_workgroups(connection, org, user))
     if in_place(low, high, current):
         unchanged()
-        return _answer(connection, tasks)
+        return _answer(rows.tasks_json(connection, tasks), tasks)
     planned = plan(connection, org, low, high, moved=tasks, current=current, salted=True)
     actor = Actor("user", user)
     with concurrent():
@@ -481,23 +482,26 @@ def move_many(
             (list(tasks), planned.ranks),
         )
     shifted = store_neighbours(connection, planned)
-    for task_id, old, new in zip(tasks, current, planned.ranks, strict=True):
-        if old == new:
-            # a moved task that already stood where the plan puts it (inside the gap, beside another moved task that
-            # comes in) keeps its rank: no stored change, so no audit row and no frame
-            continue
-        task = by_id[task_id]
-        detail = {"cause": MOVED, **anchor_detail(anchor, anchor_wg, task)}
-        audit(connection, actor, "task.rank", task, now, detail=detail)
-        effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
-    # the request's one spread row, last: spread or not (`audit_spread`)
-    audit_spread(connection, by_id[tasks[0]], shifted=shifted, actor=actor, now=now)
-    return _answer(connection, tasks)
+    # a moved task that already stood where the plan puts it (inside the gap, beside another moved task that comes
+    # in) keeps its rank: no stored change, so no audit row and no frame
+    changed = [by_id[task_id] for task_id, old, new in zip(tasks, current, planned.ranks, strict=True) if old != new]
+    audits = [
+        audit_row(actor, "task.rank", task, now, detail={"cause": MOVED, **anchor_detail(anchor, anchor_wg, task)})
+        for task in changed
+    ]
+    # the request's one spread row, last: spread or not (`spread_row`); all rows in one append (one lock, one read of
+    # the chain's head, one insert)
+    append_audits(connection, [*audits, spread_row(by_id[tasks[0]], shifted=shifted, actor=actor, now=now)])
+    # every row is final now: the frames and the answer from one read
+    read = rows.tasks_json(connection, tasks)
+    for task in changed:
+        effects.org_frame(task.org_id, "task", read.get(task.id) or {})
+    return _answer(read, tasks)
 
 
-def _answer(connection: Connection, tasks: Sequence[UUID]) -> dict[str, Any]:
-    """The answer of a move of many: the task rows of the moved tasks in the order named."""
-    return {"tasks": [rows.task_json(connection, task) for task in tasks]}
+def _answer(found: dict[UUID, dict[str, Any]], tasks: Sequence[UUID]) -> dict[str, Any]:
+    """The answer of a move of many: the task rows of the moved tasks (`rows.tasks_json`) in the order named."""
+    return {"tasks": [found.get(task) for task in tasks]}
 
 
 def in_place(low: str, high: str | None, current: Sequence[str]) -> bool:

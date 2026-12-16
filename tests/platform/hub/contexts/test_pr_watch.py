@@ -34,6 +34,11 @@ NEWER = "C" * 42 + "g"
 NOTICE = "D" * 400
 
 
+HERE = " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+"""The advisory locks of the test's own database only: `pg_locks` lists the advisory locks of every database of the
+server, also those of the tests other workers run beside this one at the same time."""
+
+
 def watched(checkpoints: Checkpoints, device: Any = None) -> dict[str, Any]:
     status, body = error(checkpoints.client(device).get(TARGET))
     assert status == 200, body
@@ -595,7 +600,7 @@ def test_the_report_takes_the_prompt_and_audit_locks_before_any_row(checkpoints:
             waiting = cast(
                 tuple[int],
                 probe.execute(
-                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s",
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s" + HERE,
                     (AUDIT_LOCK,),
                 ).fetchone(),
             )[0]
@@ -604,7 +609,7 @@ def test_the_report_takes_the_prompt_and_audit_locks_before_any_row(checkpoints:
             time.sleep(0.05)
         assert waiting == 1  # the report waits for the audit lock
         prompt = probe.execute(
-            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid::bigint = %s",
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid::bigint = %s" + HERE,
             (PROMPT_LOCK,),
         ).fetchone()
         assert prompt == (1,)  # ... with the task's prompt lock taken first

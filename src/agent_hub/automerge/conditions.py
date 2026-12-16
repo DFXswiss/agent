@@ -1,10 +1,10 @@
 """The conditions of auto-merge on the facts of one head (ADR-695 sections 2-4 and 10 point 4).
 
-`first_missing` is a pure function: the workgroup switch, the merge account, the facts the watching device reported
-(`Facts`, null when it could not read them), the extra conditions of the link (`Conditions`, decision D1) and the
-hub's time in, the first condition that is not met out - or None when every condition holds and the hub may order the
-merge. The order is the order of `REASONS` (contracts/changes/ADR-695.md, `enums/auto-merge-reasons.json`), so the
-link shows the first missing condition in the guard's words.
+`first_missing` is a pure function: the workgroup switch, the merge account, the facts the hub built of the head
+(`Facts`, `agent_hub.automerge.hubfacts`, ADR-1316 P5; null without fresh ones), the extra conditions of the link
+(`Conditions`, decision D1) and the hub's time in, the first condition that is not met out - or None when every
+condition holds and the hub may order the merge. The order is the order of `REASONS` (contracts/changes/ADR-695.md,
+`enums/auto-merge-reasons.json`), so the link shows the first missing condition in the guard's words.
 
 It fails closed: a value it does not know never passes. Every flag must be exactly `True` (or `False`) to pass, every
 state exactly one of the passing words; anything else - an unknown word, a missing fact, a count of the wrong type - is
@@ -31,11 +31,11 @@ the condition's reason.
 - `checks`: only `success` passes - every check of the head and of GitHub's merge commit ran and concluded `success`
   and every workflow and check the trusted lifecycle requires ran on them and passed; `none` (nothing ran but the
   documented skips and the verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not
-  (owner decision of 2026-12-15: the only check of DFXswiss/app#1983 was a skipped one). The device leaves out only the
+  (owner decision of 2026-12-15: the only check of DFXswiss/app#1983 was a skipped one). The hub leaves out only the
   documented skips: the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows` (by check suite,
   whatever their conclusion), for a run without a check suite the cancellers' skipped `nothing to run` job, and the
-  unexpanded matrix placeholder (`agent_runner.github.automerge.documented_skip`); workflow runs that do not read are
-  `failure`.
+  unexpanded matrix placeholder (`agent_hub.automerge.rules.checks.documented_skip`); workflow runs that do not read
+  are `failure`.
 - `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass; a `missing` status
   passes only when the head changes no file of a migration series (`migration_files` exactly `False`; the attempt runs
   the migration check against the base's tip right before the merge call anyway).
@@ -48,13 +48,12 @@ the condition's reason.
   head's commit.
 
 `classed` is the class of the head (ADR-1276, rule of the owner of 2026-12-15): it holds only for a `change_class` of
-`CLASSES` - `markdown` or `tests`, which the device reports from the paths of the head of a link left `inherit` - and
-fails closed for `none`, a class the device did not report (None) and any other value. Every link a person did not set
-`off` is a candidate (owner decision of 2026-12-14, `agent_hub.automerge.store` "Candidate"), but only a head in a
-class may merge: `not_eligible` is missing while the head is in no class, right after the reasons without facts, so a
-head that can never merge shows why at once (`class_reason`). The classes `feature_off` and
-`bugfix` of ADR-1276 are decided by the hub once it reads the facts itself (ADR-1316, P5); until then such a head is in
-no class and a person merges it.
+`CLASSES` - `markdown` or `tests`, which the hub's facts carry from the paths of the head (`hubfacts.change_class`)
+for every link (ADR-1316 P5) - and fails closed for `none`, facts without a class (None) and any other value. Every
+link a person did not set `off` is a candidate (owner decision of 2026-12-14, `agent_hub.automerge.store`
+"Candidate"), but only a head in a class may merge: `not_eligible` is missing while the head is in no class, right
+after the reasons without facts, so a head that can never merge shows why at once (`class_reason`). The classes
+`feature_off` and `bugfix` of ADR-1276 section 3 are not built yet: such a head is in no class and a person merges it.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -118,7 +117,8 @@ no review named."""
 
 @dataclass(frozen=True)
 class Facts:
-    """The facts of the current head the device reported (contracts/api/objects.json `auto_merge_facts`)."""
+    """The facts of the current head in the words of contracts/api/objects.json `auto_merge_facts`, built by the hub
+    (`hubfacts.facts_of`, ADR-1316 P5)."""
 
     head_key: str
     facts_key: str
@@ -165,6 +165,9 @@ class Facts:
     red_checks: bool | None = None
     """A check failed other than the verdicts on A38 (the gate's `agent/approval`, the guard's status), which stay red
     while the light checks are missing; None from a device that does not report it, which counts as a red check."""
+    head_sha: str | None = None
+    """The head in the clear, of the hub's own facts of a core repository (ADR-1316 P5, `hubfacts.facts_of`): the
+    orders name it, so the device checks the head without a key of its own."""
 
 
 def classed(facts: Facts) -> bool:

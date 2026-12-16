@@ -291,24 +291,133 @@ def ask(
     return True, _row(stored)
 
 
-def _sessions(connection: Connection, task_id: UUID) -> tuple[list[dict[str, Any]], bool]:
-    rows = connection.execute(
-        "SELECT id, parent_session_id, depth, state, model_id, created_at, ended_at FROM hub.session"
-        " WHERE task_id = %s ORDER BY created_at, id LIMIT %s",
-        (task_id, SESSIONS_MAX + 1),
-    ).fetchall()
-    return [
+Place = tuple[UUID, int, str]
+"""A tag of a workgroup epoch: `(wg_id, epoch, tag)`."""
+_ROWS = (
+    "SELECT p.wg_id, p.epoch, p.tag, r.* FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
+    f" CROSS JOIN LATERAL (SELECT {_COLUMNS.replace('epoch, tag', 'epoch AS row_epoch, tag AS row_tag')}"
+    " FROM hub.pr_involvement i WHERE i.wg_id = p.wg_id AND i.epoch = p.epoch AND i.tag = p.tag"
+    " ORDER BY i.at, i.id LIMIT %s) r"
+)
+"""The involvement rows of every named place, oldest first, at most `INVOLVED_MAX + 1` each (`pr_involvement_pull`)."""
+_SESSIONS = (
+    "SELECT t.id, s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at"
+    " FROM unnest(%s::uuid[]) AS t(id) CROSS JOIN LATERAL (SELECT id, parent_session_id, depth, state, model_id,"
+    " created_at, ended_at FROM hub.session WHERE task_id = t.id ORDER BY created_at, id LIMIT %s) s"
+)
+"""The sessions of every listed task, oldest first, at most `SESSIONS_MAX + 1` each (`session_task`)."""
+
+
+def _session(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "session_id": str(row[1]),
+        "parent_session_id": None if row[2] is None else str(row[2]),
+        "depth": row[3],
+        "state": row[4],
+        "model_id": row[5],
+        "created_at": format_time(row[6]),
+        "ended_at": None if row[7] is None else format_time(row[7]),
+    }
+
+
+def _columns(places: list[Place]) -> tuple[list[UUID], list[int], list[str]]:
+    return [place[0] for place in places], [place[1] for place in places], [place[2] for place in places]
+
+
+def _links(connection: Connection, places: list[Place], *, now: datetime, online_seconds: int) -> dict[Place, Any]:
+    """The `link` of every place that has one, with its `watch`, `untold` (ADR-608), `auto_merge` (ADR-695 section 10)
+    and `obligation` (ADR-1153 decision 8) as the link routes answer them: one statement for the links, one each for
+    the auto-merge states and the obligations of all of them, the two watch reads once per workgroup."""
+    found: dict[Place, Any] = store.tag_links(connection, places)
+    if not found:
+        return found
+    merges = automerge.links(connection, ((str(wg), epoch, tag) for wg, epoch, tag in found))
+    owed = {
+        (str(key[0]), key[1], key[2]): built for key, built in obligations.find_links(connection, list(found)).items()
+    }
+    by_wg: dict[UUID, list[tuple[int, str]]] = {}
+    for wg, epoch, tag in found:
+        by_wg.setdefault(wg, []).append((epoch, tag))
+    for wg, keys in by_wg.items():
+        watched = watch.watches(connection, wg, keys, now=now)
+        untold = watch.untold(connection, wg, keys, now=now, online_seconds=online_seconds)
+        for key in keys:
+            link = found[(wg, *key)]
+            link["watch"] = watched.get(key)
+            link["untold"] = untold.get(key)
+            link["auto_merge"] = automerge.view(merges[(str(wg), *key)])
+            built = owed.get((str(wg), *key))
+            link["obligation"] = None if built is None else obligations.view(built)
+    return found
+
+
+def read_places(
+    connection: Connection, places: list[Place], *, now: datetime, online_seconds: int, named_only: bool = False
+) -> dict[Place, dict[str, Any]]:
+    """The answer for each place (module docstring), read for all of them at once: one statement each for the links,
+    the involvement rows, the tasks and their sessions (plus the link facts of `_links`), never one per place or task.
+    `named_only`: only the places a link or an involvement row names (the others would answer the empty form)."""
+    wanted = list(dict.fromkeys(places))
+    if not wanted:
+        return {}
+    links = _links(connection, wanted, now=now, online_seconds=online_seconds)
+    rows: dict[Place, list[tuple[Any, ...]]] = {place: [] for place in wanted}
+    for row in connection.execute(_ROWS, (*_columns(wanted), INVOLVED_MAX + 1)).fetchall():
+        rows[(UUID(str(row[0])), int(row[1]), str(row[2]))].append(row[3:])
+    # SQL keeps no order across the places' subqueries without an outer ORDER BY: each place's rows by the keys its
+    # subquery orders and limits by (`at`, `id`; UUIDs compare as PostgreSQL compares them, byte by byte)
+    for listed in rows.values():
+        listed.sort(key=lambda row: (row[6], row[0]))
+    if named_only:
+        wanted = [place for place in wanted if place in links or rows[place]]
+    orders: dict[Place, list[UUID]] = {}
+    for place in wanted:
+        link = links.get(place)
+        first = [] if link is None else [UUID(link["task_id"])]
+        orders[place] = list(dict.fromkeys(first + [row[1] for row in rows[place][:INVOLVED_MAX]]))
+    ids = list(dict.fromkeys(task for order in orders.values() for task in order[:TASKS_MAX]))
+    found = (
         {
-            "session_id": str(row[0]),
-            "parent_session_id": None if row[1] is None else str(row[1]),
-            "depth": row[2],
-            "state": row[3],
-            "model_id": row[4],
-            "created_at": format_time(row[5]),
-            "ended_at": None if row[6] is None else format_time(row[6]),
+            row[0]: row
+            for row in connection.execute(
+                "SELECT id, state, created_at, wg_id FROM hub.task WHERE id = ANY(%s)", (ids,)
+            ).fetchall()
         }
-        for row in rows[:SESSIONS_MAX]
-    ], len(rows) > SESSIONS_MAX
+        if ids
+        else {}
+    )
+    sessions: dict[UUID, list[tuple[Any, ...]]] = {task: [] for task in found}
+    if found:
+        for row in connection.execute(_SESSIONS, (list(found), SESSIONS_MAX + 1)).fetchall():
+            sessions[row[0]].append(row)
+        for listed in sessions.values():
+            listed.sort(key=lambda row: (row[6], row[1]))  # each task's sessions by `created_at`, `id`, as `_SESSIONS`
+    answers: dict[Place, dict[str, Any]] = {}
+    for place in wanted:
+        wg_id, order = place[0], orders[place]
+        tasks: list[dict[str, Any]] = []
+        # only tasks of the workgroup: a row's task lies in it by construction, a task of another one is never shown
+        for task in (found[task_id] for task_id in order[:TASKS_MAX] if task_id in found):
+            if task[3] != wg_id:
+                continue
+            listed = sessions[task[0]]
+            tasks.append(
+                {
+                    "task_id": str(task[0]),
+                    "state": task[1],
+                    "created_at": format_time(task[2]),
+                    "sessions": [_session(row) for row in listed[:SESSIONS_MAX]],
+                    "sessions_truncated": len(listed) > SESSIONS_MAX,
+                }
+            )
+        answers[place] = {
+            "link": links.get(place),
+            "involved": [_row(row) for row in rows[place][:INVOLVED_MAX]],
+            "truncated": len(rows[place]) > INVOLVED_MAX,
+            "tasks": tasks,
+            "tasks_truncated": len(order) > TASKS_MAX,
+        }
+    return answers
 
 
 def read(
@@ -316,46 +425,7 @@ def read(
 ) -> dict[str, Any]:
     """The answer for a tag (module docstring): link, rows and tasks; the empty form when nothing names it. `now` is the
     hub's time, by which the link's `watch` says whether its state is current (`watch.watches`) and its `untold`
-    whether it is past the bound of ADR-608 (`watch.untold`, with the devices' `online_seconds`)."""
-    link = store.tag_link(connection, wg_id, epoch, tag)
-    if link is not None:
-        # the merge state the conflict watch keeps for the link (ADR-608), as the link routes answer it
-        key = (epoch, tag)
-        link["watch"] = watch.watches(connection, wg_id, [key], now=now).get(key)
-        link["untold"] = watch.untold(connection, wg_id, [key], now=now, online_seconds=online_seconds).get(key)
-        link["auto_merge"] = automerge.views(connection, wg_id, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
-        link["obligation"] = obligations.views(connection, wg_id, [key])[key]  # ADR-1153 decision 8
-    rows = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.pr_involvement WHERE wg_id = %s AND epoch = %s AND tag = %s"
-        " ORDER BY at, id LIMIT %s",
-        (wg_id, epoch, tag, INVOLVED_MAX + 1),
-    ).fetchall()
-    first = [] if link is None else [UUID(link["task_id"])]
-    order = list(dict.fromkeys(first + [row[1] for row in rows[:INVOLVED_MAX]]))
-    # only tasks of the workgroup: a row's task lies in it by construction, a task of another one is never shown
-    found = {
-        row[0]: row
-        for row in connection.execute(
-            "SELECT id, state, created_at FROM hub.task WHERE id = ANY(%s) AND wg_id = %s",
-            (order[:TASKS_MAX], wg_id),
-        ).fetchall()
-    }
-    tasks: list[dict[str, Any]] = []
-    for task in (found[task_id] for task_id in order[:TASKS_MAX] if task_id in found):
-        sessions, cut = _sessions(connection, task[0])
-        tasks.append(
-            {
-                "task_id": str(task[0]),
-                "state": task[1],
-                "created_at": format_time(task[2]),
-                "sessions": sessions,
-                "sessions_truncated": cut,
-            }
-        )
-    return {
-        "link": link,
-        "involved": [_row(row) for row in rows[:INVOLVED_MAX]],
-        "truncated": len(rows) > INVOLVED_MAX,
-        "tasks": tasks,
-        "tasks_truncated": len(order) > TASKS_MAX,
-    }
+    whether it is past the bound of ADR-608 (`watch.untold`, with the devices' `online_seconds`). The one-place case
+    of `read_places`."""
+    place = (wg_id, epoch, tag)
+    return read_places(connection, [place], now=now, online_seconds=online_seconds)[place]

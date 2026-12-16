@@ -227,10 +227,19 @@ def pr_responsible(account: Account, ref: str) -> dict[str, Any]:
     explicit answer when no task is linked."""
     repo, number = pulls.parse_ref(ref)
     rows: dict[str, dict[str, Any]] = {}
-    found = involvement.read(
-        account, pulls.readable_places(account), (repo, number), ref, pulls.open_row, commits=False, rows_out=rows
-    )
+    # one cache of the organizations' verified member names for the read and the persons below: each organization's
+    # profile events are read once (`GET /v1/scopes/{org}/events` went out twice with two caches)
     names: dict[str, dict[str, str]] = {}
+    found = involvement.read(
+        account,
+        pulls.readable_places(account),
+        (repo, number),
+        ref,
+        pulls.open_row,
+        commits=False,
+        rows_out=rows,
+        names=names,
+    )
 
     def person(task: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
         place = (str(task["org_id"]), str(task["wg_id"]))

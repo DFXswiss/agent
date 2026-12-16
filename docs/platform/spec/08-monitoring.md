@@ -456,6 +456,27 @@ The fields, statuses, owners and what is and is not timed are defined in `agent_
 - Metric: `agent_hub_timing_failures_total` (failures of the hub's duration measurement; the work went on)
   - Type: counter
   - Labels: –
+- Metric: `agent_hub_request_open_call` (1 for each open call of [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5, the frozen list of `agent_hub.http.open_calls`)
+  - Type: gauge
+  - Labels: `method`, `route`
+
+**Alarm and view** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7).
+The figures live in the hub process and start anew at each hub start; Prometheus keeps them across starts, and `increase()` spans the reset of a counter.
+There is one hub process per database ([hub-operation.md §1](../runbooks/hub-operation.md)), so nothing is merged across processes; the label `server` names the hub host.
+
+- `agent-hub-request-over-budget` (§5) fires per route (`server`, `method`, `route`, `kind`) while the longest request of the last 15 minutes is above 100 ms.
+  The condition reads `agent_hub_request_duration_seconds_max`, the longest request the hub kept per file, so one request is enough, also the first of a route after a hub start, which `increase()` of a new series does not count.
+  It shows the worst duration and, as its second figure, the requests over 100 ms of the window.
+- The open calls of ADR-1191 section 5 (`agent_hub_request_open_call`) are open until the owner decides, not exempt: they fire `agent-hub-open-call-over-budget`, the same condition for them only, so a notification policy can route the two rules apart and no call is silent.
+  The kind decides nothing: every `stream`, `long_poll` and `websocket` route of the snapshot is an open call, and such a route that enters later has the full duty (ADR-1191 section 6) and fires the first rule.
+- What the open-call rule reads: a `stream` is measured to its response start and a `websocket` to its accept or close, so they fire only when their opening is slow; a `long_poll` is measured to the last body message of its answer, so a long poll that holds on purpose (up to 20 s, `POST /v1/me/host/poll` and `POST /v1/device/host/request`) fires on every hold.
+  That is what the rule, read strictly, produces until the owner decides on those calls; it is not suppressed here.
+- `agent-hub-statement-over-budget` fires per statement shape and owner, with the start of the shape's text (`sql`), for the statements of requests (owners `GET /v1/x`, also `(late)` and `(open)`): a statement over the bound breaks the rule also when its route answers in time (ADR-1191 section 3).
+  The statements of jobs, signal workers, threads and tasks are no calls and are only shown.
+- An alert stays firing while its route or statement keeps breaking the bound and clears 15 minutes after the last time: one alert per route or statement, never one per request.
+  No switch, no threshold above 100 ms and no silence: a known violation fires from the start.
+- The view is the dashboard `agent-platform-hub` (§5), over the chosen time range: the other calls and the open calls over 100 ms (as the two rules split them), the statements of requests and those of the other work.
+  Each row has its count over 100 ms, the worst duration and the last minute over the bound; a route also its requests, median and 95th percentile (from its histogram, an aid for reports, never the bound), a statement its runs and mean (the hub keeps no histogram per statement).
 
 ## 4. Sink B – hub (web display and user-owned devices)
 
@@ -574,6 +595,9 @@ never pushed there; `PROJECT.md`):
 - Asset: `dashboards/agent-platform-sessions.json`
   - Target path in the infrastructure repo: same folder
   - Content: variable `session`; CPU, memory vs limit, workspace, IO, OOM, hook denies, egress denies, model tokens
+- Asset: `dashboards/agent-platform-hub.json`
+  - Target path in the infrastructure repo: same folder
+  - Content: variable `server` from `label_values(agent_hub_textfile_timestamp_seconds, server)`; the hub's requests and statements over 100 ms (§3.1, ADR-1191 section 7); not checked for data by the test stack, which reads the runner's textfile only
 - Asset: `alerting/agent-platform.yaml`
   - Target path in the infrastructure repo: `grafana/provisioning/alerting/`
   - Content: rules below; format `apiVersion: 1`, folder `Infrastructure`, interval 1m, `execErrState: OK`, `noDataState: OK`, header comment explaining each rule
@@ -630,6 +654,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
   - Expression (sketch): `histogram_quantile(0.95, sum by (server, route, le) (rate(agent_hub_pulls_read_seconds_bucket[10m]))) > 0.1` - the reads of the core pull requests, in `agent_hub.prom`
     This alarm at the 95th percentile is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
   - For: 10m
+- Rule: `agent-hub-pulls-read-failing` (warning, ADR-1316 P5)
+  - Expression (sketch): `sum by (server) (increase(agent_hub_pulls_read_failures_total[15m])) > 5` - the failed reads of the hub's pull reader by code, in `agent_hub.prom`; the repository's `hub.core_repo.read_failure*` names GitHub's words
+  - For: 15m
 - Rule: `agent-hub-database-growth` (warning, task 01a2699c)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h) > 2 GiB` - two samples of the hub's textfile 24 h apart; the expected rate and its basis: runbook `hub-storage.md` section 5
   - For: 60m
@@ -653,6 +680,15 @@ Alert rules (all `severity` + `component="agent-platform"`):
   - For: 0m
 - Rule: `agent-hub-github-handoff-failed` (warning, ADR-1137)
   - Expression (sketch): `sum by (server, event) (increase(agent_hub_github_handoff_failures_total[15m])) > 0` - the hand-off of a stored webhook delivery to the pull reader failed and was rolled back alone; the reconciliation corrects the core pull requests within 60 seconds (hub log line `pulls.handoff event= seq= failed` names the delivery and the error's type)
+  - For: 0m
+- Rule: `agent-hub-request-over-budget` (warning, ADR-1191 section 7)
+  - Expression (sketch): `max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m])) unless on (server, method, route) agent_hub_request_open_call > 0.1` - one alert per route; it also shows the requests over 100 ms of the window (`increase` of `agent_hub_requests_over_budget_total`, a second figure the rule shows, §3.1)
+  - For: 0m
+- Rule: `agent-hub-open-call-over-budget` (warning, ADR-1191 section 7)
+  - Expression (sketch): the same as `agent-hub-request-over-budget` with `and on (server, method, route) agent_hub_request_open_call` - one alert per open call of ADR-1191 section 5 (§3.1: a long poll fires on every hold)
+  - For: 0m
+- Rule: `agent-hub-statement-over-budget` (warning, ADR-1191 section 7)
+  - Expression (sketch): `max by (server, owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m])) * on (server, statement) group_left (sql) agent_hub_statement_info > 0.1` - one alert per statement shape and owner of a request; it also shows the runs over 100 ms of the window
   - For: 0m
 - Rule: `agent-hub-github-budget-person-held` (critical, ADR-1051)
   - Expression (sketch): `max by (server, identity, resource) (agent_hub_github_budget_held{lane=~"read|write"}) > 0` - a step a person waits for was held for GitHub's quota in the last 15 minutes (the executor's log line and audit row `runner.alert github_person_held` name the identity and the longest hold)
@@ -1007,7 +1043,7 @@ The slowest single request of any range took 44 ms with 20 people and 62 ms with
 - E2E (`07-testing.md`): local monitoring stack in a Lima VM with Prometheus `v3.11.0`, node_exporter `v1.8.2`
   and Grafana `12.4.2` (versions of the existing stack): node_exporter reads the runner's textfile directory via
   a scrape of the runner device, Prometheus scrapes, `promtool check metrics` on the textfile and `promtool test
-  rules` for the alert expressions, Grafana provisioning loads the three dashboards and the alert file without
+  rules` for the alert expressions, Grafana provisioning loads the dashboards and the alert file without
   errors (Grafana HTTP API), queries return series for device, VM and session of a running E2E task; the web
   shows the same values as the hub API (the device on its card on the page Devices with its VMs and sessions below it,
   ADR-760).

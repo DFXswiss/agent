@@ -52,14 +52,15 @@
           },
           "can": {
             "type": "array",
-            "description": "the purposes the device can serve by the features it announced, computed by the hub (agent_hub.requests.purposes, E-58): github_sign_in (github.device_flow or github.operator, or an older runner that announces no github.ways), github_oauth_app (github.oauth_app), subscription_login (subscriptions), subscription_parallel (and subscriptions.parallel), subscription_screen (and vnc); none of the three while the device announced login.cli_missing (its login program is missing)",
+            "description": "the purposes the device can serve by the features it announced, computed by the hub (agent_hub.requests.purposes, E-58): github_sign_in (github.device_flow or github.operator, or an older runner that announces no github.ways), github_oauth_app (github.oauth_app), subscription_login (subscriptions), subscription_parallel (and subscriptions.parallel), subscription_screen (and vnc); none of the three while the device announced login.cli_missing (its login program is missing); program_login (login.program: the runner runs the second agent program's subscription login program.login, its login command is there)",
             "items": {
               "enum": [
                 "github_sign_in",
                 "github_oauth_app",
                 "subscription_login",
                 "subscription_parallel",
-                "subscription_screen"
+                "subscription_screen",
+                "program_login"
               ]
             },
             "minItems": 0,
@@ -85,7 +86,7 @@
       "maxItems": 1000
     },
     "preferred": {
-      "description": "with the query purpose: the device the purpose goes to by default (the first one that serves it and is online; for pull_status the first one that serves it), null without one",
+      "description": "with the query purpose: the device the purpose goes to by default (the first one that serves it and is online), null without one",
       "anyOf": [
         {
           "$ref": "../common.json#/$defs/uuid"

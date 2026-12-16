@@ -3076,14 +3076,14 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   row without a body (older runner), without the epoch's key or whose body does not open is shown as "Pull request
   (details unavailable)" with its task (`core/pulls/links.ts`).
 - **State.**
-  Repository, number and state are read by a device: device request `github.pull_status` to the device the
-  hub prefers (`GET /v1/me/devices?purpose=pull_status&wg=…&task=…`, rule E-58: the task's device, else a device of
-  the workgroup, online ones first; a central executor assigned to the workgroup that takes device requests, online
-  or not, takes the place of a platform device, also where none was preferred, while a device of an organization that
-  would be preferred keeps its place, `03-api.md` §4.1, ADR-538 step P1; one whose keys the verified logs do not
-  confirm is not used), with every pull
-  request of the view batched into one request
-  (≤ 50, one request at a time; the task is named when the batch has one, `core/pulls/status.ts`).
+  The state of a pull request comes from the hub alone, never from a device (ADR-1316 work package P2): the summary
+  of the organization (`GET /v1/orgs/{org}/pulls/summary`, the core repositories the hub keeps with their
+  `read_error`) and the hub's row of each pull request (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`,
+  ADR-1137), with every pull request of the view batched into one read (≤ 50, one batch at a time,
+  `core/pulls/status.ts`).
+  A pull request of a repository the hub does not keep fails with `not_kept`, one of a repository it cannot read with
+  that `read_error`, one without a row with `no_row`; a merge state the hub does not hold as current is "Being
+  checked".
   Rows show open /
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
@@ -3091,24 +3091,17 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   On the task page while its head is the task at a glance (§5.1e), the row of a pull request the head lists leaves out the state word open, draft, merged or closed and the conflict state, whose one place is then the head; a state of the row's own read (being read, not readable, failed) and everything else of the row stay.
   `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again".
-  A pull request whose head is in another
-  repository (a fork) says that "Fix conflicts" is not available.
+  The hub's row names no head repository, so the row takes the pull request's own repository as its head's (`core/pulls/checks.ts` `fromHub`) and offers a conflict of a pull request from a fork as fixable.
+  This is a declared limit (ADR-1316 P2): the session of the linked task finds out when it pushes.
   A link the hub knows as merged or closed (its
   `outcome`, reported by the device that registered it; [KONZEPT E-58](../KONZEPT.md#e-58)) is shown as "Merged" /
   "Closed" with the address on GitHub and is never read by itself (`core/pulls/view.ts` `displayOf`, `ended`);
   "Check again" still reads it.
-  Every other row shows the merge state the platform keeps (`watch` of the row,
-  ADR-608) at once, before any device answered (`kept`; contracts/changes/PR-LIST-OPEN.md): the row never waits for a
-  device.
-  A row reads by itself only a link whose kept state the hub does not call current ("Updating…" beside it),
-  one without a kept state and a kept conflict ("Fix conflicts" needs the pull request itself, a fork is not fixable;
-  `readsByItself`); the read runs in the background and its answer replaces the kept state in the row as it arrives,
-  while a failed read leaves the kept state with the failure's reason.
-  When the platform's own watch reads a pull
-  request (the device of the task's session, ADR-608) and its state changes, the hub sends the live frame `pr_watch`
-  to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`),
-  also over an older device answer: a kept state of another `checked_at`, from the frame or a reloaded list, wins
-  over the answer (`supersede`), and the row reads anew only as above.
+  Every other row shows the merge state the platform keeps (`watch` of the row, ADR-608) at once, before the read of the hub's row answered (`kept`; contracts/changes/PR-LIST-OPEN.md): the row never waits for that read.
+  A row reads the hub's row by itself (`core/pulls/hubState.ts` `readStatuses`) only for a link whose kept state the hub does not call current ("Updating…" beside it), one without a kept state and a kept conflict ("Fix conflicts" needs the pull request's own state; `readsByItself`).
+  The read runs in the background and its answer replaces the kept state in the row as it arrives, while a failed read leaves the kept state with the failure's reason.
+  When the platform's watch of a pull request (ADR-608) sees its state change, the hub sends the live frame `pr_watch` to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`).
+  This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v2 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
   `agent_hub/autofix/instruction.py` and the tool's `agent_runner/github/fix_instruction.py`, kept equal by
@@ -3135,7 +3128,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   stopped) or, without one, the setting (on, off, by default), the reason of the closed list
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
   "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
-  `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production and the task's working mode `auto_merge` is off (with the mode on, or the setting `on`, it waits `not_asked`).
+  `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
   A head in no class shows "Auto-merge: waiting – not eligible: <class_reason>" (`pulls.auto-merge.reason.not_eligible.why` with `pulls.auto-merge.class-reason.<class_reason>`, the hub's `class_reason`; without it the rule itself, `pulls.auto-merge.reason.not_eligible`).
   The line is left out for a link with the setting `inherit` only while the hub has it not in effect and gives no state (for example its task is closed or its pull request ended without the hub's merge); an open link the hub decides on always shows its state.
   Writers of the workgroup get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,
@@ -3242,10 +3235,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   While "Responsible" is set the page reads the task rows and openers of every loaded link without such a person, so the filter takes every loaded row.
   While the hub sends `stale_people`, the page reads the hub's figures anew after a change of the person by hand (`refreshCounts`); without them it reads nothing more, because the counts do not change with a person.
   A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions.
-  The second line holds the task, the responsible person, the age, the migration check in one sentence, the review verdict, the auto-merge line and "Details".
+  The second line holds the task, the responsible person, the age, the hub's reader when it is not `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App, so the row is the hub's last read), the migration check in one sentence, the review verdict, the auto-merge line and "Details".
   The age reads "Opened …" for a pull request a session opened and "Linked …" for one a person linked, with "Older than 24 h" in the warning tone where the hub says so.
   The actions are "Fix conflicts" as the one primary button, and "Check again" with "Unlink" apart (danger tone, C13) in the row's menu.
-  "Details" holds who opened it, the migration check in full, the responsible person by hand, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
+  "Details" holds who opened it, the responsible person by hand, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
   The responsible person by hand is offered to users who may write in the workgroup: "As the task" or a member (`PUT …/pr-links/{epoch}/{tag}/assignee`, `task:write`).
 - **Volume** (ADR-086 §1): the rows of the full list and of the tab are windowed lists (lists `pulls` and `task.pulls`,
   rows added per move, at most 200 rendered; only rendered rows read their state) over the hub's cursor pages
@@ -3894,7 +3887,7 @@ workgroup (`choices` of `GET /v1/me/github-identities`, rule E-58; a task of ano
 own account of the viewer, ADR-628); the browser only leaves out an own record it could not verify, a company account a
 revoked agent wrote and, while the verified log does not name a team organization, every company account.
 Each row of the pull-request list says which GitHub account opened it ("Opened by the GitHub account
-<login>", `opened_by` of `github.pull_status`).
+<login>", the `author` of the hub's row).
 German and English.
 
 **A GitHub App as company account (ADR-681).**
@@ -3999,6 +3992,14 @@ German addresses the person as "du" and says "Session".
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
+- **The second agent program's subscription** (only while the hub has `multi_agent` on; the owner decision of
+  2026-12-14): "Sign in on a device" offers only devices that run this login (`programLoginDevices`:
+  `GET /v1/me/devices?purpose=program_login`, a device that announced `login.program`; when the user's devices can't,
+  the section says that a newer release of the device is needed) and sends the device request
+  `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
+  where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
+  `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
+  Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`).

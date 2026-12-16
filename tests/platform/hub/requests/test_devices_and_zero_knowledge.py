@@ -8,9 +8,10 @@ from datetime import timedelta
 
 import pytest
 
-from agent_hub.credentials import renewal
 from agent_hub.credentials.routes import RENEWABLE
+from tests.platform.hub.central.test_renewals import WINDOW, online, polls
 from tests.platform.hub.credentials.support import CANARY, Desk, database_dump
+from tests.platform.hub.credentials.test_device import program_device
 
 
 def test_my_devices_lists_eligible_devices_with_presence(desk: Desk) -> None:
@@ -92,9 +93,7 @@ def _leaks(texts: list[str]) -> list[str]:
 
 
 @pytest.mark.parametrize("program", PROGRAMS)
-def test_canaries_never_reach_hub_storage(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, program: Program
-) -> None:
+def test_canaries_never_reach_hub_storage(desk: Desk, caplog: pytest.LogCaptureFixture, program: Program) -> None:
     """The plaintext of a subscription login and of an API key - stored by the browser, written by a device while it
     answers the login request, and (the second program) renewed by the measuring device - reaches no table (audit,
     events, operations, requests, notices, history), no log line and no answer of the hub: only ciphertext."""
@@ -104,6 +103,7 @@ def test_canaries_never_reach_hub_storage(
     writer, device = scene.writer, scene.device
     assert desk.put(writer, desk.record(writer), 0).status_code == 200
     assert desk.put(writer, desk.record(writer, api_key, body={"key": CANARY}), 0).status_code == 200
+    program_device(desk, device)  # it runs the second program's login too (`login.program`)
     envelope = desk.request(writer, device, login)
     assert desk.send(writer, envelope).status_code == 200
     request_id = envelope["header"]["id"]
@@ -118,8 +118,11 @@ def test_canaries_never_reach_hub_storage(
     )
     assert put.status_code == 200, put.text
     if kind in RENEWABLE:
-        # the renewal of the one measuring device (`renewal: true`) carries the rotated tokens as ciphertext too
-        monkeypatch.setattr(renewal, "polls_for", lambda _c, found, *_args, **_kw: str(found) == device.id)
+        # the renewal of the one measuring device (`renewal: true`) carries the rotated tokens as ciphertext too: the
+        # real election names the device, the only one of the owner's eligible devices that is online
+        online(desk, device)
+        online(desk, scene.other_device, ago=WINDOW)
+        assert polls(desk, device) == [writer.id]
         renewed = desk.record(
             writer, kind, author=device, version=2, record_id=record["header"]["id"], body={**body, "token": CANARY}
         )

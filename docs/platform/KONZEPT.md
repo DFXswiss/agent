@@ -2426,7 +2426,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
   **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
-  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; zum Schreiben hält er eine zweite App, die nur er hat ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), Entscheid D-1 vom 2026-12-15).
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; ob er zum Schreiben eine zweite App hält, die nur er hat, ist der offene Entscheid D-1 des Auftraggebers ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)), und bis dahin gilt diese Regel ohne weitere Ausnahme.
 
 <a id="e-63"></a>
 
@@ -3983,8 +3983,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Das Lesen scheiterte, das Gerät verschluckte den Fehler, und der Hub zeigte „unread“ ohne Fehler und ohne Kontingent; die Kette im Code und was davon belegt ist, steht in ADR-1316, Kontext.
   Schärft [E-76](#e-76) (ein Gerät entscheidet nichts) und [E-78](#e-78) (reine VM-Hoster): für die Koordination führt das Gerät auch nichts aus; die Aufteilung „der Hub entscheidet, das Gerät führt aus“ von [ADR-820](adr/820-a-device-decides-nothing.md) gilt nur noch für die Ausführung.
   Ändert [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 und §6 und [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) (das überwachende Gerät führt den Merge aus).
-  Der Schreibzugang des Hubs zu GitHub, eine zweite App nur für den Hub, ist eine weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83) (ADR-1316, Entscheid D-1 vom 2026-12-15).
-- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-1 bis D-7 vom 2026-12-15); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
+  Ob der Hub zum Schreiben bei GitHub eine zweite App nur für sich erhält, als weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83), ist offen (ADR-1316, Entscheid D-1): Die Anweisung vom 2026-12-15 nahm alles aus, was Geheimnisse berührt, und darüber entscheidet nur der Auftraggeber.
+- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-2 bis D-7 des Orchestrators vom 2026-12-15 im Auftrag des Auftraggebers, D-1 offen); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
 
 <a id="e-89"></a>
@@ -4308,11 +4308,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-78](#e-78), [E-88](#e-88) Koordination auf den Runner-Geräten
   - Gebauter Stand heute (`develop` 6bb135b): Die Runner-Geräte koordinieren noch selbst.
     Sie überwachen die Pull Requests und lesen die Fakten des Auto-Merge (`github/watch.py`, `github/automerge.py`), mergen, markieren bereit und starten das CI-Gate, prüfen den Text der Pull Requests, halten die Branches aktuell und prüfen verschobene Ziele (`github/keeper.py`, `github/moved_target.py`).
-    Sie führen das Approval-Gate aus, lesen den Zustand eines Pull Requests auf Anfrage (`github.pull_status`), melden Ergebnisse und Pflichten gemergter Pull Requests, koordinieren im CI-Controller, liefern Notizen an Sessions aus und betreiben die Treiber der Arbeitsweisen und die Telegram-Brücke.
+    Sie führen das Approval-Gate aus, melden Ergebnisse und Pflichten gemergter Pull Requests, koordinieren im CI-Controller, liefern Notizen an Sessions aus und betreiben die Treiber der Arbeitsweisen und die Telegram-Brücke.
     Die vollständige Liste mit Klassen steht in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält sie fest
-  - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P1 ist mit Pull Request #1317 erledigt.
-    Die Entscheide D-1 bis D-7 hat der Auftraggeber am 2026-12-15 getroffen (Anweisung von 22:15 MEZ: jeweils die empfohlene Option), ADR-1316 Abschnitt 9.
-    D-1: Eine zweite GitHub App, die nur der Hub hält, mit genau den nötigen Schreibrechten (Inhalte und Pull Requests für Merge und Bereit-Markieren, Actions für den Start des Gates, Checks und Commit-Status); ihr Schlüssel liegt wie der der lesenden App in der Dienstumgebung des Hubs, Anlegen und Installieren ist ein Schritt des Betreibers.
+  - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P1 ist mit Pull Request #1317 erledigt, P2 mit Pull Request #1318.
+    Die Entscheide D-2 bis D-7 hat der Orchestrator am 2026-12-15 (22:15 MEZ, jeweils die empfohlene Option) getroffen, im Auftrag des Auftraggebers vom 2026-12-15 (alle offenen Pull Requests fertigstellen, allein entscheiden); der Auftraggeber kann jeden davon rückgängig machen, ADR-1316 Abschnitt 9.
+    D-1 ist offen und wartet auf den Entscheid des Auftraggebers, denn jener Auftrag nahm alles aus, was Geheimnisse berührt; bis dahin warten P6, P10 und P11a, und für sie entsteht kein Code, keine App und kein Schlüssel.
+    Empfehlung zu D-1: Eine zweite GitHub App, die nur der Hub hält, mit genau den nötigen Schreibrechten (Inhalte und Pull Requests für Merge und Bereit-Markieren, Actions für den Start des Gates, Checks und Commit-Status); ihr Schlüssel läge wie der der lesenden App in der Dienstumgebung des Hubs, Anlegen und Installieren wäre ein Schritt des Betreibers.
     D-2: Die Koordination des Hubs umfasst jedes Repository, in dem die Apps des Hubs installiert sind; der Hub hält Repository und Nummer jedes verknüpften Pull Requests im Klartext, wie ADR-1137 für die Core-Repositories.
     D-3: Alles am zentralen Ausführer von ADR-538, was Koordination ist (Approval-Gate, Messen von Kontingenten und Abos, Audits von Webhooks und Apps), wandert in den Prozess des Hubs; die Verwahrung der Zugangsdaten für Sessions (Modell-Relay, Logins) bleibt bei ADR-538 P4 bis P6.
     D-4: Der Hub erkennt und weist nur an; jeden Commit macht die Session selbst mit ihren eigenen Operationen, und der Branch-Keeper schreibt keinen Commit.
@@ -4360,9 +4361,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Prüfung `web/e2e/volume/page-budget.ts` liest die Zeit des Hubs aus `Server-Timing` (bis zum Beginn der Antwort) und skaliert ihre 50 ms mit der gemessenen Verlangsamung; die Liste mit Routen steht in ADR-1191 Abschnitt 9.
     Diese Zeile führt Stellen, offen als Stellen, bis ihre Reparatur gemergt ist oder der Auftraggeber entscheidet.
     Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
-    Die Dauer jeder Anfrage und jeder Anweisung misst der Hub seit Pull Request #1199 (`agent_hub.http.timing`, [08-monitoring.md Abschnitt 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
-    Es gibt keinen Alarm für eine einzelne Anfrage über der Grenze, keine Ansicht für den Betreiber und keinen Test in CI, der fehlschlägt, wenn eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht (Anforderungen von ADR-1191 Abschnitt 7).
-    Das Verzeichnis der bekannten Verstösse, das ADR-1191 Abschnitt 7 verlangt, ist [hub-call-inventory.md](hub-call-inventory.md): jede Route des Hubs mit ihrem Stand, jeder gemessene Verstoss mit Zahlen, Quelle und reparierendem Pull Request
+    Die Dauer jeder Anfrage und jeder Anweisung misst der Hub seit Pull Request #1199 (`agent_hub.http.timing`); Alarm und Ansicht für den Betreiber sind seit Pull Request #1379 die Alarmregeln `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` und `agent-hub-statement-over-budget` und das Dashboard `agent-platform-hub` ([08-monitoring.md Abschnitt 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
+    Die offenen Aufrufe von ADR-1191 Abschnitt 5 alarmieren getrennt in `agent-hub-open-call-over-budget`: offen heisst nicht ausgenommen.
+    Das Verzeichnis der bekannten Verstösse, das ADR-1191 Abschnitt 7 verlangt, ist [hub-call-inventory.md](hub-call-inventory.md): jede Route des Hubs mit ihrem Stand, jeder gemessene Verstoss mit Zahlen, Quelle und reparierendem Pull Request.
+    Von den Anforderungen von ADR-1191 Abschnitt 7 fehlen ein Test in CI, der fehlschlägt, wenn eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht, und eine Grenze für gleiche teure Arbeit, die gleichzeitig mehrfach läuft.
+    Ebenso fehlen ein Statement-Timeout und Pool-Einstellungen, die zur Regel passen (der Pool des Hubs wartet bis 30 s auf eine Verbindung, ein Statement-Timeout setzt nur `agent_hub.tasks.query` mit 10 s), und eine Grenze für jedes Warten auf eine Sperre in einer Anfrage (ein `lock_timeout` setzt nur `agent_hub.autofix.store`).
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers
 - Regel / Stelle: [E-87](#e-87) Die Routen des Routings der Prompts nach Pull Request #1190: der Gerätezustand eines grossen Batches und die kalten Anfragen
   - Gebauter Stand heute: Pull Request #1190 macht die Lesungen von hub.audit ohne passenden Index im Routing (`MAIN_SESSIONS_SQL` in `agent_hub.sessions.prompts`) und in den Prüfungen um es herum zu Index-Abfragen; den Rest repariert er nicht.
@@ -4418,6 +4421,19 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Reparatur der übrigen kalten Zellen: je Route ein Profil der kalten Anfrage, das die Ursache bestimmt; die Reparatur folgt aus ihm.
     Das sind offene Verstösse gegen E-87, keine Ausnahme; sie stehen nicht in ADR-1191 Abschnitt 5 oder 9 (ADR-1191 Abschnitte 5 und 6)
   - Schließt: je ein eigener Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
+- Regel / Stelle: [E-87](#e-87) Vom Pull Request zu seiner Aufgabe: `GET /v1/me/pr-involvement` und `agent-platform pr responsible` (Auftrag des Owners vom 2026-12-16)
+  - Gebauter Stand heute: Pull Request #1370 liest die Rechte aller genannten Workgroups in einer Anweisung (`agent_hub.orgs.rights.readable_wgs`; `rights.can` nur für eine bekannte Workgroup ohne eigenen Zugang, die Freigabe an den Support) und alle genannten Stellen in einer Lesung (`agent_hub.contexts.involvement.read_places`).
+    Das sind je eine Anweisung für die Links, die Beteiligungszeilen, die Tasks und ihre Sessions und die Fakten der Links einmal für alle statt je Workgroup, Stelle und Task; die Antworten bleiben dieselben, ein Test vergleicht sie auf erzeugten Daten mit dem Code davor.
+    Das Werkzeug las die Profilereignisse einer Organisation zweimal (`GET /v1/scopes/{org}/events`, je ein Zwischenspeicher der Namen in `agent_platform.involvement.read` und `agent_platform.prwho.pr_responsible`); jetzt einmal.
+    Gemessen lokal (2026-12-16) nach ADR-1191 Abschnitt 2 vom Senden der Anfrage bis zum letzten Byte, am echten Hub über HTTP: der Kopf von #1370 gegen develop 907b1e0, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd; Median, p95 und schlechteste Anfrage, der Wert vorher in Klammern.
+    Bestand: eine Organisation mit 8 Workgroups und 48 Tasks, 401 Pull Requests mit 401 Links und 806 Beteiligungszeilen, 4'000'000 Audit-Zeilen; jede Anfrage nennt 10 Stellen, warm jede Anfrage einen anderen Pull Request.
+    `GET /v1/me/pr-involvement`: warm 12,7 ms, p95 16,1 ms, schlechteste 16,7 ms, 0 von 50 über 100 ms (14,9 ms, 19,7 ms, 20,6 ms); Audit kalt 37,6 ms, p95 45,3 ms, 0 von 20 (42,7 ms, 54,4 ms); ganz kalt 43,1 ms, p95 51,6 ms, schlechteste 61,0 ms, 0 von 20 (47,3 ms, 65,4 ms, 66,2 ms).
+    Anweisungen je Anfrage 23 bis 32 (49 bis 58); ganz kalt kostet jede rund 1 ms, weil eine frische Verbindung ihren Plan und den Katalog erst lädt.
+    `agent-platform pr responsible` von Anfang bis Ende gegen den lokalen Hub, je 20 Läufe: 6 Anfragen (7), Wanduhr 236 ms, p95 251 ms (246 ms, 269 ms); die Anfragen 36 ms (43 ms), das Werkzeug 202 ms (204 ms), davon der Import von `agent_platform.cli` 102 ms und der Parser aller Befehle 18 ms.
+    Offen über 100 ms bleibt der Befehl als Ganzes, durch das Werkzeug selbst; jede Anfrage des Hubs darin hält 100 ms.
+    Offen für eigene Pull Requests: die festen Kosten jeder signierten Anfrage, ein Zwischenspeicher der Logs und Wraps im Werkzeug und ein Werkzeug, das nur die Module seines Befehls lädt.
+    Die festen Kosten sind die Nonce (einfügen, alte löschen), die Prüfung der Orchestrator-Session beim Schlüssel und `last_used_at`: drei Transaktionen und 13 der 35 Anweisungen, die die Datenbank für eine Anfrage dieser Route protokolliert.
+  - Schließt: der Befehl in 100 ms, mit den drei offenen Pull Requests und Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))
@@ -4518,7 +4534,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Benannt in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „Deviation from E-62 / ADR-538 (open owner decision)“.
     Seit dem Entscheid vom 2026-12-15 (Variante A) ist das eine benannte, offene Abweichung, keine erteilte Ausnahme.
     Varianten: (A) eine benannte, offene Abweichung für die Telegram-Brücke, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6 von ADR-538, und ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) in ADR-538; (B) Abfragen, Senden und Verknüpfen zurückhalten, bis der zentrale Ausführungsdienst besteht, und nur die Teile ohne Token ausliefern
-  - Schließt: Entscheid getroffen am 2026-12-15: Variante A (Auftrag des Auftraggebers vom 2026-12-15, 22:15 MEZ, „entscheide selbst“; Pull Request #1320).
+  - Schließt: Entscheid getroffen am 2026-12-15: Variante A, vom Orchestrator entschieden im Auftrag des Auftraggebers vom 2026-12-15 (alle offenen Pull Requests fertigstellen, allein entscheiden), vom Auftraggeber umkehrbar (Pull Request #1320).
     Die Brücke ist eine benannte, offene Abweichung, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6; ihr Paketschritt steht in ADR-538 (eine Zeile in §2 und ein Eintrag in P4).
     Das Verschieben des laufenden Bot-Tokens ist davon ausgenommen (ein laufender Zugang).
     [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) P12 zählt die Brücke zur Koordination; ob ein Teil, der das Token hält, auf den Hub geht, ist dort D-3.

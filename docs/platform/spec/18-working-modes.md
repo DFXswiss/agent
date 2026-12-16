@@ -132,9 +132,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   (section 2); the mode itself is never on by default, but since the owner decision of 2026-12-14 (ADR-695 "merge by
   default") the hub merges without it.
   Since the owner's rule of 2026-12-15 ([ADR-1276](../adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md))
-  the hub merges only a head in a class that changes nothing in production, and the class is read only for a link left
-  `inherit` while the mode is off: with the mode on, or a link set `on`, the head waits `not_eligible` (`not_asked`)
-  and a person merges it.
+  the hub merges only a head in a class that changes nothing in production, with the mode on or off; since ADR-1316
+  P5 the hub reads the class of every link itself (ADR-1276, addendum of 2026-12-16), and a head in no class waits
+  `not_eligible` (`no_class`) and a person merges it.
 - Every pull-request link whose own setting is `inherit` (the default) wants auto-merge, with or without the mode; a
   link set `on` wants it as well, a link set `off` never - `off` is the opt-out, and the link wins.
   A link is a **candidate** only when

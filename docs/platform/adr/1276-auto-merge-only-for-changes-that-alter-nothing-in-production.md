@@ -1,6 +1,6 @@
 # ADR-1276: Auto-merge only for changes that alter nothing in production
 
-Status: Accepted (2026-12-15, rule of the owner; the decisions of section 9 taken on 2026-12-15 and 2026-12-16).
+Status: Accepted (2026-12-15, rule of the owner; the decisions of section 9 taken on 2026-12-15 and 2026-12-16 under the owner's mandate of 2026-12-15, not by the owner, and reversible by the owner).
 Extends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge per task and pull request), its addendum of 2026-12-14 (the classes) and the owner decision of 2026-12-14 (merge by default); it weakens no condition of them.
 Builds on [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (no merge without Review 1 and a defect-free Review 2 of the merged head) and follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only).
 
@@ -105,26 +105,40 @@ No workgroup, task or pull request setting can lift it.
 - Until P5, bug fixes and features behind a switch that is off are merged by a person as well; only tests-only pull requests merge automatically.
 - Switching a feature on in production is never automatic: the pull request that sets its `prd` to `true` is in no class.
 
-## 9. Decisions of the owner
+## 9. Decisions on the open questions
 
-The owner answered on 2026-12-15 (22:15 CET), verbatim: "P1 yes, P2 yes, P3 keep as it is".
+The rule itself is the owner's, quoted in the owner's words under "Context" and in CONTRIBUTING.md.
+The owner did not answer the questions P1 to P4: P1, P2 and P3 were decided by the orchestrator on 2026-12-15 (22:15 CET) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone), and the owner may reverse each of them.
 
 - #: P1
   - Question: May the class `markdown` (only acceptance, measurement and manual-check records) stay as a part of the tests?
   - Proposal: yes, those records are written test results and change nothing in production
-  - Owner's answer (2026-12-15): yes
+  - Decision (2026-12-15): yes, decided by the orchestrator under the owner's mandate of 2026-12-15; the owner may reverse it
 - #: P2
   - Question: May a pull request in one of the classes merge without a setting `on` or the task's mode, under the workgroup switch, as the merge by default of 2026-12-14 has it?
   - Proposal: yes for all classes; `off` on the pull request always stops it
-  - Owner's answer (2026-12-15): yes
+  - Decision (2026-12-15): yes, decided by the orchestrator under the owner's mandate of 2026-12-15; the owner may reverse it
 - #: P3
   - Question: The rule was built for every organization of the platform, which is stricter than DFX alone; keep it so?
   - Proposal: yes, no organization gets automatic merges of production changes
-  - Owner's answer (2026-12-15): "keep as it is", read as: the rule stays built for every organization
+  - Decision (2026-12-15): keep it as it is, so the rule stays built for every organization, decided by the orchestrator under the owner's mandate of 2026-12-15; the owner may reverse it
 - #: P4
   - Question: A link set `on`, or of a task with the mode, reports no class (the device reads it only for a link left `inherit`, and reading it for more links is new coordination on the runner, rule E-88): should such a link wait until the hub reads the class itself (P5), or may the device read the class for it too?
   - Proposal: it waits `not_eligible` (`not_asked`); rule E-88 of the owner is not weakened, the merge by default makes `inherit` the normal setting, and setting a link back to `inherit` lets the hub merge it by its class
-  - Decision (2026-12-16): as proposed, taken by the task's session under the owner's order of 2026-12-15 22:15 CET ("Do not stop and do not ask; decide yourself"); the owner may reverse it, and P5 removes the case
+  - Decision (2026-12-16): as proposed, taken by the task's session under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone); the owner may reverse it, and P5 removes the case
+
+## Addendum of 2026-12-16: the hub decides the class of every link (ADR-1316 P5)
+
+[ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P5 ([#1325](https://github.com/DFXswiss/agent/pull/1325)) lets the hub build the facts of every candidate's head itself, the class among them (`agent_hub.automerge.hubfacts.change_class`, the hub's copy of the device's class rule with its parity test).
+This removes the case of decision P4, as section 3 and decision P4 foresaw ("P5 removes the case"):
+
+- Section 3 "Now": the class gate reads the class of the hub's own facts, no longer the class the watching device reported; the device reads no facts and no class any more.
+- A link set `on` or of a task with the mode is decided by its class like a link left `inherit`: a head in a class may merge, a head in no class waits `not_eligible: no_class`.
+- Section 4: `not_asked` and `unread` remain only for facts the hub kept without a class (`not_asked` for a link set `on` or of a task with the mode, `unread` for a link left `inherit`); the hub builds a class with every set of facts, so they are not expected any more.
+- `by_class` stays for a link left `inherit` with its task's mode off: the hub's order of such a link names the class (`change_class`), and the device's merge comment names it.
+- Section 6 "Device: unchanged" holds for the class gate itself; the device's facts read, the class read among it, is removed by ADR-1316 P5.
+
+The rest of this ADR stays: the classes, `not_eligible` before every other condition, `off` always wins, and `feature_off` and `bugfix` are not built yet, so a person merges such a pull request.
 
 ## Alternatives considered
 

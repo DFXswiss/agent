@@ -33,7 +33,9 @@ replaced by `?`.
 largest of the interval and a histogram with the bounds `BUCKETS`, and per statement shape and owner the same without
 the histogram. The interval of a written maximum begins at the copy behind the file written before (`Timings.snapshot`
 with `interval`, then `Timings.written`); a failed write keeps the maximum for the next file. The job
-`storage.textfile` writes the figures into `agent_hub.prom` (`prom_lines`).
+`storage.textfile` writes the figures into `agent_hub.prom` (`prom_lines`), with one line per open call of ADR-1191
+section 5 (`agent_hub.http.open_calls`), so the alarms and the operator's view tell them apart from the other calls;
+they alarm too (08-monitoring.md section 3.1).
 
 **Rules.** No parameter value, path ID, query string, token or client address reaches a line or a figure. An
 exception inside the measurement never reaches the request or the statement: it is counted (`Timings.failures`) and
@@ -60,6 +62,8 @@ import psycopg
 from psycopg import sql
 from psycopg.abc import Params, PQGen
 from starlette.types import Scope
+
+from agent_hub.http import open_calls
 
 LOGGER = "agent_hub.timing"
 LOG = logging.getLogger(LOGGER)
@@ -815,5 +819,11 @@ def prom_lines(found: Snapshot) -> list[str]:
         "# HELP agent_hub_timing_failures_total Failures of the hub's duration measurement (the work went on).",
         "# TYPE agent_hub_timing_failures_total counter",
         f"agent_hub_timing_failures_total {found.failures}",
+        "# HELP agent_hub_request_open_call An open call of ADR-1191 section 5 (alarmed apart from the other calls).",
+        "# TYPE agent_hub_request_open_call gauge",
+        *(
+            f'agent_hub_request_open_call{{method="{method}",route="{label(route)}"}} 1'
+            for method, route in sorted(open_calls.OPEN_CALLS)
+        ),
     ]
     return lines

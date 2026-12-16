@@ -488,19 +488,18 @@ def concurrent() -> Iterator[None]:
         raise
 
 
-def lock_fields(connection: Connection, task: UUID, names: Iterable[str]) -> None:
+def lock_fields(connection: Connection, names: Iterable[str], place: tuple[UUID, UUID]) -> None:
     """Steps 1 and 2 of `LOCK_ORDER` for a write of a task's fields, before the task's row: `TREE_LOCK` of its
     workgroup when the request names a field of `HIERARCHY_FIELDS`, then `KEY_LOCK` of its organization when it names
     one of `KEY_FIELDS`. Under them the checks of the request read what every earlier change committed. A request of
     other fields (status, urgency, assignee, resolution, ...) takes neither and waits for no tree. The caller checked
     first that the task exists and that it may write it (`agent_hub.tasks.service.writable`; a task is never deleted),
-    so no caller without the right takes a lock of a foreign workgroup or organization."""
+    so no caller without the right takes a lock of a foreign workgroup or organization. `place` is the task's
+    `(workgroup, organization)` as that check read it (`writable`; neither ever changes), not read again."""
     named = set(names)
     if not named & (HIERARCHY_FIELDS | {RANK_FIELD}):
         return
-    wg, org = cast(
-        tuple[UUID, UUID], connection.execute("SELECT wg_id, org_id FROM hub.task WHERE id = %s", (task,)).fetchone()
-    )
+    wg, org = place
     if named & HIERARCHY_FIELDS:
         lock_tree(connection, wg)
     if named & KEY_FIELDS:

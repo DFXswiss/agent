@@ -323,13 +323,14 @@ The hub is operated as exactly one process
 - Endpoint: `GET /v1/me/devices`
   - Right: user
   - Request → Response: → devices eligible for device requests of this user (assigned to a wg in which the user is a member), with presence, announced `features` and the purposes each `can` serve (computed by the hub:
-    `github_sign_in` – `github.device_flow` or `github.operator`, or an older runner without `github.ways` –, `github_oauth_app`, `subscription_login` – `subscriptions` –, `subscription_parallel` – also `subscriptions.parallel` –, `subscription_screen` – also `vnc`; none of the three while the device announced `login.cli_missing`, its login program is missing).
-    `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|pull_status[&org=][&wg=][&task=]`: the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device;
-    `pull_status`: assigned to `wg`, required), online ones, those assigned to `wg`, by device ID; `org` keeps that organization's rows –, each with `in_wg` while `wg` is given, and `preferred`: the first that serves the purpose and is online (`pull_status`: online or not), else null.
-    For every purpose but `request` a central executor that takes device requests (§4.16a, feature `central.requests`) and serves the purpose (`pull_status`: assigned to `wg`, online or not; every other purpose: online) takes the place of a platform device: it becomes `preferred` and comes first, also where none was preferred;
+    `github_sign_in` – `github.device_flow` or `github.operator`, or an older runner without `github.ways` –, `github_oauth_app`, `subscription_login` – `subscriptions` –, `subscription_parallel` – also `subscriptions.parallel` –, `subscription_screen` – also `vnc`; none of the three while the device announced `login.cli_missing`, its login program is missing –,
+    `program_login` – `login.program`: the runner runs the second agent program's login `program.login`, its login command is there).
+    `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|program_login[&org=][&wg=][&task=]`: the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device;
+    every other purpose: the devices that serve it), online ones, those assigned to `wg`, by device ID; `org` keeps that organization's rows –, each with `in_wg` while `wg` is given, and `preferred`: the first that serves the purpose and is online, else null (no device serves the state of a pull request: the hub keeps it, ADR-1137, ADR-1316).
+    For every purpose but `request` a central executor that takes device requests (§4.16a, feature `central.requests`) and serves the purpose online takes the place of a platform device: it becomes `preferred` and comes first, also where none was preferred;
     a device of an organization that would be preferred keeps its place (ADR-538 §6, D-538-1).
     One rule for the web client and the agent tool (rule E-58); they keep only their check of the device's keys against the verified logs.
-    `400 request_invalid` for a malformed query, `org`/`wg`/`task` without `purpose`, `pull_status` without `wg`; `404 not_found` for a task the user cannot read
+    `400 request_invalid` for a malformed query, `org`/`wg`/`task` without `purpose`; `404 not_found` for a task the user cannot read
 - Endpoint: `GET /v1/me/quotas`
   - Right: user
   - Request → Response: → `quota_snapshot` rows of the user; no rows = "not available" (never polled, or the polling device reported `unavailable`)
@@ -2059,7 +2060,9 @@ names its own in `combination_detail` (below).
   `PUT /v1/me/model-credentials/{kind}` of the family's kinds is `404 not_found`; rows stored there before are
   listed, removable and count for no access.
   All of it belongs to the feature `multi_agent`: while it is off the hub answers the two kinds like an unknown kind
-  (§4.8 and §6.1: reads and the owner's writes `404 not_found`, the device's write and renewal `403 forbidden`) and
+  (§4.8 and §6.1: reads and the owner's writes `404 not_found`, the device's write and renewal `403 forbidden`; the
+  device's `404` read still clears its change notice of the kind, which a rotation of `CK` notes for a record stored
+  while the switch was on) and
   `program.login` like an unknown request kind (`400 header_invalid`), elects no measuring device for an owner of
   that login alone and announces `subscriptions.api` 6.
   For `google` the only route is `relay` with the pinned access kind and the owner's credential of kind
@@ -2888,7 +2891,9 @@ with `detail.devices` naming that device (an older runner answers the kind `fail
 
 A `program.login {kind: "openai_subscription"}` (the owner decision of 2026-12-14, ADR-1027 §3 amendment) is the
 subscription login of the second agent program, routed like `claude.login`: to the device the client chose for the
-purpose `subscription_login` (the central executor where one exists, else a runner device).
+purpose `program_login` (a central executor that serves it where one exists, else a runner device that serves it).
+The hub stores it only for a device whose runner announced `login.program` (§4.1; `409 peer_outdated` with
+`detail.devices` naming the device otherwise, a central executor included).
 The device answers `authorize {url, user_code?}` and, once it stored the owner's `openai_subscription` record under
 `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the `request_id`), `done` with `final`; no response
 carries a token.
@@ -3515,7 +3520,7 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 > reads and notices of this section.
 > Since step P1 (built, §4.16a) the hub can route the device requests and
 > operations that need a credential (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
-> `github.pull_status`, the GitHub operations of §9, `mail.find`, `dfx.debug`, `web.request` of ADR-904 S1b and
+> the GitHub operations of §9, `mail.find`, `dfx.debug`, `web.request` of ADR-904 S1b and
 > `mail.draft`, `mail.send`, `mail.label` of ADR-904 S2a, and `telegram.find`, `telegram.send` of ADR-904 S2b) to a
 > central executor, and from P2 and
 > P4 those of sessions on platform devices go only there (devices of an organization: ADR-538 §6, D-538-1).
@@ -4374,14 +4379,21 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A closed task answers `found:false` (its conflict stays visible from the last report; it is never reopened) - except a link whose auto-merge outcome is pending (assigned above):
     only its `auto_merge` is decided and its place in the assignment order is renewed (`polled_at`) - no other merge state is stored, no notice kept, no session started and no `pr.conflict` audited, so a conflict it reported counts as new (`detected`) once the task is reopened.
     Audited on the task `pr.conflict {epoch, event}` (actor the device, target the link): `detected` for a new conflict key, `told` when a session was told of the current one, `started` when a session was started for its notice; a report that only confirms a known state audits nothing.
-    **Auto-merge (ADR-695 §10 points 3-6):** an item whose assignment carried `auto_merge` may carry `auto_merge` `{facts, attempt}` - `facts` the head's facts the device read (`api/objects.json#/$defs/auto_merge_facts`: flags, states, the count of approvals and the head's time, the head and the facts only as opaque keys;
-    null when they could not be read), `attempt` the outcome of an ordered merge `{id, outcome (merged, refused, outdated), code}` or null.
+    **Auto-merge (ADR-695 §10 points 3-6, ADR-1316 P5):** an item whose assignment carried `auto_merge` may carry `auto_merge` `{attempt}` - `attempt` the outcome of an ordered merge `{id, outcome (merged, refused, outdated), code}` or null.
+    The hub builds the facts of the head itself (`agent_hub.automerge.hubfacts`, kept in `hub.core_pull_facts`) and decides on them only while they are fresh (`hubfacts.fresh`: built for the pull request's current head without a failure since, at most 10 minutes ago, after the reader's newest change of the pull request, its checks and its review comments, while the reader reads the repository).
+    `facts` (`api/objects.json#/$defs/auto_merge_facts`) and `read_error` an older runner still sends are taken in their form and ignored (contracts/changes/ADR-695.md, removed once every runner is past it).
+    The hub's head key is its own (the repository, the number and the head SHA hashed) and its facts key the hash of the facts it decided on; orders, notices and tells carry `head_sha`, the head in the clear, beside the head key.
     For a found item the hub decides in the same transaction (`agent_hub.automerge.store.decide`, after the merge state was kept; the report takes the audit lock before any row of such an item) and answers `auto_merge` `{state, reason, attempt}`:
     first the outcome of the open attempt (another attempt's outcome changes nothing) - `merged` ends auto-merge of the link (`merged`), `refused` counts against the head (after three refusals of one head `stopped`, else `waiting`/`refused`, and only new facts are ordered again), `outdated` drops the attempt and the same report's facts are decided again;
     after a person's setting restarted the link while the attempt was open (`restarted`, §4.6), a `refused` or `outdated` of that attempt does not count against the head: it is audited and the link starts afresh as the setting asks (`waiting`, refusals 0, no stored facts), and the same report's facts are decided with a new attempt ID;
-    then, for a candidate without an open attempt, no facts `waiting`/`unread`, the first missing condition of `enums/auto-merge-reasons.json` (`agent_hub.automerge.conditions`, fail closed) `waiting` with it, or - none missing and facts other than those of the last ordered attempt - a new `attempt` `{id, head_key, facts_key}` (`merging`);
-    `not_eligible` comes right after the reasons without facts for a head in no class (ADR-1276), with its `class_reason` kept on the state;
-    the device carries out an `attempt` only when it reads the same head and facts right before the merge call (else it reports it `outdated`).
+    then, for a candidate without an open attempt, no fresh facts `waiting` with the reason `agent_hub.automerge.reads` names (`read_throttled`, `read_failed`, `not_tied`, `not_core`, `not_read_yet`, with `detail`),
+    the first missing condition of `enums/auto-merge-reasons.json` (`agent_hub.automerge.conditions`, fail closed) `waiting` with it
+    (`not_eligible` right after the reasons without facts for a head in no class, ADR-1276, decided on the class of the hub's facts for every link, also one set `on` or of a task with the mode, with its `class_reason` kept on the state),
+    or - none missing and facts other than those of the last ordered attempt - a new `attempt` `{id, head_key, facts_key, merge_method, head_sha}` (`merging`), with `change_class` for a link left `inherit` with its task's mode off (the device's merge comment).
+    The device carries it out under `github.merge`'s lock only while the pull request is still open at exactly `head_sha` on the locked base and mergeable,
+    the merge account is none of the people of the head (decision D4: its author, the posters of the counted Review 1 and Review 2 comments, an approver of the ordered head, the authors and committers of its commits)
+    and `github.merge`'s own checks pass (else `outdated` or `refused`, `05-runner.md` §11.5);
+    a read of decision D4 that GitHub refuses is `refused` `rights_denied`, a transient failure of GitHub (rate limit, `5xx`, network) `outdated` without a code, which the hub does not count against the head.
     While an attempt is open, a report without its outcome changes nothing.
     A link that is no candidate any more takes the pending outcome of its attempt as above (`merged` audited and counted also when the outcome route or the task's completion came first) but gets no new order;
     it answers its shown reason, with `state` `waiting` where the shown state is null because that field of the answer is never null (`reason` `workgroup_off` or `no_merge_account` when the switch holds it, null when nothing wants it or its pull request ended without the hub's merge) and orders nothing.

@@ -774,6 +774,30 @@ def tag_link(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[
     return found
 
 
+_TAG_LINKS = (
+    f"SELECT p.wg_id, {', '.join('l.' + column for column in _LINK_COLUMNS.split(', '))}"
+    " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
+    " JOIN hub.pr_link l ON l.wg_id = p.wg_id AND l.epoch = p.epoch AND l.tag = p.tag"
+)
+"""The link of every named place `(wg_id, epoch, tag)` that has one, by the primary key of `pr_link`."""
+
+
+def tag_links(
+    connection: Connection, places: list[tuple[UUID, int, str]]
+) -> dict[tuple[UUID, int, str], dict[str, Any]]:
+    """`tag_link` of every place that has a link, in one statement (`_TAG_LINKS`); a place without one is left out, and
+    no place answers `{}` (the statement finds no row)."""
+    rows = connection.execute(
+        _TAG_LINKS, ([place[0] for place in places], [place[1] for place in places], [place[2] for place in places])
+    ).fetchall()
+    found: dict[tuple[UUID, int, str], dict[str, Any]] = {}
+    for row in rows:
+        link = _link_row(row[1:])
+        found[(UUID(str(row[0])), int(row[1]), str(row[2]))] = link
+        del link["epoch"], link["tag"]
+    return found
+
+
 def device_pr_link(connection: Connection, view: DeviceView, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
     """`pr_link` for a device assigned to the workgroup (`device:wg`); a workgroup the device is not assigned to names
     nothing (`404 not_found`), so the answer never tells whether a tag exists there. The CI area of a runner reads it to
@@ -942,13 +966,18 @@ def _by_count(item: tuple[str, int]) -> tuple[int, str]:
 
 _OPEN_COUNTS = (
     f"SELECT count(*) FILTER (WHERE k.state = 'conflict'), count(*) FILTER (WHERE {automerge.WAITING_SQL})"
-    " FROM hub.pr_link LEFT JOIN hub.pr_link_watch k"
-    f" ON k.wg_id = pr_link.wg_id AND k.epoch = pr_link.epoch AND k.tag = pr_link.tag{automerge.WAITING_JOINS}"
-    f" WHERE pr_link.wg_id = %s{OPEN_FILTER}"
+    " FROM (SELECT wg_id, epoch, tag, task_id FROM hub.pr_link"
+    f" WHERE pr_link.wg_id = %s{OPEN_FILTER} OFFSET 0) pr_link"
+    " LEFT JOIN LATERAL (SELECT k.state FROM hub.pr_link_watch k"
+    " WHERE k.wg_id = pr_link.wg_id AND k.epoch = pr_link.epoch AND k.tag = pr_link.tag LIMIT 1) k ON true"
+    f"{automerge.WAITING_JOINS}"
 ).format(link="pr_link")
 """`conflict` and `waiting` of `counts` in one aggregate over the open links (`OPEN_FILTER`, the partial index
 `pr_link_open`): the kept watch state of an open link (no outcome) is its watch row's (`watch.watches`); `waiting` is
-the rule of `automerge.view` in SQL (`automerge.WAITING_SQL`)."""
+the rule of `automerge.view` in SQL (`automerge.WAITING_SQL`). The open links are found first (`OFFSET 0` keeps the
+planner from moving the filter after the joins), then each fact of an open link is one lookup of its table's primary
+key, whatever the planner expects (`automerge.WAITING_JOINS`): no fact is read for a link without an outcome that the
+watch read `merged` or `closed`, and no table is read by the workgroup alone once per link (ADR-1191)."""
 
 
 def open_counts(connection: Connection, wg_id: UUID, every: list[Any], *, now: datetime) -> dict[str, int]:

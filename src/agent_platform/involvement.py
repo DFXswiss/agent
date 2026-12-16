@@ -336,10 +336,12 @@ def read(
     *,
     commits: bool = True,
     rows_out: dict[str, dict[str, Any]] | None = None,
+    names: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """`{links, entries, tasks, platform, note, unverified, truncated, unread}` of the pull request (module docstring)
     in `places`; `commits`: read the commits of each push; `rows_out` receives the task rows of the one read by task ID
-    (`responsible` reads them)."""
+    (`responsible` reads them); `names`: the verified member names by organization the caller reads afterwards too
+    (`responsible`), filled here, so one command reads an organization's names once."""
     found = _Found(open_link, pull_request)
     answers, rows, unread = answered(account, slots(account, places, pull_request))
     if rows_out is not None:
@@ -354,7 +356,7 @@ def read(
     entries.sort(key=lambda entry: (str(entry["at"]), str(entry["id"] or "")))
     _mark(entries)
     order = [*found.order, *(str(entry["task_id"]) for entry in entries)]
-    involved = _tasks(account, entries, found.rows, order, rows)
+    involved = _tasks(account, entries, found.rows, order, rows, names={} if names is None else names)
     titles = {(task["org_id"], task["wg_id"], task["task_id"]): task["title"] for task in involved}
     for link in links:  # its task is in the order, so it is among the tasks
         link["title"] = titles[(str(link["org_id"]), str(link["wg_id"]), str(link["task_id"]))]
@@ -484,10 +486,12 @@ def _tasks(
     rows: dict[str, dict[str, Any]],
     order: list[str],
     owners: dict[str, dict[str, Any]],
+    *,
+    names: dict[str, dict[str, str]],
 ) -> list[dict[str, Any]]:
-    """The involved tasks in `order` (module docstring); `owners` the task rows of the one read."""
+    """The involved tasks in `order` (module docstring); `owners` the task rows of the one read; `names` the member
+    names by organization read so far (`read`)."""
     titles: dict[tuple[str, str], dict[str, str]] = {}
-    names: dict[str, dict[str, str]] = {}
     involved: list[dict[str, Any]] = []
     for task_id in dict.fromkeys(order):
         # every task of `order` has an entry: a link gives one unless a row of its operation does

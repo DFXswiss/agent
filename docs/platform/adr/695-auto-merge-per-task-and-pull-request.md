@@ -1,7 +1,7 @@
 # ADR-695: Auto-merge per task and per pull request; people merge only the releases
 
 Status: Accepted (2026-12-11; the owner took the decisions of §9 as proposed, built as §10 says)
-Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5) and the hub merges with its write App (P6, decision D-1 of 2026-12-15).
+Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5), and the hub merges itself once it holds a write credential (P6, which waits for the owner's open decision D-1).
 The condition `criteria` is checked right before the merge call, by the pre-merge check under the merge lock (decision D-7 of ADR-1316).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
@@ -375,7 +375,7 @@ A report of a candidate without facts carries why the device's read failed (`rea
   The device's cause comes first, also for a link the hub cannot tie or of an unlisted repository: it is the cause of the missing facts.
 - `not_tied`: no involvement row of the link carries a task link of a core pull request, so the hub cannot tie the sealed link to a pull request it reads (ADR-1137) and cannot tell why.
   It may be a repository outside the core list, a person's row, rows written before the core pull requests, or a device that does not send the pull request.
-  The owner decided D-2 of ADR-1316 on 2026-12-15: the hub's coordination covers every repository the hub's Apps are installed on; until that is built, `not_tied` and `not_core` hold for a link outside the core list, and there is no fallback.
+  D-2 of ADR-1316 was decided by the orchestrator on 2026-12-15 under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone), reversible by the owner: the hub's coordination covers every repository the hub's Apps are installed on; until that is built, `not_tied` and `not_core` hold for a link outside the core list, and there is no fallback.
 - `not_core`: the link's pull request is in a repository that is no longer on the core list.
 - Without a cause from the device, the hub's reader only where it is what is missing, the hub's own row of the pull request: `read_failed` with `source` `hub` (no App, GitHub does not let the App read the repository, or the reader's newest read failed), `read_throttled` with `source` `hub` (the reader's guard holds every read), or `not_read_yet` (the period of its reconciliation).
 - `read_failed` with `source` `device` and no cause: the hub reads the pull request, but the device read no facts and named no cause (a runner before this addendum).
@@ -385,6 +385,41 @@ The reason and its detail are kept with the link's state (`hub.auto_merge_state.
 No device writes a notice of it (no coordination on the device, E-88): the hub-written notice of ADR-1316 P4 tells the session.
 `unread` stays only on a row a previous hub wrote.
 The facts themselves are still read by the watching device in this step; that the hub builds them from its own reader and the device stops reading them is the next step of work package P5 of ADR-1316.
+
+## Addendum of 2026-12-15: the hub builds the facts; the device only carries out orders (ADR-1316 P5)
+
+The hub builds the facts of a candidate in a core repository itself (`agent_hub.automerge.hubfacts`), with its reader's read-only App (ADR-1137), and keeps them per pull request and head (`hub.core_pull_facts`).
+The reader's writes drive the build: a pull request without a build, a moved head, a change the reader recorded after the build's read, or a build older than five minutes is built again within the reader's next passes, at most five per pass, never on every tick.
+Such a change is one of the pull request, of a check run or status of its head or of an A38 review comment, by any writer (`hub.core_pull.changed_at`); a reconciliation that changes nothing is none.
+The decision takes the kept facts only while they are fresh: built for exactly the current head without a failure since, at most ten minutes ago, after the reader's newest change of the pull request, and while the reader reads the repository (not throttled, no read error, no failed read but GitHub's rate limit).
+A review that requests changes, a red check or a red guard written after the build therefore gives no order until the next build, and an old build under a held reader none either: the link waits with the reader's state or `not_read_yet`.
+The check runs and statuses are kept once (E-67): a link's named checks are computed from `hub.core_check`, the reader's rows of the head and the rows of GitHub's merge commit the build writes there by its SHA.
+Its REST reads send GitHub's ETag again (`If-None-Match`), so an unchanged answer costs no budget.
+The device's rules the build needs are copied into `agent_hub.automerge.rules` (the hub image installs only the hub and the core), each with a test that feeds the same GitHub answers to the copy and to the device's original.
+A fact the App cannot read is its failing value, as on the device; a build that fails as a whole is kept with its code, and the hub names it to the task (`read_failed`, `source` `hub`, rule 8 of `reads.reason_of`); a head not built yet is `not_read_yet`.
+The reason without facts is therefore the hub's own: its reader's state is named also while it has a row of the pull request, because the reader builds the facts, and `read_failed` with `source` `device` is never decided any more.
+The hub no longer asks for `read_errors`; a `read_error` an older runner sends all the same is taken in its form and ignored like its facts, because a device's read is no cause of facts the hub builds.
+A link of a repository outside the core list stays `not_tied` or `not_core` until the hub's coordination covers it (decision D-2 of ADR-1316, taken by the orchestrator on 2026-12-15 under the owner's mandate of that day and reversible by the owner).
+
+Decision A (2026-12-15, D-7 of ADR-1316), decided by the orchestrator (the coordinating session of the task) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone) and reversible by the owner: the hub builds every fact except `criteria`.
+The workgroup's merge criteria, separate duties and protected branches are sealed for the hub, and review verdicts and committers live in the device's store, so `criteria` is enforced only where it always was enforced as well: by `github.merge`'s own checks under the merge lock right before the call (`merge_checks`).
+`merge._decide` does not check decision D4: the merger is none of the people of the head - its author, the posters of the Review 1 and Review 2 comments the guard counts for the head (the merger is no reviewer), an approver of the head (its own approval never counted), the authors and committers of its commits.
+So the attempt reads exactly that under the lock - the counted review comments of the ordered head (`review_rule.facts`, the guard's selection), the pull request's reviews and commits and the merge account's own user (`duties_hold`).
+It refuses a breach, or a read GitHub refuses (a 403 that is no rate limit, a 404, an answer out of form), as `refused` with `rights_denied`, which the hub tells the session and counts against the head.
+A transient failure of GitHub under the lock (its rate limit, a 5xx, a network error) is no refusal: the attempt ends `outdated` without a code, is not counted against the head, and the hub orders it again on its next decision, so a quota stall never stops auto-merge of a head.
+Agent CI's merge gate is no fact the hub builds: the hub cannot know which repositories the CI controller gates.
+A head whose checks the gate waits for under the lock (`merge._decide`: its checks of agent CI missing, pending or red) ends the attempt `outdated` without a code, not counted against the head: the head waits for its CI and is ordered again.
+A gate that holds for good - no app named by the CI controller, no valid `.agent/ci.json` on the base - is `refused` with `rights_denied` and counted, so it stops after three refusals of the head instead of being ordered again without a bound.
+The other facts only the hub builds (changes requested, approvals, the named and required checks, the guard, the draft hold, the quiet time) are not read again under the lock; their freshness is the hub's (above), and `github.merge`'s own checks still hold the text rule, the A38 review rule and the light checks of the head.
+There is no feature switch and no fallback to the device's facts.
+
+The device reads no facts any more: a report item carries the outcome of an attempt and `facts` null, which a hub before this addendum requires and this hub ignores (also the facts an older runner still reports).
+An ordered attempt without the head in the clear - a link the previous hub left `merging` - is never carried out: the device records it `outdated` and reports it, so the new hub releases the link without counting it.
+The release raises the runner version ([KONZEPT E-89](../KONZEPT.md#e-89): `RUNNER_VERSION` and `MINIMUM` 2), so the runners are updated before the hub.
+Every order names the head in the clear beside its key (`head_sha` of `attempt`, `dispatch`, `ready` and `tell`), and the device compares that head instead of a key of its own: under the merge lock the attempt reads the pull request again and merges only when it is open, at exactly the ordered head, on the locked base and mergeable without a conflict (`still`).
+The device's attempt row keeps the head (`runner.auto_merge_attempt.head_sha`), so a merge call whose answer was lost is settled `merged` only by a merge of exactly that head.
+The answer that orders the attempt of a classed link names the class (`change_class`), which the device's merge comment names; a tell of a red guard names its source (`guard_source`).
+The device carries out orders this way until the hub holds a write credential of its own (decision D-1 of ADR-1316, open for the owner).
 
 ## Addendum of 2026-12-14: Markdown-only and tests-only pull requests
 
@@ -579,6 +614,7 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
 It narrows the merge by default of the owner decision of 2026-12-14: every link a person did not set `off` stays a candidate, but a head in no class waits `not_eligible` with its `class_reason`, and a person merges it.
 The settings of section 1 stay as they are, and `off` on the pull request still wins.
 Section 10 point 2 stays: only a link left `inherit` with its task's mode off carries `by_class`, so a link set `on` or of a task with the mode reports no class and waits `not_eligible` (`not_asked`) until the hub reads the class itself (ADR-1316, P5).
+Since ADR-1316 P5 (ADR-1276, addendum of 2026-12-16) the hub builds the class of every candidate's head itself, so a link set `on` or of a task with the mode is decided by its class as well; `by_class` only makes the order name the class for the device's merge comment, and `not_asked` stays only for kept facts without a class.
 
 ## Consequences
 
