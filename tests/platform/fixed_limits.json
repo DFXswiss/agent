@@ -1492,6 +1492,7 @@
    "MAX_WINDOWS": "page"
   },
   "src/agent_runner/quota/parsers.py": {
+   "MAX_EPOCH_S": "time",
    "MAX_PERCENT": "integer",
    "MAX_WINDOWS": "page"
   },

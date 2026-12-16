@@ -332,7 +332,7 @@ def test_on_macos_the_user_agent_is_unchanged(tmp_path: Path, monkeypatch: pytes
         ("12", "12.0.0"),
         ("1.2.3", "1.2.3"),
         ("1.2.", "1.2.0"),
-        ("1.2.3.4", "1.2.3.4"),
+        ("2024.1.2.3", "2024.1.2.3"),
         ("rolling", "rolling"),
     ],
 )
