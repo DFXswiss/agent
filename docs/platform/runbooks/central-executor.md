@@ -72,7 +72,9 @@ Until it is built, no subscription login runs on the hub host: the logins stay w
 For the hub host, step 3 (enrolment and certification) and step 4 (its central certificate) therefore wait until the container mode of the logins is built, and step 3 is done only when step 4 can follow at once.
 The reason: once a valid central certificate names it, the hub prefers it for new subscription logins and the checks (§4), and without that mode it has no sandbox to run them in; certified without a central certificate it would be an ordinary platform device that may receive sessions (§3).
 This hold is the decision of pull request #1448 in reply to a review finding, open for the owner's confirmation; it is no decision of the owner.
-Its consequence: every central function needs a valid central certificate and no second central executor is allowed (§6), so until the container mode exists the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices, and none of these functions of the central executor runs on the hub host; the operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
+Its consequence: every central function needs a valid central certificate and no second central executor is allowed (§6).
+So until the container mode exists the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices, and none of these functions of the central executor runs on the hub host.
+The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
 
 Every runner of this release announces the central functions it can take (`central.requests`,
 `central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
@@ -98,7 +100,8 @@ The hub host must take no session in that window (rule E-78, rule E-88 and the o
 ## 4. Name it: the central certificate
 
 On the hub host this step waits until the container mode of the logins is built (§2): a valid central certificate makes the hub send new subscription logins and the checks to the host (below), and until that mode exists no login may run there.
-Every central function needs this certificate, so until then the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices; the operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
+Every central function needs this certificate, so until then the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices.
+The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
 
 On the operator's machine, with the root key:
 

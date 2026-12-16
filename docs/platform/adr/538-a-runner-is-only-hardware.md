@@ -1227,7 +1227,8 @@ path is removed only after every running session moved over by itself.
    executor is installed in production before the owner names its host).
    The owner named it on 2026-12-16: the hub host (D-538-2 as changed, section 9).
    On the hub host the enrolment, the certification and the central certificate wait until the container mode of the logins of P4 is built ([central-executor.md](../runbooks/central-executor.md) §2 to §4): the container mode comes before the first certification of the hub host in production, so the hub host is never certified as a platform device that may receive sessions while it waits.
-   Every central function needs a valid central certificate and no second central executor is allowed (section 1), so until then the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices; the operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
+   Every central function needs a valid central certificate and no second central executor is allowed (section 1), so until then the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices.
+   The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
    This hold and its order are the decision of pull request #1448 in reply to a review finding, open for the owner's confirmation.
    **The
    program and its role:** the central executor is the runner program, enrolled and certified like a platform
