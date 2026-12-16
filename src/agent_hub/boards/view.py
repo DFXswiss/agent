@@ -45,6 +45,7 @@ from agent_hub.clock import system_clock
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
+from agent_hub.monitoring.capacity import _no_jit
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.tasks import query as task_query
@@ -189,9 +190,9 @@ def roomy(connection: Connection) -> None:
     """`WORK_MEM` and no JIT compilation for the rest of the request's transaction. The planner's cost of the view's
     walk of `task_topic_rank` per column passes the thresholds of JIT compilation, which then took 30 to 490 ms of a
     statement whose work takes about 40 ms (measured): compiling costs more than these short reads take, as
-    `agent_hub.monitoring.capacity._no_jit` found for its reads."""
+    `agent_hub.monitoring.capacity._no_jit` found for its reads, whose step this reuses."""
     connection.execute("SELECT pg_catalog.set_config('work_mem', %s, true)", (WORK_MEM,))
-    connection.execute("SET LOCAL jit = off")
+    _no_jit(connection)
 
 
 ViewFigures = tuple[dict[str, int], list[tuple[str, str]], dict[str, int], list[dict[str, Any]], int, dict[str, int]]

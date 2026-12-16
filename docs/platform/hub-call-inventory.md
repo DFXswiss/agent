@@ -484,6 +484,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M26
 
 - Calls of #1394 (work package WM-09): the board's view, cards and lanes, the timeline, `GET /v1/tasks/{task}` and `GET /v1/workgroups/{wg}/tasks` with the reader's day, and `PUT /v1/tasks/{task}/fields` with a due date; measured on the code of head 223fd1a.
+- Its board statements are the repair of #1423 (its entry M25, which merges first): these figures are the board calls with WM-09's reader's day on top of that repair, and the repair's own figures before and after are #1423's.
 - Method: ADR-1191 sections 1 to 3 ("one request over 100 ms breaks it", "taken per route and for every single request", "A statement that alone needs longer than 100 ms breaks the rule") and section 6 (a volume like production's).
 - Measure: the hub's own recording (`agent_hub.http.timing`: a fresh recording per request, then the route's request and its longest owned statement), as the volume test of #1382 does.
 - The database was quieted first as #1407 does (`VACUUM (ANALYZE)` of the seeded tables, no autovacuum worker, `CHECKPOINT`), and the server logged every checkpoint and autovacuum run.
@@ -501,11 +502,6 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Machine baseline in the same run, through the hub's pool: `SELECT 1` median 0.33 ms, slowest 0.75 ms; one task by its primary key median 0.23 ms, slowest 1.28 ms; the longest full collection of the process 2.9 ms.
 - An earlier probe kept each request's recording alive through the test's patching (about 13,000 recordings): its full collections grew to 80 to 109 ms and made 1 to 5 of 1,000 requests of the board, the timeline and the control `GET /v1/me/pr-involvement` exceed 100 ms with 5 to 29 ms of statements in them and no CPU steal.
 - That was the probe's heap, not the routes'; with the recordings released and the start frozen, as the served hub does, those requests stay under 90 ms.
-- The board before the repair (develop 1ae552d): the view median 671.5 ms and the cards 334.4 ms, every request over 100 ms.
-- The cause: each of its six statements over the topic called `hub.board_status_key` and `hub.task_level` for every task (165 to 224 ms each).
-- The repair in `src/agent_hub/boards/view.py`: the status a task stands in is read through one map of the organization's statuses (`STATUS_KEY`, `STATUS_MAP`, `MAP_CTE`, lines 77 to 91) and the epic of a card from its parent (`LANE_SQL`, line 64).
-- The view reads its counts, categories, lanes, total and WIP counts in one grouped pass and the first cards of each column along the rank (`_view_figures`, line 202); `roomy` (line 188) gives the request's transaction `work_mem` 32 MB and no JIT, as `monitoring/capacity.py` does.
-- The answers are value for value the ones of before: `tests/platform/hub/boards/test_same_answers.py` compares the view, every page of the cards and of the lanes, with and without a lane and under a query, for a reader and an admin, against develop's statements.
 - The timeline before its repair inside #1394 took 220 to 590 ms: the epic filter called `hub.task_level` for every task of the topic, and the summary's sub-selects per task crossed the planner's JIT threshold (476 ms of compilation).
 - #1394 writes the filter out, reads the epics through the index `task_topic_epic`, takes the children's bars from one grouped join and answers at most 100 rows a page.
 - The due-day job `dates.due` (no API call): a step of 200 due tasks, one transaction with its notifications and audit rows, 93 to 196 ms; every statement of it below 10 ms.
