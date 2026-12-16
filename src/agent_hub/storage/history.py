@@ -241,6 +241,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "user_settings": (Kept(_user(), ("user_id",)),),
         "identity_bundle": (Kept(_user(), ("user_id", "slot"), excluded=("ct",)),),
         "passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "transports", "prf_seen", "removed_at")),),
+        # an approval passkey of deploy approvals (ADR-849 section 5): retired, never deleted
+        "approval_passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "retired_at")),),
         "browser_session": (Kept(_user(), ("key_id",)),),
         # a ceremony: its user, the user or session of the pairing it confirms, the org of its invitation
         "ceremony": (

@@ -1,0 +1,250 @@
+"""Approval passkeys of deploy approvals (ADR-849 section 5, 03-api.md section 4.1a).
+
+An approval passkey is a dedicated ES256 credential on the platform's RP ID whose WebAuthn assertion a deploy device
+verifies as an OpenSSH `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature. It is kept apart from the sign-in
+passkeys: its own table `hub.approval_passkey`, never in `hub.passkey`, so the sign-in (`login/finish`), the proof of a
+fresh assertion and the identity bundle never know it (`credential_invalid` there). A person may hold several.
+
+- `GET /v1/me/approval-passkeys`: the caller's approval passkeys, oldest first, with their 65-byte public point and the
+  RP ID, from which the browser builds the allowed-signers line and the fingerprint (`web/src/core/deploy/sshsig.ts`).
+  Retired ones are listed with `retired_at`.
+- `POST /v1/me/approval-passkeys/register/begin {assertion}`: like a further sign-in passkey, a session alone may not
+  add one (04-crypto.md section 5.6): `assertion` is a fresh assertion of an active sign-in passkey of the caller over
+  the challenge of `POST /v1/me/recovery/begin`, checked by `agent_hub.me.recovery_code` and audited as
+  `auth.recovery {step: "passkey_add"}`. The ceremony `add_approval_passkey` answers creation options with ES256 only,
+  user verification and a resident key required, a user handle of its own for each credential (never the account's),
+  the purpose as name, no extension and every passkey of the caller excluded.
+- `POST /v1/me/approval-passkeys/register/finish {ceremony_id, credential}`: the attestation is verified as for a
+  sign-in passkey (`verify_registration`: type, challenge, origin, RP ID, UP, UV, ES256 on P-256); an extension output
+  (flag ED) is `credential_invalid`. Audit `auth.passkey_add {passkey_id, purpose: "approval"}`.
+- `DELETE /v1/me/approval-passkeys/{credential_id}`: retires an active approval passkey of the caller (`retired_at`,
+  E-66: nothing is deleted); an unknown, foreign or retired one is `404 not_found`. Audit
+  `auth.passkey_remove {passkey_id, purpose: "approval"}`. Its line must be removed from every device by hand: the
+  platform never writes an allowed-signers list.
+
+The hub stores no name for a key: the authenticator keeps the name the browser gives it at creation.
+"""
+
+from __future__ import annotations
+
+import secrets
+import uuid
+from collections.abc import Callable
+from typing import Any, cast
+
+import psycopg
+
+from agent_core.passkey.errors import PasskeyRefusal
+from agent_core.passkey.webauthn import FLAG_ED, verify_registration
+from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.auth.ceremonies import (
+    ES256,
+    RP_NAME,
+    TIMEOUT_MS,
+    Ceremony,
+    create_ceremony,
+    credential_reference,
+    relying_party,
+    take_ceremony,
+)
+from agent_hub.auth.fields import Strict, Uuid7, decode
+from agent_hub.auth.keys import Principal
+from agent_hub.auth.passkeys_manage import active_passkeys
+from agent_hub.auth.register import AttestationCredential
+from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
+from agent_hub.http.context import HubContext
+from agent_hub.me import recovery_code
+from agent_hub.me.recovery_code import RecoveryAssertion
+
+KIND = "add_approval_passkey"
+PURPOSE = "approval"
+USER_NAME = "agent.dfx.swiss deploy approval"
+USER_HANDLE_BYTES = 16
+
+
+class ApprovalBegin(Strict):
+    """`{assertion}`: a fresh assertion of an active sign-in passkey of the caller (KOR-01)."""
+
+    assertion: RecoveryAssertion
+
+
+class ApprovalFinish(Strict):
+    """`{ceremony_id, credential}` of an `add_approval_passkey` ceremony."""
+
+    ceremony_id: Uuid7
+    credential: AttestationCredential
+
+
+def _user(principal: Principal) -> uuid.UUID:
+    return cast(uuid.UUID, principal.principal_id)
+
+
+def _approval_ids(connection: psycopg.Connection[Any], user_id: uuid.UUID) -> list[bytes]:
+    rows = connection.execute(
+        "SELECT credential_id FROM hub.approval_passkey WHERE user_id = %s AND retired_at IS NULL"
+        " ORDER BY created_at, credential_id",
+        (user_id,),
+    ).fetchall()
+    return [bytes(row[0]) for row in rows]
+
+
+def creation_options(context: HubContext, challenge: bytes, exclude: list[bytes]) -> dict[str, Any]:
+    """`PublicKeyCredentialCreationOptions` JSON of an approval passkey (ADR-849 section 5): no PRF, no extension."""
+    return {
+        "rp": {"id": context.config.public.rp_id, "name": RP_NAME},
+        "user": {
+            "id": b64url_encode(secrets.token_bytes(USER_HANDLE_BYTES)),
+            "name": USER_NAME,
+            "displayName": USER_NAME,
+        },
+        "challenge": b64url_encode(challenge),
+        "pubKeyCredParams": [{"type": "public-key", "alg": ES256}],
+        "authenticatorSelection": {
+            "residentKey": "required",
+            "userVerification": "required",
+            "requireResidentKey": True,
+        },
+        "timeout": TIMEOUT_MS,
+        "attestation": "none",
+        "excludeCredentials": [{"type": "public-key", "id": b64url_encode(raw)} for raw in exclude],
+    }
+
+
+def listing(context: HubContext, principal: Principal) -> dict[str, Any]:
+    """`GET /v1/me/approval-passkeys`."""
+    with transaction(context.pool) as connection:
+        rows = connection.execute(
+            "SELECT credential_id, public_key, created_at, retired_at FROM hub.approval_passkey WHERE user_id = %s"
+            " ORDER BY created_at, credential_id",
+            (_user(principal),),
+        ).fetchall()
+    keys = [
+        {
+            "credential_id": b64url_encode(bytes(row[0])),
+            "public_key": b64url_encode(bytes(row[1])),
+            "created_at": format_time(row[2]),
+            "retired_at": None if row[3] is None else format_time(row[3]),
+        }
+        for row in rows
+    ]
+    return {"rp_id": context.config.public.rp_id, "approval_passkeys": keys}
+
+
+def begin(context: HubContext, principal: Principal, body: ApprovalBegin) -> dict[str, Any]:
+    """`POST /v1/me/approval-passkeys/register/begin`: the ceremony opens only after the fresh assertion verified."""
+    user_id = _user(principal)
+    now = context.clock()
+    proof = recovery_code.take(context, user_id, body.assertion, now)
+    with transaction(context.pool) as connection:
+        proven_by = recovery_code.verify_assertion(
+            connection, context, user_id=user_id, assertion=body.assertion, ceremony=proof, now=now
+        )
+        exclude = active_passkeys(connection, user_id) + _approval_ids(connection, user_id)
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind="user",
+                actor_id=user_id,
+                action="auth.recovery",
+                result="ok",
+                target_kind="passkey",
+                target_id=proven_by,
+                detail={"step": "passkey_add"},
+            ),
+        )
+    ceremony = create_ceremony(context.pool, kind=KIND, now=now, user_id=user_id)
+    return {"ceremony_id": str(ceremony.id), "options": creation_options(context, ceremony.challenge, exclude)}
+
+
+def _caller_check(principal: Principal) -> Callable[[Ceremony], None]:
+    """The ceremony belongs to the caller (checked before it is consumed)."""
+
+    def check(ceremony: Ceremony) -> None:
+        if ceremony.user_id != principal.principal_id:
+            raise HubError("forbidden")
+
+    return check
+
+
+def finish(context: HubContext, principal: Principal, body: ApprovalFinish) -> dict[str, Any]:
+    """`POST /v1/me/approval-passkeys/register/finish`."""
+    user_id = _user(principal)
+    now = context.clock()
+    ceremony = take_ceremony(context.pool, body.ceremony_id, (KIND,), now, _caller_check(principal))
+    credential = body.credential
+    try:
+        registration = verify_registration(
+            credential_id=decode(credential.id),
+            client_data_json=decode(credential.clientDataJSON),
+            attestation_object=decode(credential.attestationObject),
+            challenge=ceremony.challenge,
+            relying_party=relying_party(context.config),
+        )
+    except PasskeyRefusal as refusal:
+        raise HubError(refusal.error) from None
+    if registration.flags & FLAG_ED:
+        raise HubError("credential_invalid")
+    reference = credential_reference(registration.credential_id)
+    with transaction(context.pool) as connection:
+        # a credential ID that is a sign-in passkey is never also an approval passkey
+        sign_in = connection.execute(
+            "SELECT 1 FROM hub.passkey WHERE credential_id = %s", (registration.credential_id,)
+        ).fetchone()
+        values = (registration.credential_id, user_id, registration.public_key, registration.sign_count, now)
+        stored = connection.execute(
+            "INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)"
+            " SELECT %s, %s, %s, %s, %s WHERE %s ON CONFLICT (credential_id) DO NOTHING RETURNING credential_id",
+            (*values, sign_in is None),
+        ).fetchone()
+        if stored is None:
+            raise HubError("credential_invalid")
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind="user",
+                actor_id=user_id,
+                action="auth.passkey_add",
+                result="ok",
+                target_kind="passkey",
+                target_id=reference,
+                detail={"passkey_id": reference, "purpose": PURPOSE},
+            ),
+        )
+    return {"credential_id": b64url_encode(registration.credential_id)}
+
+
+def retire(context: HubContext, principal: Principal, credential_text: str) -> dict[str, Any]:
+    """`DELETE /v1/me/approval-passkeys/{credential_id}`: sets `retired_at`, deletes nothing (E-66)."""
+    user_id = _user(principal)
+    credential_id = b64url_decode(credential_text)
+    if credential_id is None or b64url_encode(credential_id) != credential_text:
+        raise HubError("not_found")
+    now = context.clock()
+    reference = credential_reference(credential_id)
+    with transaction(context.pool) as connection:
+        row = connection.execute(
+            "UPDATE hub.approval_passkey SET retired_at = %s WHERE credential_id = %s AND user_id = %s"
+            " AND retired_at IS NULL RETURNING credential_id",
+            (now, credential_id, user_id),
+        ).fetchone()
+        if row is None:
+            raise HubError("not_found")
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind="user",
+                actor_id=user_id,
+                action="auth.passkey_remove",
+                result="ok",
+                target_kind="passkey",
+                target_id=reference,
+                detail={"passkey_id": reference, "purpose": PURPOSE},
+            ),
+        )
+    return {}

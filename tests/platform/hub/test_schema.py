@@ -73,6 +73,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("last_used_at", TS),
         ("removed_at", TS),
     ],
+    # the approval passkeys of deploy approvals (migration 20261216011500_approval_passkey, ADR-849 section 5)
+    "approval_passkey": [
+        ("credential_id", B),
+        ("user_id", U),
+        ("public_key", B),
+        ("sign_count", BI),
+        ("created_at", TS),
+        ("retired_at", TS),
+    ],
     "ceremony": [
         ("id", U),
         ("kind", T),
@@ -3090,6 +3099,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             "(confirm_by, asked_at DESC, operation_id DESC, subject_id DESC) WHERE (confirm_by IS NOT NULL)",
         ),
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
+        ("approval_passkey", "(user_id, created_at)"),  # migration 20261216011500_approval_passkey (ADR-849)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
         # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
@@ -3265,7 +3275,12 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
         ("user_settings", "model_access", ["auto", "subscription", "api_key", "platform"]),
         ("user_settings", "locale", ["de", "en"]),
         ("user_settings", "theme", ["system", "light", "dark"]),
-        ("ceremony", "kind", ["register", "login", "add_passkey", "recovery", "recovery_rotate"]),
+        # migration 20261216011500_approval_passkey (ADR-849 section 5)
+        (
+            "ceremony",
+            "kind",
+            ["register", "login", "add_passkey", "recovery", "recovery_rotate", "add_approval_passkey"],
+        ),
         ("device", "kind", ["platform", "org"]),
         ("device", "state", ["pending_certification", "active", "decertified", "removed"]),
         ("invite", "scope", ["platform", "org"]),

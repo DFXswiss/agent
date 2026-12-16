@@ -77,8 +77,11 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `passkey`
   - Columns: `credential_id` bytea PK, `user_id`, `public_key` bytea(65) (uncompressed P-256 point; only ES256 is offered and accepted), `sign_count` bigint, `transports` text[], `prf_seen` bool, `created_at`, `last_used_at`, `removed_at` NULL
   - Notes: verification via `agent_core.passkey`
+- Table: `approval_passkey`
+  - Columns: `credential_id` bytea PK, `user_id` (index with `created_at`), `public_key` bytea(65) (uncompressed P-256 point, ES256 only), `sign_count` bigint, `created_at`, `retired_at` NULL
+  - Notes: the approval passkeys of deploy approvals (ADR-849 section 5, migration `20261216011500_approval_passkey`), apart from `passkey`, so the sign-in never knows them; several per user, retired and never deleted, no name (the authenticator keeps it)
 - Table: `ceremony`
-  - Columns: `id` PK, `kind` CHECK in (`register`,`login`,`add_passkey`,`recovery`,`recovery_rotate`), `challenge` bytea(32), `user_id` NULL, `invite_id` NULL, `hub_value` bytea NULL, `created_at`, `expires_at` (= +300 s), `used_at` NULL, `pairing_id` NULL (a login that confirms an agent pairing, KOR-24)
+  - Columns: `id` PK, `kind` CHECK in (`register`,`login`,`add_passkey`,`recovery`,`recovery_rotate`,`add_approval_passkey`), `challenge` bytea(32), `user_id` NULL, `invite_id` NULL, `hub_value` bytea NULL, `created_at`, `expires_at` (= +300 s), `used_at` NULL, `pairing_id` NULL (a login that confirms an agent pairing, KOR-24)
   - Notes: leaves the table after 1 day (job `auth.ceremony_purge`); the row is kept in `row_history` without `challenge` and `hub_value` (§2.10); exported for the org's users with `challenge` replaced by 32 zero bytes, `hub_value` replaced by 32 zero bytes where it was set (NULL stays NULL) and `expires_at` = `GREATEST(LEAST(expires_at, export time), created_at + 1 µs)`, `used_at` untouched;
     both consume paths refuse `expires_at <= now` (`auth/ceremonies.py:160`, `auth/recovery.py:220`), so a restored ceremony never completes (a ceremony without a user goes by its pairing's user or session, else with the org of its invitation, a platform invitation's hub-wide, otherwise into no export);
     `recovery_rotate`: passkey proof before a recovery code is replaced or a further passkey is added (`03-api.md` §4.1, KOR-01, `04-crypto.md` §5.6)
@@ -1445,7 +1448,7 @@ The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) colum
 `inbox_drained`, `disconnected_at`), `charge_pending`, `dfx_key_cost` (w `cost_micro_usd`), `usage_counter`
 (w `cost_basis`, `last_provider`, `context_window_tokens`, `context_used_tokens`), `principal`, `user_identity`,
 `user_settings`, `identity_bundle` (– `ct`), `passkey` (w `public_key`, `transports`, `prf_seen`, `removed_at`),
-`browser_session`, `ceremony` (– `challenge`, `hub_value`), `agent` (– `bundle_ct`, `user_ct`, `handover_ct`,
+`approval_passkey` (w `public_key`, `retired_at`), `browser_session`, `ceremony` (– `challenge`, `hub_value`), `agent` (– `bundle_ct`, `user_ct`, `handover_ct`,
 `handover_sig`, `claim_hash`, `nonce`; w every other column but `last_used_at`), `scope_epoch`, `key_wrap` (– `wrap`),
 `platform_cred_wrap` (– `wrap`), `credential`, `credential_notice`, `notification`, `push_subscription` (– `p256dh`,
 `auth`; w `user_id`, `endpoint`, `service`, `lang`; # `endpoint`, kept as `endpoint_sha256`), `invite`
