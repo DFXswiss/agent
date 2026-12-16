@@ -306,6 +306,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With the rollups and back-fills done and the pass 10 minutes back, as production runs, it holds: `1h` median 25.4 ms, slowest 29.0 ms; `5h` median 34.3 ms, slowest 44.8 ms; `24h` median 27.0 ms, slowest 29.9 ms (before #1415: slowest 19.9, 30.0 and 22.9 ms).
 - Volume: 150 sessions and 150 work VMs of one organization, each sampled every 15 s for 7 hours (504,000 raw samples).
 - Measured: 2026-12-16 by #1415, through the hub's application in a test process on a work VM with 4 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
+- Owner's decision: on 2026-12-16 the owner ordered #1415 finished and merged with this state slower, its repair in a pull request of its own (the order is quoted in #1415).
 - Repair: none yet.
 
 ## Held
