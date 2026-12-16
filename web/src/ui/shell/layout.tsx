@@ -6,7 +6,9 @@
 // column with the icon rail, from `lg` the full left sidebar in that column; from `md` the notices and the screen sit
 // in the content column next to it. Routes that need an unlocked identity send a locked or anonymous browser to
 // `/login?next=…`; inside `/o/:org` the org becomes the active one (its live channel runs), outside an org path the
-// landing org does when none is active yet (`AppSession.landingOrg`, KOR-68); the user's own name is
+// landing org does when none is active yet (`AppSession.landingOrg`, KOR-68). The hosted orchestrator belongs to no org:
+// an old link to its task below the user's private org opens `/orchestrator` instead and never makes that org the
+// active one (`core/agents/hosted-task.ts`). The user's own name is
 // written into it once its log is verified if the user has none there yet (ADR-073, `ensureOwnNameOnce`), an admin's
 // client labels its devices without a label by their hardware names (`labelUnnamedDevicesOnce`), an admin names a
 // default workgroup still called "Default" like the org and the founder a private org still called "Private" (or
@@ -16,6 +18,7 @@
 import { useEffect } from 'react';
 import { matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
+import { HOSTED_PATH, hostedTask } from '../../core/agents/hosted-task';
 import { ensureOwnNameOnce } from '../../core/account/own-name';
 import { meOrgs } from '../../core/account/session';
 import { orgEntry } from '../../core/store/slices/orgs';
@@ -44,6 +47,16 @@ export function Layout() {
   const org = matchPath('/o/:org/*', location.pathname)?.params.org ?? null;
   const block = useStore((state) => (org === null ? null : orgEntry(state.orgs, org).blocked), app.store);
   const unlocked = phase === 'unlocked';
+  // an old link to the hosted orchestrator's task below the user's private org: it opens the orchestrator's own address
+  // and never makes that org the active one; until the task's row tells, a task of a private org waits for it
+  const task = matchPath('/o/:org/t/:task', location.pathname)?.params.task ?? null;
+  const hosted = useStore(
+    (state) =>
+      task === null || !meOrgs(state.me.profile).some((item) => item.org_id === org && item.private)
+        ? 'no'
+        : hostedTask(state, task),
+    app.store,
+  );
   const member = useStore(
     (state) =>
       org !== null && state.me.userId !== null && orgEntry(state.orgs, org).log?.state.member(state.me.userId) != null,
@@ -57,14 +70,14 @@ export function Layout() {
   useEffect(() => {
     if (!unlocked) return;
     if (org !== null) {
-      app.activate(org);
+      if (hosted === 'no') app.activate(org);
       return;
     }
     // a page outside an org (settings, community, …) opened directly: the landing org becomes the active one, so
     // the sections of the active org have one without a further step (KOR-68)
     const landing = app.store.getState().session.activeOrg === null ? app.landingOrg() : null;
     if (landing !== null) app.activate(landing);
-  }, [app, org, unlocked, profile]);
+  }, [app, org, unlocked, profile, hosted]);
   useEffect(() => {
     if (org === null || !unlocked || !member) return;
     const orgs = meOrgs(app.store.getState().me.profile).map((item) => item.org_id);
@@ -94,6 +107,7 @@ export function Layout() {
   if (!unlocked && needsUnlock(location.pathname)) {
     return <Navigate to={loginTarget(location.pathname, location.search, location.hash)} replace />;
   }
+  if (hosted === 'yes') return <Navigate to={`${HOSTED_PATH}${location.search}`} replace />;
   // the public landing page (06-web.md section 2.4a) brings its own header and footer, in the look of dfx.swiss
   if (location.pathname === '/') return <Outlet />;
   const docked = unlocked && keyboard === 0;

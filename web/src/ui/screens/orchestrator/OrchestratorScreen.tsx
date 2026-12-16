@@ -1,8 +1,12 @@
 // The page behind the menu entry "Orchestrator" (ADR-320 sections 1 and 1a, ADR-763): the user's one hosted
 // orchestrator, always the same one. Opening the page starts it (`startHosted`): it finds it, or creates it on first
 // use, continues a paused, ended or closed one, waits for its session and approves it in the background (no dialog, no
-// further passkey gesture: the unlocked identity of this browser session is the approval), then opens the task page of
-// the orchestrator on its tab "Claude Code" (`?tab=terminal`, ADR-105: starting an agent opens it). There is no list
+// further passkey gesture: the unlocked identity of this browser session is the approval), then shows the task page of
+// the orchestrator here, on its tab "Claude Code" (`?tab=terminal`, ADR-105: starting an agent opens it). The page
+// belongs to no organization (the owner's order of 2026-12-16): the orchestrator's task lies in the user's private
+// organization, but opening and using it never makes that organization the active one - its live channel runs while
+// the page shows it (`AppSession.show`), the org switcher stays where the user had it, "Back" leads to the start page of
+// the active org, and an old link to the task below the private org leads here (`shell/layout.tsx`). There is no list
 // and no "New orchestrator": the hub refuses a second hosted orchestrator of the user.
 // While it starts, the page shows the orchestrator's state as the hub computes it (`status` of
 // `GET /v1/me/orchestrator`: starting with its real step and since when, paused with the reason in plain words, since
@@ -18,7 +22,7 @@
 // browser start one at a time (`navigator.locks`): a second tab says that another tab starts the orchestrator.
 // The route needs the unlocked identity (`shell/guard.ts`): an expired sign-in signs in again and comes back here.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   type Held,
   type HostedLocks,
@@ -35,7 +39,12 @@ import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
+import { TaskScreen } from '../task/TaskScreen';
 import '../../../core/i18n/lazy/hosted';
+
+/** Where "Back" of the orchestrator's "Claude Code" leads: the start page of the active org (`/app`), never into the
+ * orchestrator's private organization. */
+export const START_PATH = '/app';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /** The page's Web Locks (absent in a browser without them: each tab starts on its own). */
@@ -124,14 +133,22 @@ interface Start {
   readonly failed: string | null;
   /** What a wait that ended without its result waited for (`stopOf`), with `failed`. */
   readonly stopped: Stop | null;
+  /** The running orchestrator the page shows, once the start ended with it. */
+  readonly ready: { readonly orgId: string; readonly taskId: string } | null;
 }
 
-const FIRST: Start = { target: null, step: 'find', status: null, held: null, failed: null, stopped: null };
+const FIRST: Start = { target: null, step: 'find', status: null, held: null, failed: null, stopped: null, ready: null };
 
 export function OrchestratorScreen() {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const navigate = useNavigate();
+  const location = useLocation();
+  // the address's search when a start ends (the start itself does not restart on a change of the tab)
+  const search = useRef(location.search);
+  useEffect(() => {
+    search.current = location.search;
+  }, [location.search]);
   const [start, setStart] = useState<Start>(FIRST);
   // counts the starts: a start is current until it ends, the page is left or a newer one begins
   const generation = useRef(0);
@@ -156,7 +173,7 @@ export function OrchestratorScreen() {
       locks: pageLocks(),
     };
     startHosted(env, (step, task, status) => {
-      if (current()) setStart({ target: task, step, status, held: null, failed: null, stopped: null });
+      if (current()) setStart({ target: task, step, status, held: null, failed: null, stopped: null, ready: null });
     }).then(
       (outcome) => {
         if (!current()) return;
@@ -164,8 +181,10 @@ export function OrchestratorScreen() {
           setStart((last) => ({ ...last, held: outcome }));
           return;
         }
-        // the orchestrator's session runs: its task opens on "Claude Code" (the plain link opens "Details")
-        navigate(`/o/${encodeURIComponent(outcome.orgId)}/t/${encodeURIComponent(outcome.taskId)}?tab=terminal`);
+        // the orchestrator's session runs: its task opens here, at the address of no organization, on "Claude Code"
+        // unless the address names a tab (an old link to the task, `shell/layout.tsx`)
+        setStart((last) => ({ ...last, ready: { orgId: outcome.orgId, taskId: outcome.taskId } }));
+        if (!new URLSearchParams(search.current).has('tab')) navigate({ search: '?tab=terminal' }, { replace: true });
       },
       (caught: unknown) =>
         current() && setStart((last) => ({ ...last, failed: errorCode(caught), stopped: stopOf(caught) })),
@@ -212,6 +231,12 @@ export function OrchestratorScreen() {
     };
   }, [app, held, target, begin]);
 
+  // the running orchestrator's organization runs its live channel while the page shows it, without becoming the
+  // active one: the org switcher and every section of the active org stay where the user had them
+  const readyOrg = start.ready?.orgId ?? null;
+  useEffect(() => (readyOrg === null ? undefined : app.show(readyOrg)), [app, readyOrg]);
+
+  if (start.ready !== null) return <TaskScreen taskId={start.ready.taskId} back={START_PATH} />;
   const shown = start.held?.held ?? start.status;
   return (
     <main className="mx-auto flex w-full max-w-xl flex-col gap-4 p-4" data-testid="hosted.screen">

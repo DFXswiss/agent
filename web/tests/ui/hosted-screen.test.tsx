@@ -17,6 +17,7 @@ import {
   HELD_POLL_MS,
   OrchestratorScreen,
   OWN_REASONS,
+  START_PATH,
 } from '../../src/ui/screens/orchestrator/OrchestratorScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld } from '../core/tasks/world';
@@ -24,11 +25,19 @@ import { WEB_DIR } from '../helpers';
 
 configure({ asyncUtilTimeout: 10_000 });
 
-const mocks = vi.hoisted(() => ({ startHosted: vi.fn(), loadHosted: vi.fn() }));
+const mocks = vi.hoisted(() => ({ startHosted: vi.fn(), loadHosted: vi.fn(), show: vi.fn(), ended: vi.fn() }));
 vi.mock('../../src/core/agents/hosted', async (original) => ({
   ...(await original<typeof import('../../src/core/agents/hosted')>()),
   startHosted: mocks.startHosted,
   loadHosted: mocks.loadHosted,
+}));
+// the task page itself is tested with the task's tabs; here: which task the orchestrator page shows and where "Back" leads
+vi.mock('../../src/ui/screens/task/TaskScreen', () => ({
+  TaskScreen: ({ taskId, back }: { taskId?: string; back?: string }) => (
+    <p data-testid="hosted.task" data-task={taskId} data-back={back}>
+      task
+    </p>
+  ),
 }));
 
 const ORG = '01a20964-2442-7c23-b94c-42cbc7f9d1fe';
@@ -80,15 +89,23 @@ function holds(held: HostedStatus, resumed = false) {
 }
 
 /** The page, opened. */
-async function show(locale: 'de' | 'en' = 'de') {
+async function show(locale: 'de' | 'en' = 'de', entry = '/orchestrator') {
   const t = await taskWorld();
-  const app = { store: t.store, tasks: t.context, client: t.client, userId: t.me.id, rootKey: 'k', prefs: {} };
+  const app = {
+    store: t.store,
+    tasks: t.context,
+    client: t.client,
+    userId: t.me.id,
+    rootKey: 'k',
+    prefs: {},
+    show: mocks.show,
+  };
   const router = createMemoryRouter(
     [
       { path: '/orchestrator', element: <OrchestratorScreen /> },
       { path: '/o/:org/t/:task', element: <p data-testid="task.page">task</p> },
     ],
-    { initialEntries: ['/orchestrator'] },
+    { initialEntries: [entry] },
   );
   const view = render(
     <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
@@ -104,6 +121,9 @@ beforeEach(() => {
   mocks.startHosted.mockReset();
   mocks.loadHosted.mockReset();
   mocks.loadHosted.mockResolvedValue(entry());
+  mocks.ended.mockReset();
+  mocks.show.mockReset();
+  mocks.show.mockReturnValue(mocks.ended);
 });
 
 afterEach(() => {
@@ -127,9 +147,11 @@ describe('OrchestratorScreen', () => {
         return new Promise((resolve) => (finish = resolve));
       },
     );
-    const { router } = await show();
+    const { router, view } = await show();
     await waitFor(() => expect(screen.getByTestId('hosted.phase')).toHaveAttribute('data-phase', 'starting'));
     expect(mocks.startHosted).toHaveBeenCalledTimes(1);
+    // while it starts, no organization's channel is switched
+    expect(mocks.show).not.toHaveBeenCalled();
     // no list, no second one: the page names the one orchestrator in the singular
     expect(screen.getByTestId('hosted.about')).toHaveTextContent('genau einen');
     expect(screen.queryByTestId('hosted.new')).toBeNull();
@@ -141,9 +163,36 @@ describe('OrchestratorScreen', () => {
     expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Wartet auf ein freies Gerät: Kein Ausführungsgerät');
     expect(screen.getByTestId('hosted.since')).toHaveTextContent('Seit');
     await act(async () => finish({ orgId: ORG, taskId: TASK, sessionId: 's' }));
-    await waitFor(() => expect(screen.getByTestId('task.page')).toBeVisible());
-    expect(router.state.location.pathname).toBe(`/o/${ORG}/t/${TASK}`);
+    // the running orchestrator's task is shown at the page's own address, never below its organization
+    await waitFor(() => expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-task', TASK));
+    expect(router.state.location.pathname).toBe('/orchestrator');
     expect(router.state.location.search).toBe('?tab=terminal');
+    expect(screen.queryByTestId('task.page')).toBeNull();
+    // "Back" leads to the start page of the active org
+    expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-back', START_PATH);
+    expect(START_PATH).toBe('/app');
+    // its organization's channel runs while the page shows it, without making it the active one
+    expect(mocks.show).toHaveBeenCalledTimes(1);
+    expect(mocks.show).toHaveBeenCalledWith(ORG);
+    // a tab of the page changes neither the start nor the shown organization
+    await act(async () => {
+      await router.navigate('/orchestrator?tab=chat');
+    });
+    expect(mocks.startHosted).toHaveBeenCalledTimes(1);
+    expect(mocks.show).toHaveBeenCalledTimes(1);
+    expect(mocks.ended).not.toHaveBeenCalled();
+    // leaving the page ends the showing
+    view.unmount();
+    expect(mocks.ended).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the tab an address names (an old link to the task) when its orchestrator runs', async () => {
+    mocks.startHosted.mockResolvedValueOnce({ orgId: ORG, taskId: TASK, sessionId: 's' });
+    const { router } = await show('en', '/orchestrator?tab=chat');
+    await waitFor(() => expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-task', TASK));
+    expect(router.state.location.pathname).toBe('/orchestrator');
+    expect(router.state.location.search).toBe('?tab=chat');
+    expect(mocks.show).toHaveBeenCalledWith(ORG);
   });
 
   it('says in English that there is exactly one, created on first use', async () => {

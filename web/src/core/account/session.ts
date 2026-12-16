@@ -141,6 +141,8 @@ export class AppSession {
   #runner: JobRunner | null = null;
   #reader: EventReader | null = null;
   #live: { readonly org: string; readonly connection: Promise<LiveConnection | null> } | null = null;
+  /** The org a page shows without making it active (`show`), else null. */
+  #shown: string | null = null;
   /** The handle of the `interval` timer while unlocked. */
   #interval: unknown = null;
   /** This browser keeps the signed-in user's identity with its device key (rule E-40). */
@@ -488,6 +490,42 @@ export class AppSession {
    */
   activate(org: string): void {
     setActiveOrg(this.store, org);
+    this.#shown = null;
+    if (this.store.getState().session.phase === 'unlocked') this.rememberOrg(org);
+    this.#connect(org);
+  }
+
+  /**
+   * Shows `org` on a page that belongs to no organization (the hosted orchestrator, ADR-320, ADR-763): its live channel
+   * runs, but the active org - the org switcher, the remembered org and every section of the active org - stays as
+   * the user chose it. The returned function ends the showing; the channel of the active org then runs again, unless
+   * the page that follows made `org` (or another one) active meanwhile, so leaving to that org never starts a second
+   * stream in between.
+   */
+  show(org: string): () => void {
+    this.#shown = org;
+    this.#connect(org);
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      if (this.#shown !== org) return;
+      this.#shown = null;
+      // after the navigation's effects: a page of the org path that follows has activated its org by then
+      queueMicrotask(() => {
+        const active = this.store.getState().session.activeOrg;
+        if (this.#shown === null && active !== null) this.#connect(active);
+      });
+    };
+  }
+
+  /** The org a page shows without making it the active one (`show`), else null. */
+  get shownOrg(): string | null {
+    return this.#shown;
+  }
+
+  /** Runs the live channel of `org` (one org at a time); nothing while it already runs or the identity is locked. */
+  #connect(org: string): void {
     if (this.#live?.org === org || this.store.getState().session.phase !== 'unlocked') return;
     const stopped = this.#stopLive();
     const start = this.#deps.live ?? connectLive;
@@ -514,7 +552,6 @@ export class AppSession {
     };
     const connection = stopped.then(() => start(wiring)).catch(() => null);
     this.#live = { org, connection };
-    this.rememberOrg(org);
   }
 
   /**
