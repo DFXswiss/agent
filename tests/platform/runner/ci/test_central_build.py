@@ -202,6 +202,38 @@ def test_the_passes_of_a_build_and_its_upload(tmp_path: Path, monkeypatch: pytes
     assert kept.tasks == {}
 
 
+def test_a_fresh_daemon_removes_the_archives_an_earlier_one_left_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub
+) -> None:
+    """After a restart the daemon's memory knows no placement, yet the spool may hold a head of a killed build or an
+    image archive of up to 64 GiB: every one whose build the hub no longer orders goes, an ordered build's stays, and a
+    file of another kind is left alone."""
+
+    async def slow(context: Any, order: Mapping[str, Any], path: Path, kept: central_build.State) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(central_build, "upload", slow)
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    spool = tmp_path / central_build.SPOOL
+    spool.mkdir(mode=0o700)
+    left = ["01a27e33-0000-7000-8000-0000000000b7.head", "01a27e33-0000-7000-8000-0000000000b8.image"]
+    for name in (*left, f"{BUILD_ID}.image", "notes.txt"):
+        (spool / name).write_bytes(b"x")
+    (spool / "01a27e33-0000-7000-8000-0000000000b9.image").mkdir()  # no file: left alone
+
+    async def one() -> None:
+        uploading = {"central_builds": [{**ORDER, "state": "upload"}]}
+        await central_build.device_step(cast(Run, SimpleNamespace(context=context, desired=uploading)))
+        for task in central_build.state_of(context).tasks.values():
+            task.cancel()
+        await asyncio.sleep(0)
+
+    asyncio.run(one())
+    assert sorted(path.name for path in spool.iterdir()) == sorted(
+        [f"{BUILD_ID}.image", "notes.txt", "01a27e33-0000-7000-8000-0000000000b9.image"]
+    )
+
+
 def test_a_placement_the_hub_no_longer_orders_is_cancelled_and_its_files_go(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub
 ) -> None:

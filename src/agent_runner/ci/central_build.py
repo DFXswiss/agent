@@ -17,7 +17,8 @@ newest desired state (`device_step`, reconcile step 75):
   `ci_image`) in a task of its own; a placement counts as uploaded only once that succeeded, and a failed upload is
   sent again by the next pass. The executor confirms the complete upload to the hub.
 - **no longer ordered** (`_forget`): a placement the newest desired state no longer names is cancelled - its build's VM
-  is deleted, its upload stops -, its kept outcome is forgotten and its archives leave the spool.
+  is deleted, its upload stops -, its kept outcome is forgotten; every head or image archive in the spool of a build
+  that no ordered placement names and no running task holds is removed, also one left by a daemon before a restart.
 
 The order names the task with its organization, workgroup and main session, the cores and the limits, never the
 repository, branch, image or tag. The build itself is the CI area's build without a repository (`build`,
@@ -53,6 +54,8 @@ OVERSIZED = "oversized"
 """The reason of a build whose image archive is larger than the order's `max_bytes`."""
 REPORTS = "/v1/device/central-builds/reports"
 SPOOL = "central-builds"
+ARCHIVES = frozenset({".head", ".image"})
+"""The suffixes of a build's files in the spool: its head archive and its image archive (`_forget`)."""
 
 
 @dataclass(frozen=True)
@@ -231,20 +234,21 @@ def _settled(kept: State) -> None:
 async def _forget(kept: State, spool: Path, ordered: set[Key]) -> None:
     """Drop every placement the hub no longer orders on this device (lost and placed elsewhere, `executor_lost`, an
     ended build): its build or upload is cancelled and awaited (the build's VM goes with it, `Area.build_head`), its
-    kept outcome and upload mark are forgotten, and the head and image archive of its build leave the spool unless
-    another ordered placement of the same build is on this device."""
+    kept outcome and upload mark are forgotten. Then every head and image archive in the spool (`<build_id>.head`,
+    `<build_id>.image`) whose build no ordered placement names and no running task holds is removed - also one a
+    daemon before a restart left behind, which this daemon's memory never knew."""
     gone = {key for key in (*kept.tasks, *kept.outcomes, *kept.uploaded) if key not in ordered}
     tasks = [kept.tasks.pop(key) for key in sorted(gone) if key in kept.tasks]
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
-    builds = {build_id for build_id, _placement in ordered}
     for key in gone:
         kept.outcomes.pop(key, None)
         kept.uploaded.discard(key)
-        if key[0] not in builds:
-            for suffix in (".head", ".image"):
-                (spool / f"{key[0]}{suffix}").unlink(missing_ok=True)
+    held = {build_id for build_id, _placement in (*ordered, *kept.tasks)}
+    for path in spool.iterdir():
+        if path.suffix in ARCHIVES and path.is_file() and path.stem not in held:
+            path.unlink(missing_ok=True)
 
 
 async def device_step(run: Run) -> None:
