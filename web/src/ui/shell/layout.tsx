@@ -18,7 +18,7 @@
 import { useEffect } from 'react';
 import { matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
-import { HOSTED_PATH, hostedTask } from '../../core/agents/hosted-task';
+import { HOSTED_PATH, type HostedState, hostedTask } from '../../core/agents/hosted-task';
 import { ensureOwnNameOnce } from '../../core/account/own-name';
 import { meOrgs } from '../../core/account/session';
 import { orgEntry } from '../../core/store/slices/orgs';
@@ -78,12 +78,12 @@ export function Layout() {
     const landing = app.store.getState().session.activeOrg === null ? app.landingOrg() : null;
     if (landing !== null) app.activate(landing);
   }, [app, org, unlocked, profile, hosted]);
-  // while the row of a private org's task is still loading, that org's channel already runs, without making it the
-  // active one: leaving the orchestrator page for such a task never starts the selected org's stream in between
-  useEffect(
-    () => (unlocked && org !== null && hosted === 'unknown' ? app.show(org) : undefined),
-    [app, org, unlocked, hosted],
-  );
+  // while the row of a private org's task is still loading, and while an old link to the orchestrator's task leads to
+  // its page, that org's channel runs without making it the active one: no stream of the selected org starts in
+  // between, neither when the orchestrator page is left for such a task nor on the way to the orchestrator page, which
+  // takes the showing over (`HostedState`)
+  const showing = unlocked && org !== null && hosted !== 'no';
+  useEffect(() => (showing && org !== null ? app.show(org) : undefined), [app, org, showing]);
   useEffect(() => {
     if (org === null || !unlocked || !member) return;
     const orgs = meOrgs(app.store.getState().me.profile).map((item) => item.org_id);
@@ -113,7 +113,10 @@ export function Layout() {
   if (!unlocked && needsUnlock(location.pathname)) {
     return <Navigate to={loginTarget(location.pathname, location.search, location.hash)} replace />;
   }
-  if (hosted === 'yes') return <Navigate to={`${HOSTED_PATH}${location.search}${location.hash}`} replace />;
+  if (hosted === 'yes') {
+    const shown: HostedState = { shown: org! };
+    return <Navigate to={`${HOSTED_PATH}${location.search}${location.hash}`} state={shown} replace />;
+  }
   // the public landing page (06-web.md section 2.4a) brings its own header and footer, in the look of dfx.swiss
   if (location.pathname === '/') return <Outlet />;
   const docked = unlocked && keyboard === 0;

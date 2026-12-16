@@ -1,7 +1,7 @@
 // U-WEB-ui (ADR-320, ADR-763; owner's order of 2026-12-16): the shell tells the hosted orchestrator's task by the
 // built-in profile the hub gives only to it, so an old link to it below the private org opens `/orchestrator`.
 import { describe, expect, it } from 'vitest';
-import { HOSTED_PATH, HOSTED_PROFILE, hostedTask, ownTaskTarget } from '../../../src/core/agents/hosted-task';
+import { HOSTED_PATH, HOSTED_PROFILE, hostedTask, ownTaskTarget, shownOf } from '../../../src/core/agents/hosted-task';
 import { setLoad } from '../../../src/core/store/slices/chat';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { taskRow, taskWorld } from '../tasks/world';
@@ -22,6 +22,13 @@ describe('ownTaskTarget', () => {
     expect(ownTaskTarget(`/o/o%201/s/session`, org, TASK)).toBeNull();
     expect(ownTaskTarget(`https://elsewhere.example${own}`, org, TASK)).toBeNull();
     expect(ownTaskTarget('http://[', org, TASK)).toBeNull();
+  });
+});
+
+describe('shownOf', () => {
+  it('names the org of the navigation state of a redirect, else null', () => {
+    expect(shownOf({ shown: 'o1' })).toBe('o1');
+    for (const state of [null, undefined, 'o1', {}, { shown: '' }, { shown: 7 }]) expect(shownOf(state)).toBeNull();
   });
 });
 

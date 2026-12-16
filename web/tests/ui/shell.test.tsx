@@ -264,7 +264,9 @@ describe('layout', () => {
     await waitFor(() => expect(harness.live).toHaveBeenCalledOnce());
     // the user works in another org (DFX); the orchestrator's task lies in the private one
     const other = '0190f000-0000-7000-8000-0000000000dd';
-    act(() => harness.app.store.update('session', (session) => ({ ...session, activeOrg: other })));
+    // its channel runs (the shell activated it)
+    act(() => harness.app.activate(other));
+    await waitFor(() => expect(harness.live).toHaveBeenCalledTimes(2));
     const task = '0190f000-0000-7000-8000-0000000000e1';
     const me = { id: harness.app.userId! } as never;
     act(() =>
@@ -279,8 +281,14 @@ describe('layout', () => {
     await waitFor(() => expect(harness.router.state.location.pathname).toBe('/orchestrator'));
     expect(harness.router.state.location.search).toBe('?tab=chat');
     expect(harness.router.state.location.hash).toBe('#end');
+    // the redirect names the org the shell showed for it, and the orchestrator page takes that showing over
+    expect(harness.router.state.location.state).toEqual({ shown: org });
     expect(harness.app.store.getState().session.activeOrg).toBe(other);
-    expect(harness.live).toHaveBeenCalledOnce();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // one stream of the private org on the way to the page, and no stream of the selected org in between
+    const streams = harness.live.mock.calls.map(([wiring]) => (wiring as { org: string }).org);
+    expect(streams).toEqual([org, other, org]);
+    expect(harness.app.shownOrg).toBe(org);
   });
 
   it('makes the private org active for its other tasks and for a task that cannot be read', async () => {
