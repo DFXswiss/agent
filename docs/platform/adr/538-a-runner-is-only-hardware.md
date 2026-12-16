@@ -20,7 +20,7 @@ A table of P4 that would keep data only on a device
 reaches the hub as ciphertext.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own;
 §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
-Amended 2026-12-12 (decision D-538-2 of the owner): the central executor runs on a host of its own - neither the hub host nor any runner device - that runs the login VMs of section 2; the machine is not named yet (sections 1, 8 and 9).
+Amended 2026-12-12 (decision D-538-2 of the owner): the central executor runs on a host of its own - neither the hub host nor any runner device - that runs the login VMs of section 2; the machine was not named then (sections 1, 8 and 9).
 The two further questions of the former D-538-2 stay open as D-538-4 and D-538-5 (section 9).
 Amended 2026-12-16 (decision of the owner, changes D-538-2 of 2026-12-12): the central executor runs on the hub host, never on a runner device (sections 1, 7, 8 and 9).
 The owner's words: "nein, zentrale stelle ist [the hub host], niemals ein runner" and "auf [the hub host] löuft der agent api, das ist der hub, das ist die zentrale".

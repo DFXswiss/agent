@@ -558,7 +558,9 @@ devices" are the operator's runner devices and the central executor ([ADR-538](5
 
 - Party: Hub and whoever operates the hub host
   - Private session content (prompts, answers, files, work VM, bridge commands): Ciphertext and metadata only: IDs, times, sizes, operation types, audit actions, plaintext mirrors some features need (for example the release of a mailbox, [ADR-099](099-mailboxes-read-by-the-platform.md)) ([ADR-003](003-zero-knowledge-hub.md)).
-  - Private credentials (vault items, mailbox, tokens): Ciphertext only.
+  - Private credentials (vault items, mailbox, tokens): Ciphertext only, for the hub application.
+    Since 2026-12-16 the hub host is the central executor's host (D-538-2 as changed, [ADR-538](538-a-runner-is-only-hardware.md) §8, "Compromised hub host").
+    Whoever operates the hub host is therefore also an operator of the central executor's host and reaches what the next row says for it.
 - Party: Operator of the platform devices (people with administrator rights on runner hosts or the central executor's host)
   - Private session content (prompts, answers, files, work VM, bridge commands): **Yes, in plaintext**, while the session runs on a platform device: the device processes the content ([§5 Punkt 4](../KONZEPT.md#k-5-b4), [A7](../KONZEPT.md#a-7));
     the runner process reads it until package P7 of ADR-538, and whoever controls a host can always read the memory and disk of its VMs ([ADR-538](538-a-runner-is-only-hardware.md) §4a and §8, residual).

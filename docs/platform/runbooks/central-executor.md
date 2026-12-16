@@ -33,10 +33,11 @@ announced a central function.
   [platform-release.md](platform-release.md)).
   A runner device of an older release keeps a pending renewal it cannot
   write any more (§5 "A runner device of an older release").
-- The host of D-538-2, the hub host, meets the prerequisites of a platform device
+- The host of D-538-2, the hub host, must meet the prerequisites of a platform device
   ([runner-installation.md §1](runner-installation.md#1-prerequisites)): macOS, Lima, the work image for the login VMs,
   Claude Code at the golden's pin and the `login` extra with Chromium - on this host these are **not** a legacy path:
   the login programs belong to the central executor (ADR-538 §2).
+  This runbook does not state that the hub host meets them; which operating system the hub host runs is open for the owner.
   The host is the hub host: whoever controls it reaches every credential of the platform and the hub as well (ADR-538 §8, "Compromised central executor" and "Compromised hub host").
   The central executor runs there as a process of its own under an account of its own, shares no key with the hub, and its keys never enter the hub's process (ADR-538 §1).
 - The platform root key is at hand for two steps: the certification and the central certificate
@@ -70,6 +71,7 @@ certified platform device.
 Wait until `agent-runner doctor` shows `hub` ok and the platform key is held
 (`runner.platform_key` in the log), then do step 4 at once: until a central certificate names it, the host is an
 ordinary platform device that reports its VM capacity and may receive sessions.
+The hub host must take no session in that window (rule E-78, rule E-88 and the owner's words "niemals ein runner"); how that is prevented technically is open for the owner, and this runbook names no mechanism for it.
 
 ## 4. Name it: the central certificate
 

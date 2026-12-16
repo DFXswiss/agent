@@ -71,7 +71,7 @@ ADR-538 moves `dfx.debug` to the central executor (P4), which runs on the hub ho
 - **The socket:** the central executor starts its own `ssh-agent` as its own service user, on a socket in a directory of that user with mode 0700, and loads only the YubiKey's slot 9a key into it with `ssh-add -s <libykcs11>`.
   ssh-agent serves only clients of its own uid (it refuses a peer with another uid whatever the file mode), so no group or second user can be given access; nothing listens on a network port, and no `ssh-add -c` confirmation is used, as nobody could confirm.
 - **OpenSSH 10.1 or newer:** ssh-agent loads Ed25519 keys of a PKCS#11 token only from OpenSSH 10.1 (2025-10); Ubuntu 24.04 ships 9.6p1, which skips the key as an unsupported type.
-  The host therefore runs OpenSSH 10.1 or newer (a newer distribution or a package of that version), checked by `ssh -V` in section 4.
+  The host therefore must run OpenSSH 10.1 or newer (on Linux a newer distribution or a package of that version), checked by `ssh -V` in section 4.
 - **Slot and algorithm:** what the backend checks at registration (`piv-attestation.ts`) is the key of slot 9a, Ed25519, generated on the YubiKey (attestation by f9 to a pinned Yubico root), firmware 5.7.0 or newer, PIN policy ONCE, touch policy NEVER, and the attested key equal to the signing key.
   Touch NEVER is what the backend demands and also the only policy an unattended reader can use; it means that whoever acts as the executor's user can sign without a touch (section 5).
 - **PIN:** PIN policy ONCE asks for the PIN once per power-up of the PIV application.
@@ -98,7 +98,9 @@ ADR-538 moves `dfx.debug` to the central executor (P4), which runs on the hub ho
 
 ### 4. What the owner does by hand
 
-1. Check the central executor's host, the hub host since 2026-12-16 (D-538-2): always on, with a free USB port and a Linux whose OpenSSH is 10.1 or newer.
+1. Check the central executor's host, the hub host since 2026-12-16 (D-538-2): it must be always on, with a free USB port and an OpenSSH of 10.1 or newer.
+   This decision does not state which operating system the hub host runs; that is open for the owner.
+   The commands of steps 5 to 8 are an example for a Linux host on x86_64 (the path of `libykcs11` and the packages differ on another system).
 2. Buy two YubiKey 5 series keys with firmware 5.7.0 or newer (`ykman info` shows the firmware), one for the host and one as the offline spare.
 3. On an offline machine, for each key, set a random PIN, PUK and management key (`ykman piv access change-pin`, `change-puk`, `change-management-key --generate --protect`).
    Then generate the slot 9a key on the key with `ykman piv keys generate --algorithm ED25519 --pin-policy ONCE --touch-policy NEVER 9a 9a.pub.pem` and give it a certificate with `ykman piv certificates generate --subject "CN=DFX agent platform dfx.debug" 9a 9a.pub.pem`.
