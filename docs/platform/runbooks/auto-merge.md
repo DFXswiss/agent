@@ -110,14 +110,16 @@ The conditions of ADR-695 §3 stay the same.
 ## Only changes that alter nothing in production (ADR-1276)
 
 [ADR-1276](../adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (owner's rule of 2026-12-15, corrected by the owner on 2026-12-16): every automatic merge needs a head in a class, also for a pull request set `on` or a task with the mode.
-The classes are `tests` (with the Markdown records of `markdown`) of the trusted `.github/auto-merge.json`, which the paths decide, and `bugfix` and `feature_off`, which the pull request declares and the hub checks itself (`agent_hub.automerge.declared`).
+The classes are `tests` (with the Markdown records of `markdown`) of the trusted `.github/auto-merge.json`, which the paths decide, and `bugfix` and `feature_off`, which the pull request declares, Review 1 and Review 2 confirm, and the hub checks on mechanical facts (`agent_hub.automerge.declared`).
+The hub never judges the kind of a change.
 A head in no class waits `not_eligible`, and the pull request shows why ("Auto-merge: waiting - not_eligible: <reason>"); the task's session is not told of it.
-- The declaration stands in the pull request's text, best inside `<details>`: exactly one line `Auto-merge class: bugfix` or `Auto-merge class: feature_off`, and for `feature_off` one line `Feature flag: <name>` per switch of `src/agent_hub/features.json`.
+- The declaration stands in the pull request's text, best inside `<details>`: exactly one class in lines `Auto-merge class: bugfix` or `Auto-merge class: feature_off`, and for `feature_off` one line `Feature flag: <name>` per switch of `src/agent_hub/features.json`.
+- The counted Review 1 and Review 2 comment of the head each hold one line `Auto-merge class confirmed: <class>` with the declared class, outside the machine block.
 - Both declared classes change no CI, deploy, image, dependency or lock file and no migration; a bug fix also changes neither `src/agent_hub/features.json` nor a contract.
-- `bugfix`: at least one changed test of the class `tests` and one changed file beside the tests; that the test fails without the fix is the repository's rule, which Review 1 and Review 2 check.
-- `feature_off`: no value of `stg` or `prd` in `src/agent_hub/features.json` changes against the merge base, every named switch is off for `stg` and `prd` at the head, and the patch of a changed code file names it.
+- `bugfix`: at least one changed test of the class `tests` and one changed file beside the tests; that the test fails without the fix is judged by both reviews.
+- `feature_off`: every named switch exists, no value of `stg` or `prd` in `src/agent_hub/features.json` changes against the merge base, and every named switch is off for `stg` and `prd` at the head.
 - A pull request that switches a feature on (or off) for staging or production is in no class: a person merges it.
-- The hub builds the facts of every candidate again at least every 5 minutes, so a declaration added to the text of a waiting pull request is decided without a new push.
+- The hub builds the facts of every candidate again at least every 5 minutes and after each new review comment, so a waiting pull request is decided without a new push once its text declares the class and both reviews of its head confirm it.
 - The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.
 - The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the person who merges it marks it ready and starts them, with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
@@ -188,8 +190,8 @@ every pull request a person set `off`.
 - Shown: `not_eligible: no_class`
   - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only, and its text declares no bug fix and no switched feature
   - Remedy: a bug fix or a switched feature adds its declaration to the text (section ADR-1276 above); otherwise a person merges it
-- Shown: `not_eligible: class_declaration`, `class_paths`, `bugfix_without_test`, `switch_on`, `switch_unread`
-  - Meaning: the class the text declares does not hold: the declaration is out of form, a path the class may not change, a bug fix without a test or without a change beside tests, a switch value of staging or production changes or the switch is on there, or the switch file does not read or no changed code reads the switch
+- Shown: `not_eligible: class_declaration`, `class_unconfirmed`, `class_paths`, `bugfix_without_test`, `switch_on`, `switch_unread`
+  - Meaning: the class the text declares does not hold: the declaration is out of form, the two reviews of the head do not both confirm it, a path the class may not change, a bug fix without a test or without a change beside tests, a switch value of staging or production changes or the switch is on there, or the switch file does not read or the switch is missing
   - Remedy: fix the declaration or the change; a change that really switches staging or production is merged by a person
 - Shown: `not_eligible: unread`
   - Meaning: the facts the hub kept for the head carry no class (facts kept before the hub built the class)

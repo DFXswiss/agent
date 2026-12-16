@@ -71,6 +71,7 @@ export const AUTO_MERGE_CLASS_REASONS = [
   'no_class',
   'not_asked',
   'class_declaration',
+  'class_unconfirmed',
   'class_paths',
   'bugfix_without_test',
   'switch_on',

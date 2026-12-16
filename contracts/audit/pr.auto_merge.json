@@ -245,13 +245,14 @@
       ]
     },
     "class_reason": {
-      "description": "ADR-1276: why the head is in no class, only with reason not_eligible (contracts/changes/ADR-1276.md): no_class when the hub's facts put the head in no class, unread or not_asked when the facts the hub kept carry no class (a link left inherit, or one set on or of a task with the mode), and class_declaration, class_paths, bugfix_without_test, switch_on or switch_unread when the class the pull request declares does not hold (correction of 2026-12-16)",
+      "description": "ADR-1276: why the head is in no class, only with reason not_eligible (contracts/changes/ADR-1276.md): no_class when the hub's facts put the head in no class, unread or not_asked when the facts the hub kept carry no class (a link left inherit, or one set on or of a task with the mode), and class_declaration, class_unconfirmed, class_paths, bugfix_without_test, switch_on or switch_unread when the class the pull request declares does not hold (correction of 2026-12-16)",
       "type": "string",
       "enum": [
         "unread",
         "no_class",
         "not_asked",
         "class_declaration",
+        "class_unconfirmed",
         "class_paths",
         "bugfix_without_test",
         "switch_on",

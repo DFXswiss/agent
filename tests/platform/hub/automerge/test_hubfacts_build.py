@@ -139,6 +139,7 @@ class Rules:
     light: bool = True
     migrations: Any = "success"
     wording: bool = True
+    bodies: tuple[str | None, str | None] = (None, None)
 
     def modules(self) -> dict[str, Any]:
         rules = self
@@ -171,7 +172,7 @@ class Rules:
             return rules.light
 
         async def guarded(*_: Any) -> Any:
-            return SimpleNamespace(draft_hold="none", review1="clean", review2="clean")
+            return SimpleNamespace(draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies)
 
         async def keeps(*_: Any) -> bool:
             return rules.wording
@@ -433,23 +434,37 @@ def declared_world(body: str, files: list[dict[str, Any]], switches: dict[str, A
     return read
 
 
-BUGFIX_FILES = [{"filename": "src/agent_hub/a.py", "patch": "+fixed"}, {"filename": "tests/hub/test_a.py"}]
-FEATURE_FILES = [{"filename": "src/agent_hub/view.py", "patch": "+if on('new_view'):"}, {"filename": "tests/t.py"}]
+BUGFIX_FILES = [{"filename": "src/agent_hub/a.py"}, {"filename": "tests/hub/test_a.py"}]
+FEATURE_FILES = [{"filename": "src/agent_hub/view.py"}, {"filename": "tests/t.py"}]
 FEATURE_TEXT = "<details>\nAuto-merge class: feature_off\nFeature flag: new_view\n</details>"
 
 
+def confirmed(name: str) -> tuple[str, str]:
+    """The texts of a counted Review 1 and Review 2 comment that both confirm `name`."""
+    return (f"First review\n<details>\nAuto-merge class confirmed: {name}\n</details>",
+            f"Second review\n<details>\nAuto-merge class confirmed: {name}\n</details>")  # fmt: skip
+
+
 def test_a_declared_bug_fix_and_a_switched_feature_are_classes_of_the_head(rules: Rules) -> None:
-    """The owner's correction of 2026-12-16: the hub checks the class a pull request declares on its own facts."""
+    """The owner's correction of 2026-12-16: the class the text declares and both reviews of the head confirm, with
+    the hub's mechanical checks."""
+    rules.bodies = confirmed("bugfix")
     built = build(declared_world("Auto-merge class: bugfix", BUGFIX_FILES))
     assert (built.facts["change_class"], built.facts["class_check"]) == ("bugfix", None)
+    rules.bodies = confirmed("feature_off")
     built = build(declared_world(FEATURE_TEXT, FEATURE_FILES))
     assert (built.facts["change_class"], built.facts["class_check"]) == ("feature_off", None)
+    # the same heads without the reviews' confirmation are in no class: the hub judges no kind of change
+    rules.bodies = (confirmed("bugfix")[0], None)
+    built = build(declared_world("Auto-merge class: bugfix", BUGFIX_FILES))
+    assert (built.facts["change_class"], built.facts["class_check"]) == ("none", "class_unconfirmed")
     # the paths decide first: a tests-only head stays `tests`, whatever the text declares
     built = build(declared_world("Auto-merge class: bugfix", [{"filename": "tests/hub/test_a.py"}]))
     assert (built.facts["change_class"], built.facts["class_check"]) == ("tests", None)
 
 
 def test_a_declared_class_that_does_not_hold_names_why(rules: Rules) -> None:
+    rules.bodies = confirmed("bugfix")
     on = {"new_view": {"environments": {"dev": True, "stg": False, "prd": True, "local": True}}}
     for read, reason in (
         (declared_world(FEATURE_TEXT, FEATURE_FILES, on), "switch_on"),  # the switch is on in production

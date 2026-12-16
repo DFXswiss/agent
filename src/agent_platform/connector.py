@@ -106,8 +106,9 @@ TOOLS: list[dict[str, Any]] = [
             "unless a person set the pull request's auto-merge off or stopped the workgroup's auto-merge; since the "
             "owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) only a pull request that "
             "changes nothing in production: tests only, a bug fix with its test, or a feature behind a feature switch "
-            "that stays off on staging and production, the last two declared in the pull request's text and checked "
-            "by the hub; the hub reads the class of every pull request, with or without the mode. It never merges into "
+            "that stays off on staging and production, the last two declared in the pull request's text, confirmed by "
+            "both reviews and checked mechanically by the hub; the hub reads the class of every pull request, with or "
+            "without the mode. It never merges into "
             "staging or main, never a change that switches a feature on there, and a change of a protected path "
             "stays with a person."
         ),

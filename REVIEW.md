@@ -65,8 +65,10 @@ The finding names the part and the fix; the release pull requests of the release
 
 ## The declared class of auto-merge (ADR-1276)
 
-A pull request may declare the auto-merge class `bugfix` or `feature_off` in its text (`CONTRIBUTING.md`, "Auto-merge only for changes that alter nothing in production"); the hub merges it on that declaration once its own checks and both clean reviews hold.
+A pull request may declare the auto-merge class `bugfix`, `feature_off` or `tests` in its text (`CONTRIBUTING.md`, "Auto-merge only for changes that alter nothing in production").
+The hub judges no kind of change: it merges a declared class only when both review runs of the head confirm it.
 Both review runs check the declaration against the diff.
+A review run without a defect that agrees with the declared class writes one line `Auto-merge class confirmed: <class>` into its comment, outside the machine block; a run that does not agree writes no such line and reports the wrong class as a defect.
 A declared `bugfix` that adds a new function, or whose test would pass without the fix, is a defect.
 A declared `feature_off` whose new behaviour is not completely behind its named switch, or that changes anything that runs while the switch is off (an unswitched job, a query rework, a data backfill), is a defect.
 A change that clearly is a bug fix or a switched feature but declares no class is no defect; a person then merges it.

@@ -292,8 +292,9 @@ def test_an_unknown_value_never_passes() -> None:
 def test_only_a_class_of_the_list_is_a_class() -> None:
     """ADR-1276 (rule of the owner of 2026-12-15, it replaces "a class decides nothing" of the decision of 2026-12-14):
     `markdown` and `tests` are classes, and since the owner's correction of 2026-12-16 `bugfix` and `feature_off`, which
-    the hub checks itself (`declared`); `none`, a class the facts do not carry and any other value fail closed. A class
-    decides no other condition: every condition is still checked."""
+    the pull request declares, both reviews confirm and the hub checks mechanically (`declared`); `none`, a class the
+    facts do not carry and any other value fail closed. A class decides no other condition: every condition is still
+    checked."""
     assert CLASSES == ("markdown", "tests", "bugfix", "feature_off")
     for change in CLASSES:
         assert classed(broken(change_class=change)) is True
@@ -315,6 +316,7 @@ def test_a_head_in_no_class_waits_first_and_says_why() -> None:
         "no_class",
         "not_asked",
         "class_declaration",
+        "class_unconfirmed",
         "class_paths",
         "bugfix_without_test",
         "switch_on",

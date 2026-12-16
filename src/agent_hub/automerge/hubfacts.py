@@ -210,12 +210,6 @@ def paths_of(files: list[dict[str, Any]] | None) -> list[str] | None:
     return found
 
 
-async def changed_paths(read: Any, repo: str, number: int, changed: object) -> list[str] | None:
-    """Every path the pull request changes and the old path of a rename; None when GitHub's list may be cut or does
-    not read (`changed_files`, `paths_of`)."""
-    return paths_of(await changed_files(read, repo, number, changed))
-
-
 def _word(value: object) -> str:
     if not isinstance(value, str) or not value or len(value) > 32 or not all(c.islower() or c == "_" for c in value):
         raise GitHubAppError("invalid_answer")
@@ -462,26 +456,22 @@ async def classes_of(read: Any, repo: str, default: str) -> dict[str, paths.Chan
         return {}
 
 
-async def change_class(read: Any, repo: str, default: str, changed: list[str] | None) -> str:
-    """The class of the head by its paths alone (`automerge.classes_of`, `change_class`): none for a missing file or
-    one out of form."""
-    return paths.change_class(changed, await classes_of(read, repo, default))
-
-
 async def head_class(
     read: Any, repo: str, pull: Mapping[str, Any], head: str, default: str, *,
-    files: list[dict[str, Any]] | None, migration_files: object,
+    files: list[dict[str, Any]] | None, migration_files: object, bodies: tuple[str | None, str | None],
 ) -> tuple[str, str | None]:  # fmt: skip
     """The class of the head and why a declared class does not hold (ADR-1276, correction of 2026-12-16): the class
-    the paths alone decide (`tests`, `markdown`), else the class the text declares and the hub checks
-    (`declared.check`: `bugfix`, `feature_off`), else `none`."""
+    the paths alone decide (`tests`, `markdown`; `automerge.change_class`), else the class the pull request's text
+    declares and the counted Review 1 and Review 2 comments of the head (`bodies`) confirm, with the hub's mechanical
+    checks (`declared.check`: `bugfix`, `feature_off`), else `none`. The hub judges no kind of change."""
     classes = await classes_of(read, repo, default)
     found = paths.change_class(paths_of(files), classes)
     if found != paths.NO_CLASS:
         return found, None
     changed = None if files is None else declared.changed_of(files)
+    confirmed = (declared.confirmation(bodies[0]), declared.confirmation(bodies[1]))
     return await declared.check(
-        read, repo, pull, head, changed=changed, classes=classes, migration_files=migration_files
+        read, repo, pull, head, changed=changed, classes=classes, migration_files=migration_files, confirmed=confirmed
     )
 
 
@@ -569,7 +559,7 @@ async def build(read: Any, repo: str, number: int, *, protected: Sequence[str], 
     facts["head_at"] = await head_time(read, repo, head, _obj(pull.get("head")).get("ref"), now)
     migration_files = await rules["migrations"].files(read, repo, base_ref, changed)
     facts["change_class"], facts["class_check"] = await head_class(
-        read, repo, pull, head, default, files=files, migration_files=migration_files
+        read, repo, pull, head, default, files=files, migration_files=migration_files, bodies=guarded.bodies
     )
     facts.update(
         {

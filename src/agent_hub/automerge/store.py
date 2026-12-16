@@ -1011,7 +1011,7 @@ def decide(
             # the hub's own facts of the link's core pull request while they are fresh (ADR-1316 P5,
             # `hubfacts.fresh`); a device's facts are never taken any more, whatever an older runner reports
             found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
-            # the class of the head is the hub's own as well (`hubfacts.change_class`), for every link (ADR-1276)
+            # the class of the head is the hub's own as well (`hubfacts.head_class`), for every link (ADR-1276)
             facts = None if found is None else hubfacts.facts_of(found, link.conditions)
             unread = None
             if facts is None:

@@ -1,32 +1,37 @@
-"""The declared classes of auto-merge, checked by the hub (ADR-1276, correction of 2026-12-16).
+"""The declared classes of auto-merge, checked by the hub on mechanical facts only (ADR-1276, correction of 2026-12-16).
 
 The owner, 2026-12-16, verbatim: "ich habe nicht gesagt nur test pr automatisch, bug fixes und features hinter einem
-feature schalter soll er auch direkt mergen". Besides the classes the paths alone decide (`tests` and `markdown` of the
-trusted `.github/auto-merge.json`, `rules.paths.change_class`), the hub merges two classes a pull request declares in
-its text and the hub checks on its own facts - never trusted blindly:
+feature schalter soll er auch direkt mergen", and: "der hub hat keine inteligenz, der kann nicht die art von einem pr
+erkennen". So the hub never judges the kind of a change. The intelligent parties judge it: the authoring session
+declares the class in the pull request's text, and Review 1 and Review 2 each confirm or reject it at the head (a wrong
+class is a defect, REVIEW.md). The hub checks only facts that need no judgement:
 
-- **Declaration** (`declaration`): exactly one line `Auto-merge class: bugfix` or `Auto-merge class: feature_off` in the
-  pull request's text (a list marker and backticks around the word are allowed), and for `feature_off` one line
-  `Feature flag: <name>` per switch, at least one. No such line: no declared class. Anything else - an unknown class,
-  two class lines, a switch line without `feature_off`, `feature_off` without a switch line, a name out of form - is
-  `class_declaration`.
-- **Paths** (`paths_reason`): no changed path of `EXCEPT` (CI, deploy, images, dependencies and locks, the switch
-  configuration of other places), and no file of a migration series (`migration_files` exactly `False`); a bug fix
-  also changes neither the feature switch file `FEATURES_PATH` nor a contract (`BUGFIX_EXCEPT`). Else `class_paths`.
-  The protected paths stay a condition of their own (`protected_path`, ADR-695 section 4).
-- **`bugfix`**: the change holds a test - at least one changed path the class `tests` of the trusted file takes - and at
-  least one changed path that is no test, else `bugfix_without_test`. That the test fails without the fix is the
-  repository's rule for a bug fix (REVIEW.md), which Review 1 and Review 2 check; the hub merges only with both clean on
-  the head.
+- **Declaration** (`declaration`): exactly one class line `Auto-merge class: bugfix`, `feature_off` or `tests` in the
+  pull request's text (a list marker and backticks around the word are allowed; a repeated equal line counts once),
+  and for `feature_off` one line `Feature flag: <name>` per switch, at least one. No class line: no declared class.
+  Anything else - an unknown class, two different classes, a switch line without `feature_off`, `feature_off` without a
+  switch line, a name out of form - is `class_declaration`.
+- **Confirmation** (`confirmation`): the counted Review 1 and the counted Review 2 comment of exactly the head (the
+  guard's choice, `rules.guard_reviews`) each hold exactly one line `Auto-merge class confirmed: <class>` naming the
+  declared class, else `class_unconfirmed`. The text can change without a new head; the confirmations cannot, so a
+  class added or changed after the reviews is never merged on (Review 1 of #1430). Whether both reviews are clean is
+  the conditions' `review1` and `review2`.
+- **Paths** (`paths_reason`): `tests` declared on a head whose paths are not all tests (the paths decide that class,
+  `rules.paths.change_class`); for `bugfix` and `feature_off` no changed path of `EXCEPT` (CI, deploy, images,
+  dependencies and locks, the approval gate's switches) and no file of a migration series (`migration_files` exactly
+  `False`), and for a bug fix neither the feature switch file `FEATURES_PATH` nor a contract (`BUGFIX_EXCEPT`). Else
+  `class_paths`. The protected paths stay a condition of their own (`protected_path`, ADR-695 section 4).
+- **`bugfix`**: at least one changed path the class `tests` of the trusted file takes, and one it does not take - a
+  path fact, no judgement - else `bugfix_without_test`. That the test fails without the fix is judged by the reviews.
 - **`feature_off`**: every value of `stg` and `prd` in `FEATURES_PATH` stays as it was at the merge base (a new switch
-  is off there, a removed one was off there), and every declared switch exists at the head and is off for `stg` and
-  `prd` - else `switch_on`; the switch file reads (at the head, and at the merge base when the pull request changes it),
-  every declared switch exists, and the patch of a changed code file (no test, no Markdown, not the switch file) names
-  it - else `switch_unread`.
+  is off there, a removed one was off there), and every declared switch is off for `stg` and `prd` at the head - else
+  `switch_on`; the switch file reads at the head (and at the merge base when the pull request changes it) and every
+  declared switch exists there - else `switch_unread`. Whether the feature is completely behind its switch is judged by
+  the reviews.
 
-`check` gives `(class, reason)`: the class of the head (`bugfix`, `feature_off` or `none`) and, for a declared class
-whose check fails, the reason (one of `REASONS`), shown after `not_eligible` (`conditions.class_reason`). A failure of
-a read of the budget (`rules.read.HOLDING`) is raised, every other one fails closed.
+`check` gives `(class, reason)`: the class of the head (`bugfix`, `feature_off`, `tests` or `none`) and, for a declared
+class that does not hold, the reason (one of `REASONS`), shown after `not_eligible` (`conditions.class_reason`). A
+failure of a read of the budget (`rules.read.HOLDING`) is raised, every other one fails closed.
 """
 
 from __future__ import annotations
@@ -43,9 +48,17 @@ from agent_hub.pulls.github_app import GitHubAppError
 
 BUGFIX = "bugfix"
 FEATURE_OFF = "feature_off"
-DECLARED = (BUGFIX, FEATURE_OFF)
-"""The classes a pull request declares in its text."""
-REASONS = ("class_declaration", "class_paths", "bugfix_without_test", "switch_on", "switch_unread")
+TESTS = "tests"
+DECLARED = (BUGFIX, FEATURE_OFF, TESTS)
+"""The classes a pull request may declare in its text."""
+REASONS = (
+    "class_declaration",
+    "class_unconfirmed",
+    "class_paths",
+    "bugfix_without_test",
+    "switch_on",
+    "switch_unread",
+)
 """Why a declared class does not hold (module docstring); `conditions.CLASS_REASONS` holds them."""
 FEATURES_PATH = "src/agent_hub/features.json"
 """The versioned configuration of the feature switches (CONTRIBUTING.md, one-line switch rule)."""
@@ -70,17 +83,16 @@ EXCEPT = (
     "**/requirements*.txt",
     "src/agent_runner/github/approval-policy.json",
 )
-"""Paths no declared class changes: CI, deploy and images, dependencies and their locks, and the approval gate's
-switches (module docstring, "Paths")."""
+"""Paths neither `bugfix` nor `feature_off` changes: CI, deploy and images, dependencies and their locks, and the
+approval gate's switches (module docstring, "Paths")."""
 BUGFIX_EXCEPT = (FEATURES_PATH, "contracts/**")
 """Paths a bug fix does not change besides `EXCEPT`: a switch and a contract are no fix of a wrong behaviour."""
-NOT_CODE = (FEATURES_PATH,)
-"""Changed paths whose patch does not count as code that reads a switch."""
 MAX_SWITCHES = 20
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _MARK = r"^[ \t]*(?:[-*+][ \t]+)?"
 CLASS_LINE = re.compile(_MARK + r"Auto-merge class:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 SWITCH_LINE = re.compile(_MARK + r"Feature flag:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+CONFIRMED_LINE = re.compile(_MARK + r"Auto-merge class confirmed:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -97,44 +109,49 @@ def _word(value: str) -> str:
 
 
 def declaration(body: object) -> Declaration | str | None:
-    """The declared class of the text (module docstring, "Declaration"): None for no class line, `class_declaration`
-    for a declaration out of form."""
+    """The declared class of the pull request's text (module docstring, "Declaration"): None for no class line,
+    `class_declaration` for a declaration out of form."""
     text = body if isinstance(body, str) else ""
-    classes = [_word(found) for found in CLASS_LINE.findall(text)]
-    switches = [_word(found) for found in SWITCH_LINE.findall(text)]
+    classes = list(dict.fromkeys(_word(found) for found in CLASS_LINE.findall(text)))
+    switches = list(dict.fromkeys(_word(found) for found in SWITCH_LINE.findall(text)))
     if not classes:
         return "class_declaration" if switches else None
     if len(classes) != 1 or classes[0] not in DECLARED:
         return "class_declaration"
     name = classes[0]
-    if name == BUGFIX:
-        return "class_declaration" if switches else Declaration(BUGFIX)
-    if not switches or len(switches) > MAX_SWITCHES or len(set(switches)) != len(switches):
+    if name != FEATURE_OFF:
+        return "class_declaration" if switches else Declaration(name)
+    if not switches or len(switches) > MAX_SWITCHES:
         return "class_declaration"
     if not all(NAME_RE.fullmatch(switch) for switch in switches):
         return "class_declaration"
     return Declaration(FEATURE_OFF, tuple(switches))
 
 
+def confirmation(body: object) -> str | None:
+    """The class a counted review comment confirms (module docstring, "Confirmation"): the word of its one line
+    `Auto-merge class confirmed: <class>`; None without such a line or with more than one."""
+    text = body if isinstance(body, str) else ""
+    found = [_word(word) for word in CONFIRMED_LINE.findall(text)]
+    return found[0] if len(found) == 1 else None
+
+
 @dataclass(frozen=True)
 class Changed:
-    """One changed file of the pull request: its path, the old path of a rename, and its patch (None when GitHub shows
-    none, for a binary or a large file)."""
+    """One changed file of the pull request: its path and the old path of a rename."""
 
     path: str
     previous: str | None = None
-    patch: str | None = None
 
 
 def changed_of(files: Sequence[Mapping[str, Any]]) -> list[Changed]:
     """The changed files of GitHub's list of a pull request's files; an entry without a path is left out (the list of
-    paths, `hubfacts.changed_paths`, decides whether the list is whole)."""
+    paths, `hubfacts.paths_of`, decides whether the list is whole)."""
     found: list[Changed] = []
     for item in files:
-        path, previous, patch = item.get("filename"), item.get("previous_filename"), item.get("patch")
+        path, previous = item.get("filename"), item.get("previous_filename")
         if isinstance(path, str):
-            old = previous if isinstance(previous, str) else None
-            found.append(Changed(path, old, patch if isinstance(patch, str) else None))
+            found.append(Changed(path, previous if isinstance(previous, str) else None))
     return found
 
 
@@ -143,16 +160,17 @@ def _paths(changed: Sequence[Changed]) -> list[str]:
 
 
 def paths_reason(name: str, changed: Sequence[Changed], migration_files: object) -> str | None:
-    """`class_paths` when the declared class may not change a path (module docstring, "Paths"), else None."""
+    """`class_paths` when the declared class may not change a path (module docstring, "Paths"), else None. A declared
+    `tests` reaches here only when the paths did not make the head `tests`."""
     found = _paths(changed)
-    if migration_files is not False or not found:
+    if name == TESTS or migration_files is not False or not found:
         return "class_paths"
     excepted = EXCEPT + (BUGFIX_EXCEPT if name == BUGFIX else ())
     return "class_paths" if paths.matches(found, excepted) else None
 
 
 def bugfix_reason(changed: Sequence[Changed], classes: Mapping[str, paths.ChangeClass]) -> str | None:
-    """`bugfix_without_test` unless the change holds a test of the class `tests` and a path that is no test."""
+    """`bugfix_without_test` unless a changed path is a test of the class `tests` and another one is not."""
     tests = classes.get("tests")
     taken = [tests is not None and tests.takes(path) for path in _paths(changed)]
     return None if any(taken) and not all(taken) else "bugfix_without_test"
@@ -202,37 +220,16 @@ def switch_reason(
     base: dict[str, dict[str, Any]] | None,
     *,
     file_changed: bool,
-    changed: Sequence[Changed],
-    classes: Mapping[str, paths.ChangeClass],
 ) -> str | None:
     """The check of `feature_off` on the switch file at the head and at the merge base (`base`, read only when the pull
-    request changes the file) and on the patches (module docstring): `switch_on`, `switch_unread` or None."""
+    request changes the file; module docstring): `switch_on`, `switch_unread` or None."""
     if head is None or (file_changed and base is None):
         return "switch_unread"
     if base is not None and file_changed and guarded_changed(head, base):
         return "switch_on"
     if any(name not in head for name in switches):
         return "switch_unread"
-    if not all(_off(head[name]) for name in switches):
-        return "switch_on"
-    return None if reads_switches(switches, changed, classes) else "switch_unread"
-
-
-def reads_switches(
-    switches: Sequence[str], changed: Sequence[Changed], classes: Mapping[str, paths.ChangeClass]
-) -> bool:
-    """Whether the patch of a changed code file names each switch (no test, no Markdown, not the switch file)."""
-    tests = classes.get("tests")
-    code = [
-        item
-        for item in changed
-        if item.patch is not None
-        and not item.path.endswith(".md")
-        and not paths.matches((item.path,), NOT_CODE)
-        and not (tests is not None and tests.takes(item.path))
-    ]
-    pattern = {name: re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])") for name in switches}
-    return all(any(pattern[name].search(item.patch or "") for item in code) for name in switches)
+    return None if all(_off(head[name]) for name in switches) else "switch_on"
 
 
 async def _file(read: Any, repo: str, ref: str) -> dict[str, dict[str, Any]] | None:
@@ -270,9 +267,11 @@ async def check(
     changed: Sequence[Changed] | None,
     classes: Mapping[str, paths.ChangeClass],
     migration_files: object,
+    confirmed: tuple[str | None, str | None],
 ) -> tuple[str, str | None]:
     """The declared class of the head and why it does not hold (module docstring): `(class, None)` when it holds,
-    `(none, reason)` when it does not, `(none, None)` when the text declares none."""
+    `(none, reason)` when it does not, `(none, None)` when the text declares none. `confirmed`: the class the counted
+    Review 1 and Review 2 comment of the head confirm (`confirmation`)."""
     declared = declaration(pull.get("body"))
     if declared is None:
         return paths.NO_CLASS, None
@@ -284,14 +283,14 @@ async def check(
     if reason is None and declared.name == BUGFIX:
         reason = bugfix_reason(changed, classes)
     if reason is None and declared.name == FEATURE_OFF:
-        file_changed = paths.matches(_paths(changed), NOT_CODE)
+        file_changed = paths.matches(_paths(changed), (FEATURES_PATH,))
         found_head = await _file(read, repo, head)
         found_base = None
         if file_changed:
             base = pull.get("base")
             ref = await merge_base(read, repo, base.get("sha") if isinstance(base, dict) else None, head)
             found_base = None if ref is None else await _file(read, repo, ref)
-        reason = switch_reason(
-            declared.switches, found_head, found_base, file_changed=file_changed, changed=changed, classes=classes
-        )
+        reason = switch_reason(declared.switches, found_head, found_base, file_changed=file_changed)
+    if reason is None and confirmed != (declared.name, declared.name):
+        reason = "class_unconfirmed"
     return (paths.NO_CLASS, reason) if reason is not None else (declared.name, None)

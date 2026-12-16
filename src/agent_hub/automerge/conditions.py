@@ -49,12 +49,12 @@ the condition's reason.
 
 `classed` is the class of the head (ADR-1276, rule of the owner of 2026-12-15, corrected by the owner on 2026-12-16):
 it holds only for a `change_class` of `CLASSES` - `markdown` or `tests`, which the hub's facts carry from the paths of
-the head, or `bugfix` or `feature_off`, which the pull request declares and the hub checks on its own facts
-(`hubfacts.head_class`, `declared`), for every link (ADR-1316 P5) - and fails closed for `none`, facts without a class
-(None) and any other value. Every link a person did not set `off` is a candidate (owner decision of 2026-12-14,
-`agent_hub.automerge.store` "Candidate"), but only a head in a class may merge: `not_eligible` is missing while the head
-is in no class, right after the reasons without facts, so a head that can never merge shows why at once
-(`class_reason`, with the reason of a declared class that does not hold).
+the head, or `bugfix` or `feature_off`, which the pull request declares, both reviews of the head confirm and the hub
+checks on mechanical facts only (`hubfacts.head_class`, `declared`), for every link (ADR-1316 P5) - and fails closed
+for `none`, facts without a class (None) and any other value. Every link a person did not set `off` is a candidate
+(owner decision of 2026-12-14, `agent_hub.automerge.store` "Candidate"), but only a head in a class may merge:
+`not_eligible` is missing while the head is in no class, right after the reasons without facts, so a head that can
+never merge shows why at once (`class_reason`, with the reason of a declared class that does not hold).
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -114,12 +114,13 @@ CLASS_REASONS = (
     "no_class",
     "not_asked",
     "class_declaration",
+    "class_unconfirmed",
     "class_paths",
     "bugfix_without_test",
     "switch_on",
     "switch_unread",
 )
-"""Why a head is in no class (`class_reason`, contracts/changes/ADR-1276.md), shown after `not_eligible`: the last five
+"""Why a head is in no class (`class_reason`, contracts/changes/ADR-1276.md), shown after `not_eligible`: the last six
 name why the class the pull request declares does not hold (`declared.REASONS`)."""
 METHODS = ("merge", "squash")
 """The merge methods the hub orders, in the order it prefers them (`method_of`): a merge commit keeps the reviewed,

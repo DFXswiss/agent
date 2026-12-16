@@ -2664,6 +2664,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "no_class",
                         "not_asked",
                         "class_declaration",
+                        "class_unconfirmed",
                         "class_paths",
                         "bugfix_without_test",
                         "switch_on",
