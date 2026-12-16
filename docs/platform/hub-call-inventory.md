@@ -28,7 +28,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Measured per request: 19 rows - 13 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 6 that held in every measured cell (since #1382: M6 and M7 became the violations V12 and V13, P3 became M8).
 - Partly measured: 4 rows.
 - Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
+- Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 
 ## Violations
 
@@ -41,7 +41,8 @@ Its runs: run 1 and run 2 on head 8286b60, run 3 on head a9246d0, run 4 on head 
 Run 1 ran on a machine slow overall: V1's 30 reads of context objects took 84.3 ms in all, against 7.4 ms in run 2; that run had no machine baseline yet (run 3 has one: `SELECT 1` median 0.12 ms, an indexed read median 0.14 ms).
 Whether a request over 100 ms seen only in run 1 is the code or the machine is not known; a run on a dedicated runner decides.
 Run 4 gave no figures and no verdict on 100 ms: `POST /v1/tasks` answered `429 rate_limited`, because the hub's rate limiter refills with the test's clock, which stands still (the test lifts the limit since 2633a82).
-Run 5 ran on a quiet machine by its baseline (`SELECT 1` median 0.11 ms, worst 0.29 ms; an indexed read median 0.16 ms, worst 0.45 ms), with 370 warm requests for V1, V2, V3, V7, V12 and V13 and 20 for the others.
+Run 5 ran on a quiet machine by its baseline (`SELECT 1` median 0.11 ms, worst 0.29 ms; an indexed read median 0.16 ms, worst 0.45 ms), with 370 warm requests for V1, V2, V3, V7, V12 and V13 and 20 for the others; from V2's pushes on the measured device was offline (the test's clock passed the presence window), so its figures of the calls after V2 are of another scene than runs 1 to 3.
+Since #1382's fifth round the device is online before every measured request (asserted), and the template writes no notifications (`tests/platform/hub/volume/scene.py`, module docstring).
 
 ### V1
 
@@ -108,14 +109,10 @@ Run 5 ran on a quiet machine by its baseline (`SELECT 1` median 0.11 ms, worst 0
 - Cells over 100 ms, when it creates a main session: warm 1 of 50 (slowest 148 ms); audit cold 109 ms, p95 119 ms, 15 of 20; fully cold 380 ms, p95 424 ms, 10 of 10.
 - Volume and measurement: as V1 (#1341, 2026-12-16), with 150 tasks of other devices whose newest main session ended.
 - Volume test of #1382, a follow-up to a live main session, warm / fresh: run 1 0 of 20, 69.9 ms, statement 10.8 ms / 0 of 5, 66.9 ms, 4.0 ms; run 2 0 of 20, 49.2 ms, 4.4 ms / 0 of 5, 45.5 ms, 2.8 ms; run 3 0 of 20, 52.3 ms, 4.4 ms / 0 of 5, 46.6 ms, 3.9 ms.
-- Cells over 100 ms, a follow-up while the device is offline (volume test of #1382, run 5): warm 20 of 20, slowest 639.2 ms; on fresh connections 5 of 5, slowest 133.1 ms.
-- Volume test of #1382, run 5, warm / fresh: 20 of 20, 639.2 ms, statement 578.6 ms / 5 of 5, 133.1 ms, 80.0 ms; the slowest request ran 67 statements in 630.5 ms, 578.6 ms of them one `SELECT count(*) FROM hub.notification WHERE recipient_id = %s AND read_at IS NULL AND org_id IS NOT NULL`.
-- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82; in runs 1 to 3 the device was online and the call held in both cells.
-- Cause, as far as measured: a prompt to a session without an online device writes `prompt.waiting_for_device` (`agent_hub.tasks.service.notify_waiting`), and the route then counts the recipient's unread notifications (`agent_hub.notifications.rules.publish_rows`, `agent_hub.push.store.unread`).
-- In run 5 the device was offline because V2's 375 outbox pushes moved the test's clock by 0.3 s each (112.5 s) past the presence window of 30 s; in runs 1 to 3, 25 pushes moved it 7.5 s.
-- The scene's writer owns all 1,625 tasks, and the template gives it 1,611 unread `prompt.waiting_for_device`, copied with each task: 2,617,875 unread rows of one recipient (measured at 50 tasks: 80,550 = 1,611 × 50).
-- The count reads every row of the recipient (index `notification_recipient (recipient_id, created_at DESC, id DESC)`; no index covers `read_at` or `org_id`), measured on 2633a82 through the hub's pool: 1,000 unread 0.39 ms (index scan), 10,000 1.29 ms (bitmap heap scan), 100,000 7.50 ms (parallel seq scan), each median of 30.
-- The same statement runs in `GET /v1/me`, in the marking of notifications as read and after every route that writes notifications; nothing removes a notification except the cleanup of an orphaned user (`agent_hub.auth.jobs.USER_ROWS`), and no fixed limit bounds them.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0: the follow-up to a live main session with the device online held in both cells of every run.
+- A follow-up while the device is offline (volume test of #1382, run 5 on head 2633a82, not a path the test's row measures): warm 20 of 20, slowest 639.2 ms, of which one count of the recipient's unread notifications (statement [A10](#a10)) 578.6 ms; on fresh connections 5 of 5, slowest 133.1 ms.
+- That run measured an artifact of its scene as much as the call: the device was offline only because V2's 375 outbox pushes moved the test's clock past the presence window (fixed since #1382's fifth round).
+- The recipient's 2,617,875 unread notifications came from copying the template's 1,611 to all 1,625 copies, which keep the one writer as recipient (no longer since that round); production's largest unread count of a user is not known.
 - Repair: none yet.
 
 ### V7
@@ -137,7 +134,7 @@ Run 5 ran on a quiet machine by its baseline (`SELECT 1` median 0.11 ms, worst 0
 - Warm 22 ms and audit cold 39 ms hold.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Volume test of #1382, warm / fresh: run 1 0 of 20, 47.0 ms, statement 4.9 ms / 0 of 5, 64.1 ms, 5.3 ms; run 2 0 of 20, 31.1 ms, 3.5 ms / 0 of 5, 42.9 ms, 4.9 ms; run 3 0 of 20, 34.9 ms, 3.9 ms / 0 of 5, 30.8 ms, 3.9 ms.
-- Cells over 100 ms, volume test of #1382, run 5: on fresh connections 1 of 5, slowest 126.8 ms, no statement over 100 ms.
+- Cells over 100 ms, volume test of #1382, run 5 (the device offline): on fresh connections 1 of 5, slowest 126.8 ms, no statement over 100 ms.
 - Volume test of #1382, run 5, warm / fresh: 0 of 20, 39.2 ms, statement 4.2 ms / 1 of 5, 126.8 ms, 4.3 ms.
 - Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0, run 5 on head 2633a82 (a quiet machine by its baseline).
 - Not known: whether the single request over 100 ms on a fresh connection is the code (a cold plan cache) or the machine; a run on a dedicated runner decides.
@@ -314,6 +311,15 @@ The reads of `capacity/stuck.py` and `scheduler/load.py` named in earlier review
 ### A9
 
 - `agent_hub.analysis.reads`: the counts per action and result of a workgroup over a period (`_groups`), over every row of the workgroup in the period.
+
+A read of another table that no index fits, found by #1382 (2026-12-16); its cost was measured on a small scene, its reach in production is not known.
+
+### A10
+
+- `agent_hub.push.store.unread`: `SELECT count(*) FROM hub.notification WHERE recipient_id = %s AND read_at IS NULL AND org_id IS NOT NULL`, the unread count of a user, in `GET /v1/me`, in marking notifications read, in `agent_hub.notifications.rules.publish_rows` after every route that writes notifications (V6's follow-up to an offline device among them) and in the offline signal job.
+- No index covers `read_at` or `org_id` (the recipient's index is `notification_recipient (recipient_id, created_at DESC, id DESC)`), so it reads every notification of the user, read ones too; nothing caps a user's notifications or removes them except the cleanup of an orphaned user (`agent_hub.auth.jobs.USER_ROWS`).
+- Measured by #1382 on head 2633a82 through the hub's pool, N unread rows of one recipient, median of 30: 1,000 0.39 ms (index scan), 10,000 1.29 ms (bitmap heap scan), 100,000 7.50 ms (parallel seq scan).
+- In the volume test's run 5 it took 578.6 ms at 2,617,875 unread rows of one recipient, a count that came from copying the scene's template (V6); how many notifications production's users have is not known.
 
 ## Candidates the owner must decide
 
