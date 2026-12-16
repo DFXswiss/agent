@@ -58,14 +58,19 @@ root and changes the machine; `images/workvm/host-rehearsal.sh` checks every ass
 
 Normalisation of `check`: comment, blank and continuation lines of the rendered text are joined; every `pass` /
 `block` rule is expanded per protocol of a `proto { ... }` list and reduced to the signature (action, `return`,
-`on` interface, protocol, port, user, table). The live rules of `pfctl -a agent.workvm -sr` are reduced the same way;
-both signature lists must be equal in order and count. State options, flags, the address family and the
-source/destination addresses other than the table are not compared, because pfctl prints them in its own canonical
-form.
+`on` interface with a negation `!`, protocol, port, user, table, direction, `quick`, and for block rules their
+`flags`, i.e. the guard's SYN match). The live rules of `pfctl -a agent.workvm -sr` are reduced the same way; every
+live signature must be rendered, each as often as rendered, and a rendered one may be missing only when pfctl's
+ruleset optimizer may leave it out: a block rule that a later block rule of the same run of block rules covers
+(`_redundant`; seen with `pfctl -nv` on the devices for the fail-closed anchor: every slot's lo0, table and port 25
+blocks and the guard's two table blocks). State options, flags of pass rules (pfctl adds `flags S/SA` to stateful TCP
+rules), the address family and the source/destination addresses other than the table are not compared, because
+pfctl prints them in its own canonical form.
 """
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import fcntl
 import ipaddress
@@ -567,7 +572,13 @@ def _signatures(line: str) -> list[Signature]:
         _after(tokens, "user"),
         table.group(1) if table else "",
     )
-    return [(*base[:3], proto, *base[3:]) for proto in protos]
+    head = tokens[1:4]
+    direction = next((word for word in head if word in ("in", "out")), "")
+    # pfctl adds `flags S/SA` to a stateful TCP pass rule by itself and prints it; a block rule carries flags only
+    # where they are written (the guard's SYN match), so only block rules compare them
+    flags = _after(tokens, "flags") if tokens[0] == "block" else ""
+    tail = (direction, "quick" if "quick" in head else "", flags)
+    return [(*base[:3], proto, *base[3:], *tail) for proto in protos]
 
 
 def _rule_signatures(text: str) -> list[Signature]:
@@ -576,6 +587,48 @@ def _rule_signatures(text: str) -> list[Signature]:
         if line.split()[0] in ("pass", "block"):
             result += _signatures(line)
     return result
+
+
+_SAME = (0, 1, 5, 7, 8)
+"""The fields a covering block rule shares with the rule it covers: action, `return`, user, direction, `quick`."""
+_WIDER = (2, 3, 4, 6, 9)
+"""The fields where a covering block rule is the same or empty (any): interface, protocol, port, table, flags."""
+
+
+def _covers(later: Signature, earlier: Signature) -> bool:
+    """Whether the block rule `later` matches every packet `earlier` matches, with the same action. Sound for the
+    rendered anchor only, whose block rules name no address but `any` or the table (a signature keeps no address)."""
+    if later[0] != "block" or any(later[i] != earlier[i] for i in _SAME):
+        return False
+    return all(later[i] in ("", earlier[i]) for i in _WIDER)
+
+
+def _redundant(rendered: Sequence[Signature]) -> collections.Counter[Signature]:
+    """The rendered block rules pfctl's ruleset optimizer may leave out: a block rule that a later block rule of the
+    same run of consecutive block rules covers (`_covers`). Leaving it out changes no decision: its packets go on
+    through blocks only and reach the covering rule. A `pass` between them ends the run, so a block before the tunnel's
+    pass rule always stays. On the fail-closed anchor that is every slot's lo0, table and port 25 block (covered by the
+    slot's final block) and the guard's two table rules (covered by its rules for every interface)."""
+    found: collections.Counter[Signature] = collections.Counter()
+    for index, signature in enumerate(rendered):
+        if signature[0] != "block":
+            continue
+        for later in rendered[index + 1 :]:
+            if later[0] != "block":
+                break
+            if _covers(later, signature):
+                found[signature] += 1
+                break
+    return found
+
+
+def _equivalent(live: Sequence[Signature], rendered: Sequence[Signature]) -> bool:
+    """The live rules are the rendered ones, each exactly as often, except rendered rules the optimizer may leave out
+    (`_redundant`); a live rule that is not rendered, or a missing rule that decides something, fails."""
+    have, want = collections.Counter(live), collections.Counter(rendered)
+    if have - want:
+        return False
+    return not (want - have) - _redundant(rendered)
 
 
 def egress_of(live_rules: str) -> str | None:
@@ -696,9 +749,10 @@ def check(
     expected_rules = _rule_signatures(rendered)
     if anchor.returncode != 0 or (expected_rules and not live):
         problems.append("anchor_missing")
-    elif sorted(live) != sorted(expected_rules):
-        # pfctl's ruleset optimizer regroups the rules of a slot (by protocol) without changing what they decide, so
-        # the live rules are compared as a set of signatures, each signature exactly as often as rendered
+    elif not _equivalent(live, expected_rules):
+        # pfctl's ruleset optimizer regroups the rules of a slot (by protocol) and leaves out block rules a later block
+        # covers, without changing what they decide: the live rules are compared as signatures, each exactly as often
+        # as rendered, less only what the optimizer may leave out (`_equivalent`)
         problems.append("anchor_mismatch")
     main = run(READ_COMMANDS[2], PFCTL_TIMEOUT)
     if main.returncode != 0 or not hooked(main.stdout):

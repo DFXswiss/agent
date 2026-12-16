@@ -7,6 +7,7 @@ watcher script is run for real by `/bin/sh` with stub commands in place of `warp
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import fcntl
 import ipaddress
@@ -1404,6 +1405,146 @@ def test_check_expects_the_guard_exactly_when_installed(egress: str | None) -> N
     # a guard the installation does not hold, and a missing guard it holds: both fail closed
     assert firewall.check(FakeRun(answers), SLOTS, 500).problems == ("anchor_mismatch",)
     assert firewall.check(FakeRun(healthy()), SLOTS, 500, unattributed=True).problems == ("anchor_mismatch",)
+
+
+def optimized_down(*, guard: bool) -> str:
+    """The fail-closed anchor as pfctl loads it after its ruleset optimizer (`pfctl -nv` on the devices): each slot's
+    lo0, table and port 25 blocks and the guard's two table blocks are gone, covered by the later blocks."""
+    rules = [
+        line
+        for uid, port in ((601, 47200), (602, 47201))
+        for line in live_rules(uid, port, None)
+        if line.startswith("pass") or line == f"block return out quick all user = {uid}"
+    ]
+    if guard:
+        rules += [
+            "block drop out quick proto tcp all user = unknown flags S/SA",
+            "block drop out quick proto udp all user = unknown",
+        ]
+    return "\n".join(rules) + "\n"
+
+
+def check_live(live: str, *, guard: bool) -> tuple[str, ...]:
+    answers = healthy()
+    answers[firewall.READ_COMMANDS[1]] = (0, live)
+    return firewall.check(FakeRun(answers), SLOTS, 500, unattributed=guard).problems
+
+
+@pytest.mark.parametrize("guard", [False, True])
+def test_check_accepts_the_optimized_fail_closed_anchor(guard: bool) -> None:
+    live = optimized_down(guard=guard)
+    assert live.count("user = unknown") == (2 if guard else 0)
+    assert check_live(live, guard=guard) == ()
+    # the unoptimized text is accepted as well (a pfctl without the optimizer)
+    assert check_live(live_anchor(None) + (live_guard(None) if guard else ""), guard=guard) == ()
+    status = firewall.verify(
+        FakeRun({**healthy(), firewall.READ_COMMANDS[1]: (0, live)}),
+        lambda: "ok -",
+        SLOTS,
+        500,
+        lambda _s: None,
+        unattributed=guard,
+    )
+    assert status == firewall.Status((), None)
+
+
+@pytest.mark.parametrize(
+    "drop",
+    [
+        "block return out quick all user = 601",
+        "block drop out quick proto tcp all user = unknown flags S/SA",
+        "block drop out quick proto udp all user = unknown",
+        "pass out quick on lo0 inet proto tcp from 127.0.0.1 port = 47200 to 127.0.0.1 user = 601 no state",
+    ],
+)
+def test_check_rejects_an_omission_from_the_optimized_fail_closed_anchor(drop: str) -> None:
+    live = optimized_down(guard=True).replace(drop + "\n", "")
+    assert live != optimized_down(guard=True)
+    assert check_live(live, guard=True) == ("anchor_mismatch",)
+
+
+def test_check_rejects_the_guard_with_only_its_table_rules_fail_closed() -> None:
+    """The table rules are redundant only beside the rules for every interface: alone they do not stand for them."""
+    live = optimized_down(guard=False) + (
+        "block drop out quick proto tcp from any to <workvm_blocked> user = unknown flags S/SA\n"
+        "block drop out quick proto udp from any to <workvm_blocked> user = unknown\n"
+    )
+    assert check_live(live, guard=True) == ("anchor_mismatch",)
+
+
+@pytest.mark.parametrize(
+    "drop",
+    [
+        "block drop out quick proto tcp from any to <workvm_blocked> user = unknown flags S/SA",
+        "block drop out quick proto udp from any to <workvm_blocked> user = unknown",
+        "block return out quick on lo0 proto tcp all user = 601",
+        "block return out quick proto udp from any to <workvm_blocked> user = 602",
+        "block return out quick proto tcp from any to any port = smtp user = 601",
+    ],
+)
+def test_check_rejects_an_omission_from_the_tunnel_anchor(drop: str) -> None:
+    """With the tunnel the pass rule ends the run of blocks and the guard's `on ! utunN` covers no table rule: nothing
+    is redundant, every rule must be loaded."""
+    full = LIVE_ANCHOR + live_guard()
+    assert drop + "\n" in full
+    assert check_live(full, guard=True) == ()
+    assert check_live(full.replace(drop + "\n", ""), guard=True) == ("anchor_mismatch",)
+
+
+@pytest.mark.parametrize(
+    ("rule", "changed"),
+    [
+        # direction
+        (
+            "block drop out quick proto tcp all user = unknown flags S/SA",
+            "block drop in quick proto tcp all user = unknown flags S/SA",
+        ),
+        # quick
+        ("block drop out quick proto udp all user = unknown", "block drop out proto udp all user = unknown"),
+        # SYN flags: without them the guard would also drop replies and RSTs
+        (
+            "block drop out quick proto tcp all user = unknown flags S/SA",
+            "block drop out quick proto tcp all user = unknown",
+        ),
+        (
+            "block drop out quick proto tcp all user = unknown flags S/SA",
+            "block drop out quick proto tcp all user = unknown flags S/SAFR",
+        ),
+        # the slots' own rules: direction and quick
+        ("block return out quick all user = 601", "block return out all user = 601"),
+        ("block return out quick all user = 602", "block return in quick all user = 602"),
+    ],
+)
+def test_check_compares_direction_quick_and_the_guards_syn_flags(rule: str, changed: str) -> None:
+    live = optimized_down(guard=True)
+    assert rule + "\n" in live
+    assert check_live(live.replace(rule + "\n", changed + "\n"), guard=True) == ("anchor_mismatch",)
+
+
+def test_check_compares_direction_and_quick_of_the_tunnel_guard() -> None:
+    full = LIVE_ANCHOR + live_guard()
+    rule = "block drop out quick on ! utun4 proto tcp all user = unknown flags S/SA"
+    for changed in (rule.replace(" out ", " in "), rule.replace(" quick", ""), rule.replace(" flags S/SA", "")):
+        assert check_live(full.replace(rule, changed), guard=True) == ("anchor_mismatch",)
+
+
+def test_redundant_names_exactly_what_the_optimizer_may_leave_out() -> None:
+    down = firewall._rule_signatures(guarded(None))
+    left_out = firewall._redundant(down)
+    assert sum(left_out.values()) == 2 * 5 + 2  # per slot: lo0 tcp and udp, table tcp and udp, port 25; the guard: 2
+    assert {sig[5] for sig in left_out} == {"601", "602", "unknown"}
+    assert all(sig[0] == "block" for sig in left_out)
+    assert ("block", "", "", "tcp", "", "unknown", "workvm_blocked", "out", "quick", "S/SA") in left_out
+    assert firewall._redundant(firewall._rule_signatures(guarded())) == collections.Counter()
+
+
+def test_signatures_carry_direction_quick_and_the_flags_of_block_rules_only() -> None:
+    assert firewall._signatures("block drop out quick proto tcp all user = unknown flags S/SA") == [
+        ("block", "", "", "tcp", "", "unknown", "", "out", "quick", "S/SA")
+    ]
+    pass_rule = "pass out quick on utun4 proto tcp all user = 601 flags S/SA keep state"
+    assert firewall._signatures(pass_rule)[0][7:] == ("out", "quick", "")
+    assert firewall._signatures("block return in user 601")[0][7:] == ("in", "", "")
 
 
 def test_check_finds_a_guard_bound_to_another_tunnel() -> None:

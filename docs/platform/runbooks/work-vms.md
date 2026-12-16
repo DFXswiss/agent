@@ -45,7 +45,8 @@ Enable on one device (root, after the staging validation below passed for the de
 1. Drain: stop placements on the device and wait until no work VM runs; switching ends every slot process.
 2. `sudo env <runner settings> agent-runner workvm install --runner-account <runner> --quota-gib <q> --unattributed-guard on --plan`: expect `hook=ok unattributed=enable`, exit 0.
 3. The same command without `--plan`: expect `step=unattributed action=enable stopped=yes` and `result=ok`; any error leaves the device fail-closed (§5).
-4. Verify: `grep -c 'user unknown' /etc/pf.anchors/agent.workvm` shows 4, `sudo pfctl -a com.apple/000.agent.workvm -sr | grep -c 'user = unknown'` shows 4, and `agent-runner workvm firewall check` shows `ok=yes internet=yes`.
+4. Verify: `grep -c 'user unknown' /etc/pf.anchors/agent.workvm` shows 4, `sudo pfctl -a com.apple/000.agent.workvm -sr | grep -c 'user = unknown'` shows 4 while the client is connected, and `agent-runner workvm firewall check` shows `ok=yes internet=yes`.
+   While the client is disconnected the loaded anchor shows only 2 such rules: pfctl's optimizer leaves out the two table rules, which the rules for every interface cover, as it leaves out each slot's lo0, table and port 25 blocks before the slot's final block; `firewall check` accepts exactly these omissions.
 5. Check the device itself: `agent-runner doctor` passes, the runner stays connected to the hub, name resolution and the clock work.
 6. Reopen placements.
 
