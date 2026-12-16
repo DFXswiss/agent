@@ -24,6 +24,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
+- Routes: 520 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
+- Measured per request: 20 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside; #1420 adds M9).
 - Routes: 521 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
 - Measured per request: 20 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 9 that held in every measured cell.
 - Partly measured: 5 rows.
@@ -337,6 +339,12 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Before, as the entry P3 until #1382: measured warm by #1199 on the hub suite's scene (small), work VM with 4 vCPU; on the code of fc514f6, before #1199's recording, 160.8 ms in an earlier three-run measurement (300 requests per call and run) and a slowest request of 128.8 ms in the run at 2147f95; after the recording the slowest request of that run 43.1 ms.
 - Not measured: a cold page cache; the cause of the slow requests on the code before #1199 is not examined.
 
+### M9
+
+- Call: `GET /v1/device/tasks/{task}/ci` (`limit=50`, newest page) of a task with 42,001 events, 2,001 of them `ci.check`, in a workgroup scope of 442,001 events, warm, on a work VM with PostgreSQL 16.
+- The route through the in-process test client: 30 requests, median 8.5 ms, p95 10.4 ms, slowest 26.4 ms; 0 over 100 ms.
+- Its statement (`agent_hub.device.ci.task_checks`): newest page median 2.7 ms, p95 3.2 ms, slowest 3.4 ms, an older page median 2.6 ms, slowest 3.2 ms, 50 each; the plan is a bitmap AND of `event_kind_ref` and `event_task` with a top-N sort, 669 buffers.
+- Measured: 2026-12-16 by #1420, which adds the route.
 ### M8
 
 - Call: `PUT /v1/device/tasks/{task}/modes/{mode}/driver`, beside 202,000 ended main sessions, 220,000 delivered monitor notices and 2,000 hosted orchestrators of other users (`tests/platform/hub/modes/test_driver_timing.py`).
@@ -691,6 +699,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/device/subscriptions/{id}` | device | plain | not measured |
 | PUT | `/v1/device/subscriptions/{id}` | device | plain | not measured |
 | GET | `/v1/device/tasks/{task}` | device | plain | not measured |
+| GET | `/v1/device/tasks/{task}/ci` | device | plain | holds [M9](#m9) |
 | PUT | `/v1/device/tasks/{task}/modes/{mode}` | device | plain | not measured |
 | PUT | `/v1/device/tasks/{task}/modes/{mode}/driver` | device | plain | holds [M8](#m8) |
 | PUT | `/v1/device/tasks/{task}/monitor/check` | device | plain | not measured |

@@ -2280,6 +2280,16 @@
   },
   "src/agent_runner/notices/delivery.py": {
    "TEXT_MAX": "size"
+  },
+  "src/agent_hub/device/ci.py": {
+   "PAGE_MAX": "page"
+  },
+  "src/agent_runner/queries/ci.py": {
+   "PAGES_MAX": "page",
+   "TAIL_MAX": "size"
+  },
+  "src/agent_runner/queries/tools/get_task.py": {
+   "MAX_SEQ": "integer"
   }
  },
  "slices": {
@@ -3688,7 +3698,10 @@
    "/$defs/workvm_queue_position/anyOf/0/maximum": "integer",
    "/$defs/workvm_status_mac/properties/cpus/maximum": "integer",
    "/$defs/workvm_status_mac/properties/disk_gib/maximum": "integer",
-   "/$defs/workvm_status_mac/properties/memory_gib/maximum": "integer"
+   "/$defs/workvm_status_mac/properties/memory_gib/maximum": "integer",
+   "/$defs/task_ci/properties/events/maxItems": "page",
+   "/$defs/task_ci_check/properties/exit_code/anyOf/0/maximum": "integer",
+   "/$defs/task_ci_check/properties/number/maximum": "integer"
   },
   "contracts/mcp/tools-call.result.json": {
    "/properties/content/maxItems": "answer"
@@ -4481,6 +4494,9 @@
   "contracts/api/device-notices.response.json": {
    "/properties/notices/items/properties/covers/maxItems": "answer",
    "/properties/notices/maxItems": "page"
+  },
+  "contracts/api/device-task-ci.response.json": {
+   "/properties/events/maxItems": "page"
   }
  }
 }

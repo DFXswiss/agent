@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by CI-LOGS (ADR-080 clarification of 2026-12-16): a device reads the ci.check events of a task of a workgroup it is assigned to, for the platform tool get_task with ci; 03-api.md section 6.1.",
+  "rights": [
+    "device:wg"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/tasks/{task}/ci",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

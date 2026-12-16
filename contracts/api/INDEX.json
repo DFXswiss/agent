@@ -1840,6 +1840,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/tasks/{task}/ci",
+      "name": "device-task-ci",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/device-task-ci.request.json",
+      "response": "api/device-task-ci.response.json",
+      "read_resource": "device.task.ci",
+      "streaming": false,
+      "owner": "CI-LOGS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/logs",
       "name": "device-logs",
       "section": "6.1",

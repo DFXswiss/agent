@@ -4978,6 +4978,8 @@ covers that.
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
   - Items: MQ-17
+- Module: `src/agent_runner/ci/tail.py`
+  - Items: none - masks the known forms of a secret and cuts the last 8 KiB of a red check's output for its sealed event (format; owner decision of 2026-12-16, ADR-080)
 - Module: `src/agent_runner/ci/tasks.py`
   - Items: MQ-15, MQ-16
 - Module: `src/agent_runner/cli.py`
@@ -5859,6 +5861,8 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/queries/analysis_api.py`
   - Items: CT-41
+- Module: `src/agent_runner/queries/ci.py`
+  - Items: none - verifies and opens the task's `ci.check` events the hub answers and passes them on in the hub's order, without grouping or ranking (format, transport)
 - Module: `src/agent_runner/queries/common.py`
   - Items: CT-38, CT-41
 - Module: `src/agent_runner/queries/consumers.py`

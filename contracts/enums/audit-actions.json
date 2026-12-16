@@ -706,6 +706,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.task.ci",
+      "group": "read"
+    },
+    {
       "action": "read.device.workgroup.audit",
       "group": "read"
     },
