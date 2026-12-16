@@ -68,6 +68,7 @@ def knows_params(device: object) -> tuple[str, object]:
     """The parameters of `KNOWS_COLUMN` for the reading `device`."""
     return (KNOWS_CODE, device)
 
+
 When = Literal["optional", "gated", "outdated", "with_type", "denied"]
 OPTIONAL: When = "optional"
 GATED: When = "gated"
