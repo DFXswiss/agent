@@ -19,11 +19,11 @@ import pytest
 
 from agent_hub.central import store
 from agent_hub.crypto.encoding import b64u_encode
-from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.keys import ed25519_public_raw
 from agent_hub.operations.device_state import API
 from agent_hub.stream.publish import MemoryPublisher
 from agent_runner.central.handover import verify_boot
+from agent_runner.crypto.errors import CryptoError
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.operations.test_central_transfers import Scene, b64u
