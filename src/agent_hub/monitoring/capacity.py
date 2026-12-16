@@ -70,6 +70,7 @@ from agent_hub.monitoring.rollup import (
     TOTAL_KINDS,
     bucket_start,
     coarse_start,
+    cores,
     owners,
     ran,
     raw_buckets,
@@ -93,8 +94,9 @@ _GAUGES = GAUGE_SUMS
 _DEVICE_UNITS = tuple(name for pair in _GAUGES for name in pair)
 _STEP_GAUGES = ("cpu_ratio", "mem_used_bytes", "mem_limit_bytes")
 """The gauges of a device step: what the rows of the tail (`Plan.tail`) need for the terms of `_DEVICE_UNITS`."""
-_RAW_CORE = f"(r.cpu_ratio::float8 * {SAMPLE_SECONDS})::numeric"
-_RAW_SECONDS = f"CASE WHEN r.cpu_ratio IS NULL THEN 0 ELSE {SAMPLE_SECONDS} END"
+_RAW_CORE = f"({cores('r')}::float8 * {SAMPLE_SECONDS})::numeric"
+_RAW_SECONDS = f"CASE WHEN {cores('r')} IS NULL THEN 0 ELSE {SAMPLE_SECONDS} END"
+"""The core-seconds and CPU seconds of a raw sample `r`, by the cores the 5-minute rollup takes (`rollup.cores`)."""
 Span = tuple[datetime, datetime]
 
 
