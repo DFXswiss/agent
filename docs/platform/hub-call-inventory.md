@@ -1,0 +1,788 @@
+# Hub calls under rule E-87: inventory of the known violations
+
+Status: read at `develop` a1345c1 on 2026-12-16.
+Rule [E-87](KONZEPT.md#e-87): every API call of the hub answers within 100 ms, every statement behind it too ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+This file is the inventory that ADR-1191 section 7 requires: every known violation with its route or statement, its figures and the pull request that repairs it, until it lists none.
+It states no duty: which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6 alone, and the calls whose nature does not fit a 100 ms answer are named in ADR-1191 section 5 and stay open in [KONZEPT part D](KONZEPT.md#d-offen) until the owner decides.
+The places of ADR-1191 section 9 (bounds, waits, locks, timeouts, alarms and tests that do not fit the rule) are listed there and in part D, not here.
+
+All figures here are local measurements of the pull requests named with them, on work VMs with copies of a seeded scene; none is from production.
+This platform has no login configured for the production log store, so the hub's own figures of production (`agent_hub.http.timing`, [08-monitoring.md section 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements), [hub-operation.md section 7](runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule)) are not part of this inventory yet.
+
+## How it is kept
+
+- The section [Routes](#routes) lists every route of the hub, one row per route and method, as `scripts/hub_routes.py` prints them from the routes the app is built from (`agent_hub.app.collect_routes`, every feature's routes included).
+- `tests/platform/test_hub_call_inventory.py` (a light consistency test) fails when a route exists that the section does not list, when the section lists a route that does not exist or with another auth class or kind, when a state is not one of the forms below and when a state names an entry this file does not have.
+- A state is `not measured`, `open, section 5` (a call ADR-1191 section 5 names), `violation Vn`, `holds Mn` or `partly measured Pn`, the last three linking to an entry below; an open call that was measured as well carries both, separated by `;`.
+- A pull request that repairs a violation, or measures a call, changes the call's state and entry here in the same pull request, with its figures and their source.
+
+## Coverage
+
+- Routes: 519 rows (route and method), of them 138 open calls of ADR-1191 section 5.
+- Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
+- Partly measured: 4 rows, measured only as a percentile or only before their repair.
+- Not measured: 359 rows besides the 137 open calls without a figure here.
+- Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
+
+## Violations
+
+A violation is a call with at least one measured request over 100 ms in a cell.
+Cells (as the pull requests name them): warm, a request to a running hub; audit cold, PostgreSQL and the hub restarted and the page cache emptied, then every table and index of schema hub except hub.audit loaded; fully cold, the same without that load.
+Figures are median, p95 and the slowest request, with the number of requests over 100 ms; "Repair" is the pull request that repairs it, or none yet.
+
+### V1
+
+- Call: `GET /v1/device/state` of a device with a large batch (30 tasks, 420 main sessions, 48,750 prompts).
+- Cells over 100 ms: audit cold 123 ms, p95 138 ms, slowest 144 ms, 19 of 20; fully cold 218 ms, p95 267 ms, slowest 289 ms, 20 of 20.
+- Warm it holds: 54 ms, p95 68 ms, slowest 75 ms, 0 of 50.
+- Volume: 4,072,203 audit rows, 2,060,960 transitions, 1,007,500 prompt events, 8,680 sessions in 620 tasks.
+- Measured: 2026-12-16, by #1341 at its final code (head 517dbfd); KONZEPT part D, row "Die Routen des Routings der Prompts nach Pull Request #1190".
+- Repair: none yet; #1341 repaired the warm cell (296 ms before).
+
+### V2
+
+- Call: `POST /v1/device/outbox` with one transition or answer (also an open call of ADR-1191 section 5 for its body of up to 4 MiB).
+- Cells over 100 ms: `idle` fully cold 99 ms, p95 145 ms, slowest 157 ms, 9 of 20; the answer to a release fully cold 96 ms, p95 129 ms, slowest 140 ms, 7 of 20; `stopped` audit cold 1 of 20 (slowest 114 ms) and fully cold 191 ms, p95 241 ms, 5 of 5.
+- `idle` of a session whose task carries `move_after_turn`: fully cold 386 ms, p95 552 ms, slowest 769 ms, 20 of 20.
+- Volume: as V1; the `move_after_turn` cell at 4,010,980 audit rows and 7,824 sessions in 902 tasks.
+- Measured: 2026-12-16 by #1341 (head 517dbfd); the `move_after_turn` cell 2026-12-15 by #1190 (head 422a84d); KONZEPT part D, same row as V1.
+- Repair: none yet.
+
+### V3
+
+- Call: `GET /v1/tasks/{task}/queue` of a task of the large batch.
+- Cells over 100 ms: fully cold 78 ms, p95 110 ms, slowest 113 ms, 2 of 20.
+- Warm 19 ms and audit cold 41 ms (slowest 58 ms) hold.
+- Volume and measurement: as V1 (#1341, 2026-12-16).
+- Repair: none yet.
+
+### V4
+
+- Call: `GET /v1/sessions/{session}` of a main session of the large batch.
+- Cells over 100 ms: fully cold 102 ms, p95 117 ms, slowest 117 ms, 11 of 20 (before #1341 8 of 20).
+- Warm 9 ms and audit cold 41 ms hold.
+- Volume and measurement: as V1 (#1341, 2026-12-16).
+- Repair: none yet.
+
+### V5
+
+- Call: `GET /v1/me/orchestrator` of a user whose hosted orchestrator has 14 main sessions.
+- Cells over 100 ms: fully cold 83 ms, p95 121 ms, slowest 133 ms, 4 of 20.
+- Warm 11 ms and audit cold 40 ms hold.
+- Volume and measurement: as V1 (#1341, 2026-12-16).
+- Repair: none yet.
+
+### V6
+
+- Call: `POST /v1/tasks/{task}/prompts` (a follow-up).
+- Cells over 100 ms, to a live main session: audit cold 89 ms, p95 111 ms, slowest 115 ms, 5 of 20; fully cold 277 ms, p95 394 ms, 10 of 10.
+- Cells over 100 ms, when it creates a main session: warm 1 of 50 (slowest 148 ms); audit cold 109 ms, p95 119 ms, 15 of 20; fully cold 380 ms, p95 424 ms, 10 of 10.
+- Volume and measurement: as V1 (#1341, 2026-12-16), with 150 tasks of other devices whose newest main session ended.
+- Repair: none yet.
+
+### V7
+
+- Call: `POST /v1/tasks` (a new task with its first prompt).
+- Cells over 100 ms: warm 1 of 50 (slowest 113 ms); audit cold 94 ms, p95 124 ms, 8 of 20; fully cold 147 ms, p95 190 ms, 19 of 20.
+- Volume and measurement: as V1 (#1341, 2026-12-16).
+- Repair: none yet.
+
+### V8
+
+- Call: `POST /v1/tasks/{task}/prompts/{event}/withdraw` of a waiting prompt of the large batch.
+- Cells over 100 ms: fully cold 98 ms, p95 110 ms, slowest 120 ms, 7 of 20.
+- Warm 22 ms and audit cold 39 ms hold.
+- Volume and measurement: as V1 (#1341, 2026-12-16).
+- Repair: none yet.
+
+### V9
+
+- Call: `POST /v1/device/pr-outcomes` with a page of 50 merged pull requests whose 50 tasks complete.
+- Cells over 100 ms: warm, in the test `tests/platform/hub/contexts/test_merge_obligations_timing.py::test_a_page_whose_tasks_complete_answers_within_100_ms`.
+- Figures: 204 of 208 pages over 100 ms, median 121.8 ms, p95 145.2 ms (develop 5cd8232, #1199, 2026-12-15).
+- After #1332 (merged; 71 to 95 ms before, 61 to 69 ms after in the route on its VM) the same test failed again in platform-runner run 49664884862: pages of 50 tasks 77 to 119 ms (develop 60392bf9, #1353).
+- Volume: the test's own seeded workgroup; the times are taken inside the route, the client sees about 20 ms more (#1332).
+- Repair: #1353 (open, draft; it cuts the statements of a page from about 430 to 145 and does not claim the bound yet).
+
+### V10
+
+- Call: `GET /v1/me/subscriptions`.
+- Cells over 100 ms: warm, every request: 180 to 200 ms; the first request after a hub start 181 to 182 ms.
+- Volume: the volume data set of #1300 (work VM with 4 CPUs).
+- Measured: 2026-12-15 by #1300, which names it a separate violation.
+- Repair: none yet.
+
+### V11
+
+- Call: `GET /v1/me/subscriptions/summary` of 200 subscriptions over 90 days (72,200 rows).
+- Cells over 100 ms: the computation the route runs inside the request (`agent_hub.subscriptions.summary.compute`) alone takes 0.45 to 0.53 s after #1354 (0.99 to 1.31 s before); the route was not measured end to end.
+- Measured: 2026-12-16 by #1354 (merged), in a test process.
+- Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
+
+### V12
+
+- Call: `GET /v1/me/host`.
+- Cells over 100 ms: single warm requests in two of three runs, on both sides of #1199 (160.8 ms and 128.8 ms before its recording); none in the third run (slowest 43.1 ms).
+- Volume: the hub suite's scene (small), work VM with 4 vCPU; the cause is not examined.
+- Measured: 2026-12-15 by #1199.
+- Repair: none yet.
+
+## Held in every measured cell
+
+### M1
+
+- Call: `GET /v1/me/pr-involvement` (10 places named, 4,000,000 audit rows, 401 pull requests in 8 workgroups).
+- On develop 907b1e0: warm 14.9 ms, p95 19.7 ms, slowest 20.6 ms; audit cold 42.7 ms, slowest 55.1 ms; fully cold 47.3 ms, slowest 66.2 ms; 0 of 90 over 100 ms.
+- Measured: 2026-12-16 by #1370 (open; it reads the rights and the places in one read each, 23 to 32 statements per request instead of 49 to 58).
+
+### M2
+
+- Call: `GET /v1/orgs/{org}/audit/verify`.
+- Slowest single call 16.3 ms at 12 million audit rows, 33.2 ms while the job `audit.verify` catches up (1 million rows); before, the route recomputed the chain per call: 19.4 s at 1 million rows.
+- Measured: 2026-12-15 by #1312 (merged), through the hub's application in a test process on a work VM with 4 cores.
+
+### M3
+
+- Call: `POST /v1/platform/log` with one entry: 8.7 to 14.6 ms (98.4 to 171.1 ms before).
+- Measured: 2026-12-15 by #1300 (merged); the first request after a hub start and after a new entry only.
+
+### M4
+
+- Call: `GET /v1/orgs/{org}/costs/value` (`period=30d&tasks=all`): 1,000 requests, median 30.9 ms, p99 46.9 ms, slowest 66.0 ms; the first request after a start 26.0 to 28.6 ms.
+- Measured: 2026-12-15 by #1300 (merged).
+
+### M5
+
+- Call: `GET /v1/me/invitees`: the first request after a start 19.5 to 25.1 ms, after a new platform log entry 6.1 to 6.9 ms.
+- Measured: 2026-12-15 by #1300 (merged); no series of warm requests.
+
+### M6
+
+- Call: `GET /v1/orgs/{org}/session-starts`: 1,000 requests, median 31.3 ms, p99 47.4 ms, slowest 50.9 ms.
+- Measured: 2026-12-15 by #1300 (merged).
+
+### M7
+
+- Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
+- Measured: 2026-12-15 by #1300 (merged).
+
+## Partly measured
+
+### P1
+
+- Call: `GET /v1/workgroups/{wg}/pr-links` (the first page of the open pull requests).
+- Before #1311 (merged): p95 per round 229.5 to 710.8 ms in the test `tests/platform/hub/contexts/test_pr_links_timing.py`, a violation.
+- After #1311 no figure per request is published; the test checks the 95th percentile only (a place of ADR-1191 section 9).
+
+### P2
+
+- Calls: `GET /v1/orgs/{org}/pulls`, `GET /v1/orgs/{org}/pulls/summary` and `GET /v1/tasks/{task}/glance`.
+- Before #1315 (merged): p95 of `pulls` 122.8 ms and of the summary 88.6 ms (heavy suite run 49555973701).
+- After #1315 their timing tests passed at the 95th percentile on develop b95144a; no figure per request is published (#1315).
+
+## Findings
+
+These are listed as the owner asked; they are no calls of their own.
+
+### F1
+
+- What: the fixed cost of every signed request, in the signature gate before a route's work.
+- It reads the agent key with a check of the orchestrator session, inserts the request's nonce and deletes old nonces, and updates `last_used_at`: three transactions and 13 of the 35 statements the database logs for one request of `GET /v1/me/pr-involvement`.
+- Fully cold, in the database: the nonce insert 2.8 ms (5.0 ms in another run), the delete 0.4 ms, the key read 0.2 ms, `last_used_at` 0.04 ms, each plus its round trip; warm all below 0.2 ms.
+- A fresh database connection pays about 1 ms per statement for its plan and the catalog, so these statements weigh most in the cold cells of every route.
+- Measured: 2026-12-16 by #1370; repair: none yet (a pull request of its own).
+
+### F2
+
+- What: `agent-platform pr responsible` end to end, the owner's measure for finding the task of a pull request.
+- The rule's measure is the hub call (M1 holds); the command as a whole takes 236 ms, p95 251 ms, of it about 202 ms in the tool itself (the import of `agent_platform.cli` about 102 ms, the parser of all commands 18 ms) and 36 ms in its 6 requests.
+- Measured: 2026-12-16 by #1370 (open), against a local hub on loopback; the tool's share is listed in KONZEPT part D as open.
+
+## Statements
+
+Reads of hub.audit that no index of hub.audit fits (the indexes per organization, actor, task, session, workgroup, agent and principal by `seq`, the ones by `at`, and the partial `audit_task_action`, `audit_session_action` and `audit_link_outcome`); each scans every audit row of its task or organization in the worst case.
+They are suspected, not measured: verified in the code of `develop` a1345c1, none with a figure.
+The reads of `capacity/stuck.py` and `scheduler/load.py` named in earlier reviews use `audit_session_action` and `audit_task_action` since migration `20261214164819_routing_indexes` and are no longer listed.
+
+### A1
+
+- `agent_hub.contexts.watch._may_restart`: `EXISTS` of a `task.close` row of the session's task since the session's creation (task's rows, action not indexed).
+
+### A2
+
+- `agent_hub.contexts.watch._AUDITED`: per candidate of the untold pass, `EXISTS` of a `pr.conflict` row with its target, reason and epoch (task's rows, filtered in the row's detail).
+
+### A3
+
+- `agent_hub.operations.register._replay`: the oldest audit row of an operation by task and target (`ORDER BY seq LIMIT 1` over the task's rows).
+
+### A4
+
+- `agent_hub.tasks.read.model_switch`: the newest `session.model_switched` row of a task (`ORDER BY seq DESC LIMIT 1` over the task's rows, all of them without such a row).
+
+### A5
+
+- `agent_hub.tasks.service.IMPORTED_QUERY`: the `task.create` row of a task with `imported` in its detail (the oldest row of the task).
+
+### A6
+
+- `agent_hub.invites.orgs._opened`: the first `invite.lookup` row per invitation of an organization (`min(at)` over the organization's rows).
+
+### A7
+
+- `agent_hub.notifications.rules._ANSWERED` for `credit_exhausted`: the newest `credit.changed` row of an organization (`max(at)` over the organization's rows).
+
+### A8
+
+- `agent_hub.audit.query` lists (`GET /v1/orgs/{org}/audit` and the account audit) with an action filter: `ORDER BY seq DESC LIMIT` over the organization's rows until enough rows match.
+
+### A9
+
+- `agent_hub.analysis.reads`: the counts per action and result of a workgroup over a period (`_groups`), over every row of the workgroup in the period.
+
+## Candidates the owner must decide
+
+Calls that look like one of the kinds of ADR-1191 section 5 (a channel that stays open, a held request, a large transfer, a call to another system) but are not named there; listed for the owner's decision, not decided here.
+A search of the routes the app is built from found no other route with a body limit above 1 MiB, a streaming answer, a hold or a file answer, and no other outbound client in a request path (`httpx` in `src/agent_hub` outside the jobs and workers is used only by `agent_hub.loki`).
+
+### C1
+
+- Call: `POST /v1/github/webhooks` (GitHub's deliveries, body up to 1 MiB).
+- Why: another system calls the hub, and in the same request a delivery of a core repository is written into the core pull tables (`agent_hub.pulls.handoff`) after one HMAC per active hook secret.
+
+### C2
+
+- Calls: `POST /v1/device/central-transfers/peek`, `/take`, `/answer`, `/redeliver` and `POST /v1/device/central-checks` (the operation hand-over of ADR-538, after the snapshot of ADR-1191 section 6).
+- Why: they carry sealed values of operations (results, git states) between devices through the hub, sized by the operation, not by the hub.
+
+### C3
+
+- Call: `GET /v1/device/github-events` (the feed of every hooked owner's deliveries for the platform devices).
+- Why: a feed the devices poll after a hint; its page is bounded by count, not in bytes.
+
+## Routes
+
+Every route of the hub, one row per route and method (`HEAD` of a `GET` left out), as `python scripts/hub_routes.py` prints them, with the state described in [How it is kept](#how-it-is-kept).
+Auth is the route's auth class, kind the kind the hub's request timing gives its requests.
+
+| Method | Path | Auth | Kind | State |
+|---|---|---|---|---|
+| GET | `/` | anon | plain | open, section 5 |
+| GET | `/agents.md` | anon | plain | open, section 5 |
+| GET | `/app` | anon | plain | open, section 5 |
+| GET | `/assets/{name:path}` | anon | plain | open, section 5 |
+| GET | `/build-manifest.json` | anon | plain | open, section 5 |
+| GET | `/community` | anon | plain | open, section 5 |
+| GET | `/connect` | anon | plain | open, section 5 |
+| GET | `/downloads/runner/{name}` | anon | plain | open, section 5 |
+| GET | `/icons/{name}` | anon | plain | open, section 5 |
+| GET | `/invite` | anon | plain | open, section 5 |
+| GET | `/login` | anon | plain | open, section 5 |
+| GET | `/manifest.webmanifest` | anon | plain | open, section 5 |
+| GET | `/monitors` | anon | plain | open, section 5 |
+| GET | `/monitors/all` | anon | plain | open, section 5 |
+| GET | `/notifications` | anon | plain | open, section 5 |
+| GET | `/o/{org}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/audit` | anon | plain | open, section 5 |
+| GET | `/o/{org}/billing` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/models` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/people` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/people/{user}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/people/{user}/models` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/tasks` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/value` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/value/assumptions` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/value/models` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/value/people` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/value/subscriptions` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/value/tasks` | anon | plain | open, section 5 |
+| GET | `/o/{org}/devices` | anon | plain | open, section 5 |
+| GET | `/o/{org}/github` | anon | plain | open, section 5 |
+| GET | `/o/{org}/members` | anon | plain | open, section 5 |
+| GET | `/o/{org}/messages` | anon | plain | open, section 5 |
+| GET | `/o/{org}/messages/all` | anon | plain | open, section 5 |
+| GET | `/o/{org}/messages/{member}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/messages/{member}/all` | anon | plain | open, section 5 |
+| GET | `/o/{org}/milestones` | anon | plain | open, section 5 |
+| GET | `/o/{org}/milestones/all` | anon | plain | open, section 5 |
+| GET | `/o/{org}/milestones/new` | anon | plain | open, section 5 |
+| GET | `/o/{org}/milestones/{milestone}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/milestones/{milestone}/edit` | anon | plain | open, section 5 |
+| GET | `/o/{org}/milestones/{milestone}/items` | anon | plain | open, section 5 |
+| GET | `/o/{org}/milestones/{milestone}/prs` | anon | plain | open, section 5 |
+| GET | `/o/{org}/milestones/{milestone}/tasks` | anon | plain | open, section 5 |
+| GET | `/o/{org}/monitoring` | anon | plain | open, section 5 |
+| GET | `/o/{org}/monitoring/runner-usage` | anon | plain | open, section 5 |
+| GET | `/o/{org}/monitoring/unassigned` | anon | plain | open, section 5 |
+| GET | `/o/{org}/people` | anon | plain | open, section 5 |
+| GET | `/o/{org}/pulls` | anon | plain | open, section 5 |
+| GET | `/o/{org}/pulls/all` | anon | plain | open, section 5 |
+| GET | `/o/{org}/pulls/obligations` | anon | plain | open, section 5 |
+| GET | `/o/{org}/pulls/people` | anon | plain | open, section 5 |
+| GET | `/o/{org}/repos` | anon | plain | open, section 5 |
+| GET | `/o/{org}/repos/all` | anon | plain | open, section 5 |
+| GET | `/o/{org}/repos/{former}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/repos/{owner}/{name}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/s/{session}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/settings/task-handling` | anon | plain | open, section 5 |
+| GET | `/o/{org}/situation` | anon | plain | open, section 5 |
+| GET | `/o/{org}/skills` | anon | plain | open, section 5 |
+| GET | `/o/{org}/starts` | anon | plain | open, section 5 |
+| GET | `/o/{org}/t/{task}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/t/{task}/pulls` | anon | plain | open, section 5 |
+| GET | `/o/{org}/tasks` | anon | plain | open, section 5 |
+| GET | `/o/{org}/tasks/all` | anon | plain | open, section 5 |
+| GET | `/o/{org}/w/{wg}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/w/{wg}/all` | anon | plain | open, section 5 |
+| GET | `/o/{org}/w/{wg}/pulls` | anon | plain | open, section 5 |
+| GET | `/o/{org}/w/{wg}/pulls/all` | anon | plain | open, section 5 |
+| GET | `/o/{org}/w/{wg}/pulls/obligations` | anon | plain | open, section 5 |
+| GET | `/o/{org}/w/{wg}/pulls/people` | anon | plain | open, section 5 |
+| GET | `/o/{org}/w/{wg}/settings` | anon | plain | open, section 5 |
+| GET | `/o/{org}/w/{wg}/whiteboard` | anon | plain | open, section 5 |
+| GET | `/o/{org}/whiteboard` | anon | plain | open, section 5 |
+| GET | `/o/{org}/workgroups` | anon | plain | open, section 5 |
+| GET | `/offers` | anon | plain | open, section 5 |
+| GET | `/orchestrator` | anon | plain | open, section 5 |
+| GET | `/platform/fleet` | anon | plain | open, section 5 |
+| GET | `/platform/fleet/all` | anon | plain | open, section 5 |
+| GET | `/platform/fleet/{device}` | anon | plain | open, section 5 |
+| GET | `/platform/invites` | anon | plain | open, section 5 |
+| GET | `/recover` | anon | plain | open, section 5 |
+| GET | `/security` | anon | plain | open, section 5 |
+| GET | `/settings` | anon | plain | open, section 5 |
+| GET | `/settings/connections` | anon | plain | open, section 5 |
+| GET | `/settings/connections/vault` | anon | plain | open, section 5 |
+| GET | `/settings/preferences` | anon | plain | open, section 5 |
+| GET | `/subscriptions` | anon | plain | open, section 5 |
+| GET | `/subscriptions/access` | anon | plain | open, section 5 |
+| GET | `/subscriptions/all` | anon | plain | open, section 5 |
+| GET | `/subscriptions/limits/{subscription}` | anon | plain | open, section 5 |
+| GET | `/subscriptions/manage` | anon | plain | open, section 5 |
+| GET | `/subscriptions/manage/all` | anon | plain | open, section 5 |
+| GET | `/subscriptions/usage` | anon | plain | open, section 5 |
+| GET | `/subscriptions/usage/all` | anon | plain | open, section 5 |
+| GET | `/subscriptions/usage/people` | anon | plain | open, section 5 |
+| GET | `/subscriptions/usage/{subscription}` | anon | plain | open, section 5 |
+| GET | `/support` | anon | plain | open, section 5 |
+| GET | `/support/{org}/{wg}` | anon | plain | open, section 5 |
+| GET | `/support/{org}/{wg}/{task}` | anon | plain | open, section 5 |
+| GET | `/sw.js` | anon | plain | open, section 5 |
+| POST | `/v1/agent-accounts` | anon | plain | not measured |
+| POST | `/v1/agent-pairings` | anon | plain | not measured |
+| GET | `/v1/agent-pairings/{pairing_id}` | anon | plain | not measured |
+| POST | `/v1/agent-pairings/{pairing_id}/orchestrator-handover` | browser | plain | not measured |
+| POST | `/v1/agent/claim` | agent | plain | not measured |
+| GET | `/v1/agent/handover` | agent | plain | not measured |
+| POST | `/v1/agent/identity` | agent | plain | open, section 5 |
+| GET | `/v1/agent/me` | agent | plain | not measured |
+| GET | `/v1/community` | browser | plain | not measured |
+| POST | `/v1/community/epochs` | browser | plain | not measured |
+| POST | `/v1/community/join` | browser | plain | not measured |
+| GET | `/v1/community/messages` | browser | plain | not measured |
+| POST | `/v1/community/messages` | browser | plain | not measured |
+| DELETE | `/v1/community/messages/{id}` | browser | plain | not measured |
+| GET | `/v1/community/moderators` | root | plain | not measured |
+| POST | `/v1/community/moderators` | root | plain | not measured |
+| GET | `/v1/community/mutes` | browser | plain | not measured |
+| DELETE | `/v1/community/mutes/{user}` | browser | plain | not measured |
+| PUT | `/v1/community/mutes/{user}` | browser | plain | not measured |
+| PUT | `/v1/community/read` | browser | plain | not measured |
+| PUT | `/v1/community/request` | browser | plain | not measured |
+| POST | `/v1/community/request/reject` | browser | plain | not measured |
+| GET | `/v1/community/requests` | browser | plain | not measured |
+| POST | `/v1/community/requests/wraps` | browser | plain | not measured |
+| POST | `/v1/community/wraps` | browser | plain | not measured |
+| GET | `/v1/config` | anon | plain | not measured |
+| POST | `/v1/device-requests` | browser | plain | not measured |
+| GET | `/v1/device-requests/{id}` | browser | plain | not measured |
+| GET | `/v1/device/attachments/{object}/chunks/{index}` | device | plain | open, section 5 |
+| POST | `/v1/device/auto-merge-attempts` | device | plain | not measured |
+| POST | `/v1/device/central-checks` | device | plain | not measured |
+| POST | `/v1/device/central-checks/route` | device | plain | not measured |
+| GET | `/v1/device/central-secrets` | device | plain | not measured |
+| POST | `/v1/device/central-transfers/answer` | device | plain | not measured |
+| POST | `/v1/device/central-transfers/peek` | device | plain | not measured |
+| POST | `/v1/device/central-transfers/redeliver` | device | plain | not measured |
+| POST | `/v1/device/central-transfers/take` | device | plain | not measured |
+| GET | `/v1/device/contexts/{object}` | device | plain | not measured |
+| GET | `/v1/device/contexts/{object}/chunks/{index}` | device | plain | open, section 5 |
+| PUT | `/v1/device/contexts/{object}/chunks/{index}` | device | plain | open, section 5 |
+| POST | `/v1/device/contexts/{object}/commit` | device | plain | not measured |
+| GET | `/v1/device/core-repos` | device | plain | not measured |
+| GET | `/v1/device/credentials/{owner}/{kind}` | device | plain | not measured |
+| PUT | `/v1/device/credentials/{owner}/{kind}` | device | plain | not measured |
+| POST | `/v1/device/enroll` | device_enroll | plain | not measured |
+| GET | `/v1/device/fix-orders` | device | plain | not measured |
+| POST | `/v1/device/fix-orders/{id}` | device | plain | not measured |
+| POST | `/v1/device/github-budgets` | device | plain | not measured |
+| GET | `/v1/device/github-events` | device | plain | not measured |
+| GET | `/v1/device/github-identities` | device | plain | not measured |
+| GET | `/v1/device/github-identities/{id}` | device | plain | not measured |
+| PUT | `/v1/device/github-identities/{id}` | device | plain | not measured |
+| POST | `/v1/device/host/request` | device | long_poll | open, section 5 |
+| GET | `/v1/device/logs` | device | plain | not measured |
+| POST | `/v1/device/loki/claim` | device | plain | not measured |
+| POST | `/v1/device/loki/query` | device | plain | open, section 5 |
+| GET | `/v1/device/mailboxes` | device | plain | not measured |
+| PUT | `/v1/device/mailboxes/{id}` | device | plain | not measured |
+| POST | `/v1/device/mailboxes/{id}/use` | device | plain | not measured |
+| POST | `/v1/device/mailboxes/{id}/write-use` | device | plain | not measured |
+| POST | `/v1/device/minted-handovers` | device | plain | not measured |
+| POST | `/v1/device/minted-handovers/confirm` | device | plain | not measured |
+| GET | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
+| PUT | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
+| GET | `/v1/device/notices` | device | plain | not measured |
+| POST | `/v1/device/notices/{id}` | device | plain | not measured |
+| POST | `/v1/device/operations` | device | plain | not measured |
+| POST | `/v1/device/orchestrator-pairings` | device | plain | not measured |
+| POST | `/v1/device/outbox` | device | plain | open, section 5; violation [V2](#v2) |
+| GET | `/v1/device/personal-rules/{owner}` | device | plain | not measured |
+| POST | `/v1/device/platform-join` | device | plain | not measured |
+| GET | `/v1/device/platform-key` | device | plain | not measured |
+| POST | `/v1/device/platform-key/wraps` | device | plain | open, section 5 |
+| GET | `/v1/device/platform-log` | device | plain | not measured |
+| POST | `/v1/device/pr-involvement` | device | plain | not measured |
+| POST | `/v1/device/pr-links` | device | plain | not measured |
+| GET | `/v1/device/pr-links/{wg}/{epoch}/{tag}` | device | plain | not measured |
+| POST | `/v1/device/pr-outcomes` | device | plain | violation [V9](#v9) |
+| GET | `/v1/device/pr-watch` | device | plain | not measured |
+| POST | `/v1/device/pr-watch` | device | plain | open, section 5 |
+| GET | `/v1/device/pull` | device | plain | open, section 5 |
+| POST | `/v1/device/relay-grants` | device | plain | not measured |
+| POST | `/v1/device/renewal-handovers` | device | plain | open, section 5 |
+| POST | `/v1/device/renewal-handovers/confirm` | device | plain | not measured |
+| GET | `/v1/device/requests/{id}` | device | plain | not measured |
+| POST | `/v1/device/requests/{id}/picture` | device | plain | not measured |
+| POST | `/v1/device/requests/{id}/responses` | device | plain | not measured |
+| POST | `/v1/device/sessions/{session}/browser/live` | device | plain | not measured |
+| GET | `/v1/device/sessions/{session}/orchestrator` | device | plain | not measured |
+| GET | `/v1/device/state` | device | plain | violation [V1](#v1) |
+| GET | `/v1/device/subscriptions` | device | plain | not measured |
+| GET | `/v1/device/subscriptions/{id}` | device | plain | not measured |
+| PUT | `/v1/device/subscriptions/{id}` | device | plain | not measured |
+| GET | `/v1/device/tasks/{task}` | device | plain | not measured |
+| PUT | `/v1/device/tasks/{task}/modes/{mode}` | device | plain | not measured |
+| PUT | `/v1/device/tasks/{task}/modes/{mode}/driver` | device | plain | not measured |
+| PUT | `/v1/device/tasks/{task}/monitor/check` | device | plain | not measured |
+| GET | `/v1/device/tasks/{task}/monitor/check/{version}` | device | plain | not measured |
+| PUT | `/v1/device/tasks/{task}/monitor/interval` | device | plain | not measured |
+| PUT | `/v1/device/tasks/{task}/monitor/mutes/{digest}` | device | plain | not measured |
+| PUT | `/v1/device/tasks/{task}/monitor/runs/{run}` | device | plain | open, section 5 |
+| GET | `/v1/device/tasks/{task}/monitor/runs/{run}/sealed` | device | plain | not measured |
+| PUT | `/v1/device/tasks/{task}/monitor/turns/{ref}` | device | plain | not measured |
+| PUT | `/v1/device/tasks/{task}/monitor/wakes/{wake}` | device | plain | not measured |
+| PUT | `/v1/device/telegram/{owner}` | device | plain | not measured |
+| WEBSOCKET | `/v1/device/terminal/{request}` | device | websocket | open, section 5 |
+| POST | `/v1/device/vault/items/{id}/use` | device | plain | not measured |
+| WEBSOCKET | `/v1/device/vnc/{request}` | device | websocket | open, section 5 |
+| GET | `/v1/device/workgroups/{wg}/audit` | device | plain | not measured |
+| GET | `/v1/device/workgroups/{wg}/metrics` | device | plain | not measured |
+| GET | `/v1/device/workgroups/{wg}/operations` | device | plain | not measured |
+| GET | `/v1/device/workgroups/{wg}/tasks` | device | plain | not measured |
+| GET | `/v1/device/workgroups/{wg}/usage` | device | plain | not measured |
+| GET | `/v1/device/wraps` | device | plain | not measured |
+| POST | `/v1/device/wraps` | device | plain | not measured |
+| WEBSOCKET | `/v1/device/ws` | device | websocket | open, section 5 |
+| GET | `/v1/direct-messages` | browser | plain | not measured |
+| POST | `/v1/direct-messages` | browser | plain | not measured |
+| GET | `/v1/direct-messages/conversations` | browser | plain | not measured |
+| PUT | `/v1/direct-messages/read` | browser | plain | not measured |
+| GET | `/v1/direct-messages/{id}` | browser | plain | not measured |
+| POST | `/v1/events` | browser | plain | open, section 5 |
+| PUT | `/v1/github-defaults/{scope}/{scope_id}` | browser | plain | not measured |
+| DELETE | `/v1/github-identities/{id}` | browser | plain | not measured |
+| GET | `/v1/github-identities/{id}` | browser | plain | not measured |
+| PUT | `/v1/github-identities/{id}` | browser | plain | open, section 5 |
+| PUT | `/v1/github-identities/{id}/primary` | browser | plain | not measured |
+| PUT | `/v1/github-identities/{id}/workgroups` | browser | plain | not measured |
+| POST | `/v1/github/webhooks` | anon | plain | not measured |
+| GET | `/v1/health` | anon | plain | not measured |
+| GET | `/v1/health/backup` | anon | plain | not measured |
+| POST | `/v1/invites/lookup` | anon | plain | not measured |
+| DELETE | `/v1/mailboxes/{id}` | browser | plain | not measured |
+| GET | `/v1/mailboxes/{id}` | browser | plain | not measured |
+| PUT | `/v1/mailboxes/{id}` | browser | plain | open, section 5 |
+| PUT | `/v1/mailboxes/{id}/write` | browser | plain | not measured |
+| GET | `/v1/me` | browser | plain | not measured |
+| DELETE | `/v1/me/agents` | browser | plain | not measured |
+| GET | `/v1/me/agents` | browser | plain | not measured |
+| POST | `/v1/me/agents` | browser | plain | open, section 5 |
+| DELETE | `/v1/me/agents/{agent_id}` | browser | plain | not measured |
+| GET | `/v1/me/approval-passkeys` | browser | plain | not measured |
+| POST | `/v1/me/approval-passkeys/register/begin` | browser | plain | not measured |
+| POST | `/v1/me/approval-passkeys/register/finish` | browser | plain | not measured |
+| DELETE | `/v1/me/approval-passkeys/{credential_id}` | browser | plain | not measured |
+| GET | `/v1/me/attention/summary` | browser | plain | not measured |
+| GET | `/v1/me/audit` | browser | plain | not measured |
+| GET | `/v1/me/bundles/recovery` | browser | plain | not measured |
+| PUT | `/v1/me/bundles/{slot}` | browser | plain | not measured |
+| GET | `/v1/me/credentials` | browser | plain | not measured |
+| POST | `/v1/me/credentials/rotate` | browser | plain | open, section 5 |
+| DELETE | `/v1/me/credentials/{kind}` | browser | plain | not measured |
+| GET | `/v1/me/credentials/{kind}` | browser | plain | not measured |
+| PUT | `/v1/me/credentials/{kind}` | browser | plain | not measured |
+| GET | `/v1/me/devices` | browser | plain | not measured |
+| GET | `/v1/me/github-identities` | browser | plain | not measured |
+| GET | `/v1/me/host` | browser | plain | violation [V12](#v12) |
+| PUT | `/v1/me/host` | browser | plain | not measured |
+| POST | `/v1/me/host/answer` | browser | plain | not measured |
+| POST | `/v1/me/host/poll` | browser | long_poll | open, section 5 |
+| GET | `/v1/me/invitees` | browser | plain | holds [M5](#m5) |
+| GET | `/v1/me/mailboxes` | browser | plain | not measured |
+| GET | `/v1/me/model-credentials` | browser | plain | not measured |
+| DELETE | `/v1/me/model-credentials/{kind}` | browser | plain | not measured |
+| PUT | `/v1/me/model-credentials/{kind}` | browser | plain | not measured |
+| GET | `/v1/me/orchestrator` | browser | plain | violation [V5](#v5) |
+| GET | `/v1/me/personal-rules` | browser | plain | not measured |
+| GET | `/v1/me/pr-involvement` | browser | plain | holds [M1](#m1) |
+| GET | `/v1/me/push-subscriptions` | browser | plain | not measured |
+| POST | `/v1/me/push-subscriptions` | browser | plain | not measured |
+| DELETE | `/v1/me/push-subscriptions/{id}` | browser | plain | not measured |
+| GET | `/v1/me/quotas` | browser | plain | not measured |
+| POST | `/v1/me/recovery/begin` | browser | plain | not measured |
+| DELETE | `/v1/me/registration` | browser | plain | not measured |
+| PUT | `/v1/me/settings` | browser | plain | not measured |
+| GET | `/v1/me/subscriptions` | browser | plain | violation [V10](#v10) |
+| GET | `/v1/me/subscriptions/summary` | browser | plain | violation [V11](#v11) |
+| GET | `/v1/me/subscriptions/usage` | browser | plain | not measured |
+| GET | `/v1/me/subscriptions/usage/hours` | browser | plain | not measured |
+| GET | `/v1/me/tasks/counts` | browser | plain | not measured |
+| GET | `/v1/me/telegram` | browser | plain | not measured |
+| GET | `/v1/me/vault-confirmations` | browser | plain | not measured |
+| GET | `/v1/modes` | browser | plain | not measured |
+| GET | `/v1/monitoring/capacity` | browser | plain | not measured |
+| GET | `/v1/monitoring/job` | browser | plain | not measured |
+| GET | `/v1/monitoring/overview` | browser | plain | not measured |
+| GET | `/v1/monitoring/runner-hours` | browser | plain | not measured |
+| GET | `/v1/monitoring/runner-usage` | browser | plain | not measured |
+| GET | `/v1/monitoring/series` | browser | plain | not measured |
+| GET | `/v1/monitors` | browser | plain | not measured |
+| GET | `/v1/notifications` | browser | plain | not measured |
+| POST | `/v1/notifications/read` | browser | plain | not measured |
+| GET | `/v1/operations/{id}` | browser | plain | not measured |
+| POST | `/v1/orgs` | browser | plain | open, section 5 |
+| GET | `/v1/orgs/{org}` | browser | plain | not measured |
+| DELETE | `/v1/orgs/{org}/agent-profiles/{name}` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/agent-profiles/{name}` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/attention` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/attention/summary` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/audit` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/audit/verify` | browser | plain | holds [M2](#m2) |
+| GET | `/v1/orgs/{org}/billing` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/boards/{board}/archive` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/lanes` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/boards/{board}/unarchive` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/catch-up` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/costs` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/costs/people/{user}` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/costs/value` | browser | plain | holds [M4](#m4) |
+| GET | `/v1/orgs/{org}/costs/value/settings` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/costs/value/settings` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/devices` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/invites` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/invites` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/invites/{id}/revoke` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/issue-types` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/issue-types/{type_id}` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/issue-types/{type_id}/archive` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/issue-types/{type_id}/unarchive` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/log` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/log` | browser | plain | open, section 5 |
+| GET | `/v1/orgs/{org}/main-agents` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/market-prices` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/milestones` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/milestones` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/milestones/{milestone}` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/milestones/{milestone}` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/milestones/{milestone}/cancel` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/milestones/{milestone}/items` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/milestones/{milestone}/items/{item}/done` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/milestones/{milestone}/items/{item}/end` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/milestones/{milestone}/prs` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/milestones/{milestone}/prs/{link}/end` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/milestones/{milestone}/tasks` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/models` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/people/agents` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/pulls` | browser | plain | partly measured [P2](#p2) |
+| GET | `/v1/orgs/{org}/pulls/auto-fix` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/pulls/changes` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/pulls/ignores/{id}/remove` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
+| GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/quotas` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/repo-overview` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/repo-watches` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/repo-watches` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/repo-watches/{id}/remove` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/resolutions` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/resolutions/{resolution}` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/resolutions/{resolution}/archive` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/resolutions/{resolution}/unarchive` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/session-starts` | browser | plain | holds [M6](#m6) |
+| GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/tasks/counts` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/topics/work` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/topics/{topic}/boards` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/topics/{topic}/keys/start` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/topics/{topic}/keys/{number}` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/topics/{topic}/types` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/topics/{topic}/types` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/topics/{topic}/work` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/topics/{topic}/workflow` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/usage/hours` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/workflows` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/workflows/{workflow}` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/workflows/{workflow}` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/workflows/{workflow}/archive` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/workflows/{workflow}/unarchive` | browser | plain | not measured |
+| POST | `/v1/passkeys/login/begin` | anon | plain | not measured |
+| POST | `/v1/passkeys/login/finish` | anon | plain | not measured |
+| POST | `/v1/passkeys/register/begin` | anon_or_browser | plain | not measured |
+| POST | `/v1/passkeys/register/finish` | anon_or_browser | plain | not measured |
+| DELETE | `/v1/passkeys/{credential_id}` | browser | plain | not measured |
+| DELETE | `/v1/personal-rules/{id}` | browser | plain | not measured |
+| GET | `/v1/personal-rules/{id}` | browser | plain | not measured |
+| PUT | `/v1/personal-rules/{id}` | browser | plain | open, section 5 |
+| GET | `/v1/platform/central` | root | plain | not measured |
+| POST | `/v1/platform/central` | root | plain | not measured |
+| GET | `/v1/platform/central-secrets` | root | plain | not measured |
+| POST | `/v1/platform/central-secrets` | root | plain | not measured |
+| PUT | `/v1/platform/devices/{device}/pause` | browser | plain | not measured |
+| POST | `/v1/platform/devices/{device}/retire` | browser | plain | not measured |
+| PUT | `/v1/platform/devices/{device}/vm-class` | browser | plain | not measured |
+| GET | `/v1/platform/enrollments` | root | plain | not measured |
+| GET | `/v1/platform/fleet` | browser | plain | not measured |
+| GET | `/v1/platform/github-budgets` | browser | plain | not measured |
+| GET | `/v1/platform/github-hooks` | browser | plain | not measured |
+| POST | `/v1/platform/github-hooks` | browser | plain | not measured |
+| POST | `/v1/platform/github-hooks/{id}/retire` | browser | plain | not measured |
+| GET | `/v1/platform/invites` | browser | plain | not measured |
+| POST | `/v1/platform/invites` | browser | plain | not measured |
+| POST | `/v1/platform/invites/{id}/revoke` | browser | plain | not measured |
+| GET | `/v1/platform/key` | root | plain | not measured |
+| POST | `/v1/platform/key` | root | plain | open, section 5 |
+| GET | `/v1/platform/log` | browser | plain | not measured |
+| POST | `/v1/platform/log` | root | plain | holds [M3](#m3) |
+| PUT | `/v1/platform/support/{user}` | root | plain | not measured |
+| GET | `/v1/platform/ui-health` | browser | plain | not measured |
+| GET | `/v1/platform/users/{user}` | root | plain | not measured |
+| GET | `/v1/platform/waiting` | root | plain | not measured |
+| GET | `/v1/public/vm-offers` | anon | plain | not measured |
+| GET | `/v1/push/key` | browser | plain | not measured |
+| POST | `/v1/recovery/begin` | anon | plain | not measured |
+| POST | `/v1/recovery/finish` | anon | plain | not measured |
+| GET | `/v1/scopes/{scope_id}/events` | browser | plain | open, section 5 |
+| GET | `/v1/scopes/{scope_id}/removed-events` | browser | plain | not measured |
+| POST | `/v1/session/end` | browser | plain | not measured |
+| POST | `/v1/session/renew` | browser | plain | not measured |
+| GET | `/v1/sessions/{session}` | browser | plain | violation [V4](#v4) |
+| POST | `/v1/sessions/{session}/control` | browser | plain | not measured |
+| GET | `/v1/sessions/{session}/orchestrator` | browser | plain | not measured |
+| POST | `/v1/sessions/{session}/orchestrator` | browser | plain | not measured |
+| WEBSOCKET | `/v1/sessions/{session}/terminal/{request}` | browser | websocket | open, section 5 |
+| GET | `/v1/stream` | browser | stream | open, section 5 |
+| DELETE | `/v1/subscriptions/{id}` | browser | plain | not measured |
+| GET | `/v1/subscriptions/{id}` | browser | plain | not measured |
+| PUT | `/v1/subscriptions/{id}` | browser | plain | open, section 5 |
+| GET | `/v1/subscriptions/{id}/limits` | browser | plain | not measured |
+| GET | `/v1/support/releases` | browser | plain | not measured |
+| POST | `/v1/tasks` | browser | plain | violation [V7](#v7) |
+| POST | `/v1/tasks/rank` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/agent-profile` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/charges` | browser | plain | not measured |
+| POST | `/v1/tasks/{task}/close` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/consumption` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/contexts` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/fields` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/github-identity` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/glance` | browser | plain | partly measured [P2](#p2) |
+| PUT | `/v1/tasks/{task}/handling` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/links` | browser | plain | not measured |
+| POST | `/v1/tasks/{task}/links` | browser | plain | not measured |
+| DELETE | `/v1/tasks/{task}/links/{link}` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/logs/{object}` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/logs/{object}/chunks/{index}` | browser | plain | open, section 5 |
+| POST | `/v1/tasks/{task}/mentions` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/model` | browser | plain | not measured |
+| POST | `/v1/tasks/{task}/model-consent` | browser | plain | not measured |
+| DELETE | `/v1/tasks/{task}/modes/{mode}` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/modes/{mode}` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/monitor` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/monitor` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/operations` | browser | plain | not measured |
+| DELETE | `/v1/tasks/{task}/pin` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/pin` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/placement` | browser | plain | not measured |
+| POST | `/v1/tasks/{task}/prompts` | browser | plain | violation [V6](#v6) |
+| POST | `/v1/tasks/{task}/prompts/{event}/withdraw` | browser | plain | violation [V8](#v8) |
+| GET | `/v1/tasks/{task}/queue` | browser | plain | violation [V3](#v3) |
+| GET | `/v1/tasks/{task}/transitions` | browser | plain | not measured |
+| DELETE | `/v1/tasks/{task}/watch` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/watch` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/watchers` | browser | plain | not measured |
+| POST | `/v1/tasks/{task}/watchers` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/worklogs` | browser | plain | not measured |
+| POST | `/v1/tasks/{task}/worklogs` | browser | plain | not measured |
+| POST | `/v1/tasks/{task}/worklogs/{worklog}/void` | browser | plain | not measured |
+| POST | `/v1/telemetry/ui` | anon | plain | not measured |
+| GET | `/v1/users/lookup` | browser | plain | not measured |
+| GET | `/v1/users/{user}/identity` | browser | plain | not measured |
+| GET | `/v1/vault/items` | browser | plain | not measured |
+| GET | `/v1/vault/items/{id}` | browser | plain | not measured |
+| PUT | `/v1/vault/items/{id}` | browser | plain | open, section 5 |
+| PUT | `/v1/vault/items/{id}/confirmations/{operation}` | browser | plain | not measured |
+| PUT | `/v1/vault/items/{id}/policy` | browser | plain | not measured |
+| POST | `/v1/vault/items/{id}/revoke` | browser | plain | not measured |
+| PUT | `/v1/vault/items/{id}/send` | browser | plain | not measured |
+| PUT | `/v1/vault/items/{id}/vm` | browser | plain | not measured |
+| PUT | `/v1/vault/items/{id}/vm/sessions/{session}` | browser | plain | not measured |
+| WEBSOCKET | `/v1/vnc/{request}` | browser | websocket | open, section 5 |
+| GET | `/v1/whiteboards` | browser | plain | not measured |
+| GET | `/v1/whiteboards/{entry}/history` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}` | browser | plain | not measured |
+| PUT | `/v1/workgroups/{wg}/agent-default` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/agent-profiles` | browser | plain | not measured |
+| DELETE | `/v1/workgroups/{wg}/agent-profiles/{name}` | browser | plain | not measured |
+| PUT | `/v1/workgroups/{wg}/agent-profiles/{name}` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | browser | plain | open, section 5 |
+| PUT | `/v1/workgroups/{wg}/attachments/{object}/chunks/{index}` | browser | plain | open, section 5 |
+| POST | `/v1/workgroups/{wg}/attachments/{object}/commit` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/auto-merge` | browser | plain | not measured |
+| PUT | `/v1/workgroups/{wg}/auto-merge` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/charges` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/device-candidates` | browser | plain | not measured |
+| PUT | `/v1/workgroups/{wg}/host` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/logs` | browser | plain | not measured |
+| PUT | `/v1/workgroups/{wg}/logs` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/mac-booking` | browser | plain | not measured |
+| POST | `/v1/workgroups/{wg}/mac-booking` | browser | plain | not measured |
+| POST | `/v1/workgroups/{wg}/mac-booking/end` | browser | plain | not measured |
+| PUT | `/v1/workgroups/{wg}/mac-booking/holder` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
+| PUT | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
+| POST | `/v1/workgroups/{wg}/pr-involvement` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/pr-links` | browser | plain | partly measured [P1](#p1) |
+| POST | `/v1/workgroups/{wg}/pr-links` | browser | plain | not measured |
+| DELETE | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | browser | plain | not measured |
+| PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` | browser | plain | not measured |
+| PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/tasks` | browser | plain | holds [M7](#m7) |
+| POST | `/v1/workgroups/{wg}/vms/{vm}/switch` | browser | plain | not measured |
+| GET | `/v1/wraps` | browser | plain | not measured |
+| POST | `/v1/wraps` | browser | plain | open, section 5 |
+| GET | `/{rest:path}` | anon | plain | open, section 5 |
