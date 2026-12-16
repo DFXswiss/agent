@@ -69,8 +69,9 @@ also after a restart. Like `github.merge` on a base with migration series (ADR-8
 request's base and takes `github.merge`'s lock of the repository and base (`merge.serialised`, `merge.lock_key`), so
 no `github.merge` of this device and no other attempt passes its checks against the same tip; under the lock it reads
 the pull request again, and only when it is open, at exactly the head the hub ordered (`Attempt.head_sha`), on the
-locked base and mergeable without a conflict (`still`), and the merge account is neither its author nor the author or
-committer of a commit of it (`duties_hold`, decision D4; else `refused` `rights_denied`), does it run `github.merge`'s
+locked base and mergeable without a conflict (`still`), and the merge account is neither its author, nor the poster of
+the Review 1 or Review 2 comment the guard counts for that head, nor the author or committer of a commit of it
+(`duties_hold`, decision D4: the merger is no reviewer; else `refused` `rights_denied`), does it run `github.merge`'s
 own checks (`merge_checks`): `merge._decide` with the merger as no
 session - open and not a draft, exactly the head, the workgroup's protected branches, merge criteria and separate
 duties, agent CI's merge gate, the text rule, the A38 review rule of the head (`review_rule.refusal`, ADR-1153) and
@@ -704,11 +705,36 @@ def still(pull: Mapping[str, Any], attempt: Attempt, base_ref: str) -> bool:
     return pull.get("mergeable") is True and pull.get("mergeable_state") == "clean"
 
 
-async def duties_hold(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> bool:
+def poster(comment: Mapping[str, Any]) -> int | None:
+    """The GitHub user ID of a comment's poster; None when it names none in its form."""
+    user = comment.get("user")
+    ident = user.get("id") if isinstance(user, dict) else None
+    return ident if type(ident) is int else None
+
+
+def people_of(author_id: object, comments: Iterable[Mapping[str, Any] | None]) -> frozenset[int] | None:
+    """The author and the posters of the counted review comments (`comments`, None for a run without one); None when one
+    of them names no user."""
+    if type(author_id) is not int:
+        return None
+    found = {author_id}
+    for comment in comments:
+        if comment is None:
+            continue
+        ident = poster(comment)
+        if ident is None:
+            return None
+        found.add(ident)
+    return frozenset(found)
+
+
+async def duties_hold(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any], head: str) -> bool:
     """Decision D4 under the lock (ADR-695 section 10, decision A of ADR-1316 P5): the merge account's own GitHub user
-    (`FactsApi.resolve_own_user`, in a worker thread) is neither the pull request's author nor the author or committer
-    of any of its commits (`duties_apart`). `merge._decide` does not check it - it judges the workgroup's criteria and
-    separate duties of sessions -, so the attempt reads exactly this: the pull request's commits and the merger's own
+    (`FactsApi.resolve_own_user`, in a worker thread) is none of the people of the head - the pull request's author,
+    the posters of the Review 1 and Review 2 comments the guard counts for `head` (`people_of`, the guard's selection
+    of `review_rule.facts`: the merger is no reviewer) - and neither the author nor the committer of any of its commits
+    (`duties_apart`). `merge._decide` does not check it - it judges the workgroup's criteria and separate duties of
+    sessions -, so the attempt reads exactly this: the pull request's review comments and commits and the merger's own
     user, never a fact the device reports. False when one of them does not read, or the list may be cut (fail
     closed)."""
     api = FactsApi(client, asyncio.get_running_loop())
@@ -717,8 +743,11 @@ async def duties_hold(client: GitHubClient, repo: str, number: int, pull: Mappin
     except Exception:  # the guard's own error or a failed read: no merger is known, nothing merges
         return False
     user = pull.get("user")
-    author = user.get("id") if isinstance(user, dict) else None
-    if type(author) is not int or author == merger:
+    reviews = await review_rule.facts(client, repo, number, head, review_rule.Requirement())
+    if review_rule.UNREAD in (reviews.review1, reviews.review2):
+        return False  # the counted review comments do not read: their posters are unknown
+    people = people_of(user.get("id") if isinstance(user, dict) else None, (reviews.first, reviews.second))
+    if people is None or merger in people:
         return False
     listed = [ops.obj(item) for item in await client.items(f"/repos/{repo}/pulls/{number}/commits")]
     return len(listed) < MAX_COMMITS and duties_apart(merger, listed)
@@ -738,9 +767,9 @@ async def _carried(env: SessionEnv, target: Target, order: Order, attempt: Attem
                 pull = ops.obj((await client.request("GET", path)).data)
                 if not still(pull, attempt, base_ref):
                     return OUTDATED, None
-                if not await duties_hold(client, target.repo, target.number, pull):
-                    # the merger is the author or a committer of the change: refused loudly with its code, which the
-                    # hub names to the session (`tell`), never a silent hold
+                if not await duties_hold(client, target.repo, target.number, pull, attempt.head_sha):
+                    # the merger is the author, a counted reviewer or a committer of the change: refused loudly with
+                    # its code, which the hub names to the session (`tell`), never a silent hold
                     return REFUSED, "rights_denied"
                 refused = await merge_checks(
                     env, client, settings, target=target, head=attempt.head_sha, base_ref=base_ref

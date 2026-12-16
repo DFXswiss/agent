@@ -4563,44 +4563,29 @@ more); a refusal (an older hub without the route) or an unreachable hub changes 
 The wipe of a closed task
 waits while one of its attempt rows is not reported, unless the device recorded the task `gone` (§6.8, gate
 `auto_merge`).
-Its report item carries `auto_merge
-{facts, attempt}`.
-The round's facts reads are the type of work `auto_merge` (`automerge.KIND`, set by `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: background work, held below the background floor and counted as its own consumer.
+Its report item carries `auto_merge {attempt}`: the device reads no facts (ADR-1316 P5).
+The hub builds the facts of a candidate's head itself (`agent_hub.automerge.hubfacts`, with its reader's read-only App,
+kept in `hub.core_pull_facts`) and decides on them only while they are fresh (03-api.md, `POST /v1/device/pr-watch`).
+The round's reads of a link (an outcome settled from the pull request, the dispatch, the Ready marking) are the type of work `auto_merge` (`automerge.KIND`, set by `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: background work, held below the background floor and counted as its own consumer.
 An attempt (`carry_out`) is the type of work `auto_merge_attempt` (`automerge.ATTEMPT_KIND`) without a session: its reads under `github.merge`'s lock and the merge call are in the read lane, and as one of `quota.UNFRESH_KINDS` each of its reads asks GitHub.
-The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
-an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
-the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
-(`none`, `held`, `pending`, `unavailable`); the base against `auto_merge.bases` of the trusted `.github/pr-guard.json`
-on the default branch (default `develop`), the hub's `release_bases`, the default branch, `a38.exclude` and the bases of
-the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts - for a repository in `a38.guard_removed` of the
-shipped approval policy instead the gate's verdict, the newest check run `agent/approval` on the head from the App
-`check_app_id` (ADR-871, second addendum of 2026-12-11);
-the newest second-run review comment the guard counts on the head (`clean` only when its block names exactly the head
-and reports the integer defects 0, else `defects` or `missing`, also for an opener in `one_review_authors` without a
-second run), and with `finished` the first run the same way (`review1`); the checks of the head and of GitHub's merge
-commit, `success` only when every one ran and concluded `success` (skipped, neutral and cancelled are `failure`; left
-out are only the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows`, matched by check suite
-whatever their conclusion, for a run without a check suite the cancellers' skipped `nothing to run` job, and the
-unexpanded matrix placeholder; a head with nothing but such runs and the verdicts is `none`; workflow runs that do not
-read keep `failure`; ADR-695 addendum of 2026-12-15);
-`agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
-`clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
-merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
-list GitHub cuts counts as protected); the approvals of the head; the named checks; the head commit's time.
-Since ADR-1153 the fact `review2` is `clean` only with the model the approval policy names for the base (`review2_model`), and `missing` instead of `waived` for an opener in `one_review_authors` without a second run: that list waives no Review 2 for a merge.
-Only flags,
-state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
-04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch).
-A fact that cannot be read is
-its failing value; a pull request, trusted file or head that cannot be read, a head that moved while the facts were
-read, or an `auto_merge` that misses a field or names no merge account (ADR-820 §4) is `facts` null; the oldest
-outcome the hub has not taken is reported also then.
-An `attempt` the assignment or the answer of
-a report orders is carried out once per ID (`runner.auto_merge_attempt`, written before anything else, so a restart
-never repeats it): the facts are read again right before the merge call, and only with the same `head_key` and
-`facts_key` does the device call `PUT …/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`; `405` is
-`refused` `rights_denied`, `409` `refused` `merge_outdated`, another failure `refused` `upstream_error`
-(`github_not_connected` without the merge account), otherwise the attempt is `outdated` and nothing is called.
+An `auto_merge` that misses a field or names no merge account (ADR-820 §4) is no order; the oldest outcome the hub has
+not taken is reported also then.
+An `attempt` the assignment or the answer of a report orders (`{id, head_key, facts_key, merge_method, head_sha}`, and
+`change_class` for a classed link) is carried out once per ID (`runner.auto_merge_attempt`, written before anything
+else with the ordered head, so a restart never repeats it), with the merge account the hub names (`identity_id`, an
+organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
+the owner still writes in the workgroup.
+The device reads the pull request's base and takes `github.merge`'s lock of the repository and base; under the lock it
+reads the pull request again (`still`: open, at exactly `head_sha`, on the locked base, mergeable without a conflict),
+then decision D4 (`duties_hold`): the merge account is none of the people of the head - its author, the posters of the
+Review 1 and Review 2 comments the guard counts for that head (the merger is no reviewer), the authors and committers
+of its commits; a breach, or one of them that does not read, is `refused` `rights_denied`.
+Then `github.merge`'s own checks (the workgroup's protected branches, merge criteria and separate duties of ADR-094 for
+the merge account, agent CI's merge gate, the text rule, the A38 review rule and the light checks of the head, the
+migration check against the current tip of the base); only then does the device call `PUT …/pulls/{n}/merge` with
+`sha` = `head_sha` and the ordered `merge_method`; `405` is `refused` `rights_denied`, `409` `refused`
+`merge_outdated`, another failure `refused` `upstream_error` (`github_not_connected` without the merge account); a pull
+request that changed is `outdated` and nothing is called.
 The
 outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
 longer awaits the attempt; an attempt the daemon stopped in during the merge call is settled by the pull request

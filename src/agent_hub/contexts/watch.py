@@ -946,7 +946,7 @@ def report(
     # the hub's kept facts and the reasons without facts of every candidate at once (two statements per report,
     # ADR-1191), not two per link
     prefetched = automerge.prefetch(
-        connection, [(item.wg_id, item.epoch, item.tag) for item in items if item.auto_merge is not None]
+        connection, [(item.wg_id, item.epoch, item.tag) for item in items if item.auto_merge is not None], now
     )
     answers: list[dict[str, Any]] = []
     audited = False

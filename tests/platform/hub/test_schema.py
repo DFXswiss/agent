@@ -1290,10 +1290,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("head_sha", T),
         ("base_ref", T),
         ("facts", J),
-        ("lists", J),
+        ("checks_read", BOOL),
+        ("merge_sha", T),
         ("failure", T),
         ("built_at", TS),
-        ("pull_read_at", TS),
+        ("source_read_at", TS),
     ],
     "core_repo": [
         ("id", U),
@@ -1381,6 +1382,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("written_by", T),
         ("delivery_seq", BI),
         ("claimed", BOOL),
+        # the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
+        ("changed_at", TS),
     ],
     "core_check": [
         ("id", U),
@@ -2978,9 +2981,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # migration 20261212090949_hold_subjects), and the guard that keeps a retired device retired (ADR-1006, migration
     # 20261212091414_device_retirement), and the hierarchy and keys of tasks (ADR-906 section 2, migration
     # 20261212172315_issue_types: the level of a type, the guard of a tree, the topic of a sub-task, the next key), and
-    # the claim of a core pull request by its links (ADR-1137 section 7, migration 20261214231556_core_pull_claimed)
+    # the claim of a core pull request by its links (ADR-1137 section 7, migration 20261214231556_core_pull_claimed),
+    # and the time of a core pull request's newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
     assert functions == sorted(
         [
+            ("core_pull_changed",),
+            ("core_pull_changed_by",),
             ("core_pull_claimed",),
             ("core_pull_claimed_now",),
             ("device_presence_kept",),
@@ -3816,6 +3822,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "device_retired_final",
         "core_pull_claimed",
         "core_pull_claimed_now",
+        "core_pull_changed",
+        "core_pull_changed_by",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

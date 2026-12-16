@@ -143,7 +143,9 @@ def test_a_spent_budget_of_the_hubs_reader_is_read_throttled_with_its_reset(chec
 
 def test_a_failed_read_of_the_hubs_reader_is_read_failed_with_githubs_error(checkpoints: Checkpoints) -> None:
     """A 5xx of GitHub on the reader's newest read: `read_failed` with the source, GitHub's code, status and message
-    and the budget then; facts that arrive afterwards decide as always and drop the detail."""
+    and the budget then - also beside kept facts of the head, which are not decided on while the reader cannot read
+    (`hubfacts.fresh`, Review 1 of #1325); once a reconciliation succeeded they decide as always and drop the
+    detail."""
     task, session, _identity = ready(checkpoints)
     repo = core(checkpoints, task, session)
     fail(checkpoints, repo, pulls.Failure("unavailable", 502, "Server Error", 4200, RESET))
@@ -159,9 +161,31 @@ def test_a_failed_read_of_the_hubs_reader_is_read_failed_with_githubs_error(chec
     }
     assert read_rows(checkpoints)[0]["read_source"] == "hub"
     assert "read_message" not in read_rows(checkpoints)[0]  # GitHub's words stay out of the audit
+    assert decided(checkpoints, merge_item(facts(guard="pending"))) == waiting("read_failed")
+    # a reconciliation of the repository succeeded (`pulls.write_repo` clears the failed read)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_repo SET read_failure = NULL, read_failure_status = NULL, read_failure_words = NULL,"
+        " read_failure_at = NULL, read_failure_remaining = NULL, read_failure_reset_at = NULL"
+    )
     assert decided(checkpoints, merge_item(facts(guard="pending"))) == waiting("guard")
     assert "detail" not in shown(checkpoints)  # absent with every other reason (contracts/changes/ADR-695.md)
     assert checkpoints.outbox.desk.rows("SELECT reason, reason_detail FROM hub.auto_merge_state") == [("guard", None)]
+
+
+def test_a_stored_detail_of_the_devices_read_is_served_until_decided_again(checkpoints: Checkpoints) -> None:
+    """Review 1 of #1325, defect 6: a hub of #1319 stored `read_failed` with `source` `device` (the device's failed
+    read of the facts); the rows are kept (E-66) and served as stored - the contract keeps `device` for them -, and the
+    next decision names the hub's own reason."""
+    task, session, _identity = ready(checkpoints)
+    core(checkpoints, task, session)
+    assert decided(checkpoints, merge_item(None)) == waiting("not_read_yet")
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.auto_merge_state SET reason = 'read_failed', reason_detail = '{\"source\": \"device\"}'"
+    )
+    found = shown(checkpoints)
+    assert (found["reason"], found["detail"]) == ("read_failed", {"source": "device"})
+    assert decided(checkpoints, merge_item(None)) == waiting("not_read_yet")
+    assert shown(checkpoints)["detail"] == {}
 
 
 @pytest.mark.parametrize(
@@ -208,7 +232,7 @@ def test_a_pull_request_the_reader_has_not_read_yet_is_not_read_yet(checkpoints:
     assert shown(checkpoints)["detail"] == {}
     # the hub's build of the facts failed: `read_failed` with the build's code (`hubfacts.keep`)
     desk.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, failure, built_at, pull_read_at)"
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, failure, built_at, source_read_at)"
         " SELECT id, 7, org_id, 'config_invalid', now(), now() FROM hub.core_repo"
     )
     [failed] = full(checkpoints, merge_item(None))

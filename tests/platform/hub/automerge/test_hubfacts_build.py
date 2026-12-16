@@ -72,8 +72,10 @@ def pull(**change: Any) -> dict[str, Any]:
     return found
 
 
-def run_(name: str, conclusion: str = "success", suite: int | None = 1, status: str = "completed") -> dict[str, Any]:
-    return {"name": name, "status": status, "conclusion": conclusion, "check_suite": {"id": suite}}
+def run_(
+    name: str, conclusion: str = "success", suite: int | None = 1, status: str = "completed", ident: int = 11
+) -> dict[str, Any]:
+    return {"id": ident, "name": name, "status": status, "conclusion": conclusion, "check_suite": {"id": suite}}
 
 
 def world() -> Answers:
@@ -231,9 +233,11 @@ def test_the_facts_of_a_finished_head(rules: Rules) -> None:
     built = build(world())
     assert (built.head_sha, built.base_ref) == (HEAD, "develop")
     assert built.facts == EXPECTED
-    assert built.lists["read"] is True
-    assert [run["name"] for run in built.lists["runs"]] == ["check", "lint"]
-    assert built.lists["runs"][1]["suite"] is None
+    # the head's checks are the reader's rows; only the merge commit's are kept by the build (E-67)
+    assert built.checked == hubfacts.Checked(
+        True,
+        (MERGE, [{"name": "lint", "status": "completed", "conclusion": "success", "suite": None, "id": 11}], []),
+    )
 
 
 def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
@@ -262,7 +266,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "merge_methods": [],
         "red_checks": True,
     } | {"migrations": "failure"}
-    assert built.lists == {"read": False, "runs": [], "statuses": []}
+    assert built.checked == hubfacts.Checked(False, None)
 
 
 def test_the_budget_is_never_a_failing_value(rules: Rules) -> None:
@@ -369,16 +373,32 @@ def test_lists_out_of_form_or_cut_do_not_read(rules: Rules, answers: dict[str, A
     for name, value in answers.items():
         read.answers[f"/repos/{REPO}/commits/{HEAD}/{name}"] = value
     built = build(read)
-    assert built.lists["read"] is readable
-    if readable:
-        assert built.lists["runs"][0]["name"] == "check"  # an empty name is read as GitHub's default
+    assert built.checked.read is readable
+
+
+def test_an_empty_name_is_githubs_default_and_a_long_one_is_cut_to_the_row(rules: Rules) -> None:
+    read = world()
+    long = "é" * hubfacts.NAME_LENGTH
+    read.answers[f"/repos/{REPO}/commits/{MERGE}/check-runs"] = {
+        "check_runs": [{"id": 3, "name": "", "status": "completed", "conclusion": "success"}, run_(long, ident=0)]
+    }
+    read.answers[f"/repos/{REPO}/commits/{MERGE}/status"] = {
+        "statuses": [{"id": 4, "context": "", "state": "success"}],
+        "total_count": 1,
+    }
+    merged = build(read).checked.merge
+    assert merged is not None
+    sha, runs, statuses = merged
+    assert (sha, runs[0]["name"], runs[0]["id"], statuses[0]["context"]) == (MERGE, "check", 3, "default")
+    assert len(runs[1]["name"].encode()) <= hubfacts.NAME_LENGTH
+    assert runs[1]["id"] is None
 
 
 def test_a_head_without_merge_commit_and_a_cut_file_list(rules: Rules) -> None:
     read = world()
     read.pulls = [pull(merge_commit_sha=None, changed_files=5)]
     built = build(read)
-    assert [run["name"] for run in built.lists["runs"]] == ["check"]
+    assert built.checked == hubfacts.Checked(True, None)  # the head is its own: nothing to keep beside the reader's
     assert built.facts["protected"] is True  # fewer files than GitHub counts: the list may be cut
 
 

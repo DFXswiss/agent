@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import automerge, merge, watch
+from agent_runner.github import automerge, merge, review_rule, watch
 from agent_runner.github.ops import READ_CONTENTS
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -168,6 +168,11 @@ class World:
         async def migration_refusal(*_args: Any, **_kwargs: Any) -> None:
             return None  # `github.merge`'s migration check passes (proved in `merge`'s own tests)
 
+        async def facts(*_args: Any, **_kwargs: Any) -> review_rule.Reviews:
+            # the counted review comments of the head, posted by others (decision D4, `automerge.duties_hold`; proved in
+            # `test_automerge.py`)
+            return review_rule.Reviews("ok", "clean", {"user": {"id": 41}}, {"user": {"id": 42}})
+
         @asynccontextmanager
         async def merger_client(
             env: Any, target: automerge.Target, ordered: automerge.Order, op_type: str, reads: tuple[str, ...] = ()
@@ -177,6 +182,7 @@ class World:
 
         monkeypatch.setattr(automerge, "merger_client", merger_client)
         monkeypatch.setattr(merge, "migration_refusal", migration_refusal)
+        monkeypatch.setattr(review_rule, "facts", facts)
 
 
 async def candidate(r: R10, hub: Hub, sid: str, raw: Any = None) -> str:

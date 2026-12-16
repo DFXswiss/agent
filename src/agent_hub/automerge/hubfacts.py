@@ -13,21 +13,31 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the device's attempt checks under
   the merge lock right before the merge call (`merge_checks`: the workgroup's protected branches, merge criteria and
   separate duties are sealed for the hub; ADR-1316 decision A), and the facts of a link (`named_checks`, the head and
-  facts keys), which the decision takes from the kept lists (`facts_of`).
-- **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, the lists of
-  check runs and statuses of the head and the merge commit (for a link's named checks), the time of the build and
-  the reader's read of the pull request it was built after (`pull_read_at`), or the failure that left no facts.
+  facts keys), which the decision takes from the kept row and `hub.core_check` (`facts_of`).
+- **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
+  check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
+  time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
+  failure that left no facts. The check runs and statuses are kept once (E-67): the head's are the reader's
+  `hub.core_check` rows, the merge commit's are written there as rows of its SHA by the build (`_merge_checks`); a
+  link's named checks are computed from those rows when it is decided (`named_checks`).
 - **Due** (`due`): an open pull request of a listed core repository that a link of an open task names (an involvement
   row with a task link of `hub.core_pull_task`, ADR-1137 section 6) and that is not set `off`, when it has no row yet,
-  its head moved, the reader wrote it again since the build (a webhook delivery or the reconciliation changed it:
-  `core_pull.read_at` after `pull_read_at`), or the build is older than `MAX_AGE_S` (GitHub's merge commit and the
-  workflow runs, which the reader does not follow; mostly `304`s) - never on every pass. The reader builds at most
-  `PER_PASS` of them in each pass, after its own reads (`agent_hub.pulls.reader`), on its loop and budget.
-- **Decided on** (`facts_of`): the `conditions.Facts` of a link of a core repository for the decision, from the row of
-  its pull request's current head (`hub.core_pull.head_sha`); None without one - the decision then names why
-  (`agent_hub.automerge.reads`). The head key is the hub's own (`head_key`: the repository, the number and the head
-  SHA hashed), the facts key the hash of the facts it decided on (`facts_key`); orders carry the head SHA in the clear
-  as well (ADR-1137 section 8: the hub sees the core repositories' pull requests in the clear).
+  its head moved, the reader recorded a change since the build (`hub.core_pull.changed_at` - a change of the pull
+  request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
+  webhook delivery - after `source_read_at`; a reconciliation that changes nothing is none), or the build is older than
+  `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
+  every pass. The reader builds at most `PER_PASS` of them in each pass, after its own reads
+  (`agent_hub.pulls.reader`), on its loop and budget.
+- **Decided on** (`kept_many`, `facts_of`): the `conditions.Facts` of a link of a core repository for the decision,
+  from the row of its pull request only while it is `fresh`: built for exactly the current head
+  (`hub.core_pull.head_sha`) without a failure since, at most `MAX_AGE_S` ago, after the reader's newest change of the
+  pull request (`changed_at` not after `source_read_at`: a review that requests changes, a red check or a red guard
+  written after the build's read makes the facts stale until the next build), and while the reader reads the
+  repository (not throttled, no read error, no failed read but GitHub's rate limit). Else none - the decision then
+  names why (`agent_hub.automerge.reads`: the reader's state first, then the build's failure, else `not_read_yet`), and
+  nothing is ordered. The head key is the hub's own (`head_key`: the repository, the number and the head SHA hashed),
+  the facts key the hash of the facts it decided on (`facts_key`); orders carry the head SHA in the clear as well
+  (ADR-1137 section 8: the hub sees the core repositories' pull requests in the clear).
 """
 
 from __future__ import annotations
@@ -53,11 +63,16 @@ from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.sync import new_id
 
 Connection = psycopg.Connection[Any]
 PAGE = 100
 MAX_AGE_S = 600
-"""A kept build older than this is read again (module docstring, "Due"); mostly answered `304`."""
+"""Kept facts older than this are not decided on (module docstring, "Decided on"): GitHub's merge commit and the
+workflow runs, which the reader does not follow, may have changed since."""
+REBUILD_S = 300
+"""A kept build older than this is read again (module docstring, "Due"; mostly answered `304`), well before
+`MAX_AGE_S`, so a link whose pull request does not change keeps fresh facts."""
 PER_PASS = 5
 """The pull requests the reader builds facts of in one pass at most."""
 FILE_PAGES = 30
@@ -145,13 +160,24 @@ def _swallow(error: GitHubAppError) -> None:
 
 
 @dataclass(frozen=True)
+class Checked:
+    """What a link's named checks need of a build (module docstring, "Kept"): whether the check runs and statuses of
+    the head and of GitHub's merge commit read, and the merge commit's SHA with its runs and statuses (None when the
+    head is its own merge commit or the merge commit's did not read), kept once as `hub.core_check` rows of that SHA
+    (E-67) - the head's own are the reader's rows."""
+
+    read: bool
+    merge: tuple[str, list[dict[str, Any]], list[dict[str, Any]]] | None = None
+
+
+@dataclass(frozen=True)
 class Built:
     """The facts of one head (module docstring, "Build")."""
 
     head_sha: str
     base_ref: str
     facts: dict[str, Any]
-    lists: dict[str, Any]
+    checked: Checked
 
 
 def _rules() -> Any:
@@ -183,6 +209,17 @@ def _word(value: object) -> str:
     return value
 
 
+def _name(value: object, absent: str) -> str:
+    """A check's name as `hub.core_check.name` keeps it: at most `NAME_LENGTH` bytes of UTF-8, `absent` for none."""
+    text = str(value).encode()[:NAME_LENGTH].decode(errors="ignore").replace("\x00", "")
+    return text or absent
+
+
+def _github_id(value: object) -> int | None:
+    """GitHub's ID of a check run or status as `hub.core_check.github_id` keeps it; None out of form."""
+    return value if type(value) is int and 0 < value < 2**63 else None
+
+
 async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
     """The check runs (with their check suite) and statuses of a commit as `merge.checks_of(suites=True)` reads them;
     None when they read only in part or not at all (`automerge._lists`)."""
@@ -202,10 +239,11 @@ async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, An
             suite = _obj(run.get("check_suite")).get("id") if isinstance(run.get("check_suite"), dict) else None
             runs.append(
                 {
-                    "name": str(run.get("name"))[:NAME_LENGTH] or "check",
+                    "name": _name(run.get("name"), "check"),
                     "status": _word(run.get("status")),
                     "conclusion": None if run.get("conclusion") is None else _word(run.get("conclusion")),
                     "suite": suite if type(suite) is int else None,
+                    "id": _github_id(run.get("id")),
                 }
             )
         statuses = []
@@ -213,7 +251,11 @@ async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, An
             if not isinstance(raw, dict):
                 raise GitHubAppError("invalid_answer")
             statuses.append(
-                {"context": str(raw.get("context"))[:NAME_LENGTH] or "default", "state": _word(raw.get("state"))}
+                {
+                    "context": _name(raw.get("context"), "default"),
+                    "state": _word(raw.get("state")),
+                    "id": _github_id(raw.get("id")),
+                }
             )
     except GitHubAppError as error:
         _swallow(error)
@@ -260,9 +302,9 @@ def _labels(pull: Mapping[str, Any]) -> frozenset[str]:
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str],
-) -> tuple[dict[str, Any], dict[str, Any]]:  # fmt: skip
-    """`checks`, `light_missing`, `red_checks`, `migrations` and the lists of the link's named checks
-    (`automerge._check_facts`, `lifecycle_of`, `ignored_suites`)."""
+) -> tuple[dict[str, Any], Checked]:  # fmt: skip
+    """`checks`, `light_missing`, `red_checks`, `migrations` and what the link's named checks need (`Checked`:
+    `automerge._check_facts`, `lifecycle_of`, `ignored_suites`)."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
     head_lists = await check_lists(read, repo, head)
@@ -313,12 +355,8 @@ async def _check_facts(
         "red_checks": True if both is None else checks.red_checks(*both, verdicts),
         "migrations": migrations,
     }
-    lists = {
-        "read": both is not None,
-        "runs": [] if both is None else both[0],
-        "statuses": [] if both is None else both[1],
-    }
-    return facts, lists
+    merged = None if other == head or merge_lists is None else (other.lower(), merge_lists[0], merge_lists[1])
+    return facts, Checked(both is not None, merged)
 
 
 async def _approvals(read: Any, repo: str, number: int, head: str) -> tuple[bool, int]:
@@ -475,7 +513,7 @@ async def build(read: Any, repo: str, number: int, *, protected: Sequence[str], 
     }
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref)
     verdicts = rules["policy"].own_verdicts(base_ref)
-    found, lists = await _check_facts(
+    found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts
     )
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
@@ -506,7 +544,7 @@ async def build(read: Any, repo: str, number: int, *, protected: Sequence[str], 
     again = _obj(await read.get(f"/repos/{repo}/pulls/{number}"))
     if _obj(again.get("head")).get("sha") != head:
         raise Moved
-    return Built(head.lower(), base_ref, facts, lists)
+    return Built(head.lower(), base_ref, facts, checked)
 
 
 # ---------------------------------------------------------------------------------------------- kept and due
@@ -540,52 +578,84 @@ _CANDIDATE = (
 )
 """A link of an open task names the pull request and is not set `off` (module docstring, "Due")."""
 _DUE = (
-    "SELECT p.repo_id, p.number, r.full_name, p.read_at FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    "SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p"
+    " JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL AND r.read_error IS NULL"
     f" AND {_CANDIDATE} AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
-    " OR f.pull_read_at < p.read_at OR f.built_at < %(stale)s)"
+    " OR f.source_read_at < p.changed_at OR f.built_at < %(stale)s)"
     " ORDER BY f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
 )
 
 
 @dataclass(frozen=True)
 class Due:
-    """A pull request whose facts are due (`due`)."""
+    """A pull request whose facts are due (`due`); `source_read_at` the reader's newest time of its row: of the last
+    write of the row or of the last change of its checks or review comments (`hub.core_pull.changed_at`)."""
 
     repo_id: UUID
     number: int
     full_name: str
-    pull_read_at: datetime
+    source_read_at: datetime
 
 
 def due(connection: Connection, now: datetime, limit: int = PER_PASS) -> list[Due]:
     """The pull requests whose facts are due, the least recently built first (module docstring, "Due")."""
-    rows = connection.execute(_DUE, {"stale": now - timedelta(seconds=MAX_AGE_S), "limit": limit}).fetchall()
+    rows = connection.execute(_DUE, {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}).fetchall()
     return [Due(cast(UUID, row[0]), int(row[1]), str(row[2]), cast(datetime, row[3])) for row in rows]
+
+
+def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
+    """The check runs and statuses of GitHub's merge commit as `hub.core_check` rows of its SHA (E-67: kept once, where
+    the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name."""
+    sha, runs, statuses = merged
+    rows: dict[tuple[str, str], tuple[str, str | None, int]] = {}
+    for run in sorted(runs, key=lambda item: item.get("id") or 0):
+        if run.get("id") is not None:
+            rows[("check_run", run["name"])] = (run["status"], run["conclusion"], run["id"])
+    for status in statuses:
+        if status.get("id") is not None and ("status", status["context"]) not in rows:
+            state = status["state"]
+            rows[("status", status["context"])] = (
+                "pending" if state == "pending" else "completed",
+                None if state == "pending" else state,
+                status["id"],
+            )
+    for (kind, name), (state, conclusion, ident) in rows.items():
+        connection.execute(
+            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+            " github_id, read_at) VALUES (%s, %s, %s, %s, %s, '', %s, %s, %s, %s, %s)"
+            " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
+            " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, read_at = EXCLUDED.read_at",
+            (new_id(now), org_id, pull.repo_id, sha, kind, name, state, conclusion, ident, now),
+        )
 
 
 def keep(
     connection: Connection, org_id: UUID, pull: Due, now: datetime, *, built: Built | None, failure: str | None
 ) -> None:
-    """Keep the facts of a build (`built`) or the failure that left none (`failure`); a failure keeps the facts of the
-    last build, which the decision takes only for the same head."""
+    """Keep the facts of a build (`built`), with the merge commit's checks as `hub.core_check` rows, or the failure
+    that left none (`failure`); the facts of the last build stay beside a failure, and the decision takes no facts of
+    a row with a failure (`kept`)."""
     if built is not None:
+        merged = built.checked.merge
+        if merged is not None:
+            _merge_checks(connection, org_id, pull, merged, now)
         connection.execute(
-            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, lists, failure,"
-            " built_at, pull_read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, NULL, %s, %s) ON CONFLICT (repo_id, number)"
-            " DO UPDATE SET head_sha = EXCLUDED.head_sha, base_ref = EXCLUDED.base_ref, facts = EXCLUDED.facts,"
-            " lists = EXCLUDED.lists, failure = NULL, built_at = EXCLUDED.built_at,"
-            " pull_read_at = EXCLUDED.pull_read_at",
-            (pull.repo_id, pull.number, org_id, built.head_sha, built.base_ref, Jsonb(built.facts), Jsonb(built.lists),
-             now, pull.pull_read_at),
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " merge_sha, failure, built_at, source_read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, %s)"
+            " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_ref = EXCLUDED.base_ref,"
+            " facts = EXCLUDED.facts, checks_read = EXCLUDED.checks_read, merge_sha = EXCLUDED.merge_sha,"
+            " failure = NULL, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
+            (pull.repo_id, pull.number, org_id, built.head_sha, built.base_ref, Jsonb(built.facts),
+             built.checked.read, None if merged is None else merged[0], now, pull.source_read_at),
         )  # fmt: skip
         return
     connection.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, failure, built_at, pull_read_at)"
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, failure, built_at, source_read_at)"
         " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, number) DO UPDATE SET failure = EXCLUDED.failure,"
-        " built_at = EXCLUDED.built_at, pull_read_at = EXCLUDED.pull_read_at",
-        (pull.repo_id, pull.number, org_id, failure, now, pull.pull_read_at),
+        " built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
+        (pull.repo_id, pull.number, org_id, failure, now, pull.source_read_at),
     )
 
 
@@ -626,52 +696,60 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
 
 @dataclass(frozen=True)
 class Kept:
-    """The kept facts of a link's core pull request (`facts_of`)."""
+    """The kept facts of a link's core pull request (`facts_of`): its head, the facts, whether the checks read in the
+    build, and the check runs and statuses of the head and of the merge commit as `hub.core_check` keeps them
+    (`(kind, name, status, conclusion)`)."""
 
     repo_id: UUID
     number: int
     head_sha: str
     facts: dict[str, Any]
-    lists: dict[str, Any]
-
-
-_KEPT = (
-    "SELECT ct.repo_id, ct.number, p.head_sha, f.head_sha, f.facts, f.lists FROM hub.pr_involvement i"
-    " JOIN hub.core_pull_task ct ON ct.id = i.id"
-    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
-    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
-    " WHERE i.wg_id = %s AND i.epoch = %s AND i.tag = %s ORDER BY i.at DESC, i.id DESC LIMIT 1"
-)
-
-
-def _kept_of(row: Any) -> Kept | None:
-    """A row of `_KEPT` (`repo_id, number, pull head, built head, facts, lists`) as `Kept`; None without facts of
-    exactly the pull request's current head."""
-    if row is None or row[3] is None or row[4] is None or row[2] != row[3]:
-        return None
-    return Kept(cast(UUID, row[0]), int(row[1]), str(row[2]), dict(row[4]), dict(row[5] or {}))
-
-
-def kept(connection: Connection, key: tuple[str, int, str]) -> Kept | None:
-    """The kept facts of the link's core pull request at its current head (the newest involvement row of the link with
-    a task link, as `reads.rows` maps it); None without facts of exactly that head."""
-    return _kept_of(connection.execute(_KEPT, key).fetchone())
+    checks_read: bool
+    checks: tuple[tuple[str, str, str, str | None], ...] = ()
 
 
 _KEPT_MANY = (
-    "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.lists"
+    "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.checks_read, k.failure,"
+    " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
-    " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts, f.lists"
+    " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
+    " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
+    " r.read_failure AS read_failure,"
+    # the check runs and statuses of the head and of the merge commit (E-67: `hub.core_check`, the unique key)
+    " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.kind, c.name, c.status, c.conclusion)), '[]'::jsonb)"
+    " FROM hub.core_check c WHERE c.repo_id = ct.repo_id AND c.kind IN ('check_run', 'status')"
+    " AND (c.head_sha = p.head_sha OR c.head_sha = f.merge_sha)) AS checks"
     " FROM hub.pr_involvement i JOIN hub.core_pull_task ct ON ct.id = i.id"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " JOIN hub.core_repo r ON r.id = ct.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
     " WHERE i.wg_id = w.wg AND i.epoch = w.epoch AND i.tag = w.tag ORDER BY i.at DESC, i.id DESC LIMIT 1) k ON true"
 )
 
 
-def kept_many(connection: Connection, keys: Sequence[tuple[str, int, str]]) -> dict[tuple[str, int, str], Kept]:
-    """`kept` of every link of `keys` in one statement (a report of many candidates, ADR-1191), by `(wg_id as text,
-    epoch, tag)`; a link without facts of its pull request's current head is absent."""
+def fresh(row: Sequence[Any], now: datetime) -> bool:
+    """Whether a link's kept facts may be decided on (module docstring, "Decided on"): built for exactly the pull
+    request's current head without a failure since, at most `MAX_AGE_S` ago, after the reader's newest change of the
+    pull request, its checks and its review comments, and while the reader reads the repository (not throttled, no
+    read error, no failed read but GitHub's rate limit, whose hold the throttle names). `row`: pull head, built head,
+    facts, failure, built at, source read at, changed at, reader, read error, read failure."""
+    pull_head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure = row
+    if built_head is None or facts is None or failure is not None or pull_head != built_head:
+        return False
+    if built_at < now - timedelta(seconds=MAX_AGE_S):
+        return False
+    if changed_at is not None and changed_at > source_at:
+        return False
+    readable = reader not in ("throttled", "not_configured") and read_error is None
+    return readable and read_failure in (None, "rate_limited")
+
+
+def kept_many(
+    connection: Connection, keys: Sequence[tuple[str, int, str]], now: datetime
+) -> dict[tuple[str, int, str], Kept]:
+    """The kept facts of every link of `keys` in one statement (a report of many candidates, ADR-1191), by `(wg_id as
+    text, epoch, tag)`; a link whose facts are not `fresh` is absent - the decision then names why
+    (`agent_hub.automerge.reads`)."""
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
@@ -685,24 +763,49 @@ def kept_many(connection: Connection, keys: Sequence[tuple[str, int, str]]) -> d
     ).fetchall()
     found: dict[tuple[str, int, str], Kept] = {}
     for row in rows:
-        built = _kept_of(row[3:])
-        if built is not None:
-            found[(str(row[0]), int(row[1]), str(row[2]))] = built
+        repo_id, number, pull_head, built_head, facts, checks_read = row[3:9]
+        if not fresh((pull_head, built_head, facts, *row[9:16]), now):
+            continue
+        checks = tuple((str(kind), str(name), str(state), conclusion) for kind, name, state, conclusion in row[16])
+        found[(str(row[0]), int(row[1]), str(row[2]))] = Kept(
+            cast(UUID, repo_id), int(number), str(pull_head), dict(facts), bool(checks_read), checks
+        )
     return found
 
 
+def kept(connection: Connection, key: tuple[str, int, str], now: datetime) -> Kept | None:
+    """The kept facts of the link's core pull request (`kept_many` of one link; the newest involvement row of the link
+    with a task link, as `reads.rows` maps it); None when they are not `fresh`."""
+    return kept_many(connection, [key], now).get(key)
+
+
+def named_checks(names: tuple[str, ...], found: Kept) -> str:
+    """The state of the checks a link names (`rules.checks.named_state`) over the check runs and statuses of the head
+    and the merge commit as `hub.core_check` keeps them: a status's state is its conclusion, `pending` while it is;
+    `failure` when they did not read in the build."""
+    if not names:
+        return "none"
+    if not found.checks_read:
+        return "failure"
+    runs = [
+        {"name": name, "status": state, "conclusion": conclusion}
+        for kind, name, state, conclusion in found.checks
+        if kind == "check_run"
+    ]
+    statuses = [
+        {"context": name, "state": "pending" if state == "pending" else conclusion}
+        for kind, name, state, conclusion in found.checks
+        if kind == "status"
+    ]
+    return checks.named_state(names, runs, statuses)
+
+
 def facts_of(found: Kept, conditions: Conditions) -> Facts:
-    """The `conditions.Facts` of the kept facts for a link with its conditions: its named checks over the kept lists
-    (`rules.checks.named_state`; `failure` when the lists did not read), `criteria` true - the device's attempt checks
-    it under the merge lock (ADR-1316 decision A) -, the hub's head key and facts key."""
+    """The `conditions.Facts` of the kept facts for a link with its conditions: its named checks (`named_checks`),
+    `criteria` true - the device's attempt checks it under the merge lock (ADR-1316 decision A) -, the hub's head key
+    and facts key."""
     facts = dict(found.facts)
-    lists = found.lists
-    if not conditions.checks:
-        named = "none"
-    elif lists.get("read") is not True:
-        named = "failure"
-    else:
-        named = checks.named_state(conditions.checks, list(lists.get("runs", [])), list(lists.get("statuses", [])))
+    named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)
     head = head_key(found.repo_id, found.number, found.head_sha)
     # `criteria` is no fact the hub builds: true unless a kept row names it (no build of the hub writes one)

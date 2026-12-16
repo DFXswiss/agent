@@ -29,25 +29,28 @@ from tests.platform.runner.github.test_automerge import (
     SESSION,
     TARGET,
     Merger,
-    read_as,
     with_env,
 )
 
+LOCKED = [False]
+"""Whether `github.merge`'s lock of the base is held now (`attempt_world`)."""
+
 
 def attempt_world(monkeypatch: pytest.MonkeyPatch, on_read: Any) -> Merger:
-    """The merge account's client whose `read_facts` calls `on_read(under the lock)`, with `github.merge`'s lock
-    watched and the rules of every merge that are proved in their own tests passing."""
+    """The merge account's client whose read of the pull request under the lock (`automerge.still`) calls
+    `on_read(under the lock)`, with `github.merge`'s lock watched and the rules of every merge that are proved in
+    their own tests passing."""
     merger = Merger()
     merger.install(monkeypatch)
-    locked = [False]
+    locked = LOCKED
+    locked[0] = False
+    real_still = automerge.still
 
-    async def read_facts(
-        client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any = None, names: Any = None
-    ) -> Any:
+    def still(pull: Any, attempt: Any, base_ref: str) -> bool:
         on_read(locked[0])
-        return read_as()
+        return real_still(pull, attempt, base_ref)
 
-    monkeypatch.setattr(automerge, "read_facts", read_facts)
+    monkeypatch.setattr(automerge, "still", still)
     serialised = merge.serialised
 
     @asynccontextmanager
@@ -78,10 +81,12 @@ def attempt_world(monkeypatch: pytest.MonkeyPatch, on_read: Any) -> Merger:
 def test_an_attempt_under_the_lock_does_not_wait_at_the_background_floor(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With the budget below the background floor (40 %) and above the read floor (15 %), the round's facts read waits
-    until the reset, but the attempt's read under `github.merge`'s lock goes at once: `carry_out` runs in the read
-    lane without a session, also inside the watch's `auto_merge` work (`watch._auto_merge`), and gives that back
-    afterwards. Red with the attempt in the background lane: its read would hold the base's lock until the reset."""
+    """With the budget below the background floor (40 %) and above the read floor (15 %), a read of the round's
+    `auto_merge` work waits until the reset, but the attempt's read under `github.merge`'s lock goes at once:
+    `carry_out` runs in the read lane without a session, also inside the watch's `auto_merge` work
+    (`watch._auto_merge`), and gives that back afterwards. Red with the attempt in the background lane: its read would
+    hold the base's lock until the reset. (The device reads no facts any more, ADR-1316 P5: the round's read here is one
+    of its other reads of the link, for example the settling of an outcome.)"""
     now = 1_000_000.0
     budget = quota.Budget(limit=100, remaining=30, reset=now + 1800)  # 30 %: between the two floors
     held: list[tuple[bool, str, str | None, float | None]] = []
@@ -96,7 +101,7 @@ def test_an_attempt_under_the_lock_does_not_wait_at_the_background_floor(
         env.desired = None  # a hub that names no release branches (`merge_release.release_names`)
         caller = quota.CALLER.set((automerge.KIND, SESSION))  # as `watch._auto_merge` sets it for the whole item
         try:
-            await automerge.facts_of(env, TARGET, ORDER)  # the round's read
+            on_read(LOCKED[0])  # a read of the round's `auto_merge` work
             assert await automerge.carry_out(env, TARGET, ORDER, ATTEMPT) == automerge.MERGED
             assert quota.CALLER.get() == (automerge.KIND, SESSION)  # given back after the attempt
         finally:
@@ -182,7 +187,7 @@ def test_the_auto_merge_reads_are_their_own_background_consumer(monkeypatch: pyt
         seen.append(quota.CALLER.get())
         if raw == "fails":
             raise RuntimeError("records")
-        return {"facts": None, "attempt": None}
+        return {"attempt": None}
 
     monkeypatch.setattr(automerge, "item", item)
     lines: list[str] = []
@@ -201,8 +206,8 @@ def test_the_auto_merge_reads_are_their_own_background_consumer(monkeypatch: pyt
     )
 
     async def body() -> None:
-        assert await watch._auto_merge(env, link) == {"facts": None, "attempt": None}
-        assert await watch._auto_merge(env, replace_link(link, "fails")) == {"facts": None, "attempt": None}
+        assert await watch._auto_merge(env, link) == {"attempt": None}
+        assert await watch._auto_merge(env, replace_link(link, "fails")) == {"attempt": None}
 
     asyncio.run(body())
     assert seen == [(automerge.KIND, SESSION)] * 2

@@ -112,22 +112,26 @@ def prepare(
     # the attempt's outcome, and a runner before this change its facts, which the hub ignores
     sent = {"items": [merge_item(None)]}
     kept = {name: value for name, value in facts(checks="pending").items() if name not in LINK_ONLY}
+    # built at the hub's time after the reader's newest change of each pull request (`hubfacts.fresh`)
     build = (
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, lists, built_at,"
-        " pull_read_at) SELECT repo_id, number, org_id, head_sha, 'develop', %(facts)s, %(lists)s, now(), now()"
-        " FROM hub.core_pull WHERE org_id = %(org)s AND number = ANY(%(numbers)s)"
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, number, org_id, head_sha, 'develop', %(facts)s, true, %(at)s,"
+        " GREATEST(read_at, changed_at) FROM hub.core_pull WHERE org_id = %(org)s AND number = ANY(%(numbers)s)"
         " AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)"
         " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha"
     )
-    lists = {"read": True, "runs": [], "statuses": []}
-    owner.execute(build, {**values, "facts": Jsonb(kept), "lists": Jsonb(lists), "numbers": [NUMBER], "repo": REPO})
-    built = "UPDATE hub.core_pull_facts SET head_sha = %(head)s WHERE number = ANY(%(numbers)s)"
+    owner.execute(build, {**values, "facts": Jsonb(kept), "at": hub.clock(), "numbers": [NUMBER], "repo": REPO})
+    # the measured link's build of its current head, or only one of another head; every build as of the hub's time
+    built = (
+        "UPDATE hub.core_pull_facts SET head_sha = CASE WHEN number = ANY(%(numbers)s) THEN %(head)s ELSE head_sha END,"
+        " built_at = %(at)s"
+    )
     current = (
         "SELECT head_sha FROM hub.core_pull WHERE number = %(number)s"
         " AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)"
     )
     [(head,)] = owner.execute(current, {"number": NUMBER, "repo": REPO}).fetchall()
-    many = candidates(checkpoints, owner, values, build=build, lists=lists, kept=kept)
+    many = candidates(checkpoints, owner, values, build=build, kept=kept)
     turns = iter([True, False] * 1_000_000)
     flips = iter(["inherit", "on"] * 1_000_000)
     first = ok(device.post(TARGET, json=sent))["items"][0]["auto_merge"]
@@ -139,7 +143,7 @@ def prepare(
             hub.clock.advance(1)
             keep = next(turns) if facts_kept is None else facts_kept
             # the build of the current head kept, or only one of another head (outside the timer)
-            owner.execute(built, {"head": head if keep else "0" * 40, "numbers": [NUMBER]})
+            owner.execute(built, {"head": head if keep else "0" * 40, "numbers": [NUMBER], "at": hub.clock()})
             answer = ok(device.post(TARGET, json=body, extensions=NOT_CONTRACT))
             assert answer["items"][0]["auto_merge"]["state"] == "waiting", answer
 
@@ -182,7 +186,6 @@ def candidates(
     values: dict[str, Any],
     *,
     build: str,
-    lists: dict[str, Any],
     kept: dict[str, Any],
 ) -> dict[str, Any]:
     """`CANDIDATES` links of the scene's task, each tied to a pull request of `REPO` (an involvement row with its task
@@ -209,7 +212,8 @@ def candidates(
         tags.append(tag)
         if index % 2 == 0:
             numbers.append(number)
-    owner.execute(build, {**values, "facts": Jsonb(kept), "lists": Jsonb(lists), "numbers": numbers, "repo": REPO})
+    at = checkpoints.outbox.hub.clock()
+    owner.execute(build, {**values, "facts": Jsonb(kept), "at": at, "numbers": numbers, "repo": REPO})
     owner.execute("ANALYZE hub.pr_involvement, hub.core_pull_task, hub.core_pull_facts")
     item = merge_item(None)
     return {"items": [item] + [{**item, "tag": tag} for tag in tags]}

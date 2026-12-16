@@ -166,7 +166,8 @@ def kept_facts(checkpoints: Checkpoints, tag: str, found: dict[str, Any] | None)
     facts = {name: value for name, value in found.items() if name not in LINK_ONLY} | {"probe": found["facts_key"]}
     if found.get("criteria") is False:
         facts["criteria"] = False  # a test of the decision's mechanics on a merge criterion (`facts_of`)
-    lists = {"read": True, "runs": NAMED_RUNS.get(str(found.get("named_checks")), []), "statuses": []}
+    runs = NAMED_RUNS.get(str(found.get("named_checks")), [])
+    checks = tuple(("check_run", run["name"], run["status"], run["conclusion"]) for run in runs)
     # the keys the hub computes for these facts under the link's conditions, as the test's keys (`translate`)
     stored = desk.rows(
         "SELECT s.conditions FROM hub.pr_link_auto_merge s WHERE s.wg_id = %s AND s.epoch = 1 AND s.tag = %s",
@@ -174,18 +175,46 @@ def kept_facts(checkpoints: Checkpoints, tag: str, found: dict[str, Any] | None)
         tag,
     )
     conditions = store.conditions_of(stored[0][0] if stored else None)
-    decided = hubfacts.facts_of(hubfacts.Kept(UUID(repo), NUMBER, head, facts, lists), conditions)
+    decided = hubfacts.facts_of(hubfacts.Kept(UUID(repo), NUMBER, head, facts, True, checks), conditions)
     KEYS[decided.head_key] = str(found["head_key"])
     KEYS[decided.facts_key] = str(found["facts_key"])
+    now = desk.hub.clock()
     desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s AND number = %s", head, repo, NUMBER)
+    # the head's named check as the reader keeps it (`hub.core_check`, E-67); a run of an earlier report of the same
+    # head that this one does not name is renamed away (the hub keeps its rows, the writer deletes none)
     desk.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, lists, built_at,"
-        " pull_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, %s, now(), now()) ON CONFLICT (repo_id, number) DO"
-        " UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts, lists = EXCLUDED.lists",
+        "UPDATE hub.core_check SET name = 'gone-' || id WHERE repo_id = %s AND head_sha = %s AND name = %s",
+        repo,
+        head,
+        NAMED,
+    )
+    for run in runs:
+        desk.execute(
+            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id,"
+            " read_at) VALUES (%s, %s, %s, %s, 'check_run', %s, %s, %s, 1, %s) ON CONFLICT (repo_id, head_sha, kind,"
+            " workflow, name) DO UPDATE SET status = EXCLUDED.status, conclusion = EXCLUDED.conclusion",
+            uuid7(),
+            desk.org,
+            repo,
+            head,
+            run["name"],
+            run["status"],
+            run["conclusion"],
+            now,
+        )
+    # built now (the hub's clock) after the reader's newest change of the pull request (`hubfacts.fresh`)
+    desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT %s, %s, %s, %s, 'develop', %s, true, %s, GREATEST(p.read_at, p.changed_at)"
+        " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s ON CONFLICT (repo_id, number) DO"
+        " UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts, checks_read = true, failure = NULL,"
+        " built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
         repo,
         NUMBER,
         desk.org,
         head,
         Jsonb(facts),
-        Jsonb(lists),
+        now,
+        repo,
+        NUMBER,
     )

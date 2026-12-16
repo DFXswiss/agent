@@ -388,7 +388,11 @@ The facts themselves are still read by the watching device in this step; that th
 ## Addendum of 2026-12-15: the hub builds the facts; the device only carries out orders (ADR-1316 P5)
 
 The hub builds the facts of a candidate in a core repository itself (`agent_hub.automerge.hubfacts`), with its reader's read-only App (ADR-1137), and keeps them per pull request and head (`hub.core_pull_facts`).
-The reader's writes drive the build: a pull request without a build, a moved head, a newer read of the pull request or a build older than ten minutes is built again within the reader's next passes, at most five per pass, never on every tick.
+The reader's writes drive the build: a pull request without a build, a moved head, a change the reader recorded after the build's read, or a build older than five minutes is built again within the reader's next passes, at most five per pass, never on every tick.
+Such a change is one of the pull request, of a check run or status of its head or of an A38 review comment, by any writer (`hub.core_pull.changed_at`); a reconciliation that changes nothing is none.
+The decision takes the kept facts only while they are fresh: built for exactly the current head without a failure since, at most ten minutes ago, after the reader's newest change of the pull request, and while the reader reads the repository (not throttled, no read error, no failed read but GitHub's rate limit).
+A review that requests changes, a red check or a red guard written after the build therefore gives no order until the next build, and an old build under a held reader none either: the link waits with the reader's state or `not_read_yet`.
+The check runs and statuses are kept once (E-67): a link's named checks are computed from `hub.core_check`, the reader's rows of the head and the rows of GitHub's merge commit the build writes there by its SHA.
 Its REST reads send GitHub's ETag again (`If-None-Match`), so an unchanged answer costs no budget.
 The device's rules the build needs are copied into `agent_hub.automerge.rules` (the hub image installs only the hub and the core), each with a test that feeds the same GitHub answers to the copy and to the device's original.
 A fact the App cannot read is its failing value, as on the device; a build that fails as a whole is kept with its code, and the hub names it to the task (`read_failed`, `source` `hub`, rule 8 of `reads.reason_of`); a head not built yet is `not_read_yet`.
@@ -398,7 +402,10 @@ A link of a repository outside the core list stays `not_tied` or `not_core` unti
 
 Decision A of the owner (2026-12-15): the hub builds every fact except `criteria`.
 The workgroup's merge criteria, separate duties and protected branches are sealed for the hub, and review verdicts and committers live in the device's store, so `criteria` is enforced only where it always was enforced as well: by `github.merge`'s own checks under the merge lock right before the call (`merge_checks`).
-`merge._decide` does not check decision D4 (the merger is neither the author nor a committer of the change), so the attempt reads exactly that under the lock - the pull request's commits and the merge account's own user (`duties_hold`) - and refuses a breach as `refused` with `rights_denied`, which the hub tells the session.
+`merge._decide` does not check decision D4: the merger is none of the people of the head - its author, the posters of the Review 1 and Review 2 comments the guard counts for the head (the merger is no reviewer), the authors and committers of its commits.
+So the attempt reads exactly that under the lock - the counted review comments of the ordered head (`review_rule.facts`, the guard's selection), the pull request's commits and the merge account's own user (`duties_hold`).
+It refuses a breach, or a read that fails, as `refused` with `rights_denied`, which the hub tells the session.
+The other facts only the hub builds (changes requested, approvals, the named and required checks, the guard, the draft hold, the quiet time) are not read again under the lock; their freshness is the hub's (above), and `github.merge`'s own checks still hold the text rule, the A38 review rule and the light checks of the head.
 There is no feature switch and no fallback to the device's facts.
 
 The device reads no facts any more: a report item carries only the outcome of an attempt (`auto_merge.facts` is gone; the hub ignores facts an older runner still reports).

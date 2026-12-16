@@ -30,10 +30,14 @@ builds the facts itself (`agent_hub.automerge.hubfacts`), so a device's read is 
    period within which its reconciliation reads it.
 8. `read_failed` with `source` `hub` and the `code` of the hub's newest build of the facts of the pull request
    (`agent_hub.automerge.hubfacts`, `hub.core_pull_facts.failure`: GitHub's code of a read, `config_invalid` for a
-   trusted `.github/pr-guard.json` the guard's schema refuses, `pull_invalid`, `moved`) when no build of the current
-   head kept facts.
-9. `not_read_yet` without detail - the hub has not built the facts of the current head yet (the reader builds them
-   within its next passes, `hubfacts.due`).
+   trusted `.github/pr-guard.json` the guard's schema refuses, `pull_invalid`, `moved`): the newest build failed, and
+   the facts of an earlier build are no longer decided on.
+9. `not_read_yet` without detail - the hub has no fresh facts of the current head (`hubfacts.fresh`): none built yet,
+   or built before the reader's newest change of the pull request, its checks or its review comments, or more than
+   `hubfacts.MAX_AGE_S` ago (the reader builds them again within its next passes, `hubfacts.due`).
+
+The rules 3 to 6 apply also while the hub keeps facts of the current head: those are not decided on while the reader
+cannot read the repository (`hubfacts.fresh`), so its state is the reason.
 
 `reason_of` is a pure function of the row `rows` reads; `rows` is one statement for any number of links (the index
 `pr_involvement_pull` and the primary keys of `hub.core_pull_task`, `hub.core_repo` and the unique key of
@@ -79,8 +83,7 @@ class Read:
     failure_reset_at: datetime | None = None
     pull_read: bool = False
     build_failure: str | None = None
-    """The code of the hub's newest build of the facts when it kept no facts of the current head (module docstring,
-    8)."""
+    """The code of the hub's newest build of the facts when it failed (module docstring, 8)."""
 
 
 NOT_TIED = Read(mapped=False)
@@ -140,8 +143,8 @@ _ROWS = (
     "SELECT w.wg, w.epoch, w.tag, c.repo_id IS NOT NULL, r.unlisted_at IS NULL, r.reader, r.reader_reset_at,"
     " r.reconcile_seconds, r.read_error, r.read_failure, r.read_failure_status, r.read_failure_words,"
     " r.read_failure_at, r.read_failure_remaining, r.read_failure_reset_at, p.id IS NOT NULL,"
-    # the failure of the newest build, unless it kept facts of the current head (`hubfacts.keep`)
-    " CASE WHEN f.head_sha IS DISTINCT FROM p.head_sha THEN f.failure END"
+    # the failure of the newest build (`hubfacts.keep` clears it with every build that kept facts)
+    " f.failure"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     # the newest involvement row of the link that carries a task link of a core pull request (one probe of
     # `pr_involvement_pull` per link, then the primary key of `core_pull_task`)

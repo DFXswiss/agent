@@ -805,6 +805,16 @@ ATTEMPT = automerge.Attempt(ATTEMPT_ID, key_of(8), key_of(9), "merge", HEAD)
 """`FULL` as the device reads it (`attempt_of`)."""
 AUTHORED = {"id": AUTHOR_ID, "login": "dev-one"}
 """The pull request's author (`user`), whom decision D4 compares with the merge account (`duties_hold`)."""
+REVIEWER_ONE = 41
+REVIEWER_TWO = 42
+"""The posters of the counted Review 1 and Review 2 comments (`Merger.reviews`)."""
+
+
+def reviewed(poster: Any) -> dict[str, Any]:
+    """A counted review comment as the guard's selection names it (`review_rule.Reviews.first`, `second`)."""
+    return {"id": 7000 + (poster if type(poster) is int else 0), "user": {"id": poster, "login": f"r{poster}"}}
+
+
 KEEP: Any = object()
 """`carried` without a pull request of its own: the routes the test set stay."""
 
@@ -841,6 +851,10 @@ class Merger:
             }
         )
         self.settings = settings
+        # the Review 1 and Review 2 comments the guard counts for the head (`review_rule.facts`), whose posters decision
+        # D4 compares with the merge account (`duties_hold`)
+        self.reviews = review_rule.Reviews("ok", "clean", reviewed(REVIEWER_ONE), reviewed(REVIEWER_TWO))
+        self.reviewed: list[tuple[str, int, str, Any]] = []
         self.opened: list[tuple[str, tuple[str, ...]]] = []
         self.scopes: list[frozenset[str]] = []  # the reading scope (`app.READING`) each client is opened in
         self.migration: str | None = None
@@ -866,8 +880,16 @@ class Merger:
             self.migrations.append((base_ref, app.READING.get()))
             return self.migration
 
+        async def facts(github: Any, repo: str, number: int, head: str, need: Any) -> review_rule.Reviews:
+            assert github is self.client
+            self.reviewed.append((repo, number, head, need))
+            if isinstance(self.reviews, BaseException):
+                raise self.reviews
+            return self.reviews
+
         monkeypatch.setattr(automerge, "merger_client", merger_client)
         monkeypatch.setattr(merge, "migration_refusal", migration_refusal)
+        monkeypatch.setattr(review_rule, "facts", facts)
         INSTALLED[:] = [self]
 
     def puts(self) -> list[Any]:
@@ -1190,13 +1212,13 @@ def test_the_facts_are_read_again_under_githubs_merge_lock_of_the_base(
     real = automerge.duties_hold
 
     async def body(env: Any) -> None:
-        async def duties_hold(client: Any, repo: str, number: int, pull: Any) -> bool:
+        async def duties_hold(client: Any, repo: str, number: int, pull: Any, head: str) -> bool:
             held.append(merge.here(key).locked())
             async with store_session(env.context.pool) as conn:
                 cur = await conn.execute(merge.TRY_LOCK, (key,))
                 row = await cur.fetchone()
                 held.append(row is not None and row[0] is False)  # another connection cannot take it
-            return await real(client, repo, number, pull)
+            return await real(client, repo, number, pull, head)
 
         monkeypatch.setattr(automerge, "duties_hold", duties_hold)
         assert await carried(env) == automerge.MERGED
@@ -1269,6 +1291,44 @@ def test_the_merger_is_no_author_or_committer_under_the_lock(
         assert await carried(env, read_as(user=author)) == expected[0]
         assert (await rows(env))[0][2:4] == expected
         assert len(merger.puts()) == (1 if expected[0] == "merged" else 0)
+
+    with_env(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("reviews", "expected"),
+    [
+        # the counted reviews are posted by others: the merge is called
+        (review_rule.Reviews("ok", "clean", reviewed(REVIEWER_ONE), reviewed(REVIEWER_TWO)), ("merged", None)),
+        # a base without a counted Review 2 (no A38 reviews): the posters of the runs there are
+        (review_rule.Reviews("ok", "missing", reviewed(REVIEWER_ONE), None), ("merged", None)),
+        # the merge account posted the counted Review 1 or Review 2 (decision D4: the merger is no reviewer)
+        (review_rule.Reviews("ok", "clean", reviewed(MERGER_ID), reviewed(REVIEWER_TWO)), ("refused", "rights_denied")),
+        (review_rule.Reviews("ok", "clean", reviewed(REVIEWER_ONE), reviewed(MERGER_ID)), ("refused", "rights_denied")),
+        # a counted comment names no poster, or the reviews do not read: nobody is known, nothing merges
+        (review_rule.Reviews("ok", "clean", reviewed(None), reviewed(REVIEWER_TWO)), ("refused", "rights_denied")),
+        (review_rule.UNREAD_FACTS, ("refused", "rights_denied")),
+        # a transient failure of the read: nothing is called and nothing about the head is refused
+        (GitHubError("server_error", status=502), ("outdated", None)),
+    ],
+    ids=["others", "no-review-2", "merger-review-1", "merger-review-2", "no-poster", "unread", "transient"],
+)
+def test_the_merger_is_no_reviewer_of_the_head_under_the_lock(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, reviews: Any, expected: tuple[str, Any]
+) -> None:
+    """Review 1 of #1325 at 1d76c921 (decision D4 of ADR-695, D-7 of ADR-1316): the device's old facts refused a merge
+    account among the people of the head - its author and the posters of the Review 1 and Review 2 comments the guard
+    counts. The attempt reads those comments under the lock for exactly the ordered head (`review_rule.facts`, the
+    guard's selection) and refuses `rights_denied` when the merger posted one of them."""
+    merger = Merger()
+    merger.reviews = reviews
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == expected[0]
+        assert (await rows(env))[0][2:4] == expected
+        assert len(merger.puts()) == (1 if expected[0] == "merged" else 0)
+        assert merger.reviewed[0][:3] == (REPO, 5, HEAD)
 
     with_env(store_dsn, body)
 

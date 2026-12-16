@@ -7261,12 +7261,13 @@
     },
     "auto_merge_read_detail": {
       "type": "object",
-      "description": "ADR-1316 P5 (agent_hub.automerge.reads): what the hub knows about a reason without facts of the head - source (hub: its own reader of the core repositories, device: the watching device's read of the facts), GitHub's code of the failed read (the App client's code, or not_configured, not_installed, forbidden, alias_unmapped), its HTTP status and GitHub's own message (printable characters, at most 200), the time of the failed read (at), the points of the reader's budget remaining then and the time it reads again (reset_at), and for not_read_yet the period of the reader's reconciliation; only flags, codes, counts, times and GitHub's message, never a name, path or text of a repository",
+      "description": "ADR-1316 P5 (agent_hub.automerge.reads): what the hub knows about a reason without facts of the head - source (hub: its own reader of the core repositories; device: the watching device's read of the facts, only on a link's state a hub before the hub-built facts of ADR-1316 P5 decided - kept (E-66) and served as stored until the hub decides the link again; a hub that builds the facts never writes it), GitHub's code of the failed read (the App client's code, or not_configured, not_installed, forbidden, alias_unmapped), its HTTP status and GitHub's own message (printable characters, at most 200), the time of the failed read (at), the points of the reader's budget remaining then and the time it reads again (reset_at), and for not_read_yet the period of the reader's reconciliation; only flags, codes, counts, times and GitHub's message, never a name, path or text of a repository",
       "properties": {
         "source": {
           "type": "string",
           "enum": [
-            "hub"
+            "hub",
+            "device"
           ]
         },
         "code": {

@@ -943,11 +943,11 @@ class Prefetched:
     reads: Mapping[Key, reads.Read]
 
 
-def prefetch(connection: Connection, keys: Iterable[Key]) -> Prefetched:
-    """The kept facts and the reads of every link of a report in two statements, whatever the number of links
-    (ADR-1191: one statement per report instead of two per link)."""
+def prefetch(connection: Connection, keys: Iterable[Key], now: datetime) -> Prefetched:
+    """The kept facts that are fresh at `now` (`hubfacts.fresh`) and the reads of every link of a report in two
+    statements, whatever the number of links (ADR-1191: one statement per report instead of two per link)."""
     wanted = list(dict.fromkeys(keys))
-    return Prefetched(hubfacts.kept_many(connection, wanted), reads.rows(connection, wanted))
+    return Prefetched(hubfacts.kept_many(connection, wanted, now), reads.rows(connection, wanted))
 
 
 def decide(
@@ -975,9 +975,9 @@ def decide(
     if not ended and link.candidate:
         current = decision.state
         if current is None or current.state != MERGING:
-            # the hub's own facts of the link's core pull request (ADR-1316 P5, `hubfacts`); a device's facts are
-            # never taken any more, whatever an older runner reports
-            found = hubfacts.kept(connection, key) if prefetched is None else prefetched.kept.get(key)
+            # the hub's own facts of the link's core pull request while they are fresh (ADR-1316 P5,
+            # `hubfacts.fresh`); a device's facts are never taken any more, whatever an older runner reports
+            found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
             facts = None if found is None else hubfacts.facts_of(found, link.conditions)
             if facts is not None and not link.by_class:
                 facts = replace(facts, change_class=None)  # the class goes into the audit of a classed link only
