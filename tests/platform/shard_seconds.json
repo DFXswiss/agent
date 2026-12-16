@@ -1097,7 +1097,7 @@
   "runner/profiling/test_requests.py": 19.3,
   "runner/prompts/test_agents.py": 0.8,
   "runner/prompts/test_attachments.py": 13.4,
-  "runner/prompts/test_begin_at_present.py": 3.0,
+  "runner/prompts/test_begin_at_present.py": 15.3,
   "runner/prompts/test_delivery.py": 12.5,
   "runner/prompts/test_first.py": 3.1,
   "runner/prompts/test_first_prompt_orders.py": 10.0,

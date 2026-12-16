@@ -197,6 +197,8 @@ class Inbox:
         self.lock = asyncio.Lock()
         self.pulls = 0
         self.seen: set[str] = set()
+        self.refused: set[str] = set()
+        """The positions (`scope_id:scope_seq`) of events a fetch refused and audited (`_take`, bounded like `seen`)."""
         self.started = 0
         """The number of pulls begun (`pull_all`)."""
         self.repeats = Repeats(self.line, time.monotonic)
@@ -369,10 +371,17 @@ class Inbox:
         when it was handled now, 0 for one this daemon handled before (never refused as a replay). Raises `_Held` or
         `_Stopped` when it cannot be checked now, and what a consumer raises."""
         header = item.event.get("header") if isinstance(item.event, dict) else None
-        if isinstance(header, dict) and header.get("id") in self.seen:
+        where = f"{item.scope_id}:{item.scope_seq}"
+        if where in self.refused or (isinstance(header, dict) and header.get("id") in self.seen):
             return 0
         result = await self._verify(run, conn, item, org=org, scope=scope, refreshed=refreshed)
         await self._commit(run, conn, org, item, result, cursor=False)
+        if isinstance(result, _Rejected):
+            # refused and audited once: a later fetch of the same position never audits it again (the cursor that
+            # stands for this in the pull stays where it is)
+            if len(self.refused) >= MAX_SEEN:
+                self.refused.clear()
+            self.refused.add(where)
         return 1
 
     async def fetch(

@@ -415,21 +415,24 @@ class Deliverer:
 
     async def _fetch(self, missing: list[Routing]) -> set[str]:
         """Fetch each missing prompt at or below the position its scope was begun at as exactly that event (module
-        docstring); the event IDs whose fetch failed, each said (`route_fetch_failed`)."""
+        docstring); the event IDs whose fetch failed, each said (`route_fetch_failed`). Bounded like the pull of
+        `refresh` (`REFRESH_TIMEOUT_S`): a running inbox pull never holds up the reconcile step; the routing comes
+        again."""
         inbox = inbox_for(self.env.context) if self.env.context is not None else None
         failed: set[str] = set()
         if inbox is None:
             return failed
         for routing in missing:
+            fetch = inbox.fetch(
+                routing.scope_id, ("prompt",), after=routing.scope_seq - 1, upto=routing.scope_seq, limit=1
+            )
             try:
-                await inbox.fetch(
-                    routing.scope_id, ("prompt",), after=routing.scope_seq - 1, upto=routing.scope_seq, limit=1
-                )
-            except FetchFailed as exc:
+                await asyncio.wait_for(fetch, REFRESH_TIMEOUT_S)
+            except (FetchFailed, TimeoutError) as exc:
                 failed.add(routing.event_id)
                 self.line(
                     f"route_fetch_failed session_id={routing.session_id} event_id={routing.event_id}"
-                    f" scope={routing.scope_id} seq={routing.scope_seq} error={exc}"
+                    f" scope={routing.scope_id} seq={routing.scope_seq} error={str(exc) or type(exc).__name__}"
                 )
         return failed
 

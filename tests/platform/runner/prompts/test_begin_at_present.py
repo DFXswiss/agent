@@ -7,10 +7,13 @@ against the hub double, whose pull names the scope's present position (`World.he
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
+from agent_runner.inbox.pull import inbox_for
 from agent_runner.operations import settings
+from agent_runner.prompts.deliver import Routing
 
 from ..reconcile.rig import Rig, pid, seal
 from .kit import run, setup
@@ -81,6 +84,39 @@ def test_a_deliverer_without_a_daemon_context_fetches_nothing(rig: Rig) -> None:
         assert "route_fetch_failed" not in said
         assert not [t for t in env.hub.targets("/v1/device/pull") if "kinds=prompt&limit=1" in t]
         assert await pk.rows() == {}
+
+    run(rig, body)
+
+
+def test_a_prompt_fetch_never_waits_for_a_running_pull(rig: Rig) -> None:
+    """While an inbox pull holds the inbox, the fetch of a routed prompt below the position gives up after the bound
+    of the routing's own pull (`REFRESH_TIMEOUT_S`): the routing returns, is said and refuses nothing, and a later
+    round delivers the prompt once the inbox is free."""
+
+    async def body(env: Any) -> None:
+        env.world.heads = True
+        sc = await scene(env)
+        spec = sc.spec
+        for seq in range(1, 50):
+            other = seal(spec, "alice", "prompt", scope_id=WG2, lh=sc.n, label=f"old{seq}", task=pid(f"task/o{seq}"))
+            env.world.add_event(WG2, seq, other)
+        first = sc.prompt(50, "first")
+        routing = sc.routed.pop()  # routed only once the session runs
+        sc.assign_with_wrap()
+        await sc.reconcile()
+        request = await sc.start()
+        await sc.rounds()
+        assert "initial_prompt" not in request
+        inbox = inbox_for(env.context)
+        assert inbox is not None
+        async with inbox.lock:  # a pull that runs
+            await asyncio.wait_for(sc.pk.deliverer.route([Routing(**routing)]), 30)
+        said = "\n".join(sc.pk.lines)
+        assert f"route_fetch_failed session_id={sc.sid} event_id={first} scope={WG2} seq=50 error=TimeoutError" in said
+        assert "refused" not in (await sc.pk.rows()).values()
+        sc.routed.append(routing)
+        await sc.rounds()
+        assert sc.delivered(request) == [first]
 
     run(rig, body)
 

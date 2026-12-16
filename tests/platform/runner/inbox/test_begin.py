@@ -301,6 +301,31 @@ def test_more_without_a_new_event_is_no_end(rig: Rig) -> None:
     asyncio.run(body())
 
 
+def test_a_refused_event_fetched_again_is_audited_once(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An event below the position that fails its checks is refused and audited by the first fetch that names it; a
+    later fetch of it hands nothing on and audits nothing again. The memory of refused positions is bounded like the
+    memory of handled events (`MAX_SEEN`)."""
+
+    async def body() -> None:
+        world, spec, _head = history(5)
+        wg = spec.default_wg
+        donor = next(sealed for seq, sealed in world.events[wg] if seq == 3)
+        for forged_seq in (4, 5):
+            forged = next(i for i, (seq, _sealed) in enumerate(world.events[wg]) if seq == forged_seq)
+            world.events[wg][forged] = (forged_seq, {**world.events[wg][forged][1], "sig": donor["sig"]})
+        async with rig.env(world) as env:
+            inbox, recorder = await begun(env)
+            assert await inbox.fetch(wg, ("prompt",), after=3, upto=4, limit=1) == 1
+            assert await inbox.fetch(wg, ("prompt",), after=3, upto=4, limit=1) == 0
+            assert await rejections(env) == [(f"{wg}:4", "signature_invalid")]
+            assert [e.scope_seq for e in recorder.seen if e.kind == "prompt"] == []
+            monkeypatch.setattr(pull, "MAX_SEEN", 1)
+            assert await inbox.fetch(wg, ("prompt",), after=4, upto=5, limit=1) == 1  # the memory starts over
+            assert inbox.refused == {f"{wg}:5"}
+
+    asyncio.run(body())
+
+
 def test_a_fetch_follows_its_pages_up_to_the_ceiling(rig: Rig) -> None:
     """A fetch over several pages, with an answer that holds what was not asked and an event beyond the ceiling."""
 
