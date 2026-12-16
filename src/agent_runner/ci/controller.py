@@ -2651,7 +2651,7 @@ class Controller:
         self.metrics.ended[state] += 1
         if run.started_at is not None:
             self.metrics.observe(self.metrics.duration, self.clock() - run.started_at)
-        workvm, job = answer.get("workvm_id"), answer.get("job_id")
+        workvm, job, named = answer.get("workvm_id"), answer.get("job_id"), answer.get("check_id")
         self.log(f"ci.check_ended number={head.number} check={run.check.name} state={state}")
         await self._audit_end(
             head,
@@ -2659,6 +2659,8 @@ class Controller:
             duration_ms=duration_ms,
             workvm_id=workvm if isinstance(workvm, str) else None,
             job_id=job if isinstance(job, str) else None,
+            # the area that names the check in its answer takes the key (CI-LOGS); an older one names none
+            check_id=named if isinstance(named, str) else None,
         )
 
     @staticmethod
@@ -2710,8 +2712,18 @@ class Controller:
         )
 
     async def _audit_end(
-        self, head: Head, run: Run, *, duration_ms: int | None, workvm_id: str | None, job_id: str | None = None
+        self,
+        head: Head,
+        run: Run,
+        *,
+        duration_ms: int | None,
+        workvm_id: str | None,
+        job_id: str | None = None,
+        check_id: str | None = None,
     ) -> None:
+        """The audit row `ended` of the run, once (`Run.audited`). `job_id` and `check_id` (the row's log reference,
+        ADR-080 clarification of 2026-12-16) only when the area's answer named them: an area before them refuses a
+        detail with the key, so no row is lost in any update order."""
         if run.audited or head.attribution is None:
             return
         run.audited = True
@@ -2729,7 +2741,7 @@ class Controller:
             duration_ms=duration_ms,
             workvm_id=workvm_id,
             job_id=job_id,
-            check_id=run.check_id,
+            check_id=check_id,
             basis=head.attribution.basis,
         )
 

@@ -6,7 +6,8 @@
 // limit of `.agent/ci.json`). `?tab=ci&run=<run>` shows one run alone: the stable address the CI controller gives the head's aggregated
 // commit status (`CiConfig.page`). Everything shown comes from verified, decrypted `ci.check` events checked against
 // the contract (`core/ci/checks`); React renders it as text, so nothing from a pull request becomes markup or a link.
-// The live channel adds new states while the tab is open; a log exists only after its check ended.
+// The live channel adds new states while the tab is open; a log exists only after its check ended. A red check shows
+// its failure tail, the last 8 KiB of its output with secrets masked (ADR-080 clarification of 2026-12-16), as text.
 import '../../../core/i18n/lazy/ci';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -98,8 +99,32 @@ function CheckRow({ run, check }: { readonly run: CiRun; readonly check: CiCheck
           <span className="text-gray-600">{t(CI_OPEN.has(check.state) ? 'ci.log.pending' : 'ci.log.none')}</span>
         )}
         {!CI_OPEN.has(check.state) && check.job_id !== null && <OpenJobMemory id={check.job_id} />}
+        {check.tail !== null && <FailureTail tail={check.tail} checkId={check.check_id} />}
       </td>
     </tr>
+  );
+}
+
+/**
+ * The failure tail of a red check (ADR-080 clarification of 2026-12-16): the last 8 KiB of its output, secrets masked
+ * by the runner, folded until opened; text only, so nothing of the output becomes markup. The check ID is the log
+ * reference of its `ci.job` audit row and of `agent-platform task ci --job`.
+ */
+function FailureTail({ tail, checkId }: { readonly tail: string; readonly checkId: string | null }) {
+  const { t } = useI18n();
+  return (
+    <details className="mt-1" data-testid="ci.check.tail">
+      <summary className="min-h-11 cursor-pointer text-sm text-blue-800 underline">{t('ci.tail.open')}</summary>
+      <p className="text-xs text-gray-600">
+        {checkId === null ? t('ci.tail.note') : t('ci.tail.note.check', { check: checkId })}
+      </p>
+      <pre
+        className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-50 p-2 font-mono text-xs"
+        data-testid="ci.check.tail.text"
+      >
+        {tail}
+      </pre>
+    </details>
   );
 }
 

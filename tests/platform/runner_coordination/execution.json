@@ -212,6 +212,9 @@
     "agent_runner.queries.analysis_api": {
       "/v1/device/workgroups/{}/{}?{}": "execution:session"
     },
+    "agent_runner.queries.ci": {
+      "/v1/device/tasks/{}/ci?{}": "execution:session"
+    },
     "agent_runner.queries.device_api": {
       "/v1/device/tasks/{}": "execution:session",
       "/v1/device/workgroups/{}/tasks": "execution:session"

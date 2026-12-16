@@ -20,6 +20,7 @@ def get_task(call: ToolCall) -> Any:
 TOOL = Tool(
     name="get_task",
     description="Return a task of this session's workgroup (a session reads no other workgroup), with its sessions "
-    "and operations.",
+    "and operations; with ci true also its newest runs of the platform's own CI checks (state, exit code, job and the "
+    "last 8 KiB of the output of each red check, secrets masked), ci_check narrows that to one check.",
     handler=get_task,
 )

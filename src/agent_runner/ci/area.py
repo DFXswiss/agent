@@ -487,6 +487,9 @@ class Check:
             "reason": self.reason if final else None,
             "workvm_id": self.workvm_id,
             "job_id": self.job_id,
+            # the log reference of the controller's audit row (CI-LOGS): its `ci.job` detail takes `check_id` only
+            # from an area that names it here, so a newer controller never sends this area's predecessor the key
+            "check_id": self.check_id,
         }
         if self.image_max is not None:  # a build: the answer of a check stays as it is
             answer["image"] = self.image if final else None
