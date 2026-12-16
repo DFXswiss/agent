@@ -125,14 +125,12 @@ afterEach(() => {
 });
 
 describe('refusals and limits of a subscription', () => {
-  it('names a subscription whose record names no address with "e-mail unknown"', async () => {
+  it('names a subscription whose record names no address by its name alone, without a placeholder', async () => {
     const t = await world({ email: null });
     t.client.on(LIMITS, () => page(EVERY));
     open(t);
     await waitFor(() =>
-      expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(
-        /^Refusals and limits: Team \(e-mail unknown\)$/,
-      ),
+      expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(/^Refusals and limits: Team$/),
     );
   });
 
