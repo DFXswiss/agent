@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-central-builds-reports-post.response.json",
+  "title": "POST /v1/device/central-builds/reports response",
+  "description": "The state of the central image build after the report (ADR-538 section 4c, agent_hub.centralbuilds.loop); a report that does not fit the build's state changes nothing and answers its current state.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "waiting",
+        "judge",
+        "fetch",
+        "placing",
+        "building",
+        "upload",
+        "publish",
+        "superseded",
+        "published",
+        "retagged",
+        "unchanged",
+        "failed",
+        "error"
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}

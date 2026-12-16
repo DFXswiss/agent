@@ -41,6 +41,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'board.put',
   'board.remap',
   'board.unarchive',
+  'central_build.read',
+  'central_build.state',
   'central_credential.put',
   'central_credential.remove',
   'central_secret.put',

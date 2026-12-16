@@ -38,8 +38,9 @@ DEFAULT_CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 # The direct path of the second agent program (owner decision of 2026-12-14, ADR-1027): fixed in the code, no device
 # setting (REVIEW.md "A device decides nothing (E-76)"); a test points them at its doubles by patching the constant.
 PROGRAM_API_UPSTREAM = "https://api.openai.com"
-"""The base of the provider family `openai` for an API key: the relay's default (`relay.program_families.UPSTREAMS`,
-`central_models.checks.PROVIDERS`); the program's Responses wire is `<base>/v1/responses`."""
+"""The base of the provider family `openai` for an API key, of the direct path and of the central relay
+(`model.access.UPSTREAMS`, `relay.program_families.OWN_UPSTREAMS`); the program's Responses wire is
+`<base>/v1/responses`."""
 PROGRAM_SUBSCRIPTION_UPSTREAM = "https://chatgpt.com/backend-api/codex"
 """The base of the family `openai` for a subscription login: the pinned second program's `CHATGPT_CODEX_BASE_URL`
 (openai/codex tag `rust-v0.166.0`, `codex-rs/model-provider-info/src/lib.rs` line 85, chosen for a ChatGPT login in
@@ -147,6 +148,8 @@ NAMES = (
     # The central model relay of a central executor (ADR-538 section 3a)
     "RELAY_URL",
     "RELAY_LISTEN",
+    # The image builds of a central executor (ADR-538 section 4c)
+    "CENTRAL_BUILDS",
     # DFX model access on own hardware (ADR-081 section 7)
     "OPENROUTER_MANAGEMENT_KEY_FILE",
     "DFX_KEY_MAX_HEADROOM_USD",
@@ -299,6 +302,9 @@ class Config:
     named in every grant it issues; ADR-538 section 3a). Unset: this installation runs no relay."""
     relay_listen: tuple[str, int] | None = None
     """`RELAY_LISTEN`: `host:port` the relay listens on behind the host's TLS front (ADR-538 section 3a)."""
+    central_builds: bool = False
+    """`CENTRAL_BUILDS=on`: this central executor carries out the image builds the hub orders (ADR-538 section 4c,
+    `agent_runner.central.buildrun`); it announces `central.builds` only while its archive channel is set up too."""
     operator_subscription_orgs: frozenset[str] = frozenset()
     """Organizations whose sessions may use the operator's subscriptions; only together with the directory."""
     operator_github_token_file: Path | None = None
@@ -603,7 +609,17 @@ def load_config(
         guest_operator_root=operator_root_raw == "on",
         guest_operator_root_set=raw("GUEST_OPERATOR_ROOT") != "",
         **_relay(raw, device_kind, test_mode),
+        central_builds=_central_builds(raw, device_kind),
     )
+
+
+def _central_builds(raw: Callable[[str], str], device_kind: str | None) -> bool:
+    """`CENTRAL_BUILDS`: `on` or unset, never on a device of an organization (the central executor is a platform
+    device, ADR-538 section 4c)."""
+    value = raw("CENTRAL_BUILDS")
+    if value not in ("", "on") or (value == "on" and device_kind == "org"):
+        raise RunnerError("config_invalid", "CENTRAL_BUILDS")
+    return value == "on"
 
 
 class _RelaySettings(TypedDict):
@@ -765,6 +781,7 @@ def environment(config: Config) -> dict[str, str]:
         "LOGIN_SANDBOX": None if config.login_sandbox == "vm" else config.login_sandbox,
         "RELAY_URL": config.relay_url,
         "RELAY_LISTEN": None if config.relay_listen is None else f"{config.relay_listen[0]}:{config.relay_listen[1]}",
+        "CENTRAL_BUILDS": "on" if config.central_builds else None,
     }
     for name, value in optional_text.items():
         if value is not None:

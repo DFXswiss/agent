@@ -2,15 +2,18 @@
 
 The relay's registry is used as it is (``families``, ``wires``), and also stood in for by doubles with its interface:
 ``wires.WIRES`` and ``families.register(Family(name, wire, {kind: Injection(credential_kind, upstream, headers)}))``,
-which refuses a family whose wire is not in the wire table. The executor opens such a family's record only from the
-records sealed to it (``central_models.records``); the request service of an installation with the relay's settings
-takes the central handlers.
+which refuses a family whose wire is not in the wire table. The executor opens a ``google`` record only from the
+records sealed to it (``central_models.records``) and the second program's (``openai``) records only as the owner's
+records under ``CK``, exactly as the first program's (``credentials.cache``; ADR-538 section 3 as amended); the request
+service of an installation with the relay's settings takes the central handlers.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -22,7 +25,7 @@ from agent_runner import registry as runner_registry
 from agent_runner.central_models import handlers as central_handlers
 from agent_runner.central_models import records
 from agent_runner.credentials import cache as credentials_cache
-from agent_runner.model import orders
+from agent_runner.model import access, orders, provision
 from agent_runner.relay import families, wires
 from agent_runner.relay import program_families as rf
 from agent_runner.relay import tasks as relay_tasks
@@ -38,6 +41,7 @@ class Injection:
     upstream: str
     headers: Any
     betas: tuple[str, ...] = ()
+    paths: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -62,24 +66,38 @@ def registry() -> tuple[Any, Any]:
     return families, wires
 
 
-def test_register_enters_both_families_with_only_the_api_key_injections() -> None:
+def test_register_enters_both_families_with_their_injections() -> None:
+    """`google` serves only its API key (its subscription is the owner's open point); the second program's family
+    serves both own records, as the first program's family does (owner decision of 2026-12-14)."""
     families, wires = registry()
     rf.register(families, wires)
     assert set(wires.WIRES) == {"anthropic-messages", "openai-responses", "gemini"}
     openai, google = families.FAMILIES["openai"], families.FAMILIES["google"]
     assert (openai.wire.name, google.wire.name) == ("openai-responses", "gemini")
-    assert set(openai.kinds) == set(google.kinds) == {"api_key"}  # subscription: the owner's open point
+    assert set(google.kinds) == {"api_key"}  # subscription: the owner's open point
+    assert set(openai.kinds) == {"api_key", "subscription"}
     assert (openai.kinds["api_key"].credential_kind, openai.kinds["api_key"].upstream) == (
         "openai_api_key",
         "MODEL_UPSTREAM_OPENAI",
+    )
+    assert (openai.kinds["subscription"].credential_kind, openai.kinds["subscription"].upstream) == (
+        "openai_subscription",
+        "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION",
     )
     assert (google.kinds["api_key"].credential_kind, google.kinds["api_key"].upstream) == (
         "google_api_key",
         "MODEL_UPSTREAM_GOOGLE",
     )
-    secret = SimpleNamespace(value="k-not-real")
+    secret = SimpleNamespace(value="k-not-real", fields={"owner_id": "o", "account_id": "acct-1"})
     assert openai.kinds["api_key"].headers(secret) == [("authorization", "Bearer k-not-real")]
+    assert openai.kinds["subscription"].headers(secret) == [
+        ("authorization", "Bearer k-not-real"),
+        ("chatgpt-account-id", "acct-1"),
+    ]
     assert google.kinds["api_key"].headers(secret) == [("x-goog-api-key", "k-not-real")]
+    # no injection without the login's account: nothing is sent in place of it
+    with pytest.raises(ValueError, match="account"):
+        openai.kinds["subscription"].headers(SimpleNamespace(value="k-not-real", fields={"owner_id": "o"}))
     with pytest.raises(ValueError, match="exists"):
         rf.register(families, wires)
 
@@ -130,7 +148,8 @@ def test_every_relay_of_this_release_serves_both_families() -> None:
 
 def test_the_families_enter_the_relays_own_registry_once(relay_registry: None) -> None:
     """`ensure_registered` with #1030's `families` and `wires`: the relay finds the API-key injection of both
-    families, no subscription injection (the owner's open point), and a second call changes nothing."""
+    families, the subscription injection of the second program's family only (`google`'s is the owner's open point),
+    and a second call changes nothing."""
     assert families.injection("openai", "api_key") is None
     rf.ensure_registered(families, wires)
     rf.ensure_registered(families, wires)  # the build of a second relay in the same process
@@ -141,8 +160,16 @@ def test_the_families_enter_the_relays_own_registry_once(relay_registry: None) -
         found = families.injection(family, "api_key")
         assert found is not None
         assert (found.credential_kind, found.upstream) == (kind, upstream)
-        assert families.injection(family, "subscription") is None
+        assert found.upstream_path("/v1/responses") == "/v1/responses"  # an API key keeps the wire's path
         assert families.FAMILIES[family].wire is wires.WIRES[wire]
+    assert families.injection("google", "subscription") is None
+    subscription = families.injection("openai", "subscription")
+    assert subscription is not None
+    assert (subscription.credential_kind, subscription.upstream) == (
+        "openai_subscription",
+        "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION",
+    )
+    assert subscription.upstream_path("/v1/responses") == "/responses"  # the direct path's backend path
     assert families.injection("claude", "api_key") is not None  # the relay's own families stay
     # the relay strips the session's own credential headers and adds only the injection
     headers = families.upstream_headers(
@@ -155,7 +182,8 @@ def test_the_families_enter_the_relays_own_registry_once(relay_registry: None) -
 
 def test_the_upstream_of_each_family(relay_registry: None) -> None:
     context = SimpleNamespace(config=SimpleNamespace(model_upstream_google="https://google.example/"))
-    assert rf.upstream(context, "MODEL_UPSTREAM_OPENAI") == "https://api.openai.com"
+    # the second program's upstreams are no setting of the executor: the resolver takes the direct path's base
+    assert rf.upstream(context, "MODEL_UPSTREAM_OPENAI") is None
     assert rf.upstream(context, "MODEL_UPSTREAM_GOOGLE") == "https://google.example"
     assert rf.upstream(context, "MODEL_UPSTREAM_ANTHROPIC") is None
     resolver = ExecutorResolver(context, platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
@@ -163,10 +191,53 @@ def test_the_upstream_of_each_family(relay_registry: None) -> None:
     injection = families.injection("openai", "api_key")
     assert injection is not None
     assert resolver.upstream(injection) == "https://api.openai.com"
+    assert resolver.upstream(injection) == access.upstream_of(context, provision.OPENAI, "api_key")
+    # the subscription login goes where its direct path goes: the fixed base, no setting of the executor
+    subscription = families.injection("openai", "subscription")
+    assert subscription is not None
+    assert rf.upstream(context, "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION") is None
+    assert resolver.upstream(subscription) == "https://chatgpt.com/backend-api/codex"
+    assert resolver.upstream(subscription) == access.upstream_of(context, provision.OPENAI, "subscription")
 
 
-def _listed(source: str | None = "own") -> Any:
-    access = {"seq": 1, "kind": "api_key", "source": source}
+def test_the_upstreams_follow_the_direct_paths_table(relay_registry: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One table for both paths: a change of the direct path's base (`model.access.UPSTREAMS`) moves the relay too."""
+    rf.ensure_registered(families, wires)
+    monkeypatch.setitem(access.UPSTREAMS, (provision.OPENAI, "api_key"), "http://127.0.0.1:9/key/")
+    monkeypatch.setitem(access.UPSTREAMS, (provision.OPENAI, "subscription"), "http://127.0.0.1:9/login/")
+    resolver = ExecutorResolver(SimpleNamespace(), platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
+    for kind, expected in (("api_key", "http://127.0.0.1:9/key"), ("subscription", "http://127.0.0.1:9/login")):
+        injection = families.injection("openai", kind)
+        assert injection is not None
+        assert resolver.upstream(injection) == expected
+
+
+def test_the_subscription_path_is_the_direct_paths_own_table() -> None:
+    """The relay sends the login to the backend path of the guest's direct form, read from that table (no copy)."""
+    from agent_guest import relay_gateway  # noqa: PLC0415
+
+    derived = tuple(
+        sorted(
+            (path, target)
+            for (wire, kind, path), target in relay_gateway.UPSTREAM_PATHS.items()
+            if (wire, kind) == ("openai-responses", "subscription")
+        )
+    )
+    assert derived == rf.SUBSCRIPTION_PATHS
+    assert rf.SUBSCRIPTION_PATHS == (("/v1/responses", "/responses"),)
+    assert relay_gateway.UPSTREAM_PATHS[("openai-responses", "subscription", "/v1/responses")] == "/responses"
+
+
+def test_the_central_and_the_own_kinds_do_not_overlap() -> None:
+    """A kind is opened either from the records sealed only to the central executors or as the owner's record under
+    `CK`, never both: the second program's kinds are never central, and every kind of its injections is an own kind."""
+    assert rf.KINDS.isdisjoint(rf.OWN_KINDS)
+    assert {"openai_api_key", "openai_subscription"} == rf.OWN_KINDS
+    assert {injection.credential_kind for injection in families.FAMILIES["openai"].kinds.values()} == rf.OWN_KINDS
+
+
+def _listed(source: str | None = "own", kind: str = "api_key") -> Any:
+    access = {"seq": 1, "kind": kind, "source": source}
     return SimpleNamespace(owner_id="owner-1", org_id="org-1", access=access)
 
 
@@ -183,8 +254,9 @@ def _listed(source: str | None = "own") -> Any:
 def test_the_executor_opens_the_record_sealed_to_it_never_a_runner_credential(
     relay_registry: None, monkeypatch: pytest.MonkeyPatch, opened: Any, expected: str
 ) -> None:
-    """ADR-1027 in the relay: the owner's record of the pinned kind comes from `central_models.records` (sealed only
-    to the central executors), never from the runner's credential cache."""
+    """ADR-1027 in the relay: the owner's record of the relay-only family (`google`) comes from
+    `central_models.records` (sealed only to the central executors), never from the runner's credential cache. (The
+    second program's family left these records on 2026-12-14: its own records are under `CK`, next tests.)"""
     asked: list[tuple[str, str]] = []
 
     async def from_records(_context: Any, owner: str, kind: str) -> dict[str, Any]:
@@ -200,10 +272,10 @@ def test_the_executor_opens_the_record_sealed_to_it_never_a_runner_credential(
     monkeypatch.setattr(credentials_cache, "opened", never)
     rf.ensure_registered(families, wires)
     resolver = ExecutorResolver(SimpleNamespace(), platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
-    injection = families.injection("openai", "api_key")
+    injection = families.injection("google", "api_key")
     assert injection is not None
     found = asyncio.run(resolver.secret(_listed(), injection))
-    assert asked == [("owner-1", "openai_api_key")]
+    assert asked == [("owner-1", "google_api_key")]
     if isinstance(found, families.Secret):
         assert (found.value, dict(found.fields)) == (expected, {"owner_id": "owner-1"})
     else:
@@ -211,18 +283,123 @@ def test_the_executor_opens_the_record_sealed_to_it_never_a_runner_credential(
 
 
 @pytest.mark.parametrize("source", ["shared", "file", None])
+@pytest.mark.parametrize(("family", "kind"), [("google", "api_key"), ("openai", "api_key"), ("openai", "subscription")])
 def test_only_an_own_order_names_such_a_record(
-    relay_registry: None, monkeypatch: pytest.MonkeyPatch, source: str | None
+    relay_registry: None, monkeypatch: pytest.MonkeyPatch, source: str | None, family: str, kind: str
 ) -> None:
     async def never(*_args: Any) -> Any:
         raise AssertionError("a record was opened")
 
+    def never_cached(*_args: Any) -> Any:
+        raise AssertionError("a record was opened")
+
     monkeypatch.setattr(records, "opened", never)
+    monkeypatch.setattr(credentials_cache, "opened", never_cached)
     rf.ensure_registered(families, wires)
     resolver = ExecutorResolver(SimpleNamespace(), platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
-    injection = families.injection("google", "api_key")
+    injection = families.injection(family, kind)
     assert injection is not None
-    assert asyncio.run(resolver.secret(_listed(source), injection)) == orders.ORDER_INVALID
+    assert asyncio.run(resolver.secret(_listed(source, kind), injection)) == orders.ORDER_INVALID
+
+
+def _ck_record(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception, asked: list[tuple[str, str]]) -> None:
+    """The owner's record under `CK` as the executor's credential cache opens it (`credentials.cache.opened`); the
+    records sealed only to the central executors must never be asked for it."""
+
+    @asynccontextmanager
+    async def from_cache(_context: Any, owner: str, kind: str) -> AsyncIterator[dict[str, Any]]:
+        asked.append((owner, kind))
+        if isinstance(body, Exception):
+            raise body
+        yield dict(body)
+
+    async def never(*_args: Any) -> Any:
+        raise AssertionError("a record sealed only to the central executors was asked")
+
+    monkeypatch.setattr(credentials_cache, "opened", from_cache)
+    monkeypatch.setattr(records, "opened", never)
+
+
+@pytest.mark.parametrize(
+    ("kind", "body", "expected"),
+    [
+        ("api_key", {"key": "provider-key"}, ("provider-key", {"owner_id": "owner-1"})),
+        (
+            "subscription",
+            {"token": "access-token", "account_id": "acct-1"},
+            ("access-token", {"owner_id": "owner-1", "account_id": "acct-1"}),
+        ),
+        ("api_key", credentials_cache.CredentialUnavailable("missing"), orders.ABSENT),
+        ("subscription", credentials_cache.CredentialUnavailable("missing"), orders.ABSENT),
+        ("api_key", credentials_cache.CredentialUnavailable("key_missing"), orders.UNREADABLE),
+        ("subscription", credentials_cache.CredentialUnavailable("invalid"), orders.UNREADABLE),
+        ("api_key", {"key": ""}, orders.UNREADABLE),
+        ("api_key", {"other": 1}, orders.UNREADABLE),
+        ("subscription", {"token": "access-token"}, orders.UNREADABLE),  # a login without its account
+        ("subscription", {"token": "access-token", "account_id": "bad account"}, orders.UNREADABLE),
+        ("subscription", {"account_id": "acct-1"}, orders.UNREADABLE),
+    ],
+)
+def test_the_second_programs_records_open_as_the_owners_records_under_ck(
+    relay_registry: None, monkeypatch: pytest.MonkeyPatch, kind: str, body: Any, expected: Any
+) -> None:
+    """ADR-538 section 3 as amended 2026-12-14 ("the relay opens them as it opens the Claude records"): an `own`
+    order of the family `openai` opens the owner's record under `CK` through the executor's credential cache - the
+    path of the first program's own records, with its refusals - never a record sealed only to the central
+    executors."""
+    asked: list[tuple[str, str]] = []
+    _ck_record(monkeypatch, body, asked)
+    rf.ensure_registered(families, wires)
+    resolver = ExecutorResolver(SimpleNamespace(), platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
+    injection = families.injection("openai", kind)
+    assert injection is not None
+    found = asyncio.run(resolver.secret(_listed("own", kind), injection))
+    assert asked == [("owner-1", f"openai_{kind}")]
+    if isinstance(found, families.Secret):
+        assert (found.value, dict(found.fields)) == expected
+        assert found.value not in repr(found)
+    else:
+        assert found == expected
+
+
+def test_the_first_and_the_second_programs_own_records_take_one_path(
+    relay_registry: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same opening for both programs' own records: the same cache call, the same refusal for the same failure."""
+    rf.ensure_registered(families, wires)
+    resolver = ExecutorResolver(SimpleNamespace(), platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
+    for failure, reason in (("missing", orders.ABSENT), ("key_missing", orders.UNREADABLE)):
+        results = []
+        for family, kind in (("claude", "api_key"), ("openai", "api_key"), ("claude", "subscription")):
+            asked: list[tuple[str, str]] = []
+            _ck_record(monkeypatch, credentials_cache.CredentialUnavailable(failure), asked)
+            injection = families.injection(family, kind)
+            assert injection is not None
+            results.append(asyncio.run(resolver.secret(_listed("own", kind), injection)))
+            assert asked == [("owner-1", injection.credential_kind)]
+        assert results == [reason, reason, reason]
+
+
+def test_the_relay_injects_the_second_programs_login_and_strips_the_sessions_own(relay_registry: None) -> None:
+    """Only the relay's injection carries the login: the session's own `authorization` (the grant) and any
+    `chatgpt-account-id` it sends are removed, the opened token and the record's account are added."""
+    rf.ensure_registered(families, wires)
+    injection = families.injection("openai", "subscription")
+    assert injection is not None
+    headers = families.upstream_headers(
+        [
+            ("authorization", "Bearer grant"),
+            ("chatgpt-account-id", "session-chosen"),
+            ("Content-Type", "application/json"),
+        ],
+        injection,
+        families.Secret("access-token", {"owner_id": "owner-1", "account_id": "acct-1"}),
+    )
+    assert headers == [
+        ("Content-Type", "application/json"),
+        ("authorization", "Bearer access-token"),
+        ("chatgpt-account-id", "acct-1"),
+    ]
 
 
 @pytest.mark.parametrize("configured", [True, False])

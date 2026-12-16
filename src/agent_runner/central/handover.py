@@ -88,8 +88,11 @@ SIGNED_KINDS = frozenset({"check", "gitstate", "result", "key"})
 """The kinds of `central-answer-sig`: the relay's kinds and `key`, a key item of a data key."""
 RESULT_KEYS = frozenset({"result", "type"})
 DESCRIPTOR_KEYS = frozenset({"bytes", "parts", "sha256"})
-DOWN_KINDS = frozenset({"checkout", "bundle", "merge_base", "keeper_import", "result", "gitstate"})
-UP_KINDS = frozenset({"commit_snapshot", "workspace_listing", "keeper_export", "gitstate"})
+DOWN_KINDS = frozenset({"checkout", "bundle", "merge_base", "keeper_import", "result", "gitstate", "ci_head"})
+UP_KINDS = frozenset({"commit_snapshot", "workspace_listing", "keeper_export", "gitstate", "ci_image"})
+"""`ci_head` and `ci_image` are the head archive and the image archive of a central image build (ADR-538 section 4c
+point 4): the build ID takes the place of the operation and the device of the build's placement that of the session
+(`agent_runner.central.builds.build_header`)."""
 HEADER_KEYS = frozenset({"bytes", "direction", "kind", "operation_id", "parts", "session_id", "sha256", "v"})
 ITEM_KINDS = {"params": "guest", "gitstate": "runner"}
 """The kinds of an item sealed to the central executor and the sender each names."""
@@ -122,6 +125,8 @@ RELAY_BYTES = 256 * 1024
 RESULT_BYTES = 64 * 1024 * 1024
 """The largest result and the largest git metadata in the chunked form."""
 ARCHIVE_BYTES = 512 * 1024 * 1024
+IMAGE_BYTES = 64 * 1024**3
+"""The largest image archive of a central image build (the largest `max_bytes` of a build rule, ADR-538 section 4c)."""
 """The largest archive (05-runner.md section 12.1)."""
 DATA_KEY_BYTES = aead.KEY_BYTES
 
@@ -381,7 +386,7 @@ def transfer_header(
     MiB, an archive at most 512 MiB."""
     direction = one_of(direction, ("down", "up"))
     kind = one_of(kind, DOWN_KINDS if direction == "down" else UP_KINDS)
-    ceiling = RESULT_BYTES if kind in ("result", "gitstate") else ARCHIVE_BYTES
+    ceiling = RESULT_BYTES if kind in ("result", "gitstate") else IMAGE_BYTES if kind == "ci_image" else ARCHIVE_BYTES
     found = descriptor({"bytes": size, "parts": parts, "sha256": sha256}, ceiling)
     return {
         **found,

@@ -36,8 +36,8 @@ Meets [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) as s
   task's model (ADR-641) is required for its main session and for every subagent that names none; a subagent's own
   `model_id` is kept as `session.requested_model` (ADR-818 §5).
   Working modes (ADR-098, spec/18) add behaviour to a
-  task and never narrow what its sessions may do; the mode `coordinator` (ADR-840, pull request #842) is a driver
-  that sequences one pull request without a model.
+  task and never narrow what its sessions may do; the mode `coordinator` (ADR-1417, superseding ADR-840) has the
+  hub sequence the task's pull request without a model.
 - **Why neither a mode nor the hosted orchestrator's profile.**
   The no-own-code rule narrows a session, which ADR-098
   §1 reserves for a profile, not a mode.
@@ -178,8 +178,8 @@ Meets [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) as s
 The orchestrator session may give `review.verdict` and request `github.merge`: the merge rules of the workgroup
 (ADR-094 §4, verdicts of review sessions, green checks, approvals) decide as for every session, and the harness rule
 "merge only when your instruction asks for it" stays.
-The mode `coordinator` (ADR-840) can be switched on for such a
-task as for any other; its driver acts with the task's main session and asks the session to fix findings, which an
+The mode `coordinator` (ADR-1417, superseding ADR-840) can be switched on for such a
+task as for any other; the hub gives the task's main session its jobs, such as fixing findings, which an
 orchestrator session delegates to a subagent.
 
 ### 4. The organization's setting: role models and the preselected handling

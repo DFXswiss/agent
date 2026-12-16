@@ -51,6 +51,8 @@
     "assignments": "execution:support",
     "billing": "execution:support",
     "catchup": "execution:support",
+    "central_builds": "credential",
+    "central_device_builds": "execution:CI",
     "central_minted": "credential",
     "credentials": "credential",
     "dfx_keys": "credential",
@@ -103,14 +105,30 @@
     "agent_runner.catchup.reconcile": {
       "/v1/device/wraps": "execution:support"
     },
+    "agent_runner.central.buildrun": {
+      "/v1/device/central-builds/steps": "credential"
+    },
     "agent_runner.central.minted": {
       "/v1/device/minted-handovers": "credential"
+    },
+    "agent_runner.central.operations": {
+      "/v1/device/central-transfers/answer": "credential",
+      "/v1/device/central-transfers/peek": "credential",
+      "/v1/device/central-transfers/take": "credential"
     },
     "agent_runner.central.renewals": {
       "/v1/device/renewal-handovers": "credential"
     },
+    "agent_runner.central.session": {
+      "/v1/device/central-checks": "credential",
+      "/v1/device/central-checks/route": "credential",
+      "/v1/device/central-transfers/redeliver": "credential"
+    },
     "agent_runner.central_models.records": {
       "/v1/device/model-credentials/{}/{}": "credential"
+    },
+    "agent_runner.ci.central_build": {
+      "/v1/device/central-builds/reports": "execution:CI"
     },
     "agent_runner.contexts.checkpoint": {
       "/v1/device/contexts/{}/chunks/{}": "execution:session",
@@ -269,6 +287,7 @@
   "github": {
     "agent_cli.a38_review": "execution:session",
     "agent_cli.readme_only": "execution:session",
+    "agent_runner.central.buildrun": "credential",
     "agent_runner.ci.repos": "execution:CI",
     "agent_runner.github.a38": "execution:session",
     "agent_runner.github.access": "execution:session",

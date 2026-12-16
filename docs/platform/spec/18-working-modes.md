@@ -13,7 +13,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   (`modes`, `prerequisites` of [15-prerequisites.md](15-prerequisites.md)), `accesses` (D1–D9 of ADR-098 §7),
   `passes_on` (a session of a task with the mode may pass it on to the tasks it creates), `test`.
 - Catalogue v1: `test`, then `auto_merge` (ADR-695, section 8), then `monitor` ([ADR-940](../adr/940-monitor-mode.md);
-  `test: true` until its execution package P2).
+  `test: true` until its execution package P2), then `coordinator` ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md):
+  the hub's job `coordinator.sweep` runs the pull-request process, no driver).
   The hub lists an entry with `test: true` only with
   `AGENT_HUB_MODES_TEST=1` (03-api.md §2); E2E and development set it, production does not.
 - Hub and runner keep copies (`agent_hub.modes.catalog`); a test holds them equal to the contract.
@@ -119,6 +120,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 - The test driver requests `github.list_identities` once and wakes the session with it.
 - A mode without a driver (`drivers: []`, as `auto_merge`) is never worked by `run_once`: what it changes is decided
   elsewhere (section 8).
+  The hub takes no driver report for it (`404 not_found`) and sends its `driver` in `task_modes` as null: a state the
+  hub keeps for such a mode (the coordinator's, ADR-1417) stays at the hub.
 
 ## 8. The mode `auto_merge`
 

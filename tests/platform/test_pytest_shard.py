@@ -136,7 +136,7 @@ def test_the_committed_table() -> None:
     seconds = shard.load_seconds()
     platform = ROOT / "tests" / "platform"
     assert seconds
-    # a removed or renamed test file leaves the table with it (a new one counts the default until the next measurement)
+    # a removed or renamed test file leaves the table with it (a new one needs its entry: `affected_tests.unmeasured`)
     missing = sorted(name for name in seconds if not (platform / name).is_file())
     assert missing == [], "remove these entries of tests/platform/shard_seconds.json (or rename them)"
     assert all(Path(name).name.startswith("test_") and name.endswith(".py") for name in seconds)

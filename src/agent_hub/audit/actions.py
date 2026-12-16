@@ -44,6 +44,8 @@ AUDIT_ACTIONS = frozenset(
         "platform_central.put",
         "relay_grant.put",
         "central_secret.put",
+        "central_build.state",
+        "central_build.read",
         "read.platform.central",
         "central_credential.put",
         "central_credential.remove",
