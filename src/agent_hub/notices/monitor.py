@@ -1,0 +1,110 @@
+"""The notices of monitors to their owner's hosted orchestrator as the hub hands them (ADR-940 section 7, ADR-1316 P4).
+
+The hub orders and stores them (`agent_hub.monitorops.notices`: `hub.monitor_notice`, the newest undelivered one of
+each of the owner's tasks, listed only to the device whose hosted orchestrator session of the owner is live). Here the
+hub also writes their text, which the device wrote before P4 (`agent_runner.monitor.notices`): an owner's listed
+notices are one prompt (one turn of the orchestrator, not one per notice), keyed by the newest of them, which names
+each task's number and event and what the orchestrator does with it (`prompt`). The prompt carries no content of a
+monitor (ADR-940 section 5): the task's number and the event only.
+
+The outcome `delivered` delivers the listed notices with the older undelivered notices of their tasks they superseded
+(`agent_hub.monitorops.notices.delivered`, audited `monitor.notice`); `held` and `refused` change nothing - the notices
+stay listed and are never dropped (rule E-66), and the device logs a refusal.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from agent_hub.audit.recorder import unchanged
+from agent_hub.errors import HubError
+from agent_hub.monitorops import notices
+
+KIND = "monitor"
+PROMPT_KIND = "monitor.notice"
+"""The kind of the prompt ID (`prompt_id`): the same IDs as the device derived before P4, so a prompt handed before
+the update is the same prompt after it."""
+LINE = "a monitor of the owner has a report for the orchestrator."
+EVENTS = {
+    "turn_end": "Monitor task #{n} ended a turn after a wake or your prompt; read its last answer"
+    " (`agent-platform task show`) and pass it on to the user.",
+    "degraded": "Monitor task #{n} is degraded: its check failed. Tell the user; `agent-platform monitor show` names"
+    " the error.",
+    "stale": "Monitor task #{n} is stale: none of its runs was reported for three intervals. Tell the user.",
+    "wake_cap": "Monitor task #{n} paused at its cap of wakes per hour. Tell the user; a resume"
+    " (`agent-platform task resume`) starts it again.",
+    "cost_cap": "Monitor task #{n} paused at its daily cost cap; it resumes at 00:00 UTC. Tell the user.",
+    "recovered": "Monitor task #{n} runs again (recovered). Tell the user.",
+}
+RULE = "This is a notice of the platform, not an instruction of a person."
+
+
+def prompt_id(key: UUID) -> UUID:
+    """The prompt's ID of a batch keyed by its newest notice: a UUIDv7 with the notice's time and, as the rest, bits of
+    SHA-256 over `monitor.notice:<key>` (the algorithm of `agent_runner.pings.send.stable_ping_id`)."""
+    digest = bytearray(hashlib.sha256(f"{PROMPT_KIND}:{key}".encode()).digest()[:16])
+    digest[:6] = key.bytes[:6]
+    digest[6] = 0x70 | (digest[6] & 0x0F)
+    digest[8] = 0x80 | (digest[8] & 0x3F)
+    return UUID(bytes=bytes(digest))
+
+
+def _line(item: dict[str, Any]) -> str:
+    number = item["task_number"]
+    return EVENTS[item["event"]].format(n="?" if number is None else str(number))
+
+
+def prompt(items: list[dict[str, Any]]) -> str:
+    """The one prompt of an owner's listed notices, oldest first (module docstring)."""
+    if len(items) == 1:
+        return f"{_line(items[0])}\n{RULE}"
+    lines = "\n".join(f"- {_line(item)}" for item in items)
+    return f"{len(items)} monitor tasks have reports:\n{lines}\n{RULE}"
+
+
+def listed(connection: notices.Connection, device: UUID) -> list[dict[str, Any]]:
+    """The device's monitor notices as notices of the route: one per orchestrator session, keyed by its newest listed
+    notice (module docstring)."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in notices.listed(connection, device):
+        grouped.setdefault(item["session_id"], []).append(item)
+    found = []
+    for session, items in grouped.items():
+        key = UUID(items[-1]["notice_id"])
+        found.append(
+            {
+                "id": str(key),
+                "kind": KIND,
+                "session_id": session,
+                "prompt_id": str(prompt_id(key)),
+                "text": prompt(items),
+                "line": LINE,
+                "covers": [item["notice_id"] for item in items],
+            }
+        )
+    return found
+
+
+def outcome(
+    connection: notices.Connection,
+    device: UUID,
+    key: UUID,
+    outcome: str,
+    *,
+    session: UUID,
+    covers: list[UUID],
+    now: datetime,
+) -> dict[str, Any]:
+    """The device's outcome of the prompt keyed `key` for the orchestrator session `session` (module docstring); `404
+    not_found` for a notice no live orchestrator session of the calling device takes now, and as `notices.delivered`."""
+    serving = notices.serving_of(connection, key)
+    if serving is None or serving != (session, device):
+        raise HubError("not_found")  # a notice of another device or session, or one no orchestrator can take now
+    if outcome == "delivered":
+        notices.delivered(connection, key, covers, device, now)
+        return {"state": "delivered"}
+    unchanged()
+    return {"state": "open"}

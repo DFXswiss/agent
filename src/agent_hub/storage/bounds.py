@@ -532,6 +532,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"
             " confirmation (ADR-538 section 6, step P2; the writer has no DELETE)",
         ),
+        "minted_handover": (
+            "record",
+            "one per minted GitHub token a runner device handed over and central executor it is sealed to, kept with"
+            " its confirmation (ADR-538 section 6, step P4; the writer has no DELETE)",
+        ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---

@@ -3554,6 +3554,20 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists), `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head `central.platform_head` of §6.1) → `{}`:
     `written`, `gone` and `superseded` confirm every open hand-over of the same sender, record and replaced version, `refused` only the executor's own copy; a confirmation again changes nothing; nothing is deleted (E-66).
     Audit `renewal_handover.confirm {subscription, base_version, sender, outcome}`; hint `reconcile` to the sender
+- Method and path: `POST /v1/device/minted-handovers` **(step P4)**
+  - Auth, right: device (an active platform device that may read the owner's records, else `403 forbidden`)
+  - Answer: body `{owner_id, ref, items: [{device, seq, sealed, sig}]}` (1 to 8 items; `ref` the reference the token's hash yields, `seq` the executor's certification whose keys the item is sealed to) → `{handed, confirmed, outcome}`:
+    a runner device hands the hash of a GitHub token it minted through the device flow (`runner.github_minted`) to the central executors that take the revocation, each item sealed to one executor's device key and signed by the sender (04-crypto.md §4.15h).
+    `handed: false` (nothing stored): no central executor that takes the revocation is eligible for the owner - the device keeps its row and revokes the token itself as before.
+    Otherwise every item for such an executor whose signature verifies (`401 signature_invalid` otherwise) is stored once per sender, owner, reference, executor and the executor's valid certification `seq` (`hub.minted_handover`); an item for any other device or an older certification is passed over, and no such item at all is `400 params_invalid`.
+    `confirmed: true` with `outcome: kept` once one executor kept the hash: only then the device deletes its row.
+    `outcome: refused` with `confirmed: false` once the newest copy of every executor is refused: the device keeps its row and revokes the token itself; while a copy is open both are `false` and `null`, and only then are the executors named told to reconcile.
+    Audit `minted_handover.put {owner, executors}`; hint `reconcile` to the executors named
+- Method and path: `POST /v1/device/minted-handovers/confirm` **(step P4)**
+  - Auth, right: device (the central executor that holds the copy - addressed to it and sealed to its valid certification, else `404 not_found`)
+  - Answer: body `{handover_id, outcome}` with `kept` (the executor keeps the hash and revokes the token at GitHub on a disconnect) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head) → `{}`:
+    each outcome closes only the executor's own copy, so every executor of the owner keeps the hash it can open; a confirmation again changes nothing; nothing is deleted (E-66).
+    Audit `minted_handover.confirm {owner, sender, outcome}`; hint `reconcile` to the sender
 - Method and path: `POST /v1/device/central-checks/route` **(Target of ADR-538 §4b, step P4, not built)**
   - Auth, right: device (the device of the session, a platform device that announced `central.handover`)
   - Answer: body `{operation_id, session_id, type}` → `{executor_id, seq, channel}`, `channel` the URL of the executor's archive channel as the executor reported it (routing metadata).
@@ -3620,6 +3634,7 @@ one of them is eligible for, online or not: a platform device that is none of th
 every executor of the owner is offline nobody measures; an owner no such executor is eligible for keeps the election
 of before, and a device of an organization stays a candidate as before; the runner devices hand their pending
 renewals over with the two endpoints above).
+Since step P4 a valid central executor also takes `revocation` (`central.revocation`): the runner devices of the platform hand the hashes of the GitHub tokens they minted to the executors that announced it, with the two `minted-handovers` endpoints above, and such an executor revokes a token at GitHub on the owner's disconnect; without one nothing changes.
 The section `central` of `GET /v1/device/state` (§6.1) names the
 functions that run centrally now; a runner of a later step (P2-P4) stops doing what it names.
 The flag is the same for
@@ -3991,6 +4006,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `api` 2 since step P2: the function `measurement` and `renewals`), sent to every active device: `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization),
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
     at most 8), `platform_head` for a central executor the `seq` of the hub's stored platform-log head (it refuses a hand-over whose sender its copy shows decertified or whose signature fails only once its verified copy reached it).
+    Since step P4 also `minted` for a central executor: the hashes of minted GitHub tokens runner devices handed to it that it did not confirm (`[{handover_id,device_id,owner_id,ref,sealed,sig}]`, oldest first, at most 8; 04-crypto.md §4.15h), and the function `revocation`; an older runner ignores both.
     `relay?` for a central executor that announced `central.relay`: `{sessions}` (ADR-538 §3a, §4.16a).
     Target of ADR-538 §4b (step P4, not built; this line names what is built): `api` 3, with `limits.api` 6, adds the fields below, each list at most `PAGE` (500) entries, oldest first, and a runner before it ignores them.
     Every entry of `operations` names `handover` (the registration's mark), `boot_key` and `boot_sig` (null without `handover`; 04-crypto.md §4.15f);
@@ -4225,12 +4241,6 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `PUT /v1/device/tasks/{task}/monitor/interval` **(ADR-940 P2)**
   - Right: device:wg
   - Request → Response: `{operation_id, interval_s}` → `{interval_s}`: the outcome of an open `monitor.configure`; `409 monitor_off`; audit `monitor.update {interval_s}` by the device when it changed
-- Endpoint: `PUT /v1/device/monitor/notices/{notice}` **(ADR-940 P3)**
-  - Right: device:any
-  - Request → Response: `{notices: [uuid, 1-100]}` → `{}`: the device of the owner's hosted orchestrator's live main session delivered the listed notices of the owner's monitors (a brake, stale, recovered or the end of a turn after a wake or the owner's own orchestrator's prompt;
-    ordered only while the owner has a hosted orchestrator) as **one** prompt of the platform (cause `monitor`, no content but each task's number and its latest event); `{notice}` is the newest of them and is among `notices`.
-    The section `monitor` of the device state lists, for the owners whose orchestrator session is live on that device, the newest undelivered notice of each task until then (`notices: [{notice_id, task_id, task_number, event, session_id}]`); each listed notice is delivered with the older undelivered notices of its task it superseded.
-    Another device, an unknown notice, notices of several owners or a path outside `notices` `404`; a repeat changes nothing; audit `monitor.notice {notice_id, event, delivery_id, superseded}` per listed notice
 - Endpoint: `PUT /v1/device/tasks/{task}/modes/{mode}/driver` **(KOR-75)**
   - Right: device:wg
   - Request → Response: `{driver: {step, counters, next_at, at}}` → `{on}`: the driver state as metadata while the mode is on (an older report changes nothing; a new step name is audited `task.mode_driver`); the device state section `task_modes {api, tasks}` carries the modes and the last reported state of the tasks of the device's live sessions
@@ -4355,6 +4365,20 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     An order of another device's session, or one that is unknown, is `404 not_found`; an outcome of an order that is not open, or a repeated `handed`, changes nothing and answers its state.
     While another request holds the order's pull request longer than 50 ms (ADR-1088 §14) it answers `503 unavailable` with `Retry-After: 1` and takes nothing; the device reports the outcome again with its next fetch.
     Audited `pr.auto_fix {pull_id, event, order_id, reason, code}` (actor the device); counted as `agent_auto_fix_total{event}`; while the switch is off the route does not exist (`404`).
+- Endpoint: `GET /v1/device/notices` **(ADR-1316 P4)**
+  - Right: device:any
+  - Request → Response: → `{notices:[{id,kind,session_id,prompt_id,text,line,covers}]}`: the open notices the calling device is to hand to sessions it runs, with the hub's text: the device writes no text (rule E-88).
+    `kind` `monitor`: the notices of the owner's monitors to the owner's hosted orchestrator (ADR-940 §7), for the owners whose orchestrator's newest main session is live on the device.
+    They are one prompt per session naming each task's number and its latest event (`text`, ending with the line that it is a notice of the platform), keyed by its newest notice (`id`); `covers` lists the newest undelivered notice of each task that the prompt carries.
+    `prompt_id` is the same for every hand-over of the same notice (a UUIDv7 with the key's time and bits of SHA-256 over `monitor.notice:<id>`), `line` the sender line the device shows with it.
+    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
+    A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
+- Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**
+  - Right: device:any
+  - Request → Response: `{kind,outcome,session_id,covers,code?}` → `{state}`: `delivered` delivers the notices of `covers` with the older undelivered notices of their tasks they superseded (audit `monitor.notice {notice_id, event, delivery_id, superseded}` per notice of `covers`).
+    `held` (the session cannot take a prompt now) and `refused` (the guest refused it, with its `code`) change nothing: the notice stays listed (`state` `open`) and is never dropped.
+    A notice no live orchestrator session of the calling device takes now, another `session_id`, an unknown notice, notices of several owners or a path outside `covers` `404`; a repeat changes nothing.
+    A device below the minimum runner version still reports the outcome of a notice it was handed before.
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
   - Right: device:wg
   - Request → Response: `{ids:[uuid]}` (1–100: the auto-merge attempts the device holds rows of that are not reported yet, its oldest first) → `{settled:[uuid]}`: of the IDs asked, in the order asked and each once, those the hub no longer awaits - no pull-request link is `merging` with the attempt any more (`hub.auto_merge_state.attempt`, `agent_hub.automerge.store.settled`):
@@ -4645,7 +4669,8 @@ scope_id,scope_seq,via_agent?}`, `events {scope_id,scope_seq}`, `log {org_id,seq
 `request {request_id}`, `ping {org_id,wg_id?,task_id?,level,entry_id}`, `decertified {}`, `browser {session_id}` (someone watches the session's browser, KOR-44: start the live frames),
 `github_events {}` (platform devices only: GitHub's webhooks delivered something new, read `GET /v1/device/github-events`,
 ADR-798 addendum 1), `fix_order_now {}` (ADR-1088 §6, feature `auto_fix_conflicts`: the hub made or
-re-opened an order to fix a merge conflict for a session of the device: read `GET /v1/device/fix-orders`).
+re-opened an order to fix a merge conflict for a session of the device: read `GET /v1/device/fix-orders`), `notice_now {}` (ADR-1316 P4: the hub ordered a notice for a session of the device: read `GET
+/v1/device/notices`).
 Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce).
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP.

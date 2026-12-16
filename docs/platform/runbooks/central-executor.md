@@ -57,6 +57,7 @@ The login VMs are the host's work VMs of the scope
 Every runner of this release announces the central functions it can take (`central.requests`,
 `central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
 alone changes nothing.
+Since step P4 every runner also announces `central.revocation`, under the same rule.
 
 Never name a host that provides VMs for sessions in a central certificate (step 4).
 
@@ -100,6 +101,9 @@ From this moment, once the executor's runner is connected:
   `quota_poll_owners` for these owners;
 - every runner device of the platform hands the renewals it had stored but not yet written to the central executor
   (sealed to its device key) and deletes each row once the executor confirmed it.
+- every runner device of the platform hands the hashes of the GitHub tokens it minted (`runner.github_minted`) to the
+  central executors that announced `central.revocation` and deletes each row once one of them kept it; from then on
+  "GitHub trennen" revokes such a token at GitHub from the executor.
 
 ## 5. Verify
 
@@ -121,9 +125,15 @@ From this moment, once the executor's runner is connected:
 - What: Audit
   - Where: audit of the hub
   - Expected: `renewal_handover.put` (runner device) and `renewal_handover.confirm` (executor) per handed renewal
+- What: Minted GitHub tokens handed over
+  - Where: log of a runner device: `runner.central minted_handing owner=… ref=…`, later `minted_handed_over … outcome=kept`; log of the executor: `runner.central minted_taken …`, `minted_confirmed … outcome=kept`; audit `minted_handover.put` and `minted_handover.confirm`
+  - Expected: every row of `runner.github_minted` on a runner device is gone within a few minutes
 - What: Nothing left
   - Where: `agent-runner doctor` on each runner device (`hardware_only`)
   - Expected: no `store:subscription_renewal`
+- What: No minted tokens left
+  - Where: `agent-runner doctor` on each runner device (`hardware_only`)
+  - Expected: no `store:github_minted`
 - What: Logins
   - Where: start a login of a further subscription in the web
   - Expected: the request goes to the executor (its log shows the login), the login VM starts on its host
@@ -144,6 +154,15 @@ Only once the newest copy
 of every executor is refused does the sender drop its row
 (`reason=handed_over_refused`), and that subscription needs a new login
 ([subscription-relogin.md](subscription-relogin.md)) - report such a case, it is not expected.
+
+**A minted token that waits.**
+`runner.central minted_waiting … reason=no_executor` or `minted_failed` on a runner device: as for a renewal above; the row stays, and the device still revokes the token itself on a disconnect.
+`minted_take_waiting` on the executor resolves with its next reconcile; `minted_take_refused` closes only that executor's copy, and the runner device drops its row only once one executor kept it.
+`minted_take_waiting … reason=record_unread` on the executor: no record in its cache opens to the handed token, and the owner's records are not read completely yet - a read failed (a refusal or transport error of the hub, a record that does not verify), or a listed record is missing, outdated or does not open.
+It keeps the copy open, so the runner device keeps its row, and tries again with each reconcile.
+Once every record the hub names for the owner is read and none holds the token (a reconnect replaced it), the executor keeps the hash and confirms `kept`, so such a copy does not stay open.
+If it stays, check the executor's `runner.credentials` lines (`refresh_failed`, `identity_list_failed`, `identity_refresh_failed`).
+`runner.central minted_refused` on a runner device: the newest copy of every executor was refused; the device keeps the row and revokes the token itself, and `hardware_only` keeps naming `store:github_minted`, so the strip waits - report such a case, it is not expected.
 
 **A runner device of an older release.**
 It does not hand over.
@@ -183,6 +202,8 @@ Plan a second executor before the first one is the only way.
   A renewal the
   executor had taken but not yet written stays in its store; the runner device that handed it over still holds its
   own row and writes it itself (below).
+- Residual of the minted GitHub tokens (step P4): an executor keeps each hash it kept only in its own `runner.github_minted`, so an executor that is replaced or emptied loses them, and only another executor that kept the same hash still revokes that token; the re-sealing of step P5 must carry these hashes to the central platform key (not built yet).
+- A second residual: `github.revoke` forgets a remembered hash before it checks the device's eligibility for the owner, so an executor that loses its eligibility for an owner forgets a kept hash on the next purge, and a later disconnect revokes nothing there (not changed yet: it is live credential behaviour).
 - Hand-overs nobody confirmed stay stored at the hub (ciphertext sealed to the executor's device key).
   After the way
   back the runner device that holds the row asks the hub again, is told that the owner is not measured centrally
