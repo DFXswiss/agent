@@ -897,7 +897,8 @@ block drop out quick proto udp from any to <workvm_blocked> user unknown
 block drop out quick on ! utunN proto tcp from any to any flags S/SA user unknown   # without a tunnel: no `on`
 block drop out quick on ! utunN proto udp from any to any user unknown
 ```
-- `user unknown` is pf's user of a packet whose socket lookup found no socket, i.e. exactly the packets that match no slot rule above.
+- `user unknown` is pf's user of a packet whose socket lookup found no socket: the part of the packets that match no slot rule because pf attributed them to no account.
+  Packets pf attributes to the runner, root or any other account that is no slot also match no slot rule; the guard does not cover them.
 - The rules are not tied to an account: they also drop a new connection of a device process whose lookup failed once, which its sender repeats (TCP SYN again, UDP clients again); replies, established flows, RSTs of the kernel, ICMP and inbound connections are not affected, forwarded new connections off the tunnel are.
 - The guard is part of every anchor file `install` writes (fail-closed, sample and up template), so the watcher loads it at boot and with every tunnel change; with `on ! utunN` a tunnel that changed its interface stays closed until the watcher loads the new one.
 - The line `# unattributed guard: on` of `/etc/pf.anchors/agent.workvm` records the choice: `install` without the option keeps it (the release's own install changes nothing), an unreadable file refuses the install (`anchor_unreadable`), and `check` (runner, `doctor`, `workvm status`) expects the guard exactly when the file holds the line, else `anchor_mismatch`.
