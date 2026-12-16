@@ -84,6 +84,7 @@ from agent_core.signing import (
     response_text,
     sha256_hex,
 )
+from agent_hub import vm_size
 from agent_hub.central import secretformat
 from agent_hub.clock import Clock, epoch_seconds, system_clock
 from agent_hub.config import LIMITS
@@ -559,9 +560,39 @@ SECRET_KINDS = {
     "platform-key": "platform_model_key",
     "management-key": "platform_management_key",
     "pool": "operator_subscription",
+    "registry": secretformat.REGISTRY_TOKEN,
+    "github-app": secretformat.GITHUB_APP,
+    "build-rule": secretformat.BUILD_RULE,
 }
-"""The `--kind` of `secret` and the kind of the central secret (ADR-538 section 5)."""
+"""The `--kind` of `secret` and the kind of the central secret (ADR-538 sections 4c and 5)."""
+NAMED_KINDS = frozenset(kind for kind, name in secretformat.KINDS.items() if name is None)
+"""The kinds the operator names with `--name`: the label of a pool entry or a build rule, the registry host, the
+App's slug."""
+KIND_OPTIONS = {
+    secretformat.REGISTRY_TOKEN: ("username", "token_host"),
+    secretformat.GITHUB_APP: ("app_id",),
+    secretformat.BUILD_RULE: ("repo", "branch", "app", "registry", "image", "tag", "cpus"),
+}
+"""The options of `secret` that only one kind takes, every one of them required unless `--remove` (ADR-538 section 4c
+point 1)."""
+SECRET_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
+    ("--username", str, "--kind registry: the account the token belongs to"),
+    ("--token-host", str, "--kind registry: the host of the registry's token service"),
+    ("--app-id", int, "--kind github-app: the App's numeric ID"),
+    ("--repo", str, "--kind build-rule: the repository <owner>/<name>"),
+    ("--branch", str, "--kind build-rule: the branch whose heads are built"),
+    ("--app", str, "--kind build-rule: the slug of the github-app record"),
+    ("--registry", str, "--kind build-rule: the host of the registry record"),
+    ("--image", str, "--kind build-rule: the image repository <namespace>/<name>"),
+    ("--tag", str, "--kind build-rule: the channel tag"),
+    ("--cpus", int, "--kind build-rule: the cores of the build VM"),
+)
+"""The arguments of those options (`register`)."""
+STDIN = "-"
+"""`--file -`: the secret is read from standard input."""
 MAX_SECRET_BYTES = 4096
+MAX_KEY_BYTES = 8192
+"""What `--kind github-app` reads at most: a private key in PEM form (`secretformat.PEM_RE`)."""
 
 
 def central_recipients(
@@ -584,17 +615,65 @@ def central_recipients(
     return found
 
 
-def secret_value(path: Path) -> str:
-    """The secret of a file the operator names: one printable token (as `OPENROUTER_KEY_FILE` and a token file hold
-    it), never echoed."""
+def _secret_bytes(file: str, bound: int) -> bytes:
+    """The bytes of the file the operator names, or of standard input for `--file -` (`STDIN`), at most `bound` + 1."""
     try:
-        data = path.read_bytes()
+        if file == STDIN:
+            return sys.stdin.buffer.read(bound + 1)
+        with Path(file).open("rb") as handle:
+            return handle.read(bound + 1)
     except OSError:
         raise Refused("secret_unreadable") from None
-    text = data.decode("ascii", errors="replace").strip()
+
+
+def secret_value(file: str) -> str:
+    """The secret of a file the operator names, or of standard input (`--file -`): one printable token (as
+    `OPENROUTER_KEY_FILE` and a token file hold it), never echoed."""
+    text = _secret_bytes(file, MAX_SECRET_BYTES).decode("ascii", errors="replace").strip()
     if not text or len(text) > MAX_SECRET_BYTES or any(not "!" <= char <= "~" for char in text):
         raise Refused("secret_invalid")
     return text
+
+
+def key_value(file: str) -> str:
+    """The private key of a GitHub App in PEM form from a file or from standard input (`--file -`), never echoed."""
+    data = _secret_bytes(file, MAX_KEY_BYTES)
+    found = None if len(data) > MAX_KEY_BYTES else secretformat.pem(data.decode("ascii", errors="replace"))
+    if found is None:
+        raise Refused("secret_invalid")
+    return found
+
+
+def _kind_options(kind: str, args: argparse.Namespace) -> None:
+    """The options of one kind (`KIND_OPTIONS`): only with that kind, and all of them unless `--remove`."""
+    for other, names in KIND_OPTIONS.items():
+        given = [name for name in names if getattr(args, name) is not None]
+        flags = ", ".join("--" + name.replace("_", "-") for name in names)
+        if given and (other != kind or args.remove):
+            raise UsageError(f"{flags} only with --kind {_kind_flag(other)} and without --remove")
+        if other == kind and not args.remove and len(given) != len(names):
+            raise UsageError(f"--kind {_kind_flag(other)} needs {flags}")
+
+
+def _kind_flag(kind: str) -> str:
+    return next(flag for flag, found in SECRET_KINDS.items() if found == kind)
+
+
+def secret_body(kind: str, args: argparse.Namespace) -> dict[str, object]:
+    """The body of the secret (`secretformat`): the value read from `--file`, or the removal (`--remove`)."""
+    if kind == secretformat.BUILD_RULE:
+        names = KIND_OPTIONS[kind]
+        return {"rule": None if args.remove else {name: getattr(args, name) for name in names}}
+    if args.remove:
+        return {"secret": None}
+    if kind == secretformat.GITHUB_APP:
+        return {"secret": key_value(args.file), "app_id": args.app_id}
+    body: dict[str, object] = {"secret": secret_value(args.file)}
+    if kind == secretformat.REGISTRY_TOKEN:
+        body.update({"username": args.username, "token_host": args.token_host})
+    elif kind == "operator_subscription":
+        body["owner"] = args.owner
+    return body
 
 
 def seal_secret(
@@ -634,21 +713,38 @@ def seal_secret(
 
 
 def put_secret(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
-    """`secret`: import one of the operator's secrets sealed to every central executor (ADR-538 sections 2 and 5): the
-    platform key, the management key of the DFX key issuer, or a token of the operator's pool (`--name` its label,
-    `--owner` the operator's account its `use: pool` record belongs to); `--remove` ends it. Repeating it writes a new
-    version; after a new central executor is named it seals the newest value for it as well."""
+    """`secret`: import one of the operator's secrets sealed to every central executor (ADR-538 sections 2, 4c and 5):
+    the platform key, the management key of the DFX key issuer, a token of the operator's pool (`--name` its label,
+    `--owner` the operator's account its `use: pool` record belongs to), the token of a registry (`--name` its host,
+    `--username`, `--token-host`), the private key of a GitHub App (`--name` its slug, `--app-id`) or a build rule
+    (`--name` its label, `--repo`, `--branch`, `--app`, `--registry`, `--image`, `--tag`, `--cpus`); `--remove` ends
+    it. A token or a key is read only from `--file`, `-` for standard input, never from an argument. A build rule on a
+    production branch or a name that may resolve to one, with the channel tag `latest` or one of the form of a commit
+    SHA, or with cores that are no size of the package catalogue is refused before anything is sealed
+    (`secretformat.build_body_refusal`). Repeating it writes a new version; after a new central executor is named it
+    seals the newest value for it as well."""
     kind = SECRET_KINDS[args.kind]
-    pool = kind == "operator_subscription"
-    if pool != (args.name is not None) or pool != (args.owner is not None):
-        raise UsageError("--name and --owner with --kind pool only, and both then")
-    if args.remove == (args.file is not None):
+    if (kind == "operator_subscription") != (args.owner is not None):
+        raise UsageError("--owner with --kind pool only, and then required")
+    if (kind in NAMED_KINDS) != (args.name is not None):
+        raise UsageError("--name with --kind pool, registry, github-app and build-rule only, and then required")
+    _kind_options(kind, args)
+    if kind == secretformat.BUILD_RULE and args.file is not None:
+        raise UsageError("--kind build-rule takes no --file")
+    if kind != secretformat.BUILD_RULE and args.remove == (args.file is not None):
         raise UsageError("exactly one of --file and --remove")
-    name = args.name if pool else secretformat.KINDS[kind]
-    body: dict[str, object] = {"secret": None if args.remove else secret_value(Path(args.file))}
-    if pool:
-        body["owner"] = args.owner
-    items, version = seal_secret(operator, kind=kind, name=str(name), body=body)
+    name = str(args.name if kind in NAMED_KINDS else secretformat.KINDS[kind])
+    if secretformat.NAME_RE.fullmatch(name) is None or (
+        kind == secretformat.REGISTRY_TOKEN and secretformat.HOST_RE.fullmatch(name) is None
+    ):
+        raise Refused("name_invalid")
+    body = secret_body(kind, args)
+    if kind in KIND_OPTIONS:
+        refusal = secretformat.build_body_refusal(kind, body, vm_size.ALL_SIZES)
+        if refusal is not None:
+            body.clear()
+            raise Refused(refusal)
+    items, version = seal_secret(operator, kind=kind, name=name, body=body)
     body.clear()
     answer = operator.request("POST", "/v1/platform/central-secrets", {"items": items})
     results = sorted(f"{entry['device']}:{entry['result']}" for entry in answer["results"])
@@ -857,10 +953,14 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     named_central.add_argument("--device", type=uuid_text, required=True)
     secret = command("secret", "import a secret of the operator sealed to every central executor (ADR-538 section 5)")
     secret.add_argument("--kind", choices=sorted(SECRET_KINDS), required=True)
-    secret.add_argument("--file", default=None, help="the file that holds the secret (never an argument)")
+    secret.add_argument("--file", default=None, help="the file that holds the secret, - for standard input")
     secret.add_argument("--remove", action="store_true", help="end the secret")
-    secret.add_argument("--name", default=None, help="--kind pool: the label of the pool entry")
+    secret.add_argument(
+        "--name", default=None, help="the label (pool, build-rule), the registry host (registry) or the App's slug"
+    )
     secret.add_argument("--owner", type=uuid_text, default=None, help="--kind pool: the operator's account")
+    for flag, value_type, text in SECRET_OPTIONS:
+        secret.add_argument(flag, type=value_type, default=None, help=text)
     decertify = command("decertify", "decertify a platform device")
     decertify.add_argument("--device", type=uuid_text, required=True)
     users = command("certify-user", "certify the identity keys of existing accounts (direct admission, ADR-060)")

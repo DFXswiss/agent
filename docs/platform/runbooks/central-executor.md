@@ -232,3 +232,54 @@ Plan a second executor before the first one is the only way.
 - A client may still address a login or a check to a runner device it names itself; the hub only prefers the central
   executor.
   The old path ends with the strip.
+
+## 9. Image builds (P4, Q3)
+
+The image builds of branch heads for DEV and STG are central records and calls of the central executor ([ADR-538](../adr/538-a-runner-is-only-hardware.md) section 4c, spec 16 §18.8); the CI controller on a pool device builds nothing and refuses build rules and registry tokens (`build_rule_central`, [ci-controller.md, "Build rule"](ci-controller.md#build-rule-the-container-images-of-dev-and-stg)).
+The operator writes three kinds of central secret with `agent-hub platform secret`, each signed by the platform root and sealed to every valid central executor, one command per record.
+A token or a key is read only from standard input (`--file -`) or from a file, never from an argument, so it is in no shell history or process list.
+Run the commands where the root key lies (`--key-file`); `<hub>` is the hub's address.
+
+**Release order.**
+The hub first (it takes the three kinds, hub migration `20261216094507_central_secret_build_kinds`), then the runner devices, then the central executor.
+Nothing is built before the root signed a build rule.
+
+**1. The registry token.**
+Create a token at the registry with read and write on exactly the image repositories of the build rules (at Docker Hub: the organization's **Settings → Access tokens → Generate access token**, **Repository access** only those repositories, permission **Read & Write**); copy it once.
+
+```sh
+agent-hub platform secret --key-file <root key file> --hub <hub> --kind registry \
+  --name registry-1.docker.io --username <account> --token-host auth.docker.io --file -
+```
+
+Paste the token, press Enter, then Ctrl-D.
+- Check: the command prints `secret registry_token registry-1.docker.io version <n>: <executor id>:stored` for every central executor; a refusal names its code (`secret_invalid`, `body_invalid`, `name_invalid`, `no_central_executor`).
+- Way back: the same command with `--remove` in place of `--file -` (a new version without the token), and the token revoked at the registry.
+
+**2. The key of the GitHub App.**
+Generate a private key of the App for the central executor at GitHub (the App's settings, **Private keys → Generate a private key**); never move the key file of a pool device, which stays where it is until the strip deletes it at GitHub (ADR-538 section 6).
+
+```sh
+agent-hub platform secret --key-file <root key file> --hub <hub> --kind github-app \
+  --name <app slug> --app-id <app id> --file -
+```
+
+Paste the key in PEM form, then Ctrl-D, or name the downloaded file with `--file <path>` and delete the file afterwards.
+- Check: `secret github_app <app slug> version <n>: <executor id>:stored`.
+- Way back: the same command with `--remove` in place of `--file`, and the key deleted at GitHub.
+
+**3. A build rule.**
+
+```sh
+agent-hub platform secret --key-file <root key file> --hub <hub> --kind build-rule --name <label> \
+  --repo <owner>/<name> --branch <branch> --app <app slug> --registry registry-1.docker.io \
+  --image <namespace>/<image> --tag <channel tag> --cpus <cores>
+```
+
+- The command refuses before it seals, and the executor when it opens: `build_branch_production` (`main`, `master`, `HEAD` or a name that may resolve to another branch, any case), `build_tag_reserved` (`latest`, or a tag of the form of a commit SHA), `vm_size_invalid` (`--cpus` no size of `contracts/vm/packages.json`), `build_rule_invalid` (a field out of form).
+- Check: `secret build_rule <label> version <n>: <executor id>:stored`; the executor's log names a rule it does not take with `central_secret_refused id=<secret id> reason=<code>`.
+- Way back: the same command with `--name <label> --remove` and no other option (a new version with `rule` null).
+
+**Check of the whole.**
+`agent-hub platform central` lists the valid central executors; every one of them must appear in the line of each command.
+After a new central executor is named (section 4), run each command again: it seals the newest value for it as well.

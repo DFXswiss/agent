@@ -78,3 +78,28 @@ def test_the_format_refuses_an_item_it_does_not_know() -> None:
         with pytest.raises(CryptoError) as refused:
             secretformat.verify(public, broken)
         assert refused.value.code == "header_invalid"
+
+
+BUILD_VECTOR = VECTOR.with_name("central-secret-build.json")
+BUILD_DOCUMENT: dict[str, Any] = json.loads(BUILD_VECTOR.read_text(encoding="utf-8"))
+
+
+def test_the_build_file_is_the_runner_section() -> None:
+    """ADR-538 section 4c point 1: the records of the image builds."""
+    assert BUILD_VECTOR.read_text(encoding="utf-8") == render(vectors.SECTIONS[1])
+
+
+def test_the_executor_opens_the_build_records_and_refuses_the_same_rules() -> None:
+    from agent_runner import vm_size  # noqa: PLC0415
+    from agent_runner.relay.secrets import verify_open  # noqa: PLC0415
+
+    root = b64u_decode(BUILD_DOCUMENT["root_public"])
+    kem = X25519PrivateKey.from_private_bytes(b64u_decode(BUILD_DOCUMENT["executor_private"]))
+    for entry in BUILD_DOCUMENT["items"]:
+        opened = verify_open(root, entry["item"]["device"], kem, entry["item"])
+        if opened.kind == "build_rule":
+            assert opened.rule == entry["body"]["rule"]
+        else:
+            assert opened.value == entry["body"]["secret"]
+    for case in BUILD_DOCUMENT["refused_rules"]:
+        assert secretformat.rule_refusal(case["rule"], vm_size.ALL_SIZES) == case["code"]

@@ -185,7 +185,15 @@ TIME_PATTERN = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3
 class SecretItem(Closed):
     id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     version: Annotated[StrictInt, Field(ge=1, le=2**31 - 1)]
-    kind: Annotated[StrictStr, Field(pattern=r"^(platform_model_key|platform_management_key|operator_subscription)$")]
+    kind: Annotated[
+        StrictStr,
+        Field(
+            pattern=(
+                r"^(platform_model_key|platform_management_key|operator_subscription|registry_token|github_app"
+                r"|build_rule)$"
+            )
+        ),
+    ]
     name: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
     created_at: Annotated[StrictStr, Field(pattern=TIME_PATTERN)]
     device: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]

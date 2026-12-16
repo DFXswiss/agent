@@ -1305,10 +1305,19 @@ until P6.
   `platform_management_key` (name `management`) or `operator_subscription` (name the label of the pool entry,
   `[A-Za-z0-9._-]{1,64}`); `id` a UUIDv7 of the secret, the same for its versions and recipients; `version` from 1;
   `device` the recipient; `created_at` a time of §1.
+  The image builds of the CI controller's loop (ADR-538 §4c point 1, step P4) add `registry_token` (name the registry host, also a host name such as `registry-1.docker.io`), `github_app` (name the App's slug) and `build_rule` (name a label of the operator), each name `[A-Za-z0-9._-]{1,64}`.
   Anything else is `header_invalid`.
 - **Body.**
   Body JSON `{secret}` - one printable token, or null for a removed secret - and for `operator_subscription`
   also `owner` (the operator's account its `use: pool` record belongs to) and optionally `expires_at`.
+  - `registry_token`: `{secret, username, token_host}` - the token with read and write on the images of the build rules, the account it belongs to and the host of the registry's token service; a removed one is `{secret: null}`.
+  - `github_app`: `{secret, app_id}` - a private key of the GitHub App in PEM form (lines ended by `\n`, at most 60 lines of base64) and the App's numeric ID; a removed one is `{secret: null}`.
+  - `build_rule`: `{rule}` - `{repo, branch, app, registry, image, tag, cpus}`, or null for a removed rule.
+  - The operator CLI refuses before it seals, and the central executor refuses when it opens, with the one check of the format (`secretformat.build_body_refusal`, copied to the runner):
+    - a body that does not fit (`body_invalid`);
+    - a rule on `main`, `master`, `HEAD` or a name that may resolve to another branch (`build_branch_production`);
+    - a rule with the channel tag `latest` or one of the form of a commit SHA (`build_tag_reserved`);
+    - a rule with cores that are no size of the package catalogue (`vm_size_invalid`) or with a field out of form (`build_rule_invalid`).
 - **Sealing.**
   The single-shot HPKE seal of §1 to the recipient's device `kem` from the verified platform log, empty
   AAD, `info = P‖"central-secret\0"‖canonical(fields)`.

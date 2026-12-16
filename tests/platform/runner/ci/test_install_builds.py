@@ -1,82 +1,102 @@
-"""`agent-ci install` with build rules and `agent-ci registry set` (`agent_runner.ci.install`, ADR-865): the option
-`build=`, the directories `images/` and `registry/`, the registry entry of the configuration, the uninstall that
-removes them again, and the registry token read from standard input, checked at the token service (the registry
-double) and written for the controller's account only."""
+"""`agent-ci install` and `agent-ci registry set` after the image builds moved to the central executor (ADR-538
+section 4c point 7, rule E-78): the options `build=` and `build_cpus=` and the command `registry set` are refused with
+`build_rule_central`, a configuration that still names build rules starts with the warning `ci.build_rules_ignored`,
+and `uninstall --purge` still removes a registry token an earlier version wrote (the strip check of the runbook)."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from agent_doubles.ci.registry import Registry
 from agent_runner.ci import install
 from agent_runner.ci.controller import main
-from agent_runner.ci.install import InstallFailed, configuration, plan_uninstall, registry_set, repository_option
-from agent_runner.ci.repos import REGISTRY, parse
+from agent_runner.ci.install import BUILD_RULE_CENTRAL, BUILD_RULE_HINT, InstallFailed, repository_option
 
-from .oci import transport
-from .test_install import AREA, BASE, CONFIG, RECORD_DIR, REPOSITORY, FakeHost, _install, _options, _uninstall
+from .kit import write_config
+from .test_install import AREA, BASE, CONFIG, REPOSITORY, FakeHost, _install, _uninstall
 
-BUILDS = (
-    REPOSITORY + ",build=develop>example-org/example-api:beta,build=staging>example-org/example-api:stg,build_cpus=8"
-)
+REGISTRY = "registry-1.docker.io"
 TOKEN_FILE = BASE / "registry" / f"{REGISTRY}.json"
-USERNAME = "example-org"
-TOKEN = "dckr_oat_example"
 
 
-def test_build_rules_as_options() -> None:
-    entry = repository_option(BUILDS)
-    assert entry["builds"] == [
-        {"branch": "develop", "image": "example-org/example-api", "tag": "beta"},
-        {"branch": "staging", "image": "example-org/example-api", "tag": "stg"},
-    ]
-    assert entry["build_cpus"] == 8
-    assert "builds" not in repository_option(REPOSITORY)
-    for bad in (
-        REPOSITORY + ",build=develop",
-        REPOSITORY + ",build=develop>example-org/example-api",
-        REPOSITORY + ",build=develop>Example/Api:beta",
-        REPOSITORY + ",build=develop>example-org/example-api:" + "a" * 40,
-        REPOSITORY + ",build=develop>example-org/x:beta,build=develop>example-org/y:beta",
-    ):
-        with pytest.raises(InstallFailed, match="repository_invalid"):
-            repository_option(bad)
-    for branch in ("main", "master", "refs/heads/main", "heads/MASTER", "HEAD"):
-        with pytest.raises(InstallFailed, match="build_branch_production"):
-            repository_option(REPOSITORY + f",build={branch}>example-org/example-api:prod")
+@pytest.mark.parametrize(
+    "option",
+    [
+        ",build=develop>example-org/example-api:beta",
+        ",build=develop>example-org/example-api:beta,build_cpus=8",
+        ",build_cpus=8",
+        ",build=main>example-org/example-api:latest",
+        ", build =x",
+    ],
+)
+def test_build_options_are_refused_as_central(option: str) -> None:
+    with pytest.raises(InstallFailed) as refused:
+        repository_option(REPOSITORY + option)
+    assert (refused.value.code, refused.value.detail) == (BUILD_RULE_CENTRAL, BUILD_RULE_HINT)
+    entry = repository_option(REPOSITORY)
+    assert not {"builds", "build_cpus"} & set(entry)
 
 
-def test_install_with_build_rules_names_the_registry_and_uninstall_removes_its_token() -> None:
+def test_the_command_line_refuses_a_build_option(capsys: pytest.CaptureFixture[str]) -> None:
+    argv = ["--config", str(CONFIG), "install", "--repository", REPOSITORY + ",build=develop>example-org/x:beta"]
+    assert main(argv, host=FakeHost()) == 2
+    assert f"agent-ci install failed: {BUILD_RULE_CENTRAL}" in capsys.readouterr().out
+
+
+def test_registry_set_is_refused_as_central(capsys: pytest.CaptureFixture[str]) -> None:
     host = FakeHost()
-    assert _install(host, repositories=(repository_option(BUILDS),))[0] == 0
-    config = parse(host.json(CONFIG))
-    assert [build.tag for build in config.repositories[0].builds] == ["beta", "stg"]
-    registry = config.registries[REGISTRY]
-    assert (registry.credential_file, registry.token_host) == (TOKEN_FILE, "auth.docker.io")
+    read: list[str] = []
+
+    def reader() -> str:
+        read.append("read")
+        return "token"
+
+    argv = ["--config", str(CONFIG), "registry", "set", "--host", REGISTRY, "--username", "example-org"]
+    assert main(argv, host=host, read=reader) == 1
+    assert capsys.readouterr().out == f"agent-ci registry set refused: {BUILD_RULE_CENTRAL} ({BUILD_RULE_HINT})\n"
+    assert read == []  # standard input is never read: no token reaches this device
+    assert main(["--config", str(CONFIG), "registry", "set"], host=host) == 1
+    assert TOKEN_FILE not in host.files
+
+
+def test_a_configuration_with_build_rules_starts_with_the_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rules = [{"branch": "develop", "image": "example-org/example-api", "tag": "beta"}]
+    path = write_config(tmp_path / "ci.json", app={"key_file": "/nonexistent/app.pem"})
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["repositories"][0].update({"builds": rules, "build_cpus": 8})
+    data["registries"] = {REGISTRY: {"credential_file": str(TOKEN_FILE)}}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert main(["--config", str(path)]) == 2  # not set up: it stops after the warnings
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f"ci.build_rules_ignored ({BUILD_RULE_HINT})"
+    plain = write_config(tmp_path / "plain.json", app={"key_file": "/nonexistent/app.pem"})
+    assert main(["--config", str(plain)]) == 2
+    assert "ci.build_rules_ignored" not in capsys.readouterr().out
+
+
+def test_uninstall_purge_still_removes_a_token_an_earlier_version_wrote() -> None:
+    host = FakeHost()
+    assert _install(host)[0] == 0
+    data = host.json(CONFIG)
+    data["registries"] = {REGISTRY: {"credential_file": str(TOKEN_FILE), "token_host": "auth.docker.io"}}
+    host.files[CONFIG] = (json.dumps(data).encode(), 0o600, 601, 601)
     host.files[TOKEN_FILE] = (b'{"username": "u", "token": "t"}', 0o600, 601, 601)
     code, lines = _uninstall(host)
     assert code == 0
     assert f"kept {BASE / 'registry'} (not empty)" in lines  # without --purge the token stays
     assert TOKEN_FILE in host.files
     host = FakeHost()
-    assert _install(host, repositories=(repository_option(BUILDS),))[0] == 0
+    assert _install(host)[0] == 0
+    host.files[CONFIG] = (json.dumps(data).encode(), 0o600, 601, 601)
     host.files[TOKEN_FILE] = (b"{}", 0o600, 601, 601)
     assert _uninstall(host, purge=True)[0] == 0
     assert TOKEN_FILE not in host.files
     assert not host.exists(BASE / "registry")
     assert not host.exists(BASE / "images")
-
-
-def test_an_existing_registry_entry_stays() -> None:
-    own = {REGISTRY: {"credential_file": str(BASE / "registry" / "own.json")}}
-    data = configuration({"registries": own}, _options(repositories=(repository_option(BUILDS),)))
-    assert data["registries"] == own
-    data = configuration({"registries": "x"}, _options(repositories=(repository_option(BUILDS),)))
-    assert data["registries"][REGISTRY]["token_host"] == "auth.docker.io"
 
 
 def test_the_area_keeps_what_it_had_before_install() -> None:
@@ -104,107 +124,3 @@ def test_purge_removes_only_tokens_in_the_registry_directory(config: bytes | Non
     if config is not None:
         host.files[CONFIG] = (config, 0o600, 601, 601)
     assert install._registry_files(host, CONFIG, BASE) == []
-
-
-def _installed() -> FakeHost:
-    host = FakeHost()
-    assert _install(host, repositories=(repository_option(BUILDS),))[0] == 0
-    return host
-
-
-def _double() -> Registry:
-    double = Registry(host=REGISTRY, token_host="auth.docker.io", service="registry.docker.io")
-    double.accounts[(USERNAME, TOKEN)] = {"example-org/example-api"}
-    return double
-
-
-def _set(host: FakeHost, double: Registry, token: str = TOKEN + "\n", **changes: Any) -> tuple[int, list[str]]:
-    lines: list[str] = []
-    values: dict[str, Any] = {"system": host, "transport": transport(double), "record_dir": RECORD_DIR}
-    values.update(changes)
-    code = registry_set(
-        CONFIG,
-        values.pop("registry_host", REGISTRY),
-        values.pop("username", USERNAME),
-        lines.append,
-        lambda: token,
-        **values,
-    )
-    return code, lines
-
-
-def test_registry_set_checks_the_token_and_writes_it_for_the_controller_only() -> None:
-    host, double = _installed(), _double()
-    code, lines = _set(host, double)
-    assert (code, lines) == (0, [f"agent-ci registry set: done (1 image(s) checked, {TOKEN_FILE})"])
-    data, mode, uid, gid = host.files[TOKEN_FILE]
-    assert json.loads(data) == {"username": USERNAME, "token": TOKEN}
-    assert (mode, uid, gid) == (0o600, 601, 601)
-    assert host.dirs[BASE / "registry"] == (0o700, 601, 601)
-    assert double.token_requests[-1]["scope"] == ["repository:example-org/example-api:pull,push"]
-    assert not any(TOKEN in line for line in lines)
-
-
-def test_registry_set_refuses_before_anything_is_sent_or_written() -> None:
-    double = _double()
-    host = _installed()
-    assert _set(host, double, username="bad name")[1] == [
-        "agent-ci registry set failed: username_invalid letters, digits, ., _, @ and -"
-    ]
-    assert _set(host, double, token="")[1][0].startswith("agent-ci registry set failed: token_missing")
-    assert _set(host, double, token="two words")[1][0].startswith("agent-ci registry set failed: token_missing")
-    assert _set(host, double, registry_host="ghcr.io")[1] == ["agent-ci registry set failed: registry_unknown ghcr.io"]
-    assert _set(host, double, record_dir=Path("/var/db/none"))[1][0].startswith(
-        "agent-ci registry set failed: nothing_installed"
-    )
-    assert double.token_requests == []
-    assert TOKEN_FILE not in host.files
-    for text in (None, b"not json", b"{}"):
-        broken = _installed()
-        if text is None:
-            del broken.files[CONFIG]
-        else:
-            broken.files[CONFIG] = (text, 0o600, 601, 601)
-        assert _set(broken, double)[1] == [f"agent-ci registry set failed: config_invalid {CONFIG}"]
-    unused = _installed()
-    data = unused.json(CONFIG)
-    data["repositories"][0].pop("builds")
-    unused.files[CONFIG] = (json.dumps(data).encode(), 0o600, 601, 601)
-    assert _set(unused, double)[1] == [
-        f"agent-ci registry set failed: registry_unused no build rule names an image at {REGISTRY}"
-    ]
-    outside = _installed()
-    data = outside.json(CONFIG)
-    data["registries"][REGISTRY]["credential_file"] = str(BASE / "token.json")
-    outside.files[CONFIG] = (json.dumps(data).encode(), 0o600, 601, 601)
-    assert _set(outside, double)[1][0].startswith("agent-ci registry set failed: credential_file_invalid")
-    gone = _installed()
-    del gone.users["agentci"]
-    assert _set(gone, double)[1] == ["agent-ci registry set failed: directory_unreadable account agentci"]
-    assert TOKEN_FILE not in outside.files
-
-
-def test_registry_set_refuses_a_token_the_registry_refuses() -> None:
-    host = _installed()
-    code, lines = _set(host, _double(), token="wrong")
-    assert (code, lines) == (1, ["agent-ci registry set failed: token_refused token unauthorized"])
-    assert TOKEN_FILE not in host.files
-    host.root = False
-    assert _set(host, _double())[1] == ["agent-ci registry set: run it as root (sudo)"]
-
-
-def test_registry_set_that_cannot_write() -> None:
-    host = _installed()
-    del host.dirs[BASE / "registry"]
-    del host.dirs[BASE]  # the base is gone: the directory of the token cannot be made
-    host.dirs[RECORD_DIR] = (0o700, 0, 0)
-    code, lines = _set(host, _double())
-    assert (code, lines) == (1, ["agent-ci registry set failed: FileNotFoundError"])
-
-
-def test_the_command_line_of_registry_set(capsys: pytest.CaptureFixture[str]) -> None:
-    host = _installed()
-    argv = ["--config", str(CONFIG), "registry", "set", "--host", "ghcr.io", "--username", USERNAME]
-    assert main(argv, host=host, read=lambda: TOKEN) == 1  # refused before anything is sent
-    assert "registry_unknown ghcr.io" in capsys.readouterr().out
-    assert plan_uninstall(host, BASE, CONFIG, purge=True).steps

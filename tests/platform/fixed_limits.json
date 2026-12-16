@@ -686,6 +686,7 @@
   },
   "src/agent_hub/platform/cli.py": {
    "MAX_ATTEMPTS": "retry",
+   "MAX_KEY_BYTES": "size",
    "MAX_SECRET_BYTES": "size"
   },
   "src/agent_hub/platform/enrollments.py": {
@@ -889,12 +890,7 @@
    "LINE_MAX": "size"
   },
   "src/agent_runner/ci/repos.py": {
-   "POLL_MAX": "setting",
-   "BUILD_MAX_BYTES_DEFAULT": "setting",
-   "BUILD_MAX_BYTES_RANGE": "setting",
-   "BUILD_TIMEOUT_MAX": "setting",
-   "IMAGE_MAX": "external",
-   "build_max_bytes": "setting"
+   "POLL_MAX": "setting"
   },
   "src/agent_runner/config.py": {
    "DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD": "integer",
@@ -2074,9 +2070,13 @@
    "limits": "answer"
   },
   "src/agent_hub/central/secretformat.py": {
+   "MAX_APP_ID": "integer",
+   "MAX_IMAGE": "external",
    "MAX_VERSION": "integer"
   },
   "src/agent_runner/crypto/centralsecrets/secretformat.py": {
+   "MAX_APP_ID": "integer",
+   "MAX_IMAGE": "external",
    "MAX_VERSION": "integer"
   },
   "src/agent_runner/relay/book.py": {
@@ -2378,8 +2378,7 @@
    "str(answer.get('title', ''))[:1024]": "size"
   },
   "src/agent_runner/ci/controller.py": {
-   "_keyed_digest(key, head)[:24]": "size",
-   "_keyed_digest(key, f'{repository}>{branch}@{sha}')[:24]": "size"
+   "_keyed_digest(key, head)[:24]": "size"
   },
   "src/agent_runner/ci/install.py": {
    "lines[-1][:200]": "size",

@@ -3711,6 +3711,7 @@ of a stored version and recipient `conflict`; `GET /v1/platform/central-secrets`
 `platform.central_secrets`) lists the newest version of every secret without its ciphertext; `GET
 /v1/device/central-secrets` (read `device.central_secrets`) gives a valid central executor that announced
 `central.secrets` the items of the newest versions sealed to it, any other device none.
+The kinds are `platform_model_key`, `platform_management_key`, `operator_subscription` and, for the image builds of ADR-538 §4c (step P4), `registry_token`, `github_app` and `build_rule` (hub migration `20261216094507_central_secret_build_kinds`); the hub stores and lists them alike and opens none.
 The hub names `secrets` only
 while such an executor is online (the presence rule of the routing, §8.3) and holds the newest version of both the
 platform key and the management key (metadata of `hub.central_secret`); before the operator imported both, every
