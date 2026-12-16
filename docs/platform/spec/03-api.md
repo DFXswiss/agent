@@ -2486,9 +2486,10 @@ The tables are 02-data-model.md §2.4.10, the contracts `contracts/changes/WM-09
   `tz` is a parameter of the reader mechanism (`agent_hub.tasks.reader`), not of single routes: every route that
   answers `reader` or `readers` takes it - `GET /v1/tasks/{task}`, `GET /v1/workgroups/{wg}/tasks`, the board view and
   its column pages and the timeline -, the routes of a later package through the same mechanism.
-  The zone moves the reader's day: of `overdue`, of a query's functions of the day (so a query with one may select
-  other rows in another zone) and of the timeline's default window (so its `window` and `summary.due_in_window`);
-  without such a function in its query a route answers the same rows in the same order in every zone.
+  The zone moves the reader's day: of `overdue`, of a query's values that depend on it - a duration, a function of the
+  day and a calendar day compared with a time field - (so a query with one may select other rows in another zone) and
+  of the timeline's default window (so its `window` and `summary.due_in_window`); without such a value in its query a
+  route answers the same rows in the same order in every zone.
 - **The condition** `due_date_required` of a workflow transition (§4.6.7): the task has a due date once the move is
   applied; the field `due_date` of the same request satisfies it.
 - **The query** (ADR-906 §6, WM-10): the hub fields `start` (alias `startdate`) and `due` (alias `duedate`), of the kind
