@@ -67,7 +67,17 @@ COMMUNITY_STATE = (
     " of its own): whether this identity posted and which messages are unread for it - no right is decided"
 )
 
+GITHUB_AUTHOR = (
+    "a GitHub user ID of a review comment compared with the GitHub user who opened the pull request, as the A38 guard"
+    " selects a review (agent_cli.a38_review); no signed author of the platform and no person of it"
+)
+
+
 ALLOWED: dict[tuple[str, str], str] = {
+    # the hub's copies of the A38 guard's review selection (ADR-1316 P5, `agent_hub.automerge.rules`): a GitHub user ID
+    # of a comment against the pull request's GitHub author, the guard's own rule - no signed author of the platform
+    ("agent_hub/automerge/rules/guard_copy.py", "user.get('id') != author_id"): GITHUB_AUTHOR,
+    ("agent_hub/automerge/rules/guard_reviews.py", "user.get('id') != author_id"): GITHUB_AUTHOR,
     # `user` is the community identity of the caller (the agent's own ID for its agent, `community.routes`)
     ("agent_hub/community/store.py", "author == user"): SIGNER + " (an identical repeat of a stored message)",
     ("agent_hub/community/store.py", "header['author'] != str(user)"): SIGNER,

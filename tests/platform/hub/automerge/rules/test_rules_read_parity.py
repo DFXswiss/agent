@@ -272,7 +272,7 @@ class GuardRead:
             raise GitHubAppError("unavailable")
         return list(found)
 
-    async def file(self, repo: str, path: str, ref: str) -> str | None:  # pragma: no cover - the guard reads no file
+    async def file(self, repo: str, path: str, ref: str) -> str | None:  # the guard reads no file
         raise AssertionError(path)
 
 

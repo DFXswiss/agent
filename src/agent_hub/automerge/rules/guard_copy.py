@@ -461,7 +461,7 @@ def validate_visible(body: str, passes: int) -> list[str]:
     if _lane_ids_of(body) == set(RUNS[1]):
         try:
             second_payload = parse_review_block(body)
-        except ReviewError:  # pragma: no cover - unreachable: `_lane_ids_of` parsed the same body
+        except ReviewError:  # unreachable: `_lane_ids_of` parsed the same body
             return fail()
         pair = _second_sentences(second_payload)
         if pair is None:
@@ -1486,7 +1486,7 @@ def _second_run_selection(
             continue
         try:
             payload = parse_review_block(text)
-        except ReviewError:  # pragma: no cover - unreachable: `_lane_ids_of` parsed the same body
+        except ReviewError:  # unreachable: `_lane_ids_of` parsed the same body
             continue
         signal = _second_run_merge_signal(payload)
         if signal is None:

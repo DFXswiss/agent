@@ -61,7 +61,7 @@ class Read:
         except GitHubError as error:
             raise self._error(error) from None
 
-    async def file(self, repo: str, path: str, ref: str) -> str | None:  # pragma: no cover - `keeps` reads no file
+    async def file(self, repo: str, path: str, ref: str) -> str | None:  # `keeps` reads no file
         raise AssertionError(path)
 
 
