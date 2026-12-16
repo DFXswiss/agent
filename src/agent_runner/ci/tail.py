@@ -48,18 +48,27 @@ matches once it started, except the JSON Web Token, which may start only once in
 _URL_PASSWORD = re.compile(r"(://[^/\s:@]{1,256}:)[^@\s/]+(@)")
 _AUTHORIZATION = re.compile(r"(?i)(\b(?:bearer|basic|token)\s{1,8})[A-Za-z0-9._~+/=-]{8,}")
 _WORD = r"(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential)"
+_QUOTED = r"\"[^\"\n]*\"?|'[^'\n]*'?"
 _ASSIGNMENT = re.compile(
-    rf"(?i)((?<![A-Za-z0-9])[A-Za-z0-9_.-]{{0,64}}{_WORD}[A-Za-z0-9_.-]{{0,64}}[\"']?\s{{0,8}}=\s{{0,8}}"
-    rf"|(?<![A-Za-z0-9])[A-Za-z0-9_.-]{{0,64}}{_WORD}[A-Za-z0-9_-]{{0,64}}[\"']?\s{{0,8}}:(?!:)\s{{0,8}})"
-    r"(\[masked\]|\"[^\"\n]*\"?|'[^'\n]*'?|[^\s\"',;}\]]+)"
+    rf"(?i)((?<![A-Za-z0-9])[A-Za-z0-9_.-]{{0,64}}{_WORD}[A-Za-z0-9_.-]{{0,64}}[\"']?\s{{0,8}}=\s{{0,8}})"
+    rf"({_QUOTED}|[^\s\"']+)"
 )
-"""The value of an assignment whose name holds a secret's word, to its closing quote or the end of its token or line,
-however long; a value a token form masked already stays `[masked]`. The name starts after any character that is no
-letter or digit, so a part of a long dotted name (`a.very.long.namespace.db.password=`) is one, and each start does
-bounded work (`{0,64}`), so a long run costs linear time. With `=` the name may hold dots anywhere
-(`jwt.secret.key=`); with `:` only before the word (`db.password:`),
-and `::` is no assignment, so a file name with such a word (`tests/test_token.py::test_refresh`,
-`src/credential.ts:12:5`) keeps its test name and line."""
+"""The value of an assignment with `=` whose name holds a secret's word: to its closing quote, or unquoted to the next
+whitespace or quote however long, `}`, `]`, `,` and `;` included (a generated password may hold them), also when a token
+form masked its front already. The name may hold dots anywhere (`jwt.secret.key=`)."""
+_FIELD = re.compile(
+    rf"(?i)((?<![A-Za-z0-9])[A-Za-z0-9_.-]{{0,64}}{_WORD}[A-Za-z0-9_-]{{0,64}}[\"']?\s{{0,8}}:(?!:)\s{{0,8}})"
+    rf"(\[masked\][^\s\"',;}}\]]*|{_QUOTED}|[^\s\"',;}}\]]+)"
+)
+"""The value of a field with `:` whose name holds a secret's word (YAML, JSON, a header): to its closing quote, or
+unquoted to the next whitespace, quote or `,`, `;`, `}`, `]` (`{"api_key":12345}`) however long, also the rest of a
+value whose front a token form masked. The name may hold dots only before the word (`db.password:`) and `::` is no
+field, so a file name with such a word (`tests/test_token.py::test_refresh`, `src/credential.ts:12:5`) keeps its test
+name and line.
+
+In both forms the name starts after any character that is no letter or digit, so a part of a long dotted name
+(`a.very.long.namespace.db.password=`) is one, and each start does bounded work (`{0,64}`), so a long run costs linear
+time."""
 
 
 def _keys_masked(text: str) -> str:
@@ -89,7 +98,8 @@ def masked(text: str) -> str:
     found = _TOKENS.sub(MASK, found)
     found = _URL_PASSWORD.sub(lambda match: f"{match.group(1)}{MASK}{match.group(2)}", found)
     found = _AUTHORIZATION.sub(lambda match: f"{match.group(1)}{MASK}", found)
-    return _ASSIGNMENT.sub(lambda match: f"{match.group(1)}{MASK}", found)
+    found = _ASSIGNMENT.sub(lambda match: f"{match.group(1)}{MASK}", found)
+    return _FIELD.sub(lambda match: f"{match.group(1)}{MASK}", found)
 
 
 def failure_tail(text: str) -> str | None:

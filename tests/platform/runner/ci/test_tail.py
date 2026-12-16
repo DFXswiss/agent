@@ -33,7 +33,15 @@ SLACK = "xo" + "xb-" + "1234567890-abc"
         ("DB_PASSWORD=hunter2 next", "DB_PASSWORD=[masked] next"),
         ('"api_key": "abc def"', '"api_key": [masked]'),
         ("client_secret: 'quoted value'", "client_secret: [masked]"),
-        ("AWS_ACCESS_KEY_ID=abc;rest", "AWS_ACCESS_KEY_ID=[masked];rest"),
+        # after `=` the value runs to the next whitespace or quote, with `;`, `,`, `}` and `]` (Review 2, pass 5)
+        ("AWS_ACCESS_KEY_ID=abc;rest next", "AWS_ACCESS_KEY_ID=[masked] next"),
+        ("DB_PASSWORD=aB3}xY9zz next", "DB_PASSWORD=[masked] next"),
+        ("DB_PASSWORD=aB3]xY9zz,q next", "DB_PASSWORD=[masked] next"),
+        ("PASSWORD=sk-" + "a" * 24 + "+restOfSecret next", "PASSWORD=[masked] next"),
+        (f"API_KEY={GH}.more next", "API_KEY=[masked] next"),
+        # after `:` it stops at JSON punctuation, also behind a masked token
+        (f'{{"token":"{GH}","n":1}}', '{"token":[masked],"n":1}'),
+        (f"api_key: {GH}.more, next", "api_key: [masked], next"),
         ("nothing secret here: 42 passed", "nothing secret here: 42 passed"),
         ("db.password=hunter2", "db.password=[masked]"),
         ('token: "never closed', "token: [masked]"),
@@ -54,6 +62,10 @@ SLACK = "xo" + "xb-" + "1234567890-abc"
         # a token inside an assignment is masked once, not as `[masked]]` (Review 1, pass 6)
         (f"TOKEN={GH}", "TOKEN=[masked]"),
         ("password=sk-" + "a" * 24, "password=[masked]"),
+        # the rest of a value after a masked token is masked with it (Review 1, pass 7)
+        ("password=sk-" + "a" * 24 + ":hunter2rest next", "password=[masked] next"),
+        (f"SECRET={GH}%2Fmore", "SECRET=[masked]"),
+        ("TOKEN=eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl~sig", "TOKEN=[masked]"),
         (f"export GITHUB_TOKEN={GH}\nnext", "export GITHUB_TOKEN=[masked]\nnext"),
         # a name with more than 64 characters before the secret's word
         (
