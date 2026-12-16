@@ -29,7 +29,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Partly measured: 6 rows.
 - Not measured: 370 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Since #1395: `GET /v1/workgroups/{wg}/tasks` is the violation [V15](#v15), until then the held entry M7, because its read of a task's children had requests over 100 ms.
-- Since #1395: `GET /v1/me/github-identities` holds as [M13](#m13).
+- Since #1395: `GET /v1/me/github-identities` holds as [M16](#m16).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 
 ## Violations
@@ -314,7 +314,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - 232.0 ms and 126.0 ms, in the first series without probes: no statement of the hub over 100 ms (`hub.statement`); the 232.0 ms grew in the database (124.0 ms instead of about 17 ms) and outside it (108 ms instead of about 13 ms), and a request of another route beside it took 75 ms in the database instead of 8 ms.
 - 115.9 ms, in a series with probes: no statement over 40 ms (PostgreSQL's `log_min_duration_statement`, which logs a slow `COMMIT` too), no garbage collection of the hub, and a stall of the whole work VM of 26 ms, measured by a separate process 23 ms before the request ended.
 - The same VM showed single disk syncs of up to 104 ms during the series; the series with such syncs and no stall stayed under 100 ms.
-- Control, the same method on `GET /v1/me/github-identities` ([M13](#m13), a route #1395 does not change), three series: 0 of 3,000 over 100 ms, the first requests 62.5 to 86.2 ms, medians 7.3 to 9.2 ms; a route of 8 ms absorbs such a stall, a read of 30 ms does not always.
+- Control, the same method on `GET /v1/me/github-identities` ([M16](#m16), a route #1395 does not change), three series: 0 of 3,000 over 100 ms, the first requests 62.5 to 86.2 ms, medians 7.3 to 9.2 ms; a route of 8 ms absorbs such a stall, a read of 30 ms does not always.
 - The page of 200 before #1395: median 47.6 ms, 256 of 1,000 over 50 ms; three reads of `hub.pr_link` per row of `TASK_COLUMNS` scanned the table (inside a subquery the planner estimates a task's links as the average over all tasks).
 - That was 25.2 ms of the 200-row statement; #1395 reads the links once for the page (`agent_hub.sessions.rows.pr_links_join`).
 - Requests of 101.8 to 112.3 ms measured earlier were the measurement's own: a series beside the browser's load of the big task's page, and checkpoints forced by the restore's write-ahead log during the series; #1395 settles the volume database before the gate measures (`settle` of `scripts/hub_test_volume_cache.py`).
@@ -399,7 +399,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `POST /v1/device/central-builds/reports` with a report that moves a build from `building` to `upload`: 100 requests, median 10.9 ms, p99 26.3 ms, slowest 46.8 ms; 0 of 100 over 100 ms.
 - Volume and measurement: as M11.
 
-### M13
+### M16
 
 - Call: `GET /v1/me/github-identities` on the volume data set: 1,000 sequential requests, median 12.2 ms, p99 35.5 ms, slowest 61.6 ms, 0 over 100 ms, on the settled volume database.
 - Before the volume database was settled: single requests of 104.7 and 141.8 ms while a checkpoint forced by the restore ran.
@@ -805,7 +805,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/me/credentials/{kind}` | browser | plain | not measured |
 | PUT | `/v1/me/credentials/{kind}` | browser | plain | not measured |
 | GET | `/v1/me/devices` | browser | plain | not measured |
-| GET | `/v1/me/github-identities` | browser | plain | holds [M13](#m13) |
+| GET | `/v1/me/github-identities` | browser | plain | holds [M16](#m16) |
 | GET | `/v1/me/host` | browser | plain | holds [M8](#m8) |
 | PUT | `/v1/me/host` | browser | plain | not measured |
 | POST | `/v1/me/host/answer` | browser | plain | not measured |
