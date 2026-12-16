@@ -68,8 +68,8 @@ TERMINAL = "unknown"
 """The terminal word of the `User-Agent` without a terminal (`codex-rs/terminal-detection/src/lib.rs` line 192): the
 daemon has none."""
 OS_NAMES = {"Darwin": "Mac OS"}
-"""`platform.system()` -> the operating system's name in the `User-Agent` for a system that is no Linux (`os_info::Type`
-`Macos`, shown `Mac OS`); a Linux host is named by its distribution (`LINUX_TYPES`)."""
+"""`platform.system()` -> the operating system's name in the `User-Agent` for a system that is no Linux
+(`os_info::Type` `Macos`, shown `Mac OS`); a Linux host is named by its distribution (`LINUX_TYPES`)."""
 OS_RELEASE = Path("/etc/os-release")
 LINUX_TYPES = {
     "almalinux": "AlmaLinux",
@@ -89,8 +89,9 @@ LINUX_TYPES = {
     "ubuntu": "Ubuntu",
 }
 """`ID` of `/etc/os-release` -> the name `os_info` shows for it (its `linux/file_release.rs`, the `ID` match, and the
-`Display` of `os_type.rs`), for the common distributions; any other `ID` - and a host without the file - is `Linux`
-without a version."""
+`Display` of `os_type.rs`), for the common distributions; any other `ID` - and a host without the file - is
+`Linux Unknown`: `os_info` (3.14.0, the version the client pins) falls back to `Type::Linux` with `Version::Unknown`,
+which the client formats `{} {}`."""
 LINUX = "Linux"
 
 
@@ -125,12 +126,14 @@ def os_version(text: str) -> str:
 
 def os_part(os_release: Path = OS_RELEASE) -> str:
     """The operating system of the `User-Agent` as `os_info` names it (module docstring): on Linux the distribution
-    and its `VERSION_ID` (`LINUX_TYPES`, `os_version`), else `Linux`; on macOS `Mac OS <version>`."""
+    and its `VERSION_ID` (`LINUX_TYPES`, `os_version`), else `Linux Unknown`; on macOS `Mac OS <version>`."""
     system = platform.system()
     if system == "Linux":
         release = _release(os_release)
         name = LINUX_TYPES.get(release.get("ID", ""))
-        return LINUX if name is None else f"{name} {os_version(release.get('VERSION_ID', ''))}"
+        if name is None:
+            return f"{LINUX} Unknown"  # `Type::Linux` with `Version::Unknown`, shown `{} {}`
+        return f"{name} {os_version(release.get('VERSION_ID', ''))}"
     version = platform.mac_ver()[0] if system == "Darwin" else platform.release()
     return f"{OS_NAMES.get(system, system or 'Unknown')} {version or 'Unknown'}"
 
