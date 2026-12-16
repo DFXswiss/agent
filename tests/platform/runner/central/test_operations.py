@@ -9,6 +9,8 @@ The hub is a double of the relay's routes; no store is needed."""
 from __future__ import annotations
 
 import asyncio
+import inspect
+import io
 import os
 from collections.abc import Callable, Coroutine
 from types import SimpleNamespace
@@ -18,6 +20,7 @@ import pytest
 
 from agent_runner.central import handover, role
 from agent_runner.central import operations as ops
+from agent_runner.central import reconcile as central_reconcile
 from agent_runner.crypto import keys
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
@@ -181,29 +184,70 @@ def check(op_type: str = "github.get_pull_request", *, at: str = AT, device: str
     return ops.Check(operation=OPERATION, session=SESSION, device=device, type=op_type, at=at)
 
 
-# -- the switch ------------------------------------------------------------------------------------------------------
+# -- the installation ------------------------------------------------------------------------------------------------
 
 
-def test_the_switch_is_off_and_run_touches_nothing() -> None:
-    assert ops.ENABLED is False
-    desired = {"central": {"api": 3, "checks": [{"operation_id": OPERATION}]}}
-    asyncio.run(ops.run(object(), desired))  # an object with no attribute: nothing of it is read
+def test_it_is_off_no_reconcile_step_calls_it_yet() -> None:
+    """The off state of this part: the reconcile steps of the central area do not import this module."""
+    assert "operations" not in inspect.getsource(central_reconcile)
 
 
-def test_switched_on_it_still_waits_for_api_3_and_the_role(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ops, "ENABLED", True)
-    asked: list[object] = []
+class Installation:
+    """A context of an installation for `run`: its identity, its log, the sync runtime with the hub double."""
 
-    def acting(context: object, desired: object) -> bool:
-        asked.append(desired)
-        return False
+    def __init__(self, rig: Rig) -> None:
+        keys_ = SimpleNamespace(kem_key=lambda: rig.executor_keys.kem, signing_key=lambda: rig.executor_keys.sig)
+        self.identity = SimpleNamespace(device=SimpleNamespace(device_id=EXECUTOR), keys=keys_)
+        self.log = io.StringIO()
 
-    monkeypatch.setattr(role, "acting", acting)
-    asyncio.run(ops.run(object(), {"central": {"api": 2}}))
+
+def installed(
+    monkeypatch: pytest.MonkeyPatch, rig: Rig, *, acting: bool = True, sync: bool = True, own: bool = True
+) -> Installation:
+    """Make the real `executor_for` find `rig`'s keys, the hub double and the verified platform log of `rig`."""
+    context = Installation(rig)
+    certified = role.Executor(EXECUTOR, rig.executor_keys.kem_public(), rig.executor_keys.sig_public(), SEQ)
+    monkeypatch.setattr(role, "acting", lambda found, desired: acting)
+    monkeypatch.setattr(role, "executors", lambda found, desired: {EXECUTOR: certified} if own else {})
+    runtime = SimpleNamespace(client=SimpleNamespace(request=rig.hub.request), wall=lambda: rig.now[0])
+    monkeypatch.setattr(ops, "runtime", lambda found: runtime if sync else None)
+    monkeypatch.setattr(ops, "device_keys", lambda found: rig.known.get)
+    return context
+
+
+def test_run_waits_for_api_3_and_the_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    rig = Rig()
+    rig.offer(rig.item("params", {"params": PARAMS}))
+    entry = {"operation_id": OPERATION, "session_id": SESSION, "device_id": DEVICE, "type": "mail.find", "at": AT}
+    desired = {"central": {"api": 3, "checks": [entry]}}
+    for case in ({"acting": False}, {"sync": False}, {"own": False}):
+        context = installed(monkeypatch, rig, **case)
+        asyncio.run(ops.run(context, desired))
+        assert ops.executor_for(context, desired) is None
+    asyncio.run(ops.run(object(), {"central": {"api": 2, "checks": [entry]}}))
     asyncio.run(ops.run(object(), None))
-    assert asked == []
-    asyncio.run(ops.run(object(), {"central": {"api": 3}}))
-    assert asked == [{"central": {"api": 3}}]  # not a central executor now: no round
+    assert rig.hub.calls == []
+
+
+def test_run_makes_one_round_with_the_installations_keys_and_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    rig = Rig()
+    rig.offer(rig.item("params", {"params": PARAMS}))
+    entry = {"operation_id": OPERATION, "session_id": SESSION, "device_id": DEVICE, "type": "mail.find", "at": AT}
+    desired = {"central": {"api": 3, "checks": [entry]}}
+    context = installed(monkeypatch, rig)
+    asyncio.run(ops.run(context, desired))
+    assert rig.hub.targets() == [ops.PEEK, ops.ANSWER, ops.TAKE]
+    assert rig.opened_check(rig.hub.answers("check")[0])["data"]["error"]["code"] == "upstream_error"
+    assert (
+        context.log.getvalue()
+        == f"runner.central check_answered operation={OPERATION} type=mail.find outcome=rejected\n"
+    )
+    memory = ops.memory_for(context)
+    assert memory.answered == {(OPERATION, AT)}
+    assert OPERATION in memory.kept.params
+    asyncio.run(ops.run(context, desired))  # the same memory: answered once
+    assert ops.memory_for(context) is memory
+    assert len(rig.hub.calls) == 3
 
 
 def test_the_keys_of_a_device_come_from_the_verified_platform_log(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -332,12 +376,40 @@ def test_a_broken_or_incomplete_set_of_items_is_rejected_params_invalid() -> Non
     async def body(rig: Rig) -> None:
         broken = rig.item("params", {"params": PARAMS})
         broken["content"] = b64u_encode(b"\x00" * 64)
-        for items in ([broken], [rig.item("gitstate", GITSTATE)], [rig.item("params", {"params": PARAMS})] * 2):
+        sets = ([broken], [rig.item("gitstate", GITSTATE)], [rig.item("params", {"params": PARAMS})] * 2)
+        for index, items in enumerate(sets):
             rig.offer(*items)
-            assert (await rig.executor._verdict(check(), {"items": items})).data["error"]["code"] == "params_invalid"
-        assert (await rig.executor._verdict(check(), {"items": "none"})).data["error"]["code"] == "params_invalid"
+            await rig.executor.checks([check(at=f"2026-12-16T10:0{index}:00.000Z")])
+            assert rig.opened_check(rig.hub.answers("check")[-1])["data"]["error"]["code"] == "params_invalid"
+        assert len(rig.hub.answers("check")) == 3
+        assert rig.executor.memory.kept.params == {}
 
     run(body)
+
+
+@pytest.mark.parametrize(
+    "answer", [{"sealed": "AA", "sig": "s"}, {"items": "none"}, {"items": [], "sealed": "AA"}, {"lost": "other"}]
+)
+def test_a_wrong_shaped_items_answer_ends_only_its_entry(answer: Json) -> None:
+    async def body(rig: Rig) -> None:
+        rig.hub.values[(OPERATION, "params")] = answer
+        entry = {"operation_id": OPERATION, "session_id": SESSION, "device_id": DEVICE, "type": "mail.find", "at": AT}
+        await rig.executor.round({"central": {"api": 3, "checks": [entry]}})
+        assert rig.lines == [f"check_failed operation={OPERATION} error=ResponseInvalid"]
+        await rig.executor.checks([check(), ops.Check(OTHER_OPERATION, SESSION, DEVICE, "mail.find", AT)])
+        assert rig.lines[-2] == f"check_failed operation={OPERATION} error=ResponseInvalid"
+        assert rig.hub.targets()[-4:] == [ops.PEEK, ops.PEEK, ops.ANSWER, ops.TAKE]  # the next entry is answered
+        assert rig.executor.memory.answered == {(OTHER_OPERATION, AT)}
+
+    def offer_other(rig: Rig) -> Rig:
+        fields = handover.item_fields(kind="params", operation_id=OTHER_OPERATION, session_id=SESSION)
+        item = handover.seal_item(
+            rig.executor_keys.kem_public(), fields, {"params": PARAMS}, executor=EXECUTOR, seq=SEQ
+        )
+        rig.hub.values[(OTHER_OPERATION, "params")] = {"items": [item]}
+        return rig
+
+    asyncio.run(body(offer_other(Rig())))
 
 
 def test_an_upward_transfer_waits_for_the_archive_channel() -> None:
@@ -483,12 +555,86 @@ def test_a_result_above_the_relays_bound_waits_for_the_chunked_form() -> None:
     run(body)
 
 
-def test_a_failed_post_keeps_the_copy_for_a_re_delivery() -> None:
+def test_git_metadata_above_the_relays_bound_waits_for_the_chunked_form() -> None:
     async def body(rig: Rig) -> None:
+        large = {**GITSTATE, "merge_prep": {"changed": ["x" * handover.RELAY_BYTES], "markers": []}}
+        outcome = await rig.executor.deliver(rig.routed("github.commit"), result={}, gitstate=large)
+        assert outcome == "size_exceeded"
+        assert rig.hub.calls == []
+        assert rig.executor.memory.kept.copies == {}
+        assert rig.lines == [f"result_refused operation={OPERATION} code=size_exceeded"]
+
+    run(body)
+
+
+def test_a_failed_post_stays_due_and_the_next_round_posts_it_again_from_the_copy() -> None:
+    async def body(rig: Rig) -> None:
+        result = {"sha": "c" * 40}
         rig.hub.fail[ops.ANSWER] = HubRefusal(503, "unavailable")
-        assert await rig.executor.deliver(rig.routed(), result={"n": 1}, gitstate=None) == "post_failed"
-        assert OPERATION in rig.executor.memory.kept.copies
+        outcome = await rig.executor.deliver(rig.routed("github.commit"), result=result, gitstate=GITSTATE)
+        assert outcome == "post_failed"
+        copy = rig.executor.memory.kept.copies[OPERATION]
+        assert copy.due
         assert rig.lines == [f"result_failed operation={OPERATION} error=HubRefusal code=unavailable"]
+        rig.hub.calls.clear()
+        await rig.executor.round({"central": {"api": 3}})
+        first, second = rig.hub.answers()
+        assert (first["kind"], second["kind"]) == ("gitstate", "result")
+        assert rig.opened_gitstate(first, rig.device_keys) == GITSTATE
+        assert rig.opened_result(second, rig.boot) == ("github.commit", result)
+        assert rig.executor.memory.kept.copies[OPERATION].due is False
+        assert rig.lines[-1] == f"result_delivered operation={OPERATION} gitstate=True"
+        await rig.executor.round({"central": {"api": 3}})
+        assert len(rig.hub.calls) == 2  # delivered: not again
+
+    run(body)
+
+
+def test_a_result_whose_git_metadata_came_but_not_the_result_is_posted_again_whole() -> None:
+    async def body(rig: Rig) -> None:
+        failing = rig.hub.request
+
+        async def second_fails(method: str, target: str, body: object) -> dict[str, object]:
+            if cast(Json, body).get("kind") == "result" and not any(
+                sent["kind"] == "result" for sent in rig.hub.answers()
+            ):
+                rig.hub.calls.append((target, cast(Json, body)))
+                raise HubTransportError("hub_unreachable")
+            return await failing(method, target, body)
+
+        rig.executor.relay = ops.Relay(second_fails)
+        assert await rig.executor.deliver(rig.routed("github.commit"), result={}, gitstate=GITSTATE) == "post_failed"
+        await rig.executor.post_due()
+        assert [sent["kind"] for sent in rig.hub.answers()] == ["gitstate", "result", "gitstate", "result"]
+        assert not rig.executor.memory.kept.copies[OPERATION].due
+
+    run(body)
+
+
+def test_a_due_copy_for_a_device_unknown_to_the_platform_log_waits() -> None:
+    async def body(rig: Rig) -> None:
+        rig.hub.fail[ops.ANSWER] = HubTransportError("hub_unreachable")
+        await rig.executor.deliver(rig.routed(), result={}, gitstate=None)
+        del rig.known[DEVICE]
+        rig.hub.calls.clear()
+        await rig.executor.post_due()
+        assert rig.hub.calls == []
+        assert rig.lines[-1] == f"result_waiting operation={OPERATION} reason=device_unknown"
+        assert rig.executor.memory.kept.copies[OPERATION].due
+
+    run(body)
+
+
+def test_a_due_copy_ends_with_its_time() -> None:
+    async def body(rig: Rig) -> None:
+        rig.hub.fail[ops.ANSWER] = HubTransportError("hub_unreachable")
+        await rig.executor.deliver(rig.routed(), result={}, gitstate=None)
+        rig.hub.calls.clear()
+        rig.now[0] += ops.KEEP_S
+        await rig.executor.round({"central": {"api": 3}})
+        assert rig.hub.calls == []
+        assert rig.executor.memory.kept.copies == {}
+        assert rig.lines[-1] == "kept_pruned count=1"
 
     run(body)
 
@@ -521,6 +667,31 @@ def test_a_re_delivery_after_a_move_seals_the_copies_anew_for_the_new_device() -
             rig.opened_result(second, rig.boot)
         await rig.executor.redeliveries([redelivery(rig, new_boot, rig.moved_keys, MOVED)])
         assert len(rig.hub.calls) == 2  # answered once per request
+
+    run(body)
+
+
+def test_a_re_delivery_of_a_result_without_git_metadata_replaces_its_due_post() -> None:
+    async def body(rig: Rig) -> None:
+        rig.hub.fail[ops.ANSWER] = HubTransportError("hub_unreachable")
+        await rig.executor.deliver(rig.routed(), result={"n": 1}, gitstate=None)
+        assert rig.executor.memory.kept.copies[OPERATION].due
+        rig.hub.calls.clear()
+        new_boot = identity()
+        entry = vars(redelivery(rig, new_boot, rig.moved_keys, MOVED))
+        listed = {
+            "operation_id": entry["operation"],
+            "session_id": entry["session"],
+            "device_id": entry["device"],
+            "boot_key": entry["boot_key"],
+            "boot_sig": entry["boot_sig"],
+            "at": entry["at"],
+        }
+        await rig.executor.round({"central": {"api": 3, "redeliveries": [listed]}})
+        [answer] = rig.hub.answers()
+        assert rig.opened_result(answer, new_boot) == ("github.get_pull_request", {"n": 1})
+        assert not rig.executor.memory.kept.copies[OPERATION].due
+        assert rig.lines[-1] == f"redelivery_delivered operation={OPERATION} gitstate=False"
 
     run(body)
 
@@ -558,19 +729,16 @@ def test_a_re_delivery_for_an_unknown_device_waits_and_a_failed_gone_is_tried_ag
 # -- what it keeps ---------------------------------------------------------------------------------------------------
 
 
-def test_the_kept_values_end_after_keep_s_and_beyond_kept_max() -> None:
+def test_the_kept_values_end_only_after_keep_s_however_many_there_are() -> None:
     kept = ops.Kept()
     kept.params["old"] = ops.Params(SESSION, "github.commit", [], 0.0)
-    kept.copies["new"] = ops.Copy(SESSION, "github.commit", b"", None, ops.KEEP_S - 1.0)
-    assert kept.prune(ops.KEEP_S) == 1
-    assert (list(kept.params), list(kept.copies)) == ([], ["new"])
-    for index in range(ops.KEPT_MAX + 2):
-        kept.params[f"p{index}"] = ops.Params(SESSION, "github.commit", [], float(ops.KEEP_S + index))
-    assert kept.prune(ops.KEEP_S) == 3
-    assert "new" not in kept.copies
-    assert "p0" not in kept.params
-    assert "p1" not in kept.params
-    assert len(kept.params) + len(kept.copies) == ops.KEPT_MAX
+    kept.copies["old"] = ops.Copy(SESSION, "github.commit", b"", None, 0.0, DEVICE, "k")
+    for index in range(5000):
+        kept.params[f"p{index}"] = ops.Params(SESSION, "github.commit", [], 1.0)
+        kept.copies[f"c{index}"] = ops.Copy(SESSION, "github.commit", b"", None, 1.0, DEVICE, "k")
+    assert kept.prune(ops.KEEP_S) == 2
+    assert (len(kept.params), len(kept.copies)) == (5000, 5000)
+    assert kept.prune(ops.KEEP_S + 1.0) == 10000
 
 
 # -- the lists of the desired state ----------------------------------------------------------------------------------
@@ -612,23 +780,33 @@ def test_an_operation_entry_names_its_hand_over() -> None:
 
 
 @pytest.mark.parametrize(
-    ("answer", "state"),
+    ("answer", "kind", "state"),
     [
-        ({"pending": True}, "pending"),
-        ({"gone": True}, "gone"),
-        ({"lost": "result_lost"}, "lost"),
-        ({"items": []}, "value"),
-        ({"sealed": "AA", "sig": "s"}, "value"),
-        ({"sealed": "AA", "sig": "s", "key": {}}, "value"),
+        ({"pending": True}, "params", "pending"),
+        ({"gone": True}, "result", "gone"),
+        ({"lost": "result_lost"}, "result", "lost"),
+        ({"items": []}, "params", "value"),
+        ({"sealed": "AA", "sig": "s"}, "check", "value"),
+        ({"sealed": "AA", "sig": "s", "key": {}}, "result", "value"),
     ],
 )
-def test_a_peek_answer_of_each_form(answer: Json, state: str) -> None:
-    assert ops._peeked(answer).state == state
+def test_a_peek_answer_of_each_form(answer: Json, kind: str, state: str) -> None:
+    assert ops._peeked(answer, kind).state == state
 
 
 @pytest.mark.parametrize(
-    "answer", [{}, {"pending": False}, {"lost": "other"}, {"items": {}}, {"sealed": 1, "sig": "s"}, {"gone": 1}]
+    ("answer", "kind"),
+    [
+        ({}, "params"),
+        ({"pending": False}, "params"),
+        ({"lost": "other"}, "result"),
+        ({"items": {}}, "params"),
+        ({"sealed": 1, "sig": "s"}, "result"),
+        ({"gone": 1}, "result"),
+        ({"sealed": "AA", "sig": "s"}, "params"),  # a seal is no answer for the items
+        ({"items": []}, "result"),  # items are no answer for a seal
+    ],
 )
-def test_a_peek_answer_of_another_form_is_refused(answer: Json) -> None:
+def test_a_peek_answer_of_another_form_is_refused(answer: Json, kind: str) -> None:
     with pytest.raises(wire.ResponseInvalid):
-        ops._peeked(answer)
+        ops._peeked(answer, kind)

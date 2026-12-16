@@ -17,11 +17,18 @@ for each of them. This module is that executor's side of the hub's transfer rela
   `boot_sig` against the key of the registering device in its own verified platform log (`handover.verify_boot`), seals
   the whole result to the session's boot key and a copy to its own device key, seals the git metadata answer for
   `github.checkout`, `github.merge_base` and `github.commit` to the device key of the session's runner and a copy to its
-  own, keeps both copies (`Kept.copies`) and posts the git metadata answer before the result, each signed.
+  own, keeps both copies (`Kept.copies`) and posts the git metadata answer before the result, each signed. When the
+  post fails, the copy stays marked due (`Copy.due`), and every later round posts it again from the copy, the git
+  metadata answer first (`Executor.post_due`), until the hub took it or the copy ends: the hub answers the session's
+  device `pending` meanwhile and takes a re-delivery only for an operation that ended, so nobody else asks for it.
 - **Re-deliveries** (`Executor.redeliveries`, the list `central.redeliveries`): it verifies the request's `boot_sig`
   against the key of the device the entry names, opens its own copies and seals them anew - the result to the session's
   current boot key, the git metadata to that device's key - and posts them; without a copy, or with a `boot_sig` that
-  does not verify, it answers `result_gone` (the hub then answers the session's device `gone`).
+  does not verify, it answers `result_gone` (the hub then answers the session's device `gone`). A request for
+  re-delivery replaces a due post of the same operation, whose key it supersedes.
+
+A malformed answer of the hub, a refusal or a transport error ends only the entry it concerns; the round goes on with
+the next one, and the entry is tried again with the next round.
 
 **What this part does not do yet** (named in the pull request; each is a later part of P4):
 
@@ -31,12 +38,13 @@ for each of them. This module is that executor's side of the hub's transfer rela
 - The archive channel (D-538-6) is not built: an item that names an upward transfer (`transfer`) is answered `rejected`
   with `upstream_error` (`NO_CHANNEL`), and `deliver` refuses a result or git metadata answer above the relay's bound
   with `size_exceeded` instead of the chunked form.
-- Its copies live in the memory of this daemon (`Kept`), bounded by `KEPT_MAX`, for `KEEP_S` after they were kept; a
-  restart loses them, and a re-delivery then answers `result_gone`, which the session's device reports `answer_lost`
-  (it ran; its effect is checked before it is asked again). A table of its own follows with the execution.
-- The step is not registered in `central/reconcile.py` and `ENABLED` is off: `run` does nothing. Switching it on needs
-  the hand-over of a registration and the lists of `central.api` 3 at the hub (pull requests #1371 and #1384) and the
-  execution above.
+- Its copies live only in the memory of this daemon (`Kept`), at least `KEEP_S` after they were kept while the process
+  lives; a restart loses them, and a re-delivery then answers `result_gone`, which the session's device reports
+  `answer_lost` (it ran; its effect is checked before it is asked again). The persistent table that keeps them at least
+  30 minutes follows with the execution part.
+- It is off: no reconcile step calls `run` (`central/reconcile.py` registers none). Registering the step is the switch,
+  and it needs the hand-over of a registration and the lists of `central.api` 3 at the hub (pull requests #1371 and
+  #1384), the execution above and the persistent table of the copies.
 
 Nothing here decides: the hub names the executor and the operations, the root's certificate makes this installation an
 executor, and the keys of every other device come from its own verified platform log (rule E-76, ADR-820 section 3).
@@ -62,8 +70,6 @@ from agent_runner.reconcile import wire
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
-ENABLED = False
-"""The switch of this part (module docstring): off until the hand-over and the execution are built."""
 API = 3
 """The `central.api` from which the hub lists `checks` and `redeliveries` (03-api.md section 6.1)."""
 PEEK = "/v1/device/central-transfers/peek"
@@ -77,10 +83,9 @@ LOST_CODES = frozenset({"params_lost", "check_lost", "gitstate_lost", "result_lo
 KEEP_S = 30 * 60
 """How long this executor keeps the items of a pre-check and its copy of a result: at least 30 minutes after the
 operation ended (ADR-538 section 4b point 3), counted here from the moment it kept them."""
-KEPT_MAX = 2000
-"""The most pre-checks and copies this daemon keeps in memory at once; beyond it the oldest are dropped first (a
-re-delivery of a dropped copy is answered `result_gone`)."""
 ATTRIBUTE = "central_operations"
+ENTRY_ERRORS = (HubRefusal, HubTransportError, wire.ResponseInvalid, CryptoError, handover.ItemRefused)
+"""What ends one entry of a round, never the round."""
 
 Outcome = Literal["passed", "rejected", "held"]
 Request = Callable[[str, str, object], Awaitable[dict[str, object]]]
@@ -154,8 +159,8 @@ class Routed:
 
 @dataclass(frozen=True)
 class Peeked:
-    """The answer of `peek`: a `value` (`{items}` or `{sealed, sig, key?}`), `pending`, `lost` with its code, or
-    `gone`."""
+    """The answer of `peek`: a `value` (`{items}` for `params`, `{sealed, sig, key?}` for every other kind),
+    `pending`, `lost` with its code, or `gone`."""
 
     state: Literal["value", "pending", "lost", "gone"]
     value: dict[str, Any] | None = None
@@ -174,32 +179,28 @@ class Relay:
 
     async def peek(self, operation: str, kind: str) -> Peeked:
         answer = await self._request("POST", PEEK, {"operation_id": operation, "kind": kind})
-        return _peeked(answer)
+        return _peeked(answer, kind)
 
     async def take(self, operation: str, kind: str) -> None:
         await self._request("POST", TAKE, {"operation_id": operation, "kind": kind})
 
-    async def answer(
-        self,
-        operation: str,
-        kind: str,
-        *,
-        sealed: bytes | None = None,
-        sig: str | None = None,
-        key: Mapping[str, str] | None = None,
-    ) -> None:
+    async def answer(self, operation: str, kind: str, *, sealed: bytes | None = None, sig: str | None = None) -> None:
+        """Post a value (`check`, `gitstate`, `result` with `sealed` and `sig`) or `result_gone` (neither); the key
+        item of the chunked form comes with the archive channel."""
         body: dict[str, object] = {"operation_id": operation, "kind": kind}
         if sealed is not None:
             body["sealed"] = b64u_encode(sealed)
         if sig is not None:
             body["sig"] = sig
-        if key is not None:
-            body["key"] = dict(key)
         await self._request("POST", ANSWER, body)
 
 
-def _peeked(answer: Mapping[str, object]) -> Peeked:
-    """The form of a `peek` answer (03-api.md section 4.16a)."""
+SEAL_FORMS = (frozenset({"sealed", "sig"}), frozenset({"sealed", "sig", "key"}))
+
+
+def _peeked(answer: Mapping[str, object], kind: str) -> Peeked:
+    """The form of a `peek` answer for `kind` (03-api.md section 4.16a): the items only for `params`, a seal only for
+    every other kind; any other form is `wire.ResponseInvalid`."""
     keys = frozenset(answer)
     if keys == {"pending"} and answer["pending"] is True:
         return Peeked("pending")
@@ -207,9 +208,9 @@ def _peeked(answer: Mapping[str, object]) -> Peeked:
         return Peeked("gone")
     if keys == {"lost"} and answer["lost"] in LOST_CODES:
         return Peeked("lost", code=str(answer["lost"]))
-    if keys == {"items"} and isinstance(answer["items"], list):
+    if kind == PARAMS and keys == {"items"} and isinstance(answer["items"], list):
         return Peeked("value", value=dict(answer))
-    if keys in ({"sealed", "sig"}, {"sealed", "sig", "key"}) and isinstance(answer["sealed"], str):
+    if kind != PARAMS and keys in SEAL_FORMS and isinstance(answer["sealed"], str):
         return Peeked("value", value=dict(answer))
     raise wire.ResponseInvalid("central-transfers/peek")
 
@@ -229,13 +230,17 @@ class Params:
 
 @dataclass
 class Copy:
-    """This executor's own copy of a result and of its git metadata answer, sealed to its own device key."""
+    """This executor's own copy of a result and of its git metadata answer, sealed to its own device key, with the
+    device and boot key it goes to and whether its post is still due (module docstring)."""
 
     session: str
     type: str
     result: bytes
     gitstate: bytes | None
     kept_at: float
+    device: str
+    boot_key: str
+    due: bool = True
 
 
 @dataclass
@@ -246,20 +251,13 @@ class Kept:
     copies: dict[str, Copy] = field(default_factory=dict)
 
     def prune(self, now: float) -> int:
-        """Drop what is older than `KEEP_S`, then the oldest beyond `KEPT_MAX`; the number dropped."""
+        """Drop what was kept `KEEP_S` ago or earlier; the number dropped."""
         dropped = 0
         for table in (self.params, self.copies):
             stale = [op for op, held in table.items() if now - held.kept_at >= KEEP_S]
             for op in stale:
                 del table[op]
             dropped += len(stale)
-        held = sorted(
-            [(found.kept_at, 0, op) for op, found in self.params.items()]
-            + [(found.kept_at, 1, op) for op, found in self.copies.items()]
-        )
-        for _, which, op in held[: max(0, len(held) - KEPT_MAX)]:
-            del (self.params if which == 0 else self.copies)[op]
-            dropped += 1
         return dropped
 
 
@@ -274,6 +272,7 @@ class Memory:
 
 
 def memory_for(context: Any) -> Memory:
+    """The `Memory` of this daemon, made with the first call."""
     found = getattr(context, ATTRIBUTE, None)
     if isinstance(found, Memory):
         return found
@@ -323,71 +322,69 @@ class Executor:
     # -- the pre-checks ----------------------------------------------------------------------------------------------
 
     async def checks(self, listed: list[Check]) -> None:
-        """Answer every open pre-check request (module docstring)."""
+        """Answer every open pre-check request (module docstring); a failure ends only its entry."""
         memory = self.memory
         memory.answered &= {(found.operation, found.at) for found in listed}
         for found in listed:
             if (found.operation, found.at) in memory.answered:
                 continue
-            if await self.check(found):
+            try:
+                answered = await self.check(found)
+            except ENTRY_ERRORS as exc:
+                answered = self._failed("check_failed", found.operation, exc)
+            if answered:
                 memory.answered.add((found.operation, found.at))
 
     async def check(self, found: Check) -> bool:
-        """Answer one pre-check request; True when it is answered (or nothing is left to answer)."""
+        """Answer one pre-check request; True when it is answered. A refusal, a transport error or a malformed answer
+        of the hub raises (`ENTRY_ERRORS`), and the items stay for the next round; only a failed `take` after the
+        answer is logged here, since the hub drops the items when the operation ends."""
         device = self.devices(found.device)
         if device is None:
             self.log(f"check_waiting operation={found.operation} reason=device_unknown")
             return False
-        try:
-            peeked = await self.relay.peek(found.operation, PARAMS)
-        except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
-            return self._failed("check_failed", found.operation, exc)
+        peeked = await self.relay.peek(found.operation, PARAMS)
         if peeked.state == "pending":
             return False
         if peeked.state != "value":
             verdict = refused("params_lost", PARAMS_LOST)
         else:
-            verdict = await self._verdict(found, cast(dict[str, Any], peeked.value))
+            value = cast(dict[str, Any], peeked.value)
+            verdict = await self._verdict(found, value["items"])
         try:
             sealed, sig = self._sealed_answer(device, CHECK, found.operation, found.session, verdict.body())
         except CryptoError as exc:  # a pre-check answer has no chunked form: above the relay's bound it is refused
             verdict = refused(exc.code, ANSWER_TOO_LARGE)
             sealed, sig = self._sealed_answer(device, CHECK, found.operation, found.session, verdict.body())
-        try:
-            await self.relay.answer(found.operation, CHECK, sealed=sealed, sig=sig)
-        except (HubRefusal, HubTransportError) as exc:
-            return self._failed("check_failed", found.operation, exc)
+        await self.relay.answer(found.operation, CHECK, sealed=sealed, sig=sig)
         self.log(f"check_answered operation={found.operation} type={found.type} outcome={verdict.outcome}")
         if peeked.state == "value":
             try:
                 await self.relay.take(found.operation, PARAMS)
             except (HubRefusal, HubTransportError) as exc:
-                self._failed("take_failed", found.operation, exc)  # the hub drops them when the operation ends
+                self._failed("take_failed", found.operation, exc)
         return True
 
-    async def _verdict(self, found: Check, value: dict[str, Any]) -> Verdict:
+    async def _verdict(self, found: Check, items: list[dict[str, Any]]) -> Verdict:
         """Open and keep the items, then ask the type's pre-check (module docstring)."""
         try:
-            opened = self._opened(found, value["items"])
+            params, gitstate = self._opened(found, items)
         except (CryptoError, handover.ItemRefused) as exc:
-            self.log(f"check_refused operation={found.operation} code={getattr(exc, 'code', 'params_invalid')}")
+            self.log(f"check_refused operation={found.operation} code={exc.code}")
             return refused("params_invalid", PARAMS_INVALID)
-        params, gitstate = opened
         if "transfer" in params or (gitstate is not None and "transfer" in gitstate):
             return refused("upstream_error", NO_CHANNEL)
         self.memory.kept.params[found.operation] = Params(
-            found.session, found.type, [dict(item) for item in value["items"]], self.wall()
+            found.session, found.type, [dict(item) for item in items], self.wall()
         )
         precheck = self.prechecks.get(found.type)
         if precheck is None:
             return refused("upstream_error", UNSUPPORTED)
         return await precheck(found, cast(Mapping[str, Any], params["params"]), gitstate)
 
-    def _opened(self, found: Check, items: object) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    def _opened(self, found: Check, items: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """The body of the one `params` item and of the `gitstate` item if any (`handover.open_item`; `header_invalid`
         for another set of items)."""
-        if not isinstance(items, list):
-            raise CryptoError("header_invalid")
         bodies: dict[str, dict[str, Any]] = {}
         for item in items:
             kind, body = handover.open_item(
@@ -410,7 +407,8 @@ class Executor:
     async def deliver(self, routed: Routed, *, result: object, gitstate: dict[str, object] | None) -> str:
         """Seal, keep and post the whole result of a handed-over operation (module docstring): `delivered`, or why
         nothing was posted - `boot_invalid` (the operation fails `params_invalid`), `device_unknown`, `size_exceeded`
-        (no chunked form yet), `gitstate_missing` or `post_failed` (the copy is kept; a re-delivery serves it)."""
+        (no chunked form yet) or `gitstate_missing` -, or `post_failed`: the copy is kept and due, and the next rounds
+        post it again (`post_due`)."""
         device = self.devices(routed.device)
         if device is None:
             return "device_unknown"
@@ -425,47 +423,67 @@ class Executor:
         except CryptoError:
             self.log(f"result_refused operation={routed.operation} reason=boot_invalid")
             return "boot_invalid"
-        wants_gitstate = routed.type in GITSTATE_TYPES
-        if wants_gitstate != (gitstate is not None):
+        if (routed.type in GITSTATE_TYPES) != (gitstate is not None):
             return "gitstate_missing"
         try:
-            copy = self._copy(routed.session, routed.type, routed.operation, result, gitstate)
-            to_boot = self._sealed_result(b64u_decode(routed.boot_key, 32), routed.operation, routed.session, copy)
-            down = (
-                None
-                if gitstate is None
-                else self._sealed_answer(device, GITSTATE, routed.operation, routed.session, gitstate)
-            )
+            copy = self._copy(routed, result, gitstate)
+            to_boot, down = self._sealed(copy, routed.operation, device)
         except CryptoError as exc:
             self.log(f"result_refused operation={routed.operation} code={exc.code}")
             return exc.code
         self.memory.kept.copies[routed.operation] = copy
-        return await self._post(routed.operation, down, to_boot, "result")
+        return await self._post(routed.operation, copy, down, to_boot, "result")
 
-    async def _post(self, operation: str, down: tuple[bytes, str] | None, to_boot: tuple[bytes, str], what: str) -> str:
-        """Post the git metadata answer, then the result (03-api.md section 4.16a)."""
+    async def post_due(self) -> None:
+        """Post every copy whose post is still due, the git metadata answer first (module docstring)."""
+        for operation, copy in list(self.memory.kept.copies.items()):
+            if not copy.due:
+                continue
+            device = self.devices(copy.device)
+            if device is None:
+                self.log(f"result_waiting operation={operation} reason=device_unknown")
+                continue
+            to_boot, down = self._sealed(copy, operation, device)  # sealed once already in `deliver`
+            await self._post(operation, copy, down, to_boot, "result")
+
+    async def _post(
+        self, operation: str, copy: Copy, down: tuple[bytes, str] | None, to_boot: tuple[bytes, str], what: str
+    ) -> str:
+        """Post the git metadata answer, then the result (03-api.md section 4.16a); the copy is due until both came."""
         try:
             if down is not None:
                 await self.relay.answer(operation, GITSTATE, sealed=down[0], sig=down[1])
             await self.relay.answer(operation, RESULT, sealed=to_boot[0], sig=to_boot[1])
         except (HubRefusal, HubTransportError) as exc:
+            copy.due = what == "result"
             self._failed(f"{what}_failed", operation, exc)
             return "post_failed"
+        copy.due = False
         self.log(f"{what}_delivered operation={operation} gitstate={down is not None}")
         return "delivered"
 
-    def _copy(
-        self, session: str, op_type: str, operation: str, result: object, gitstate: dict[str, object] | None
-    ) -> Copy:
+    def _copy(self, routed: Routed, result: object, gitstate: dict[str, object] | None) -> Copy:
         """This executor's own copies, sealed to its own device key (04-crypto.md section 4.15f)."""
         own = x25519_public_raw(self.kem)
-        ids = {"executor": self.device, "operation_id": operation, "session_id": session}
+        ids = {"executor": self.device, "operation_id": routed.operation, "session_id": routed.session}
         fields = handover.result_fields(**ids, recipient=self.device)
-        sealed = handover.seal_result(own, fields, op_type=op_type, result=result)
+        sealed = handover.seal_result(own, fields, op_type=routed.type, result=result)
         kept = None
         if gitstate is not None:
             kept = handover.seal_answer(own, GITSTATE, handover.answer_fields(**ids), gitstate)
-        return Copy(session, op_type, sealed, kept, self.wall())
+        return Copy(routed.session, routed.type, sealed, kept, self.wall(), routed.device, routed.boot_key)
+
+    def _sealed(
+        self, copy: Copy, operation: str, device: DeviceKeys
+    ) -> tuple[tuple[bytes, str], tuple[bytes, str] | None]:
+        """The result of `copy` sealed to its boot key and its git metadata to `device`, each signed."""
+        to_boot = self._sealed_result(b64u_decode(copy.boot_key, 32), operation, copy.session, copy)
+        down = None
+        if copy.gitstate is not None:
+            ids = handover.answer_fields(executor=self.device, operation_id=operation, session_id=copy.session)
+            body = handover.open_answer(self.kem, GITSTATE, ids, copy.gitstate)
+            down = self._sealed_answer(device, GITSTATE, operation, copy.session, body)
+        return to_boot, down
 
     def _sealed_result(self, boot_public: bytes, operation: str, session: str, copy: Copy) -> tuple[bytes, str]:
         """The result of `copy` sealed to `boot_public` and signed (`size_exceeded` above the relay's bound)."""
@@ -497,7 +515,7 @@ class Executor:
     # -- the re-deliveries -------------------------------------------------------------------------------------------
 
     async def redeliveries(self, listed: list[Redelivery]) -> None:
-        """Answer every open request for re-delivery (module docstring)."""
+        """Answer every open request for re-delivery (module docstring); a failure ends only its entry."""
         memory = self.memory
         memory.redelivered &= {(found.operation, found.at) for found in listed}
         for found in listed:
@@ -507,7 +525,7 @@ class Executor:
                 memory.redelivered.add((found.operation, found.at))
 
     async def redeliver(self, found: Redelivery) -> bool:
-        """Answer one request for re-delivery; True when it is answered."""
+        """Answer one request for re-delivery; True when it is answered. It replaces a due post of the operation."""
         device = self.devices(found.device)
         if device is None:
             self.log(f"redelivery_waiting operation={found.operation} reason=device_unknown")
@@ -515,6 +533,7 @@ class Executor:
         copy = self.memory.kept.copies.get(found.operation)
         if copy is None or copy.session != found.session:
             return await self._gone(found.operation, "no_copy")
+        copy.due = False
         try:
             handover.verify_boot(
                 device.sig,
@@ -533,7 +552,7 @@ class Executor:
                 down = self._sealed_answer(device, GITSTATE, found.operation, found.session, body)
         except CryptoError as exc:
             return await self._gone(found.operation, exc.code)
-        return await self._post(found.operation, down, to_boot, "redelivery") == "delivered"
+        return await self._post(found.operation, copy, down, to_boot, "redelivery") == "delivered"
 
     async def _gone(self, operation: str, reason: str) -> bool:
         """Answer a re-delivery `result_gone` (no seal, no signature); True when the hub took it."""
@@ -547,12 +566,13 @@ class Executor:
     # -- a round -----------------------------------------------------------------------------------------------------
 
     async def round(self, desired: Mapping[str, Any] | None) -> None:
-        """One pass over the lists of the desired state."""
+        """One pass over the lists of the desired state, then the due posts."""
         dropped = self.memory.kept.prune(self.wall())
         if dropped:
             self.log(f"kept_pruned count={dropped}")
         await self.checks(_listed(desired, "checks", _check))
         await self.redeliveries(_listed(desired, "redeliveries", _redelivery))
+        await self.post_due()
 
     def _failed(self, what: str, operation: str, exc: Exception) -> bool:
         code = f" code={exc.code}" if isinstance(exc, HubRefusal) else ""
@@ -674,9 +694,9 @@ def executor_for(context: Any, desired: Mapping[str, Any] | None) -> Executor | 
 
 
 async def run(context: Any, desired: Mapping[str, Any] | None) -> None:
-    """One round of the executor's part of the protocol while `ENABLED`, this installation acts as a central executor
-    and the hub lists the protocol (`takes`)."""
-    if not ENABLED or desired is None or not takes(desired):
+    """One round of the executor's part of the protocol while this installation acts as a central executor and the hub
+    lists the protocol (`takes`). No reconcile step calls it yet (module docstring): registering one is the switch."""
+    if desired is None or not takes(desired):
         return
     found = executor_for(context, desired)
     if found is not None:

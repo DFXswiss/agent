@@ -2086,9 +2086,6 @@
    "MAX_BODY": "size",
    "MAX_CONNECTIONS": "rate"
   },
-  "src/agent_runner/central/operations.py": {
-   "KEPT_MAX": "rate"
-  },
   "src/agent_hub/repos/routes.py": {
    "MAX_EPOCH": "integer"
   },
