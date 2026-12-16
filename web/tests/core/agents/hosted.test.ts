@@ -716,21 +716,50 @@ describe('startHosted across tabs and waits', () => {
     expect(mocks.handOver).not.toHaveBeenCalled();
   });
 
-  it('hands over a confirmation the hub accepted before the expiry, also when its last steps end after it', async () => {
+  it('hands over a confirmation the hub accepted shortly before the expiry when its last steps end within CLAIM_MS', async () => {
     const s = await scene();
     s.answers.push(hosted(s.t, running()));
     agentsSay(s.t, 'active');
-    const expiresAt = s.t.clock.now + 10 * 60_000;
+    const expiresAt = s.t.clock.now + 60_000;
     mocks.checkSessionPairing.mockResolvedValueOnce({ pairingId: PAIRING, expiresAt });
     mocks.confirmPairing.mockImplementationOnce(async (_context, _prepared, gate: ConfirmGate) => {
       gate.before();
       gate.answered(true);
-      // the log jobs and the credential-key rotation after the request outlast the pairing's expiry
-      await s.env.sleep(20 * 60_000);
+      // the log jobs and the credential-key rotation after the request outlast the pairing's expiry, not the claim window
+      await s.env.sleep(CLAIM_MS - 10_000);
     });
     expect(await startHosted(s.env)).toMatchObject({ sessionId: SESSION });
     expect(s.t.clock.now).toBeGreaterThan(expiresAt);
     expect(mocks.handOver).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends a confirmation whose last steps outlast CLAIM_MS after the acceptance with the stop claim and hands nothing over', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running()));
+    let accepted = 0;
+    let finish: () => void = () => undefined;
+    mocks.confirmPairing.mockImplementationOnce(async (_context, _prepared, gate: ConfirmGate) => {
+      gate.before();
+      gate.answered(true);
+      accepted = s.t.clock.now;
+      // the credential-key lock never comes free
+      await new Promise<void>((resolve) => (finish = resolve));
+    });
+    expect(stopOf(await startHosted(s.env).catch((error: unknown) => error))).toBe('claim');
+    expect(s.t.clock.now - accepted).toBeGreaterThanOrEqual(CLAIM_MS);
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mocks.handOver).not.toHaveBeenCalled();
+    // a last step that ends after the claim window, before the next read of the bound, hands nothing over either
+    const late = await scene();
+    late.answers.push(hosted(late.t, running()));
+    mocks.confirmPairing.mockImplementationOnce(async (_context, _prepared, gate: ConfirmGate) => {
+      gate.before();
+      gate.answered(true);
+      late.t.clock.now += CLAIM_MS;
+    });
+    expect(stopOf(await startHosted(late.env).catch((error: unknown) => error))).toBe('claim');
+    expect(mocks.handOver).not.toHaveBeenCalled();
   });
 
   it('never stops while a confirmation is on its way to the hub, and goes on once the hub accepted it', async () => {

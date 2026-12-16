@@ -37,7 +37,9 @@
 //    session's claim (the agent list, every `POLL_MS`, at most `CLAIM_MS`).
 //    Until the hub accepted the confirmation, it ends at the latest when the pairing expires (stop `expired`; nothing is
 //    sent from then on): it waits for the browser's own jobs, which have no bound of their own, and an expired pairing
-//    can never be confirmed. An accepted confirmation goes on to the handover and the claim (`CLAIM_MS`).
+//    can never be confirmed. From the hub's acceptance on, the rest of the confirmation (its log jobs and the
+//    credential-key rotation) and the handover end at the latest `CLAIM_MS` later (stop `claim`; no handover from then
+//    on): the hub holds an accepted pairing only for a short claim window.
 //    A confirmation or handover the hub refuses with `id_conflict` was made for the same pairing with other values by
 //    another tab or browser of the user (the hub takes a repeat only with the same values): this start sends nothing
 //    more and waits for that claim like its own, it never shows the refusal.
@@ -383,23 +385,24 @@ interface Bound {
 }
 
 /**
- * `work` - the confirmation and the handover - bounded by the pairing's expiry `expiresAt` (epoch ms) until the hub
- * accepted the confirmation: the confirmation first waits for the browser's own jobs (the log job of every organization,
- * the credential-key lock), which have no bound of their own, and a pairing the hub no longer holds open can never be
- * confirmed. Once it expired without an accepted confirmation (read every `POLL_MS`; never while a confirmation is on its
- * way to the hub), the start ends with the stop `expired`, and `work` sends nothing more: `still` and the gate's `before`
- * refuse from the expiry on, also the request a confirmation would send once its waits ended. A confirmation the hub
- * accepted is no longer bound by the pairing's expiry (the hub moved the pairing's deadline to the claim's): the
- * handover goes on, and the claim is bounded by `CLAIM_MS`.
+ * `work` - the confirmation and the handover - bounded in time, read every `POLL_MS` and never while a confirmation is on
+ * its way to the hub: the confirmation waits for the browser's own jobs (the log job of every organization, the
+ * credential-key lock), which have no bound of their own, before and after its request.
+ * - Until the hub accepted the confirmation, by the pairing's expiry `expiresAt` (epoch ms), stop `expired`: a pairing
+ *   the hub no longer holds open can never be confirmed.
+ * - From the acceptance on, by `CLAIM_MS` after it, stop `claim`: the hub holds an accepted pairing only for a short
+ *   claim window, so the rest of the confirmation and the handover must end within it.
+ * Once the bound passed, `work` sends nothing more: `still` and the gate's `before` refuse at once (also the request a
+ * confirmation would send once its waits ended, and the handover).
  */
 async function beforeExpiry(env: HostedEnv, expiresAt: number, work: (bound: Bound) => Promise<void>): Promise<void> {
   let over = false;
   let settled = false;
   let sending = false;
-  let accepted = false;
-  const expired = () => over || (!accepted && env.now() >= expiresAt);
+  let deadline = expiresAt;
+  let kind: Stop = 'expired';
   const still = () => {
-    if (expired()) stop('expired');
+    if (over || env.now() >= deadline) stop(kind);
     going(env);
   };
   const gate: ConfirmGate = {
@@ -407,24 +410,26 @@ async function beforeExpiry(env: HostedEnv, expiresAt: number, work: (bound: Bou
       still();
       sending = true;
     },
-    answered: (yes) => {
+    answered: (accepted) => {
       sending = false;
-      accepted = accepted || yes;
+      if (!accepted) return;
+      // the hub accepted: from now on the claim window bounds the rest
+      deadline = env.now() + CLAIM_MS;
+      kind = 'claim';
     },
   };
   const done = work({ still, gate }).finally(() => {
     settled = true;
   });
-  done.catch(() => undefined); // a work that fails after the expiry ended the start changes nothing
-  const expiry = (async () => {
-    while (!settled && !accepted && (sending || env.now() < expiresAt)) await env.sleep(POLL_MS);
-    // a work that ended or a confirmation the hub accepted meanwhile decides, also with a refusal (it must never be
-    // read as a success here)
-    if (settled || accepted) return done;
+  done.catch(() => undefined); // a work that fails after the bound ended the start changes nothing
+  const bound = (async () => {
+    while (!settled && (sending || env.now() < deadline)) await env.sleep(POLL_MS);
+    // a work that ended meanwhile decides, also with a refusal (it must never be read as a success here)
+    if (settled) return done;
     over = true;
-    return stop('expired');
+    return stop(kind);
   })();
-  await Promise.race([done, expiry]);
+  await Promise.race([done, bound]);
 }
 
 /** Step 3 of the module comment for the running session `sessionId` of `org`. */
