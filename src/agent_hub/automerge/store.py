@@ -121,7 +121,7 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
@@ -932,11 +932,34 @@ def _audit(
     )
 
 
+@dataclass(frozen=True)
+class Prefetched:
+    """What the hub keeps of every candidate of one report, read once for all of them (`prefetch`): the kept facts of
+    each link's core pull request at its current head and the rows `reads.reason_of` names a reason from."""
+
+    kept: Mapping[Key, hubfacts.Kept]
+    reads: Mapping[Key, reads.Read]
+
+
+def prefetch(connection: Connection, keys: Iterable[Key]) -> Prefetched:
+    """The kept facts and the reads of every link of a report in two statements, whatever the number of links
+    (ADR-1191: one statement per report instead of two per link)."""
+    wanted = list(dict.fromkeys(keys))
+    return Prefetched(hubfacts.kept_many(connection, wanted), reads.rows(connection, wanted))
+
+
 def decide(
-    connection: Connection, key: Key, report: Report, scope: Scope, *, now: datetime
+    connection: Connection,
+    key: Key,
+    report: Report,
+    scope: Scope,
+    *,
+    now: datetime,
+    prefetched: Prefetched | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """The decision on the `auto_merge` of one report item (module docstring) inside the report's transaction, which
-    holds the audit lock already: `(answer, events)` - the answer's `auto_merge` and the events to count."""
+    holds the audit lock already: `(answer, events)` - the answer's `auto_merge` and the events to count.
+    `prefetched`: the report's kept facts and reads (`prefetch`); without it the link's rows are read here."""
     before = _locked(connection, key)
     link = links(connection, [key])[key]
     decision = Decision(before, [])
@@ -952,11 +975,14 @@ def decide(
         if current is None or current.state != MERGING:
             # the hub's own facts of the link's core pull request (ADR-1316 P5, `hubfacts`); a device's facts are
             # never taken any more, whatever an older runner reports
-            found = hubfacts.kept(connection, key)
+            found = hubfacts.kept(connection, key) if prefetched is None else prefetched.kept.get(key)
             facts = None if found is None else hubfacts.facts_of(found, link.conditions)
             if facts is not None and not link.by_class:
                 facts = replace(facts, change_class=None)  # the class goes into the audit of a classed link only
-            unread = reads.why(connection, key) if facts is None else None
+            unread = None
+            if facts is None:
+                read = None if prefetched is None else prefetched.reads.get(key, reads.NOT_TIED)
+                unread = reads.why(connection, key) if read is None else reads.reason_of(read)
             _facts(decision, link, facts, now, unread)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:

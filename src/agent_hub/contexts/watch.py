@@ -746,6 +746,7 @@ def _one(
     online: int,
     effects: Effects,
     locked: frozenset[UUID],
+    prefetched: automerge.Prefetched | None = None,
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     """The answer of one item, the `pr.conflict` events it audited and the auto-merge events it audited (counted after
     the commit); a session is started only for a task whose prompt lock the report took first (`locked`) - a session
@@ -777,7 +778,9 @@ def _one(
     if item.auto_merge is not None:
         key = (item.wg_id, item.epoch, item.tag)
         reporter = automerge.Scope(device, scope.session_id)
-        answer["auto_merge"], merged = automerge.decide(connection, key, item.auto_merge, reporter, now=now)
+        answer["auto_merge"], merged = automerge.decide(
+            connection, key, item.auto_merge, reporter, now=now, prefetched=prefetched
+        )
     events: list[str] = []
     if not scope.task_open:  # a closed task: no notice, no session, no audit, no frame (its stored state stays)
         return answer, events, merged
@@ -940,11 +943,24 @@ def report(
     `pr.auto_merge` (its events are appended to `counted`, which the caller counts after the commit); a report that
     only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`)."""
     locked = _lock(connection, view, device, items)
+    # the hub's kept facts and the reasons without facts of every candidate at once (two statements per report,
+    # ADR-1191), not two per link
+    prefetched = automerge.prefetch(
+        connection, [(item.wg_id, item.epoch, item.tag) for item in items if item.auto_merge is not None]
+    )
     answers: list[dict[str, Any]] = []
     audited = False
     for item in items:
         answer, events, merged = _one(
-            connection, view, device, item, now=now, online=online_seconds, effects=effects, locked=locked
+            connection,
+            view,
+            device,
+            item,
+            now=now,
+            online=online_seconds,
+            effects=effects,
+            locked=locked,
+            prefetched=prefetched,
         )
         answers.append(answer)
         audited = audited or bool(events) or bool(merged)

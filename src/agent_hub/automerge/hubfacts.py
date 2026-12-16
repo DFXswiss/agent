@@ -644,13 +644,51 @@ _KEPT = (
 )
 
 
-def kept(connection: Connection, key: tuple[str, int, str]) -> Kept | None:
-    """The kept facts of the link's core pull request at its current head (the newest involvement row of the link with
-    a task link, as `reads.rows` maps it); None without facts of exactly that head."""
-    row = connection.execute(_KEPT, key).fetchone()
+def _kept_of(row: Any) -> Kept | None:
+    """A row of `_KEPT` (`repo_id, number, pull head, built head, facts, lists`) as `Kept`; None without facts of
+    exactly the pull request's current head."""
     if row is None or row[3] is None or row[4] is None or row[2] != row[3]:
         return None
     return Kept(cast(UUID, row[0]), int(row[1]), str(row[2]), dict(row[4]), dict(row[5] or {}))
+
+
+def kept(connection: Connection, key: tuple[str, int, str]) -> Kept | None:
+    """The kept facts of the link's core pull request at its current head (the newest involvement row of the link with
+    a task link, as `reads.rows` maps it); None without facts of exactly that head."""
+    return _kept_of(connection.execute(_KEPT, key).fetchone())
+
+
+_KEPT_MANY = (
+    "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.lists"
+    " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
+    " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts, f.lists"
+    " FROM hub.pr_involvement i JOIN hub.core_pull_task ct ON ct.id = i.id"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
+    " WHERE i.wg_id = w.wg AND i.epoch = w.epoch AND i.tag = w.tag ORDER BY i.at DESC, i.id DESC LIMIT 1) k ON true"
+)
+
+
+def kept_many(connection: Connection, keys: Sequence[tuple[str, int, str]]) -> dict[tuple[str, int, str], Kept]:
+    """`kept` of every link of `keys` in one statement (a report of many candidates, ADR-1191), by `(wg_id as text,
+    epoch, tag)`; a link without facts of its pull request's current head is absent."""
+    wanted = list(dict.fromkeys(keys))
+    if not wanted:
+        return {}
+    rows = connection.execute(
+        _KEPT_MANY,
+        {
+            "wgs": [wg for wg, _epoch, _tag in wanted],
+            "epochs": [epoch for _wg, epoch, _tag in wanted],
+            "tags": [tag for _wg, _epoch, tag in wanted],
+        },
+    ).fetchall()
+    found: dict[tuple[str, int, str], Kept] = {}
+    for row in rows:
+        built = _kept_of(row[3:])
+        if built is not None:
+            found[(str(row[0]), int(row[1]), str(row[2]))] = built
+    return found
 
 
 def facts_of(found: Kept, conditions: Conditions) -> Facts:

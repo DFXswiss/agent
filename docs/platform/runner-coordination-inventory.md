@@ -153,10 +153,12 @@ The hint kinds of the runner's registry (`<area>/hints.py:HANDLERS`).
 
 Paths are below `src/agent_runner`, except where a path names its package.
 
-- **Pull request watch** (P3, P4, P5, P6, P7): `github/watch.py` with the route `GET`/`POST /v1/device/pr-watch` reads every linked pull request of a session on this device, its conflict and the pull request text rule (`github/pull_text.py`, P7). The auto-merge facts are the hub's since ADR-1316 P5 (`agent_hub.automerge.hubfacts`): the device reads none any more and only reports the outcome of an attempt (`watch._auto_merge`, `automerge.item`).
+- **Pull request watch** (P3, P4, P5, P6, P7): `github/watch.py` with the route `GET`/`POST /v1/device/pr-watch` reads every linked pull request of a session on this device, its conflict and the pull request text rule (`github/pull_text.py`, P7).
+  - The auto-merge facts are the hub's since ADR-1316 P5 (`agent_hub.automerge.hubfacts`): the device reads none any more and only reports the outcome of an attempt (`watch._auto_merge`, `automerge.item`).
   - The merge, the ready marking and the gate dispatch of auto-merge run there as well, reported with `POST /v1/device/auto-merge-attempts` (P6).
   - The device writes notices to the session itself (P4): the watch's `_told` (`github/watch.py` line 1637) hands the text of `automerge.tell_text` (`github/automerge.py` line 2139), with the device's own notices `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (lines 275 to 279).
-  - Under the merge lock the attempt reads only the pull request's head, base and mergeable state and decision D4 (the commits and the merge account's own user) again (`automerge.still`, `duties_hold`); its GitHub calls stay on the device until the hub holds a write credential of its own (decision D-1), so `P5.json` keeps `agent_runner.github.automerge`.
+  - Under the merge lock the attempt reads only the pull request's head, base and mergeable state and decision D4 (the commits and the merge account's own user) again (`automerge.still`, `duties_hold`).
+  - Its GitHub calls stay on the device until the hub holds a write credential of its own (decision D-1): `P5.json` keeps its one entry `agent_runner.github.automerge` until P6 moves the merge, the Ready marking and the dispatch to the hub after D-1.
   - Moves to: the hub's reader of ADR-1137 for the state (P3), the hub for text rule and merge (P7, P6), the hub's notices (P4).
 - **Branch keeper and moved target** (P9, P4): `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py` and the batch reads `github/pullbatch.py`, in the task `github_branch_keeper`.
   - The keeper writes its notices to the session itself (`notice_of`, `github/keeper.py` line 1101, P4).
