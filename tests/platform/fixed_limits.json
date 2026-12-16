@@ -2244,6 +2244,9 @@
   "src/agent_hub/automerge/rules/paths.py": {
    "MAX_CLASS_PATTERNS": "size"
   },
+  "src/agent_hub/automerge/declared.py": {
+   "MAX_SWITCHES": "size"
+  },
   "src/agent_hub/automerge/rules/policy.py": {
    "MAX_ITEMS": "answer"
   },
