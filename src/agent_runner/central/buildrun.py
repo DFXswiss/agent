@@ -179,8 +179,10 @@ async def builds_step(run: Run) -> None:
     context, desired = run.context, run.desired
     if desired is None or not configured(context) or not role.acting(context, desired):
         return
-    orders = list(desired.get("central", {}).get("builds", []))
+    section = desired.get("central", {})
+    orders = list(section.get("builds", []))
     kept = state_of(context)
+    kept.rules.listing(section.get("build_rules", []))
     steps = steps_of(context, kept)
     for order in orders:
         key = (str(order["build_id"]), str(order["step"]), int(order["attempt"]))

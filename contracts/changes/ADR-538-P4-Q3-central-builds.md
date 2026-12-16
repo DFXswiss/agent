@@ -7,7 +7,7 @@ ADR-538 section 4c points 2 and 3 (pull request #1419, after #1397 and #1384).
 - `POST /v1/device/central-builds/steps` (device:session): `{build_id, step, outcome, reason?}` -> `{state}`, the central executor's report of a step of an image build (`device-central-builds-steps-post.request.json`).
 - `POST /v1/device/central-builds/reports` (device:session): `{build_id, outcome, reason?, size?, sha256?}` -> `{state}`, the runner device's report of a build placed on it (`device-central-builds-reports-post.request.json`).
 - Both answer the build's state after the report (`device-central-builds-steps-post.response.json`, `device-central-builds-reports-post.response.json`).
-- `GET /v1/device/state`: `central.builds` for a central executor that announced `central.builds`, and `central_builds` for a platform device that announced `ci.central_build`; an older runner ignores both.
+- `GET /v1/device/state`: `central.builds` and `central.build_rules` (the newest signed item of every rule) for a central executor that announced `central.builds`, and `central_builds` for a platform device that announced `ci.central_build`; an older runner ignores both.
 - The audit action `central_build.state` (`contracts/audit/central_build.state.json`): every state the hub appends to a build.
 - The hub tables `central_build` and `central_build_read` (migration `20261216134418_central_builds`), appended only.
 

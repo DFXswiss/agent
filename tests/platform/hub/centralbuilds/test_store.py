@@ -319,6 +319,8 @@ def test_losses_and_the_removal_of_a_rule(
         assert store.to_read(connection) == []
         _decide(desk, connection, {RULE_ID: store.Read(NEWER)})
         assert _rows(connection)[-1][:2] == ("superseded", "rule_removed")
+        # the executor still reads the removal, though no build of it is ordered any more
+        assert store.executor_section(connection, me) == {"builds": [], "build_rules": [item(2, removed=True)]}
 
 
 def test_a_build_of_a_replaced_version_is_ordered_through_the_seam(

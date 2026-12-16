@@ -128,12 +128,49 @@ def test_the_versions_are_kept_in_the_local_store_and_the_rules_checked(tmp_path
         return "build_rule_conflict" if any(other["image"] == rule["image"] for other in others) else None
 
     checked = builds.Rules(lambda item: item, refusal=refusal, conflict=conflict)
-    checked.check(item(label="api-stg"))
+    checked.listing([item(label="api-stg"), item(label="api-beta")])
     with pytest.raises(builds.Refused, match="build_rule_conflict"):
-        checked.check(item(label="api-beta"))  # the same image as the held rule api-stg
+        checked.check(item(label="api-beta"))  # the same image as the listed rule api-stg
     with pytest.raises(builds.Refused, match="build_branch_production"):
         checked.check({**item(label="api-web"), "rule": {**RULE, "branch": "main", "image": "example-org/web"}})
     assert builds._no_refusal(RULE) is None
+
+
+def test_a_removal_or_a_new_version_the_executor_was_not_ordered_for_no_longer_blocks_a_rule(tmp_path: Path) -> None:
+    """The listing of every rule (`central.build_rules`) reaches the executor without an order: a rule whose conflict
+    was removed or moved to another tag is no longer refused, and a label the listing no longer names counts for none;
+    an item that does not verify is left out, and an older version of the listing does not replace a kept one."""
+
+    def verify(found: Mapping[str, Any]) -> Mapping[str, Any]:
+        if found.get("label") == "forged":
+            raise ValueError("signature_invalid")
+        return found
+
+    def conflict(rule: Mapping[str, Any], others: list[Mapping[str, Any]]) -> str | None:
+        same = any((other["image"], other["tag"]) == (rule["image"], rule["tag"]) for other in others)
+        return "build_rule_conflict" if same else None
+
+    path = tmp_path / "rules.json"
+    rules = builds.Rules(verify, path=path, conflict=conflict)
+    rules.check(item(label="api-beta"))  # ordered once, while it was the only rule
+    rules.listing([item(label="api-beta"), item(label="api-beta2")])
+    with pytest.raises(builds.Refused, match="build_rule_conflict"):
+        rules.check(item(label="api-beta2"))  # the same image and tag as api-beta
+    rules.listing([item(2, removed=True, label="api-beta"), item(label="api-beta2"), {"label": "forged"}])
+    assert rules.check(item(label="api-beta2"))["label"] == "api-beta2"  # api-beta's removal was never ordered
+    assert rules.listed == {"api-beta", "api-beta2"}
+    with pytest.raises(builds.Refused, match="rule_stale"):
+        rules.check(item(2, label="api-beta"))  # the removal is kept as from an order
+    assert builds.Rules(verify, path=path).seen["api-beta"]["removed"] is True  # and in the local store
+    rules.listing([item(label="api-beta"), item(label="api-stg")])  # an older version of api-beta: not taken
+    assert rules.seen["api-beta"]["version"] == 2
+    with pytest.raises(builds.Refused, match="build_rule_conflict"):
+        rules.check(item(label="api-beta2"))  # api-stg has the same image and tag
+    moved = {**item(2, label="api-stg"), "rule": {**RULE, "tag": "stg"}}
+    rules.listing([moved, item(label="api-beta2")])  # api-stg moved to another tag
+    assert rules.check(item(label="api-beta2"))["label"] == "api-beta2"
+    rules.listing([moved])  # api-beta2 is kept but no longer listed: it counts for no conflict
+    assert rules.check(item(label="api-beta4"))["label"] == "api-beta4"
 
 
 def test_judge(tmp_path: Path) -> None:

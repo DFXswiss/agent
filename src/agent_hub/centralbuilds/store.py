@@ -26,7 +26,10 @@ runs at the executor or the device runs on, and the executor refuses an order of
 
 **Orders.** The executor reads its running builds in `central.builds` of its desired state (`executor_orders`): the
 build, the rule's item of the build's version as the root signed it, the head, the state and the step it orders with
-the attempt (the retries so far), and while a device works on it the device and the placement. The device reads its
+the attempt (the retries so far), and while a device works on it the device and the placement. Next to them it reads
+the newest signed item of every rule, removed ones included, in `central.build_rules` (`executor_section`): the
+executor verifies them and judges a rule's conflict with the other rules against that set, so a removal or a new
+version it was never ordered for still reaches it. The device reads its
 builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task,
 the cores, the time limit, the size limit, the head and the placement - no repository, branch, image or tag.
 
@@ -427,9 +430,21 @@ def _item_of(connection: Connection, rule: RuleView | None, build: loop.Build) -
     return seams.item(connection, build.rule_id, build.version)
 
 
-def executor_orders(connection: Connection, executor: UUID) -> list[dict[str, Any]]:
-    """`central.builds` of the executor's desired state (module docstring)."""
+def executor_section(connection: Connection, executor: UUID) -> dict[str, list[dict[str, Any]]]:
+    """`central.builds` and `central.build_rules` of the executor's desired state from one read of the rules (module
+    docstring, **Orders**)."""
     rules = views(connection)
+    return {
+        "builds": executor_orders(connection, executor, rules),
+        "build_rules": [dict(view.item) for view in sorted(rules.values(), key=lambda view: view.id)],
+    }
+
+
+def executor_orders(
+    connection: Connection, executor: UUID, rules: Mapping[str, RuleView] | None = None
+) -> list[dict[str, Any]]:
+    """`central.builds` of the executor's desired state (module docstring)."""
+    rules = views(connection) if rules is None else rules
     out = []
     for rule_id, build in sorted(newest(connection, rules).items()):
         item = _item_of(connection, rules.get(rule_id), build)

@@ -7,7 +7,8 @@ outcome the executor reports (`POST /v1/device/central-builds/steps`):
 - **The rule** (`Rules.check`): the root's signature over the rule's item is verified (`verify`, the format of
   04-crypto.md section 4.15i, #1397), and per label the highest verified version is kept. An order of a lower version,
   or of a label whose highest version is `removed`, is refused `rule_stale`, so the hub cannot replay a replaced or
-  removed rule; an item that does not verify is refused `rule_invalid`.
+  removed rule; an item that does not verify is refused `rule_invalid`. The newest item of every rule
+  (`central.build_rules`) is verified and kept the same way each pass, and a conflict is judged against it.
 - **The head** (`judge`, `fetch`): the executor reads the head of the rule's branch itself, with an installation token
   of the rule's App narrowed to the rule's repository and the permission Contents read (`Reads`), and refuses an order
   whose head is not that head (`head_moved`).
@@ -104,7 +105,8 @@ class Rules:
     local store (`path`, written atomically on every change and read before the first order), so a restart forgets no
     removal and the hub cannot replay an older version after it. `refusal` and `conflict` are the content check and
     the check across the rules of the format (`buildrule.rule_refusal`, `buildrule.conflict`, #1397): an order of a
-    rule they refuse, or that conflicts with a rule in force of another label held here, is refused with their code."""
+    rule they refuse, or that conflicts with a rule in force of another label of the hub's newest listing (`listing`,
+    verified like an order), is refused with their code."""
 
     verify: Callable[[Mapping[str, Any]], Mapping[str, Any]]
     path: Path | None = None
@@ -112,6 +114,8 @@ class Rules:
     conflict: Callable[[Mapping[str, Any], list[Mapping[str, Any]]], str | None] = _no_refusal
     seen: dict[str, dict[str, Any]] = field(default_factory=dict)
     """Label -> `{version, removed, rule}` of the highest version verified."""
+    listed: set[str] = field(default_factory=set)
+    """The labels of the newest listing of the rules (`listing`): only they count for a conflict."""
 
     def __post_init__(self) -> None:
         if self.path is not None and self.path.is_file():
@@ -124,26 +128,57 @@ class Rules:
         partial.write_text(json.dumps(self.seen, sort_keys=True), encoding="utf-8")
         os.replace(partial, self.path)
 
+    def _verified(self, item: Mapping[str, Any]) -> Mapping[str, Any]:
+        try:
+            return self.verify(item)
+        except Exception:  # every refusal of the format is one code here
+            raise Refused(RULE_INVALID) from None
+
+    def _keep(self, verified: Mapping[str, Any]) -> bool:
+        """Keep a verified version that is higher than the one kept for its label; whether it was kept."""
+        label, version = str(verified["label"]), int(verified["version"])
+        highest = self.seen.get(label)
+        if highest is not None and version <= highest["version"]:
+            return False
+        self.seen[label] = {"version": version, "removed": bool(verified["removed"]), "rule": verified["rule"]}
+        return True
+
+    def listing(self, items: Iterable[Mapping[str, Any]]) -> None:
+        """The newest signed item of every rule, removed ones included (`central.build_rules`): each that verifies is
+        kept like an order's, and its labels are the rules a conflict is judged against; one that does not verify is
+        left out."""
+        listed, changed = set(), False
+        for item in items:
+            try:
+                verified = self._verified(item)
+            except Refused:
+                continue
+            listed.add(str(verified["label"]))
+            changed = self._keep(verified) or changed
+        self.listed = listed
+        if changed:
+            self._save()
+
     def check(self, item: Mapping[str, Any]) -> Mapping[str, Any]:
         """The verified rule of an order; `Refused` with `rule_invalid`, `rule_stale` or the code of the content check
         or the conflict."""
-        try:
-            verified = self.verify(item)
-        except Exception:  # every refusal of the format is one code here
-            raise Refused(RULE_INVALID) from None
-        label, version, removed = str(verified["label"]), int(verified["version"]), bool(verified["removed"])
+        verified = self._verified(item)
+        label, version = str(verified["label"]), int(verified["version"])
         highest = self.seen.get(label)
         if highest is not None and (
             version < highest["version"] or (version == highest["version"] and highest["removed"])
         ):
             raise Refused(RULE_STALE)
-        if highest is None or version > highest["version"]:
-            self.seen[label] = {"version": version, "removed": removed, "rule": verified["rule"]}
+        if self._keep(verified):
             self._save()
-        if removed:
+        if verified["removed"]:
             raise Refused(RULE_STALE)
         rule = verified["rule"]
-        others = [held["rule"] for name, held in self.seen.items() if name != label and not held["removed"]]
+        others = [
+            held["rule"]
+            for name, held in sorted(self.seen.items())
+            if name != label and name in self.listed and not held["removed"]
+        ]
         reason = self.refusal(rule) or self.conflict(rule, others)
         if reason is not None:
             raise Refused(reason)

@@ -146,7 +146,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     if executor and relay.serves(request.connection, request.device_id, root, online):
         section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root, online)}
     if executor and builds.FEATURE in features:
-        section["builds"] = builds.executor_orders(request.connection, request.device_id)
+        section.update(builds.executor_section(request.connection, request.device_id))
     placed = platform and builds.DEVICE_FEATURE in features
     return {
         "central": section,
