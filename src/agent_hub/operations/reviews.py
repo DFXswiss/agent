@@ -51,7 +51,9 @@ the hub reads neither), head, kind and result (`defects` and, for Review 2, `blo
 registration's transaction when it accepts the operation (`claim`, after the dedupe slot): a second operation for that
 row is refused with `CODE` while the first one is pending, executing or succeeded. A review without `pull` cannot be
 told apart and is refused (`repeated`). When the operation fails or expires the row is released (`release`, from
-`agent_hub.outbox.handlers_operation`), never deleted (KONZEPT E-66), so the review can be posted again.
+`agent_hub.outbox.handlers_operation`), never deleted (KONZEPT E-66), so the review can be posted again. The same
+holds for a refusal after the claim in the registration itself: a hand-over the hub cannot route is `rejected` with
+`params_lost` and releases its row (`agent_hub.operations.register._write_decision`, ADR-538 section 4b point 1).
 """
 
 from __future__ import annotations

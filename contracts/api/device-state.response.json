@@ -1003,7 +1003,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1171,7 +1171,7 @@
         },
         "task_modes": {
           "type": "object",
-          "description": "working modes (ADR-098 sections 3 and 4; KOR-75): the modes that are on for every task with a live session on the device, with the driver state last reported for each (a device that takes a task over goes on from it); always sent by a hub of this release, optional in the schema for older hubs",
+          "description": "working modes (ADR-098 sections 3 and 4; KOR-75): the modes that are on for every task with a live session on the device, with the driver state last reported for each (a device that takes a task over goes on from it; always null for a mode without a device driver, whose state the hub keeps, ADR-1417); always sent by a hub of this release, optional in the schema for older hubs",
           "properties": {
             "api": {
               "type": "integer",

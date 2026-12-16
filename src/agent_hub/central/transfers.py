@@ -226,6 +226,43 @@ def _decoded(value: str, pointer: str, limit: int = VALUE_CHARS, *, chunked: boo
 # -- the route ----------------------------------------------------------------------------------------------------
 
 
+def _keeps(connection: Connection, newest: Route, device: UUID, found: Sequence[UUID], root_key: bytes) -> bool:
+    """The route still holds for `device`: it names that device, its executor is among the executors that may take the
+    operation now (`found`, `store.candidates`) and still has the certification the guest sealed to."""
+    return (
+        newest.device_id == device
+        and newest.executor_id in found
+        and newest.executor_seq == certified_seq(connection, newest.executor_id, root_key)
+    )
+
+
+def named(
+    connection: Connection,
+    device: UUID,
+    *,
+    operation: UUID,
+    session: UUID,
+    operation_type: str,
+    wg_id: UUID,
+    presence: Presence,
+) -> UUID | None:
+    """The executor of a registration's hand-over (`store.route_operation`): the one the operation's newest route names,
+    when that route is of `session` and `operation_type` and still holds for `device` (`_keeps`, as `route` keeps it);
+    None otherwise, and the registration is then `rejected` with `params_lost`."""
+    newest = _newest_route(connection, operation)
+    if newest is None or (newest.session_id, newest.type) != (session, operation_type):
+        return None
+    found = store.candidates(
+        connection,
+        device=device,
+        wg_id=wg_id,
+        root_key=presence.root_key,
+        now=presence.now,
+        online_seconds=presence.online_seconds,
+    )
+    return newest.executor_id if _keeps(connection, newest, device, found, presence.root_key) else None
+
+
 def route(
     connection: Connection, device: UUID, *, operation: UUID, session: UUID, operation_type: str, presence: Presence
 ) -> dict[str, Any]:
@@ -251,12 +288,7 @@ def route(
         now=presence.now,
         online_seconds=presence.online_seconds,
     )
-    if (
-        newest is not None
-        and newest.device_id == device
-        and newest.executor_id in found
-        and newest.executor_seq == certified_seq(connection, newest.executor_id, presence.root_key)
-    ):
+    if newest is not None and _keeps(connection, newest, device, found, presence.root_key):
         return {"executor_id": str(newest.executor_id), "seq": newest.executor_seq, "channel": None}
     if not found:
         return none

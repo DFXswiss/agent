@@ -38,8 +38,9 @@ DEFAULT_CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 # The direct path of the second agent program (owner decision of 2026-12-14, ADR-1027): fixed in the code, no device
 # setting (REVIEW.md "A device decides nothing (E-76)"); a test points them at its doubles by patching the constant.
 PROGRAM_API_UPSTREAM = "https://api.openai.com"
-"""The base of the provider family `openai` for an API key: the relay's default (`relay.program_families.UPSTREAMS`,
-`central_models.checks.PROVIDERS`); the program's Responses wire is `<base>/v1/responses`."""
+"""The base of the provider family `openai` for an API key, of the direct path and of the central relay
+(`model.access.UPSTREAMS`, `relay.program_families.OWN_UPSTREAMS`); the program's Responses wire is
+`<base>/v1/responses`."""
 PROGRAM_SUBSCRIPTION_UPSTREAM = "https://chatgpt.com/backend-api/codex"
 """The base of the family `openai` for a subscription login: the pinned second program's `CHATGPT_CODEX_BASE_URL`
 (openai/codex tag `rust-v0.166.0`, `codex-rs/model-provider-info/src/lib.rs` line 85, chosen for a ChatGPT login in

@@ -181,7 +181,7 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - Moves to: the hub's notices; the auto-merge notices in their own pull request after #1325, the keeper's with P9.
 - **Approval gate** (P10): `github/approval_gate.py` with the legacy `agent_cli.a38_guard`, the check run `agent/approval`.
   - Moves to: a job in the hub process (decision D-3), writing the check run with the hub's write credential (decision D-1, open for the owner; the move waits for it).
-- **CI controller, coordination part** (P11a): `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/publish.py` and `ci/links.py` (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`), in the task `ci`.
+- **CI controller, coordination part** (P11a): `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py` and `ci/links.py` (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`), in the task `ci`.
   - What they do: polling of pull requests, the start rule, the Review 1 hold, the gate dispatch, `/agent-ci` orders, the status `agent/migrations`, release pull requests, statuses and the attribution of CI to tasks.
   - The side effects of session operations that serve coordination belong here as well: `pull_update.start_gate` (the gate dispatch) and the label `ci` of the platform's Review 1 (`comments.label_first`).
   - Running a check itself stays `execution:CI`.
@@ -242,8 +242,10 @@ Each package is its own pull request: it moves its items to the hub, removes the
 - **P8** Outcomes and obligations come from the hub's state (`contexts/outcomes.py`, `contexts/obligations.py`, the coordination of the task `contexts`).
 - **P9** Branch keeper and moved-target check run on the hub (the task `github_branch_keeper`), as D-4 and D-5 decided.
 - **P10** The approval gate runs as a job of the hub (the task `github_approval_gate`, `agent_cli.a38_guard`), as D-3 decided; it waits for the owner's open decision D-1.
-- **P11a** The coordination part of the CI controller moves to the hub: `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/publish.py`, `ci/links.py`, `start_gate`, `label_first`, with the hub's write credential; it waits for the owner's open decision D-1.
+- **P11a** The coordination part of the CI controller moves to the hub: `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/links.py`, `start_gate`, `label_first`, with the hub's write credential; it waits for the owner's open decision D-1.
 - **P11b** The CI job queue lives on the hub (WP-20, E-78), with a read token per job as D-6 decided.
+  Image builds are the exception of [ADR-538](adr/538-a-runner-is-only-hardware.md) section 4c: the hub runs their loop and queue and orders the build VM, and the build VM gets no token - the central executor fetches the code and pushes.
+  `ci/publish.py`, the check and the push of an image archive, is no coordination: it moves to the central executor's registry calls, a credential function, and waits for no decision D-1 (ADR-538 section 4c point 5).
 - **P12** The leftovers: App webhook alarms (`github_budgets`), the event feed, the operator audit, WP-12 (`mode_drivers`) and WP-34 (the Telegram bridge).
 
 ## Limits of the guard

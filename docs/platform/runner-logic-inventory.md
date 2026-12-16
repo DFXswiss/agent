@@ -4909,12 +4909,17 @@ covers that.
   - Items: none - crypto: the sealed formats of an operation handed to a central executor and the runner's signature over the boot key (ADR-538 step P4; 04-crypto.md sections 4.15f and 4.15g); seal, open, sign and verify only, nothing is chosen
 - Module: `src/agent_runner/central/minted.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P4): a runner device seals and sends the hash of a GitHub token it minted and carries out the hub's answer; the executor keeps what verifies and confirms it; nothing is chosen
+- Module: `src/agent_runner/central/operations.py`
+  - Items: none - the central executor's part of the operation protocol (ADR-538 section 4b, step P4 part 3): it answers what the hub lists or names for it and seals to the keys of its verified platform log; its copies stay in memory the protocol's 30 minutes while the process lives (lost on restart until the persistent table); nothing is chosen
 - Module: `src/agent_runner/central/reconcile.py`
   - Items: none - registers the reconcile step that calls `central/minted.py` with the desired state; nothing is chosen
 - Module: `src/agent_runner/central/renewals.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P2): a runner device seals and sends a pending renewal and carries out the hub's answer; nothing is chosen
 - Module: `src/agent_runner/central/role.py`
   - Items: none - reads the hub's flag and the root-signed central certificates, which it checks against the verified platform log and the device's own keys (a cryptographic check, ADR-820 section 3 item 3); whether this installation is a central executor follows from that check alone, with no setting of its own
+- Module: `src/agent_runner/central/session.py`
+  - Items: none - the session device's part of the operation protocol (ADR-538 section 4b, step P4 part 4): it carries values between the guest and the hub's transfer relay and takes the routed executor only when its own certificate check confirms it (ADR-820 section 3 item 3)
+  - It waits, asks again or ends exactly as the hub's answer says (`pending`, `lost`, `gone`); no time of its own, nothing is chosen
 - Module: `src/agent_runner/cfpages/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/cfpages/access.py`

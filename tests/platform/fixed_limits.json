@@ -21,6 +21,9 @@
   "src/agent_hub/autofix/routes.py": {
    "PULLS_MAX": "answer"
   },
+  "src/agent_hub/coordinator/jobs.py": {
+   "SWEEP_LIMIT": "page"
+  },
   "src/agent_hub/pulls/core_repos.py": {
    "MAX_FILE_BYTES": "size",
    "MAX_SUITE_CHARS": "size"
@@ -197,6 +200,9 @@
   },
   "src/agent_guest/hook_addons/file_changes.py": {
    "MAX_PATH": "size"
+  },
+  "src/agent_guest/handover.py": {
+   "MAX_DEPTH": "structure"
   },
   "src/agent_guest/hook_summary.py": {
    "MAX_TOOLS": "answer"
@@ -472,6 +478,7 @@
    "MAX_CT_BYTES": "size"
   },
   "src/agent_hub/crypto/encoding.py": {
+   "MAX_DEPTH": "structure",
    "MAX_SAFE_INTEGER": "integer"
   },
   "src/agent_hub/crypto/directmessage.py": {
@@ -968,6 +975,7 @@
    "MAX_CT_BYTES": "size"
   },
   "src/agent_runner/crypto/encoding.py": {
+   "MAX_DEPTH": "structure",
    "MAX_SAFE_INTEGER": "integer"
   },
   "src/agent_runner/crypto/directmessage.py": {

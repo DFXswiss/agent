@@ -272,30 +272,35 @@ def join(desk: Desk, device: Actor, *, online: bool = True) -> None:
         )
 
 
-def route(desk: Desk, device: Actor, operation_type: str = "github.commit") -> UUID | None:
+def route(desk: Desk, device: Actor) -> UUID | None:
+    """The executor the rule of P1 names for an operation of the scene's workgroup on `device` (`store.candidates`,
+    the first): the one the route of a pre-check names (`agent_hub.central.transfers.route`), which the registration of
+    a hand-over then takes (`store.route_operation`, tested with real routes in
+    `tests/platform/hub/operations/test_central_handover.py`)."""
     with desk.hub.pool.connection() as connection:
-        return store.route_operation(
+        found = store.candidates(
             connection,
             device=UUID(device.id),
             wg_id=UUID(desk.scene.wg),
-            operation_type=operation_type,
             root_key=root_public(),
             now=desk.hub.clock(),
             online_seconds=ONLINE_SECONDS,
         )
+    return found[0] if found else None
 
 
 def test_a_credential_operation_goes_to_the_central_executor(desk: Desk, two: tuple[Actor, Actor]) -> None:
     session_device, executor = two
     join(desk, executor)
-    # the runner of the session hands over, but no executor exists yet
-    features(desk, session_device, "central.handover")
+    # no executor exists yet
     assert route(desk, session_device) is None
     post(desk, certificate(desk, executor))
     assert route(desk, session_device) is None  # the executor's runner takes no operations yet
     features(desk, executor, "central.operations")
     assert route(desk, session_device) == UUID(executor.id)
-    # web.request: ADR-904 S1b; mail.draft, mail.send, mail.label: ADR-904 S2a
+    # the executor never takes the operations of its own sessions
+    assert route(desk, executor) is None
+    # web.request: ADR-904 S1b; mail.draft, mail.send, mail.label: ADR-904 S2a; telegram.*: ADR-904 S2b
     for credential in (
         "github.checkout",
         "mail.find",
@@ -304,22 +309,17 @@ def test_a_credential_operation_goes_to_the_central_executor(desk: Desk, two: tu
         "mail.draft",
         "mail.send",
         "mail.label",
+        "telegram.find",
+        "telegram.send",
     ):
-        assert route(desk, session_device, credential) == UUID(executor.id)
+        assert store.needs_credential(credential)
     # an operation that needs no credential stays with the session's device
     for local in ("workvm.request", "test.run", "task.complete", "subagent.request"):
-        assert route(desk, session_device, local) is None
-    # an older runner of the session executes everything itself
-    features(desk, session_device)
-    assert route(desk, session_device) is None
-    # a device of an organization is the recorded exception until D-538-1
-    features(desk, desk.scene.device, "central.handover")
-    assert route(desk, desk.scene.device) is None
+        assert not store.needs_credential(local)
 
 
 def test_no_routing_to_an_executor_that_cannot_serve(desk: Desk, two: tuple[Actor, Actor]) -> None:
     session_device, executor = two
-    features(desk, session_device, "central.handover")
     post(desk, certificate(desk, executor))
     features(desk, executor, "central.operations")
     # not assigned to the workgroup
