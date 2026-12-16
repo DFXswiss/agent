@@ -5,9 +5,10 @@ about 8.5 GB and more than 8192 sealed bytes each, it is at most about 1,040,000
 over 20,000 tasks of two scopes, and the read task holds 50,000 of them. Every single one of 200 calls of each read (the
 newest page of 1,000, a page from the middle, the last page and a task without placeholders) stays below 100 ms in the
 hub's process, on a real PostgreSQL, and so does the statement alone: the bound is the slowest call (ADR-1191 section
-2: a percentile is a reporting aid, never the bound); the p95 is printed beside it. Each call is a member's signed
-request through the hub app: signature and rights check, worker thread, read audit, the statement on
-`event_removed_task` and the JSON encoding are inside the measured time (the client's contract validation is not)."""
+2: a percentile is a reporting aid, never the bound); the max, p99, median and p95 are printed beside it. Each call is
+a member's signed request through the hub app: signature and rights check, worker thread, read audit, the statement on
+`event_removed_task` and the JSON encoding are inside the measured time (the client's contract validation is not). The
+seeded table is quieted before the first call (`tests/platform/hub/quiet.py`)."""
 
 from __future__ import annotations
 
