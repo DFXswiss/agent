@@ -110,10 +110,10 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
 from agent_runner.ci.definition import PATH, STAMP, version_in
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
-from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, quota
+from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, quota, ready_shapes
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
-from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate, TextRefused
+from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate, ReadyRefused, TextRefused
 from agent_runner.github.review_once import run_of
 
 __all__ = [
@@ -202,6 +202,8 @@ ISSUE_URL = re.compile(r"/issues/([1-9][0-9]{0,9})$")
 
 VENDOR_NAMES = "vendor_names"
 """The reason of a write the GitHub client refused for a vendor or model name of AI (ADR-657)."""
+READY_NOT_PERMITTED = "ready_not_permitted"
+"""The kind of a write the GitHub client refused for want of a permit of the Ready rule (ADR-1298)."""
 
 
 class GitHubUnavailable(Exception):
@@ -705,6 +707,10 @@ class AppGitHub:
             # ADR-657: a status or release text with a vendor or model name of AI was refused before it was sent; the
             # log line names that reason for the operator (`ci.github_failed ... error=vendor_names`)
             raise GitHubUnavailable(VENDOR_NAMES) from None
+        except ReadyRefused:
+            # ADR-1298: a create or Ready the GitHub client refused before it was sent (no permit); the log line names
+            # that reason for the operator (`ci.github_failed ... error=ready_not_permitted`)
+            raise GitHubUnavailable(READY_NOT_PERMITTED) from None
         except GitHubError as error:
             if error.kind == "unauthorized":
                 self.tokens.pop(repository.installation_id, None)
@@ -1013,11 +1019,20 @@ class AppGitHub:
         return found
 
     async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int:
-        """Open the pull request `head` -> `base` from the repository's own branch; its number (module docstring)."""
+        """Open the pull request `head` -> `base` from the repository's own branch; its number (module docstring). The
+        GitHub client refuses every new pull request that is no draft, except this one under its release permit, which
+        `ready_shapes.release_permit` gives only for a release rule of `repository` from its own branch (ADR-1298:
+        release pull requests keep their own rules); any other pair is `GitHubUnavailable` `unprocessable`, nothing
+        sent."""
+        try:
+            permit = ready_shapes.release_permit(repository, head, base)
+        except ValueError:
+            raise GitHubUnavailable("unprocessable") from None
 
         async def post(client: GitHubClient) -> int:
             payload = {"title": title, "head": head, "base": base, "body": body}
-            answer = await client.request("POST", f"/repos/{repository.repo}/pulls", body=payload)
+            with ready_shapes.release_create(permit):
+                answer = await client.request("POST", f"/repos/{repository.repo}/pulls", body=payload)
             number = answer.data.get("number") if isinstance(answer.data, dict) else None
             if not isinstance(number, int) or isinstance(number, bool) or number < 1:
                 raise GitHubError("invalid_response", status=answer.status)

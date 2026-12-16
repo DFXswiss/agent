@@ -8,6 +8,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 the runner carries ciphertext and no longer reads the VM's output or re-packs its archives, which the guests bound and check (§4a).
 Until then this decision holds as written.
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): a work VM has a size of the class table of its device (class M6: 1, 2, 4, 8 or 12 cores; class M5: 1, 2, 4, 8 or 16); the implicit start of `workvm_exec` and `workvm_browse` has no standard size and needs `cpus` or a declaration, and `workvm.request` names `cpus`.
+Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed, so a task whose work VM start waits on a short or full device always moves (ADR-631, ADR-953); and a request or implicit start that names no size gets 1 core, named by the hub ([KONZEPT E-84](../KONZEPT.md#e-84) point 2, ADR-1085 addendum of 2026-12-15).
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10), [§11](../KONZEPT.md#k-11), [Idee 27](../KONZEPT.md#k-idee-27), [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [Idee 46](../KONZEPT.md#k-idee-46)
 - Deviates from DESIGN.md: no

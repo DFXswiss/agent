@@ -122,6 +122,11 @@
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
+      "job": "timing",
+      "reason": "The tests of tests/platform marked timing, one at a time in parts of their own beside the shards, so no other worker's load decides a wall-clock bound; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-runner.yml",
       "job": "plan",
       "reason": "Chooses the platform tests of a manual run (scripts/ci_plan.py over scripts/affected_tests.py; a manual run selects everything): a selection step, no test itself; not part of the author report."
     },

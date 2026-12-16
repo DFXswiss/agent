@@ -11,6 +11,7 @@ from typing import Any
 
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import runner_version
 from agent_hub.monitorops import notices
 from agent_hub.notices import monitor
 from agent_hub.notices.routes import NOTICE_HINT
@@ -182,6 +183,30 @@ def test_an_owner_s_notices_are_listed_newest_per_task_and_delivered_by_one_repo
     [row] = ops.desk.rows("SELECT delivered_at FROM hub.monitor_notice WHERE id = %s", foreign)
     assert row[0] is None  # another owner's notice is untouched
     assert _put(ops, foreign).status_code == 404  # its owner has no hosted orchestrator
+
+
+def test_a_device_below_the_minimum_runner_version_is_listed_no_notice(ops: Ops) -> None:
+    """KONZEPT E-89: a notice is new work; a device whose runner is below the minimum runner version is listed none,
+    while its outcome of a notice handed before is still taken. Once its runner meets the minimum again, the notice is
+    listed again."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    orchestrator = _orchestrator(ops)
+    notice = _insert(ops, task, "stale", now)
+    [listed] = _listed(ops)
+    assert (listed["id"], listed["session_id"]) == (notice, orchestrator)
+    version = ops.desk.rows("SELECT runner_version FROM hub.device WHERE id = %s", ops.device.id)[0][0]
+    assert version >= runner_version.MINIMUM
+    # a runner older than the rule names no version (unknown): below every minimum (`runner_version.below`)
+    ops.desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", ops.device.id)
+    assert _listed(ops) == []
+    held = _put(ops, notice, outcome="held")
+    assert (held.status_code, held.json()) == (200, {"state": "open"})
+    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
+    assert [item["id"] for item in _listed(ops)] == [notice]
+    ops.desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", ops.device.id)
+    delivered = _put(ops, notice)
+    assert (delivered.status_code, delivered.json()) == (200, {"state": "delivered"}), delivered.text
 
 
 def _wake(ops: Ops, task: str, now: Any, key: str = "A") -> str:

@@ -1053,6 +1053,12 @@
             },
             "finished_at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "reason": {
+              "$ref": "#/$defs/subagent_reason"
+            },
+            "cause": {
+              "$ref": "#/$defs/subagent_cause"
             }
           },
           "required": [
@@ -1090,6 +1096,12 @@
             },
             "wake": {
               "$ref": "#/$defs/wake_note"
+            },
+            "reason": {
+              "$ref": "#/$defs/subagent_reason"
+            },
+            "cause": {
+              "$ref": "#/$defs/subagent_cause"
             }
           },
           "required": [
@@ -1139,6 +1151,29 @@
       "description": "optional client key that marks a repetition as the same request; it never lifts the duplicate rule of an operation type with dedupe fields, and reusing it there for other content is params_invalid",
       "minLength": 1,
       "maxLength": 128
+    },
+    "subagent_reason": {
+      "type": "object",
+      "description": "SUBAGENT-RETRY: why the child failed or waits - the session failure reason and, for a refusal for capacity, the refused resource (disk, memory, turn, ...)",
+      "properties": {
+        "code": {
+          "$ref": "../common.json#/$defs/error_code"
+        },
+        "detail": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "subagent_cause": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "SUBAGENT-RETRY: the platform's own English sentence of the reason; for a child that waits with the hub's attempt listed that the platform tries it again on another device, for one the hub has not decided about yet only that the hub has not decided yet whether another device takes it; never text of a session"
     },
     "wake_note": {
       "type": "string",
@@ -1695,7 +1730,7 @@
         },
         "cpus": {
           "$ref": "../common.json#/$defs/vm_cpus",
-          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus and without a resource declaration of the command is refused with vm_size_invalid; with both the larger number is taken"
+          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus and without a resource declaration of the command gets 1 core (KONZEPT E-84 point 2); with both the larger number is taken; an invalid size is refused at once with vm_size_invalid"
         },
         "command": {
           "type": "string",
@@ -2392,7 +2427,7 @@
       "properties": {
         "cpus": {
           "$ref": "../common.json#/$defs/vm_cpus",
-          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus is refused with vm_size_invalid"
+          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus gets 1 core (KONZEPT E-84 point 2); an invalid size is refused at once with vm_size_invalid"
         },
         "url": {
           "type": "string",

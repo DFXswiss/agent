@@ -22,13 +22,14 @@ import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/c
 import { T0 } from '../core/log/world';
 import {
   account,
-  answer,
+  asked,
+  assertServedPair,
+  factor,
   figure,
-  headline,
+  hubLines,
   iso,
-  part,
+  listedReading,
   preview,
-  section,
   SUMMARY,
   variant,
 } from '../core/subscriptions/answer';
@@ -45,6 +46,31 @@ const SUB = '0190f000-0000-7000-8000-000000000601';
 const LIST = 'GET /v1/me/subscriptions';
 const ACROSS_PATH = '/v1/me/attention/summary';
 const ACROSS = `GET ${ACROSS_PATH}`;
+
+/** The measured subscription's one reading (5 minutes old): the 5 hours at 91.9 % used, which reset in 3 hours
+ *  (`RESET`), and the week of Fable at 50 % used, which resets in 2 days (`WEEK_RESET`). The general variant leaves the
+ *  week of Fable out of the reading (`for_fable`): its figure is the 5 hours alone, 8.1 % (`FREE`). The variant `fable`
+ *  counts both (`factors`): 8.1 % of 50 %, 4.05 % (`FABLE_FREE`), with the reset of the 5 hours, its tightest window
+ *  (`tightest_reset`). The page shows the general variant, so a page that read the variant `fable` would show 4.05 %. */
+const FREE = 8.1;
+const FABLE_FREE = 4.05;
+const RESET = NOW + 3 * 3_600_000;
+const WEEK_RESET = NOW + 2 * 86_400_000;
+const FABLE_WEEK = 'weekly:claude-fable-5-2';
+const READ_AT = NOW - 5 * 60_000;
+/** When the subscription was stored: before every reading and every measured step of its course. */
+const CREATED = NOW - 30 * 86_400_000;
+
+/** Two further subscriptions of the user that ask their owner to log them in again: stored before `SUB` (so after it
+ *  in the hub's order of the records, `owner_records`), never measured, each with the need its device stored, which
+ *  names a blocker (`need_of`). They are the hub's `owner_requests` of the summary and its 2 `subscription_requests` of
+ *  the tile "Needs a decision" (`owner_keys`). */
+const ASKING = [
+  { id: '0190f000-0000-7000-8000-000000000602', name: 'Night', created: CREATED - 86_400_000 },
+  { id: '0190f000-0000-7000-8000-000000000603', name: 'Spare', created: CREATED - 2 * 86_400_000 },
+];
+const ASKING_KEYS = ASKING.map(({ id }) => id);
+const NEED = { cause: 'token_expired', blocker: 'manual', since: iso(NOW - 3_600_000) };
 
 /** The hub's counters over every org of the user (HOME-TOTALS): a different number per situation, so each figure shows
  *  the field of its own situation. */
@@ -84,8 +110,9 @@ const SHOWN: Readonly<Record<string, string>> = {
   done: '11',
 };
 
-/** The course the hub gives for the window asked for: every step, the newest two measured. */
-const course = (target: string, free: number) => {
+/** The course the hub gives for the window asked for: every step, the newest two measured; without a figure (`null`, a
+ *  subscription without a reading) every step without a value, as the hub keeps no sample without a reading. */
+const course = (target: string, free: number | null) => {
   const query = new URLSearchParams(target.split('?')[1]);
   if (!query.has('since')) return null;
   const since = Date.parse(query.get('since')!);
@@ -101,73 +128,180 @@ const course = (target: string, free: number) => {
       {
         category: 'workspace',
         provider: 'claude',
-        values: x.map((_, index) => [30, free][index - x.length + 2] ?? null),
+        values: x.map((_, index) => (free === null ? null : ([30, free][index - x.length + 2] ?? null))),
       },
     ],
   };
 };
 
-/** The figures of the one subscription: net 8.1 % free (for Fable 15 %), its course for the window asked for, and the
- *  preview of the next 7 days with its milestones (50 % now, 75 % and 100 % in 3 hours), which "My subscriptions" shows
- *  as "When free again". */
-const figures = (free: number, target: string, withHeadline = true) =>
-  variant(NOW, [account(SUB, { measured_at: iso(NOW - 5 * 60_000), state: 'usable', figure: figure(free, true) })], {
-    sections: [
-      section('workspace', [part(SUB, free)], {
-        ...(withHeadline && { headline: headline(free, 1, NOW - 5 * 60_000) }),
-        counted: 1,
-        usable: 1,
-      }),
-    ],
-    preview: preview(NOW, [
-      {
-        category: 'workspace',
-        provider: 'claude',
-        values: [free, 100],
-        milestones: [
-          { mark: 50, at: iso(NOW) },
-          { mark: 75, at: iso(NOW + 3 * 3_600_000) },
-          { mark: 100, at: iso(NOW + 3 * 3_600_000) },
-        ],
-      },
-    ]),
-    history: course(target, free),
+/** Where a line of a preview first reaches 50, 75 and 100 %, as the hub's `milestones` gives them: null for a line
+ *  without any value. */
+const milestonesOf = (x: readonly number[], values: readonly (number | null)[]) =>
+  values.every((value) => value === null)
+    ? null
+    : [50, 75, 100].map((mark) => {
+        const index = values.findIndex((value) => value !== null && value >= mark);
+        return { mark, at: index < 0 ? null : iso(x[index]!) };
+      });
+
+/** How the measured subscription recovers over `length` ms from now in a variant, as the hub's `preview` gives it for a
+ *  usable one: each window back at 100 % from its reset on (`outlook`), so the general variant goes from 8.1 % to
+ *  100 % at `RESET`, and the variant `fable` from 4.05 % to 50 % at `RESET` (the week of Fable still half used) and to
+ *  100 % at `WEEK_RESET`; a change after the end is left out, the end is a point, its milestones (`milestonesOf`) and
+ *  nothing held. */
+const recovery = (fable: boolean, length: number) => {
+  const end = NOW + length;
+  const steps: readonly (readonly [number, number])[] = fable
+    ? [
+        [NOW, FABLE_FREE],
+        [RESET, 50],
+        [WEEK_RESET, 100],
+      ]
+    : [
+        [NOW, FREE],
+        [RESET, 100],
+      ];
+  const inside = steps.filter(([at]) => at < end);
+  const x = [...inside.map(([at]) => at), end];
+  const values = [...inside.map(([, value]) => value), inside.at(-1)![1]];
+  return preview(
+    NOW,
+    [{ category: 'workspace', provider: 'claude', values, milestones: milestonesOf(x, values), held: [] }],
+    x,
+    length,
+  );
+};
+
+/** The chart's preview as long as its range (`ahead`), which every read with a course asks for and the hub then always
+ *  sends (`preview(..., ahead)`): measured, the variant's `recovery` over that length (`fable` null: no figure); without
+ *  a figure the lines of `rows` without a value and without milestones, as `hubLines` gives them. */
+const ahead = (target: string, fable: boolean | null, rows = [account(SUB)]) => {
+  const query = new URLSearchParams(target.split('?')[1]);
+  if (!query.has('ahead')) return null;
+  const length = Number(query.get('ahead')) * 1000;
+  return fable === null ? preview(NOW, hubLines(NOW, rows), undefined, length) : recovery(fable, length);
+};
+
+/** The measured subscription as the hub's `subscription` gives it in a variant: usable, its figure the product of its
+ *  counted windows (`account_free`) with the reset of the tightest one (`tightest_reset`, the 5 hours in both), and its
+ *  counted windows as factors - the general variant without the week of Fable (`for_fable` drops it from the reading,
+ *  so it is no uncounted window either), the variant `fable` with it as a second binding factor. */
+const measuredRow = (fable: boolean) =>
+  account(SUB, {
+    measured_at: iso(READ_AT),
+    state: 'usable',
+    figure: figure(fable ? FABLE_FREE : FREE, true, RESET),
+    factors: [factor('five_hour', 91.9, RESET, FREE), ...(fable ? [factor(FABLE_WEEK, 50, WEEK_RESET, 50)] : [])],
   });
 
-/** A user with one subscription of their own; the hub's summary as `figures` gives it. */
+/** The rows of the two subscriptions that ask their owner (`ASKING`): verified, without a reading, so without a figure
+ *  and left out of the headline as `unmeasured`, but counted in "DFX Workspace". */
+const ASKING_ROWS = ASKING_KEYS.map((key) => account(key));
+
+/** The figures of the user's subscriptions in a variant, in the hub's order of the rows: the measured one, then the two
+ *  that ask - their sections and orders as the hub computes them for the rows (`variant`), the course and the chart's
+ *  preview for the window asked for, and the `recovery` over the next 7 days with its milestones, which "My
+ *  subscriptions" shows as "When free again"; only the measured one has a figure, so the headline and every line are
+ *  its own. */
+const measured = (target: string, fable: boolean) =>
+  variant(NOW, [measuredRow(fable), ...ASKING_ROWS], {
+    preview: recovery(fable, 7 * 86_400_000),
+    ahead: ahead(target, fable),
+    history: course(target, fable ? FABLE_FREE : FREE),
+  });
+
+/** The figures of the hub in a variant: `measured`, or without a headline the subscription without a reading yet beside
+ *  the two that ask, as the hub gives them - no figure, every part left out as `unmeasured`, so "DFX Workspace" has no
+ *  headline (`assertHubAnswer` refuses a headline of null beside a part with a figure), and its course and the chart's
+ *  preview the same steps without a value. */
+const figures = (target: string, withHeadline: boolean, fable: boolean) => {
+  if (withHeadline) return measured(target, fable);
+  const rows = [account(SUB), ...ASKING_ROWS];
+  return variant(NOW, rows, { ahead: ahead(target, null, rows), history: course(target, null) });
+};
+
+/** The figures of a user without a subscription: no section and no line, and for a read with a course its steps and
+ *  the chart's preview without a line. */
+const none = (target: string) => {
+  const steps = course(target, null);
+  return variant(NOW, [], { ahead: ahead(target, null, []), history: steps === null ? null : { ...steps, lines: [] } });
+};
+
+/** The hub's answer to a read of the summary with the variants `of` gives (`of(true)`: the variant `fable`): only the
+ *  variant asked for (`variant`, the other one null; both without it), and in every answer `owner_requests`, the keys
+ *  of the subscriptions that ask their owner (`asking`) in the order of the rows. */
+const summaryOf = (
+  target: string,
+  of: (fable: boolean) => ReturnType<typeof variant>,
+  asking: readonly string[] = ASKING_KEYS,
+) => {
+  const only = new URLSearchParams(target.split('?')[1]).get('variant');
+  const general = only === 'fable' ? null : of(false);
+  const fable = only === 'general' ? null : of(true);
+  const found = asked(NOW, asking, general ?? fable!, fable ?? general!);
+  return { ...found, general, fable };
+};
+
+/** The state of the measured subscription in the list (`further_state`): usable, bound by its 5 hours, no release. */
+const USABLE = { usable: true, binding: 'five_hour', release: null };
+
+/** The tile of the counters over every org (`GET /v1/me/attention/summary`) with the hub's number of the user's
+ *  subscriptions that ask their owner (`subscription_requests`, `owner_keys` of the same records as the summary). */
+const across = (t: CredWorld, requests: number) =>
+  t.client.on(ACROSS, () => ({
+    total: COUNTERS,
+    orgs: [{ org_id: t.org, summary: COUNTERS }],
+    subscription_requests: requests,
+  }));
+
+/** A list item of a record of the user as `rows_for` gives it (`subscription_meta` and the rest). */
+const listItem = (t: CredWorld, id: string, created: number, rest: Record<string, unknown>) => ({
+  id,
+  owner_id: t.me.id,
+  primary: false,
+  version: 1,
+  epoch: 1,
+  created_at: iso(created),
+  updated_at: iso(created),
+  duplicate: false,
+  ...rest,
+});
+
+/** A user with three subscriptions of their own - the measured one and the two that ask (`ASKING`) -: the list as the
+ *  hub's `rows_for` gives it beside the summary `figures` gives, in the hub's order of the records (`owner_records`):
+ *  the measured one with the reading both variants come from (`listedReading`) and its state, no need; the two without
+ *  a reading and without a state, each with its need; checked as a pair (`assertServedPair`). The tile counts the two
+ *  (`across`). */
 async function world(options: { headline?: boolean; on?: boolean } = {}): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   switchTo(t, options.on ?? true);
+  const withHeadline = options.headline ?? true;
+  const state = withHeadline ? USABLE : null;
   t.client.on(LIST, () => ({
     subscriptions: [
-      {
-        id: SUB,
-        owner_id: t.me.id,
-        primary: false,
-        version: 1,
-        epoch: 1,
-        created_at: iso(NOW),
-        updated_at: iso(NOW),
-        reading: null,
-      },
+      // stored before its readings: the hub keeps a reading only of a record that exists (`UPSERT_READING`)
+      listItem(t, SUB, CREATED, {
+        reading: listedReading(
+          summaryOf(SUMMARY, (fable) => figures(SUMMARY, withHeadline, fable)),
+          SUB,
+        ),
+        state,
+        fable_state: state,
+        need: null,
+      }),
+      ...ASKING.map(({ id, created }) =>
+        listItem(t, id, created, { reading: null, state: null, fable_state: null, need: NEED }),
+      ),
     ],
   }));
-  const record = await storedRecord(
-    t,
-    KIND,
-    { ...SUBSCRIPTION, name: 'Team', use: { pool: true, orgs: [] } },
-    { id: SUB },
-  );
-  t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
-  t.client.on(SUMMARY, (_body, target) =>
-    answer(NOW, figures(8.1, target, options.headline ?? true), figures(15, target, options.headline ?? true)),
-  );
-  t.client.on(ACROSS, () => ({
-    total: COUNTERS,
-    orgs: [{ org_id: t.org, summary: COUNTERS }],
-    subscription_requests: 2,
-  }));
+  for (const { id, name } of [{ id: SUB, name: 'Team' }, ...ASKING]) {
+    const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name, use: { pool: true, orgs: [] } }, { id });
+    t.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  }
+  t.client.on(SUMMARY, (_body, target) => summaryOf(target, (fable) => figures(target, withHeadline, fable)));
+  across(t, ASKING.length);
+  await assertServedPair(t.client);
   return t;
 }
 
@@ -275,7 +409,10 @@ describe('the start page of net free', () => {
   it('shows a user without a subscription the empty text of "My subscriptions" and the overview of the tasks', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
-    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
+    t.client.on(SUMMARY, (_body, target) => summaryOf(target, () => none(target), []));
+    // without a subscription none asks its owner, in the tile neither
+    across(t, 0);
+    await assertServedPair(t.client);
     start(t);
     expect(await screen.findByTestId('home.netfree.empty')).toHaveTextContent(
       'No subscription yet. Add one and the platform logs it in and measures it for you.',

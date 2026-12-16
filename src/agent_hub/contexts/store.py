@@ -804,7 +804,7 @@ def decode_cursor(text: str) -> tuple[datetime, int, str]:
 
 
 OPEN_FILTER = (
-    " AND outcome IS NULL AND NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w WHERE w.wg_id = pr_link.wg_id"
+    " AND pr_link.outcome IS NULL AND NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w WHERE w.wg_id = pr_link.wg_id"
     " AND w.epoch = pr_link.epoch AND w.tag = pr_link.tag AND w.state IN ('merged', 'closed'))"
 )
 """The links the hub keeps as open (`list_links` with `open_only`): no outcome and no kept state `merged` or `closed`
@@ -869,8 +869,9 @@ def list_links(
     # the first page of a workgroup's open list also counts every open link (`counts`, PR-AGE-RESPONSIBLE, and
     # `stale_people`, PR-STALE-BY-PERSON): one statement reads every open link, so the page's rows, the figures and the
     # persons come from one snapshot and agree in one answer even while links change; the page is its first rows, and
-    # only they carry the wide sealed body (`_PAGE_SEALED`), the other rows only what the figures read. The reads below
-    # then cover every open link once and serve both the rows and the figures.
+    # only they carry the wide sealed body (`_PAGE_SEALED`), the other rows only what the figures read. `open`, `stale`
+    # and `stale_people` are counted from these rows; the facts of the other figures come from aggregates
+    # (`open_counts`), never from reading every open link's facts (ADR-1191 section 6).
     counting = open_only and task_id is None and cursor is None
     if counting:
         every = connection.execute(
@@ -885,10 +886,11 @@ def list_links(
         ).fetchall()
     last = rows[limit - 1] if len(rows) > limit else None
     keys = [(row[0], row[1]) for row in rows[:limit]]
-    read = keys if not counting else [(row[0], row[1]) for row in every]
-    found = watch.watches(connection, wg_id, read, now=now)
-    untold = watch.untold(connection, wg_id, read, now=now, online_seconds=online_seconds)
-    merges = automerge.views(connection, wg_id, read)  # ADR-695 section 10 point 7
+    # the watch, untold and auto-merge facts are read for the page's keys only; the figures of every open link come
+    # from aggregates by the same rules (`open_counts`, ADR-1191 section 6)
+    found = watch.watches(connection, wg_id, keys, now=now)
+    untold = watch.untold(connection, wg_id, keys, now=now, online_seconds=online_seconds)
+    merges = automerge.views(connection, wg_id, keys)  # ADR-695 section 10 point 7
     owed = obligations.views(connection, wg_id, keys)  # ADR-1153
     answer: dict[str, Any] = {
         "items": [
@@ -909,7 +911,7 @@ def list_links(
         "titles": titles(connection, wg_id, list(dict.fromkeys(row[3] for row in rows[:limit]))),
     }
     if counting:
-        answer["counts"] = open_counts(every, found, untold, merges, now=now)
+        answer["counts"] = open_counts(connection, wg_id, every, now=now)
         if by_person:
             answer["stale_people"] = stale_people(every, now=now)
     return answer
@@ -938,22 +940,30 @@ def _by_count(item: tuple[str, int]) -> tuple[int, str]:
     return -item[1], item[0]
 
 
-def open_counts(
-    every: list[Any],
-    kept: dict[tuple[int, str], Any],
-    untold: dict[tuple[int, str], Any],
-    merges: dict[tuple[int, str], Any],
-    *,
-    now: datetime,
-) -> dict[str, int]:
-    """`counts` of a workgroup's open list (module docstring): over every link the hub keeps as open (`every`), from
-    the same `watch`, `untold` and auto-merge reads as the rows (`list_links`), so a figure and its rows agree."""
-    keys = [(row[0], row[1]) for row in every]
+_OPEN_COUNTS = (
+    f"SELECT count(*) FILTER (WHERE k.state = 'conflict'), count(*) FILTER (WHERE {automerge.WAITING_SQL})"
+    " FROM hub.pr_link LEFT JOIN hub.pr_link_watch k"
+    f" ON k.wg_id = pr_link.wg_id AND k.epoch = pr_link.epoch AND k.tag = pr_link.tag{automerge.WAITING_JOINS}"
+    f" WHERE pr_link.wg_id = %s{OPEN_FILTER}"
+).format(link="pr_link")
+"""`conflict` and `waiting` of `counts` in one aggregate over the open links (`OPEN_FILTER`, the partial index
+`pr_link_open`): the kept watch state of an open link (no outcome) is its watch row's (`watch.watches`); `waiting` is
+the rule of `automerge.view` in SQL (`automerge.WAITING_SQL`)."""
+
+
+def open_counts(connection: Connection, wg_id: UUID, every: list[Any], *, now: datetime) -> dict[str, int]:
+    """`counts` of a workgroup's open list (module docstring) over every link the hub keeps as open, by the rules of
+    the rows: `open` and `stale` (`STALE_AFTER`, as `_stale`) from the rows of every open link (`every`, index 6 the
+    creation time) - the very rows and line of `stale_people`, so its numbers add up to `stale` exactly -, `conflict`
+    (`watch`) and `waiting` (`automerge.WAITING_SQL`, the rule of `automerge.view`) from one aggregate and `untold`
+    from `watch.untold_count`. No figure reads every open link's facts one by one (ADR-1191 section 6: before, the
+    first page read the watch, untold and auto-merge facts of every open link, 230-710 ms at 400)."""
+    found = cast(tuple[int, int], connection.execute(_OPEN_COUNTS, (wg_id,)).fetchone())
     return {
-        "open": len(keys),
-        "conflict": sum(1 for key in keys if (kept.get(key) or {}).get("state") == "conflict"),
-        "untold": sum(1 for key in keys if untold.get(key) is not None),
-        "waiting": sum(1 for key in keys if merges[key]["state"] == "waiting"),
+        "open": len(every),
+        "conflict": found[0],
+        "untold": watch.untold_count(connection, wg_id, now=now),
+        "waiting": found[1],
         "stale": sum(1 for row in every if row[6] <= now - STALE_AFTER),
     }
 

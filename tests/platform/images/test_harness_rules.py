@@ -184,9 +184,11 @@ MANDATORY = [
     "so a VM of 12 cores has 24 GiB RAM.",
     "The sizes depend on the class of the device the VM runs on",
     "a refused size names the device's class and its sizes.",
-    "as is any other number of cores (3, for example)",
+    "Any other number of cores (3, for example)",
     "`agent-resources: cpus=8`",
-    "A start of a VM with neither is refused with `vm_size_invalid`",
+    # KONZEPT E-84 point 2, owner decision of 2026-12-15: no size and no declaration is 1 core, never a refusal
+    "Without a size and without a declaration you get 1 core (2 GiB RAM, 15 GiB disk)",
+    "is refused at once with `vm_size_invalid`.",
     "type `workvm.request` only with `scope` `session` when you are",
     "a subagent that needs its own VM",
     "The work VM is temporary",

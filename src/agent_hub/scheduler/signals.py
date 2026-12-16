@@ -26,6 +26,7 @@ from typing import Any
 from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.failover.sweep import sweep as failover_sweep
+from agent_hub.http import timing
 from agent_hub.scheduler.reschedule import BY_DEVICE, BY_ORG, reschedule, waiting_wgs
 
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -55,7 +56,8 @@ def run(where: str, params: tuple[Any, ...]) -> None:
 def _queue(where: str, params: tuple[Any, ...]) -> None:
     if _context.get("hub") is not None:
         _pending[:] = [future for future in _pending if not future.done()]
-        _pending.append(_worker.submit(run, where, params))
+        # the worker thread carries no context: its statements count under `signal scheduler` (agent_hub.http.timing)
+        _pending.append(_worker.submit(timing.owned("signal", "scheduler", run), where, params))
 
 
 def on_device(_name: str, ids: Mapping[str, Any]) -> None:
@@ -81,7 +83,7 @@ def on_retired(_name: str, ids: Mapping[str, Any]) -> None:
     device's workgroups, on the one background thread in this order."""
     if _context.get("hub") is not None:
         _pending[:] = [future for future in _pending if not future.done()]
-        _pending.append(_worker.submit(retired, BY_DEVICE, (ids["device_id"],)))
+        _pending.append(_worker.submit(timing.owned("signal", "scheduler", retired), BY_DEVICE, (ids["device_id"],)))
 
 
 def on_log(_name: str, ids: Mapping[str, Any]) -> None:

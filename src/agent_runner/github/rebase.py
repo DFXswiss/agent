@@ -68,7 +68,7 @@ from typing import Any, cast
 from urllib.parse import quote
 
 from agent_runner.github import access, app, commit, gitobj, identity, merge3, merge_base, ops, push, reach, signing
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import checks, results
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -367,7 +367,7 @@ async def _move(ctx: OperationContext, github: GitHubClient, *, branch: str, hea
         else:
             await github.request("PATCH", path, body=moved)
     except GitHubError as error:
-        if error.kind not in ("unprocessable", "conflict"):
+        if refused_here(error) or error.kind not in ("unprocessable", "conflict"):
             raise
         if await push.head(github, repo, branch) != current:
             raise OperationFailed("non_fast_forward", message=LEASE) from None

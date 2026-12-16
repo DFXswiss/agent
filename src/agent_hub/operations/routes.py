@@ -54,7 +54,6 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
                 root_key=root,
                 subagent_limits=context.config.subagent_limits,
                 online_seconds=context.config.device_online_seconds,
-                capacity_move=context.config.capacity_move,
                 switches=context.config.features,
             )
 

@@ -107,6 +107,25 @@ def message_text(message: object) -> str | None:
     return None
 
 
+MESSAGE_MAX = 1024
+"""The longest message of an operation error (`contracts/ops/objects.json#/$defs/error`)."""
+
+
+def conforming_message(message: object, code: str, *, refused: bool = True) -> str:
+    """The message of an error object as the contract allows it (printable ASCII, 1-1024 characters): every refusal
+    names its reason (the production incident of 2026-12-15: a refusal whose message was dropped answered a bare code).
+    A text message keeps its words - every character outside printable ASCII becomes `?`, and a text longer than
+    `MESSAGE_MAX` is cut with `...`; no message, or one with nothing left, names the code (`refused`: the operation was
+    refused before anything was done, else it failed)."""
+    if isinstance(message, str):
+        text = "".join(char if " " <= char <= "~" else "?" for char in message.strip())
+        if text:
+            return text if len(text) <= MESSAGE_MAX else text[: MESSAGE_MAX - 3] + "..."
+    if refused:
+        return f"The operation was refused with the code {code}; nothing was done."
+    return f"The operation failed with the code {code}."
+
+
 class CheckFailed(Exception):
     """A formal check or pre-check refused the operation: `code` of `operation-error-codes.json`, JSON `pointers`
     (`params_invalid`), an optional English sentence and, of a GitHub access refusal, the one next step for the owner
@@ -128,11 +147,10 @@ class CheckFailed(Exception):
         self.next_step = next_step
 
     def error(self) -> dict[str, Any]:
-        """The operation error object (`ops/objects.json#/$defs/error`)."""
-        found: dict[str, Any] = {"code": known_code(self.code)}
-        message = message_text(self.message)
-        if message:
-            found["message"] = message
+        """The operation error object (`ops/objects.json#/$defs/error`), always with a message: the refusal's own
+        sentence made conforming, or one that names the code (`conforming_message`)."""
+        code = known_code(self.code)
+        found: dict[str, Any] = {"code": code, "message": conforming_message(self.message, code)}
         if self.pointers:
             found["pointers"] = self.pointers[:32]
         return found

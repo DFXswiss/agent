@@ -1047,7 +1047,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, measure-decide, fallback, local-state
   - Where: `src/agent_runner/admission.py` `host_cpu_sample` (124-148), `Admission.cpu_numbers` / `cpu_ok` (470-495), `cpu_load_max` (571)
-  - Decides: how many idle cores a start needs, how long a booting VM counts (1 core for 30 s), the reserve work VMs leave for sessions, and which CPU source is used (`top`, else cores less the 1-minute load).
+  - Decides: how many idle cores a start needs, how long a booting VM counts (1 core for 30 s, and on a measured host its whole memory beside the `vm_stat` reading for the same 30 s, `Admission.settling_mib`, ADR-364 addendum of 2026-12-15), the reserve work VMs leave for sessions, and which CPU source is used (`top`, else cores less the 1-minute load).
   - Package: WP-LOAD
 - ID: SE-08
   - Risk: high
@@ -2765,7 +2765,8 @@ covers that.
   - Kind: choose, policy-check
   - Where: `src/agent_runner/workvm/resources.py` `declared` (916), `_Resolver` (616), `choose` (934), `smallest` (925); `manager.py` `WorkVms._declared` (1167), `WorkVms._call` (3385); `testrun.py` `TestRuns._choice` (320)
   - Decides: which script a command runs, what it declares and the smallest size that gives it; an invalid declaration refuses the call.
-    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D8) a declaration names `cpus=N` (memory, if named, exactly 2·N GiB), the larger of the declared and the requested cores counts, and a call with neither is refused with `vm_size_invalid` instead of running on `standard`.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D8) a declaration names `cpus=N` (memory, if named, exactly 2·N GiB), the larger of the declared and the requested cores counts.
+    A call with neither gets the default the hub names in the device state (`default_cpus`, 1 core: KONZEPT E-84 point 2, owner decision of 2026-12-15) - without it the call is refused with `vm_size_invalid`, never run on a size of the device's own.
   - Package: WP-19
 - ID: WV-04
   - Risk: medium
@@ -5263,6 +5264,8 @@ covers that.
   - Items: none - hashing and parsing
 - Module: `src/agent_runner/github/gitwire.py`
   - Items: none - wire parsing only
+- Module: `src/agent_runner/github/graphql_fields.py`
+  - Items: none - lexes and parses a GraphQL document for the top-level fields of its mutations (format, ADR-1298); the allowlist they are judged against is the client's backstop in `ready_shapes`
 - Module: `src/agent_runner/github/heavy.py`
   - Items: none - docstring only, removed
 - Module: `src/agent_runner/github/hints.py`
@@ -5335,6 +5338,10 @@ covers that.
   - Items: DW-02, GB-28, GB-29, GB-30
 - Module: `src/agent_runner/github/reach.py`
   - Items: GB-31
+- Module: `src/agent_runner/github/ready_rule.py`
+  - Items: none - reads the A38 review facts of one head with the merge's review rule and the trusted `.github/pr-guard.json` (measurements, ADR-1298); its refusal is the own check of `github.update_pull_request`, like `review_rule` of `github.merge`, and decides no work
+- Module: `src/agent_runner/github/ready_shapes.py`
+  - Items: none - recognises the request shapes that take a pull request out of draft and the permit of the Ready rule (format, ADR-1298); the client's refusal is the backstop of that operation's own check, like `vendor_names`
 - Module: `src/agent_runner/github/rebase.py`
   - Items: GB-32, GB-33
 - Module: `src/agent_runner/github/reconcile.py`

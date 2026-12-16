@@ -518,6 +518,15 @@
    "MAX_VM_MINUTES": "time",
    "MAX_VM_SESSIONS": "answer"
   },
+  "src/agent_hub/deploy/mailbox.py": {
+   "MAX_BODY_BYTES": "size",
+   "MAX_SKEW": "time",
+   "MAX_TEXT": "size",
+   "MAX_VALIDITY": "time"
+  },
+  "src/agent_hub/deploy/sshsig.py": {
+   "MAX_SIGNATURE_BYTES": "size"
+  },
   "src/agent_hub/device/enroll.py": {
    "MAX_COUNT": "integer"
   },
@@ -539,6 +548,9 @@
    "LOG_LIMIT_RE": "page",
    "MAX_CURSORS": "open",
    "MAX_EPOCH": "integer"
+  },
+  "src/agent_hub/device/runner_version.py": {
+   "VERSION_MAX": "integer"
   },
   "src/agent_hub/device/tasks.py": {
    "CURSOR_MAX": "size",
@@ -588,6 +600,7 @@
    "MAX_POINTER_LENGTH": "size"
   },
   "src/agent_runner/operations/failures.py": {
+   "MESSAGE_MAX": "size",
    "POINTERS_MAX": "answer",
    "POINTER_MAX": "size"
   },
@@ -601,6 +614,10 @@
   "src/agent_hub/http/routing.py": {
    "ANON_LIMITS": "rate",
    "max_body": "size"
+  },
+  "src/agent_hub/http/timing.py": {
+   "MAX_SHAPES": "answer",
+   "MAX_STATEMENT_KEYS": "answer"
   },
   "src/agent_hub/invites/orgs.py": {
    "MAX_LISTED": "page"
@@ -2581,6 +2598,7 @@
    "/oneOf/1/properties/remote_children/items/properties/accepted/maxItems": "answer",
    "/oneOf/1/properties/remote_children/items/properties/refused/maxItems": "answer",
    "/oneOf/1/properties/remote_children/maxItems": "answer",
+   "/oneOf/1/properties/refused_children/maxItems": "answer",
    "/oneOf/1/properties/requests/maxItems": "answer",
    "/oneOf/1/properties/rotation_pending/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/child_prompts/maxItems": "answer",
@@ -3339,6 +3357,8 @@
    "/$defs/count/maximum": "integer",
    "/$defs/device_agent_profile/properties/operations/maxItems": "answer",
    "/$defs/device_agent_profile/properties/withheld_tools/maxItems": "answer",
+   "/$defs/device_runner_version/properties/expected/maximum": "integer",
+   "/$defs/device_runner_version/properties/running/anyOf/0/maximum": "integer",
    "/$defs/device_task_mode/properties/version/maximum": "integer",
    "/$defs/direct_message_header/properties/keys/maxProperties": "answer",
    "/$defs/epoch/maximum": "integer",

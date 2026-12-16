@@ -24,6 +24,7 @@ from agent_runner.operations.extensions import CheckFailed
 
 from ..credentials.identity_kit import choose
 from ..operations.kit import TASK, WG
+from .comment_texts import FIRST_RUN, SECOND_RUN, example
 from .conftest import PUBLIC, REPO
 from .run10_kit import R10, refused, run10
 from .test_app_pipeline import APP_ID, SLUG, Kit, app_world, mock_client
@@ -61,6 +62,14 @@ def second_org(permissions: dict[str, str] | None = None) -> dict[str, Any]:
         installation["permissions"] = permissions
     data["installations"].append(installation)
     return data
+
+
+def reviewed(github: Any, number: int, branch: str) -> None:
+    """Review 1 and Review 2 of the head of pull request `number` by its author: Ready needs them (ADR-1298)."""
+    stuff: Any = github.double.world.repo("second-org", "stuff")
+    head = str(stuff.refs[f"refs/heads/{branch}"])
+    for title in (FIRST_RUN, SECOND_RUN):
+        github.double.world.add_comment(stuff, number, example(title, head), stuff.pulls[number].user)
 
 
 def minted(github: Any) -> list[dict[str, Any]]:
@@ -117,7 +126,8 @@ def test_merge_base_ready_and_close_work_where_the_app_pushes_and_opens_pull_req
         assert merged.result is not None
         assert (merged.result["up_to_date"], merged.result["conflicts_total"]) == (False, 0)
         assert (r.guest.work(sid) / "repos" / "second-org" / "stuff" / "b.txt").read_text() == "b\n"
-        # ready for review
+        # ready for review, once Review 1 and Review 2 of the head are there (ADR-1298)
+        reviewed(github, number, "new")
         ready = await r.run(sid, "github.update_pull_request", {"repo": SECOND, "number": number, "draft": False})
         assert ready.state == "succeeded", ready.answer
         assert ready.result is not None
@@ -157,6 +167,7 @@ def test_a_permission_the_installation_does_not_grant_is_named(
     """The installation of the second organization grants contents only to read: ready for review is refused with
     the permission it lacks and the step for an owner of the organization - never the step to install the App."""
     github = start_github(world=second_org({"contents": "read"}))
+    reviewed(github, 1, "old")
 
     async def body(r: R10) -> None:
         sid = await defaulted(r)

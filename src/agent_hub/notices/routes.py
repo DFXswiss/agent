@@ -6,7 +6,9 @@
 | `POST /v1/device/notices/{id}` | `device:any`: the device's outcome of one of them |
 
 Each kind of `KINDS` lists its notices and takes its outcomes in its own module. A notice of another device, an
-unknown one or one of an unknown kind is `404 not_found`; the reads are audited `read.device.notices`.
+unknown one or one of an unknown kind is `404 not_found`; the reads are audited `read.device.notices`. A device whose
+runner is below the minimum runner version (KONZEPT E-89, `agent_hub.device.runner_version`) is listed no notice - new
+work - while its outcome of a notice handed before is still taken.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from uuid import UUID
 from pydantic import Field
 
 from agent_hub.auth.fields import Strict, Uuid7
+from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
@@ -60,7 +63,15 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T], *, r
 async def get_notices(context: Context, principal: ActiveDevice) -> dict[str, Any]:
     """`{notices}`: every kind's open notices of the calling device (module docstring)."""
     device = device_id(principal)
-    return {"notices": await _in_transaction(context, lambda connection: monitor.listed(connection, device), read=True)}
+    return {"notices": await _in_transaction(context, lambda connection: _listed(connection, device), read=True)}
+
+
+def _listed(connection: Any, device: UUID) -> list[dict[str, Any]]:
+    # KONZEPT E-89: a notice is new work, and a device below the minimum runner version gets none; it still reports
+    # the outcome of a notice it was handed before
+    if runner_version.device_below(connection, device):
+        return []
+    return monitor.listed(connection, device)
 
 
 @router.post("/v1/device/notices/{id}", auth="device", right="device:any")

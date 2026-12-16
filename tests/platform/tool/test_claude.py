@@ -20,6 +20,7 @@ import pytest
 from agent_doubles.login_cli import codes
 from agent_platform import claude
 from agent_platform.account import Account
+from agent_platform.credentials import put_record
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
 from agent_runner.crypto.credential import open_credential
@@ -143,6 +144,7 @@ def test_sync_stores_only_changes(tool: Tool, hub: HubFake, account: User) -> No
         "reason": "unchanged",
         "kind": "login_token",
         "expires_at": stored_body(hub, account)["expires_at"],
+        "email": None,
     }
     tool.claude_keychain(login(token=TOKEN + "b"))
     document = tool.run("claude", "sync")[1]
@@ -487,6 +489,214 @@ def test_service_install_refuses_an_organization_subscription(
     profile.answer = _names(OTHER_ACCOUNT)
     assert tool.run("claude", "service", "install")[1]["loaded"] is True
     assert hub.account_refs[(account.id, claude.KIND)] == OTHER_REF
+
+
+# --- the address of the account (owner's order of 2026-12-15) ---
+
+ADDRESS = "ada@example.com"
+LOCAL_ADDRESS = "local@example.com"
+
+
+def _local(tool: Tool, document: object) -> Path:
+    """The account file of the local Claude Code login (`.claude.json` beside the credentials file)."""
+    path = Path(tool.env["CLAUDE_CONFIG_DIR"]) / claude.ACCOUNT_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(document, bytes):
+        path.write_bytes(document)
+    else:
+        path.write_text(document if isinstance(document, str) else json.dumps(document))
+    return path
+
+
+def _oauth_account(email: object = LOCAL_ADDRESS, uuid: object = ACCOUNT) -> dict[str, Any]:
+    return {"numStartups": 3, "oauthAccount": {"emailAddress": email, "accountUuid": uuid, "organizationName": "x"}}
+
+
+def _profile_of(account_id: str, email: object = ADDRESS) -> Callable[[httpx.Request], httpx.Response]:
+    account_doc: dict[str, object] = {"uuid": account_id}
+    if email is not None:
+        account_doc["email"] = email
+    return lambda request: httpx.Response(200, json={"account": account_doc, "organization": {"uuid": OTHER_ACCOUNT}})
+
+
+def test_connect_stores_the_address_the_profile_names(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    tool.claude_file(login())
+    _local(tool, _oauth_account())
+    profile.answer = _profile_of(ACCOUNT)
+    document = tool.run("claude", "connect")[1]
+    assert (document["stored"], document["email"]) == (True, ADDRESS)
+    assert stored_body(hub, account)["email"] == ADDRESS
+    # `credentials list` shows it, never the token
+    listed = tool.run("credentials", "list")[1]
+    row = next(item for item in listed["credentials"] if item["kind"] == claude.KIND)
+    assert (row["email"], row["origin"]) == (ADDRESS, "login_token")
+    assert TOKEN not in json.dumps(listed)
+    # the next sync of the same token names the stored address and writes nothing
+    assert tool.run("claude", "sync")[1] | {"expires_at": None} == {
+        "ok": True,
+        "stored": False,
+        "reason": "unchanged",
+        "kind": "login_token",
+        "expires_at": None,
+        "email": ADDRESS,
+    }
+    assert len(profile.requests) == 1
+    no_canary_anywhere(tool, hub, document, listed)
+
+
+def test_a_refused_profile_takes_the_address_of_the_local_login(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    tool.claude_keychain(login())
+    _local(tool, _oauth_account())
+    document = tool.run("claude", "connect")[1]
+    assert document["email"] == LOCAL_ADDRESS
+    assert stored_body(hub, account)["email"] == LOCAL_ADDRESS
+    assert hub.account_refs[(account.id, claude.KIND)] is None
+
+
+def test_the_local_address_only_for_the_account_the_profile_names(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    tool.claude_file(login())
+    profile.answer = _profile_of(ACCOUNT, email=None)
+    _local(tool, _oauth_account(uuid=ACCOUNT.upper()))  # the same account, in upper case
+    assert tool.run("claude", "connect")[1]["email"] == LOCAL_ADDRESS
+    # a local login of another account names no address for this token
+    _local(tool, _oauth_account(uuid=OTHER_ACCOUNT))
+    tool.claude_file(login(token=TOKEN + "b"))
+    assert tool.run("claude", "sync")[1]["email"] is None
+    assert stored_body(hub, account)["email"] is None
+    # a malformed address of the profile is no address
+    profile.answer = _profile_of(ACCOUNT, email="not an address")
+    _local(tool, {"other": 1})
+    tool.claude_file(login(token=TOKEN + "c"))
+    assert tool.run("claude", "sync")[1]["email"] is None
+
+
+def test_a_record_without_an_address_gets_it_on_the_next_sync(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    """Records stored before this fix carry no address: the next sync of the same token fills it, once."""
+    tool.claude_file(login())
+    profile.answer = _profile_of(ACCOUNT)
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        # the record as every `claude connect` stored it before (no address)
+        put_record(opened, claude.KIND, claude.login_body(TOKEN, int(time.time() * 1000) + 3_600_000))
+    finally:
+        opened.close()
+    assert stored_body(hub, account)["email"] is None
+    # no address known locally: the same token is not written again (no write in every round)
+    assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
+    assert profile.requests == []
+    _local(tool, _oauth_account())
+    document = tool.run("claude", "sync")[1]
+    assert (document["stored"], document["version"], document["email"]) == (True, 2, ADDRESS)
+    assert stored_body(hub, account)["email"] == ADDRESS
+    assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
+    assert hub.credentials[(account.id, claude.KIND)]["record"]["header"]["version"] == 2
+
+
+def test_the_same_token_is_not_written_again_without_an_address(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    """The local login names an address, but the profile names another account without one: no address can be
+    stored, so the same token is not written again in every round."""
+    tool.claude_file(login())
+    profile.answer = _profile_of(OTHER_ACCOUNT, email=None)
+    assert tool.run("claude", "connect")[1]["email"] is None  # no local address yet: stored without one
+    _local(tool, _oauth_account())
+    for _ in range(2):
+        assert tool.run("claude", "sync")[1] | {"expires_at": None} == {
+            "ok": True,
+            "stored": False,
+            "reason": "unchanged",
+            "kind": "login_token",
+            "expires_at": None,
+            "email": None,
+        }
+    assert hub.credentials[(account.id, claude.KIND)]["record"]["header"]["version"] == 1
+    # a new token is written as always, also without an address
+    tool.claude_file(login(token=TOKEN + "n"))
+    assert tool.run("claude", "sync")[1]["stored"] is True
+
+
+def test_a_refused_profile_does_not_refill_and_keeps_the_account(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    """A record stored with its account but without an address is not written again while the profile refuses the
+    unchanged token: the write would carry no `account_ref` and drop the hub's naming of the account (HOT-39)."""
+    tool.claude_file(login())
+    profile.answer = _profile_of(ACCOUNT, email=None)
+    assert tool.run("claude", "connect")[1]["email"] is None  # no local address yet: stored without one
+    assert hub.account_refs[(account.id, claude.KIND)] == REF
+    _local(tool, _oauth_account())
+    profile.answer = lambda request: httpx.Response(401, json={})
+    assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
+    assert hub.credentials[(account.id, claude.KIND)]["record"]["header"]["version"] == 1
+    assert hub.account_refs[(account.id, claude.KIND)] == REF
+    # once the profile names the account again, the address is filled with it
+    profile.answer = _profile_of(ACCOUNT, email=None)
+    document = tool.run("claude", "sync")[1]
+    assert (document["stored"], document["email"]) == (True, LOCAL_ADDRESS)
+    assert hub.account_refs[(account.id, claude.KIND)] == REF
+
+
+def test_a_kept_setup_token_names_its_address(tool: Tool, hub: HubFake, account: User) -> None:
+    _setup_record(tool, hub, account)
+    tool.claude_keychain(login())
+    _local(tool, _oauth_account())
+    assert tool.run("claude", "sync")[1] | {"expires_at": None} == {
+        "ok": True,
+        "stored": False,
+        "reason": "setup_token_kept",
+        "kind": "login_token",
+        "expires_at": None,
+        "email": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "{not json",
+        b"\xff\xfe{}",
+        [],
+        {"oauthAccount": "x"},
+        {"oauthAccount": {"emailAddress": "no-at-sign", "accountUuid": ACCOUNT}},
+        {"oauthAccount": {"emailAddress": 5, "accountUuid": 5}},
+    ],
+)
+def test_a_local_account_file_that_names_no_address(tool: Tool, document: object) -> None:
+    _local(tool, document)
+    assert claude.local_account(tool.env).email is None
+
+
+def test_the_local_account(tool: Tool) -> None:
+    assert claude.local_account(tool.env) == claude.LocalAccount(None, None)  # no file
+    _local(tool, _oauth_account(uuid="not-a-uuid"))
+    assert claude.local_account(tool.env) == claude.LocalAccount(LOCAL_ADDRESS, None)
+    _local(tool, _oauth_account())
+    assert claude.local_account(tool.env) == claude.LocalAccount(LOCAL_ADDRESS, REF)
+
+
+def test_default_account_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert claude.account_file({}) == tmp_path / ".claude.json"
+    assert claude.account_file({"CLAUDE_CONFIG_DIR": "/c"}) == Path("/c") / ".claude.json"
+
+
+def test_email_of() -> None:
+    named, local = claude.Named(REF, ADDRESS), claude.LocalAccount(LOCAL_ADDRESS, REF)
+    assert claude.email_of(named, local) == ADDRESS
+    assert claude.email_of(claude.Named(REF, None), local) == LOCAL_ADDRESS
+    assert claude.email_of(claude.Named(OTHER_REF, None), local) is None
+    assert claude.email_of(None, local) == LOCAL_ADDRESS
+    assert claude.email_of(None, None) is None
+    assert claude.email_of(None, claude.LocalAccount(None, REF)) is None
 
 
 # --- setup-token ---

@@ -7,6 +7,7 @@ The hub writes the text of every notice it sends to a session and decides who ge
 - `device:any`; answers `{notices}` (`device-notices.response.json`), the open notices the calling device is to hand to sessions it runs, at most 100.
 - A notice is `{id, kind, session_id, prompt_id, text, line, covers}`: `text` is the hub's text of the prompt, `line` the hub's sender line, `prompt_id` the same for every hand-over of the notice to its session, `covers` the stored notices the one prompt carries.
 - `kind` `monitor`: the notices of monitors to their owner's hosted orchestrator (ADR-940 section 7), one prompt per orchestrator session keyed by its newest notice; before this change the device wrote their text from the section `monitor` of the device state.
+- A device whose runner is below the minimum runner version (KONZEPT E-89) is listed no notice, as the section `monitor` listed none to it before.
 - Read-logged `read.device.notices`.
 
 ## Device: `POST /v1/device/notices/{id}`
