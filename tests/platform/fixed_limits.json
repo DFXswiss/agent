@@ -791,7 +791,8 @@
    "RELEASES_MAX": "page"
   },
   "src/agent_hub/tasks/completion.py": {
-   "MAX_ITEMS": "answer"
+   "MAX_ITEMS": "answer",
+   "RECONCILE_MAX": "page"
   },
   "src/agent_hub/tasks/links.py": {
    "LIST_MAX": "open"
