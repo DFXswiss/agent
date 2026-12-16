@@ -129,14 +129,6 @@ class Row:
     at: datetime
 
 
-@dataclass(frozen=True)
-class Told:
-    """The answer of a route and the device to hint `reconcile` to after the commit (None: nobody)."""
-
-    body: dict[str, Any]
-    tell: UUID | None = None
-
-
 def _newest_route(connection: Connection, operation: UUID) -> Route | None:
     row = connection.execute(ROUTE_NEWEST, (operation,)).fetchone()
     return None if row is None else Route(*cast(tuple[UUID, UUID, str, UUID, int], row))
