@@ -103,7 +103,7 @@ RAW_SPAN = 3600
 """The most of a window, in seconds, that the runner usage reads from the raw samples: the newest hour. The rollup pass
 runs every 5 minutes, so its raw part is a few minutes long; while the pass lags further (it has never run, or it
 stalled) the part between the bucket it reached and this last hour is not read (`Plan.pending`) and the answer names it
-as still being computed, so a request reads at most this hour of every session and work VM (hub-call-inventory M25)."""
+as still being computed, so a request reads at most this hour of every session and work VM (hub-call-inventory M32)."""
 Span = tuple[datetime, datetime]
 
 
