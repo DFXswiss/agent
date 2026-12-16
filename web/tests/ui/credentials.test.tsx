@@ -16,11 +16,8 @@ import { putTasks } from '../../src/core/store/slices/tasks';
 import { setLoad } from '../../src/core/store/slices/chat';
 import { frames, putTaskTotals, type SessionUsage } from '../../src/core/store/slices/usage';
 import { loadTask } from '../../src/core/tasks/send';
-import {
-  CLOCK_MS,
-  section as credentialsSection,
-  CredentialsSection,
-} from '../../src/ui/settings/sections/credentials';
+import { section as credentialsSection, CredentialsSection } from '../../src/ui/settings/sections/credentials';
+import { CLOCK_MS } from '../../src/ui/calm/TimeLabel';
 import { section as modelSection, ModelSection } from '../../src/ui/settings/sections/model';
 import { CredentialRotationToasts, headerItem, TOAST_MS } from '../../src/ui/shell/header/credentials';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';

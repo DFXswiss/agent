@@ -16,6 +16,7 @@ import { useFreshReload } from '../../../hooks/useFreshReload';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../../subscriptions/useSubscriptions';
 import { useStore } from '../../../hooks/useStore';
 import { useNow } from '../../../countdown/useNow';
+import { CLOCK_MS } from '../../../calm/TimeLabel';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
@@ -27,9 +28,6 @@ import { Mailbox } from './Mailbox';
 import { ModelAccess } from './ModelAccess';
 import { ProgramSubscription } from './ProgramSubscription';
 import '../../../../core/i18n/lazy/credentials';
-
-/** How often the section reads the time again: an expiry it shows turns into "Expired" within this. */
-export const CLOCK_MS = 10_000;
 
 export function CredentialsSection() {
   const { app } = useAppEnv();
@@ -87,7 +85,8 @@ export function CredentialsSection() {
     next.delete(RENEW_PARAM);
     void navigate({ search: next.toString(), hash: location.hash }, { replace: true });
   }, [wanted, location.search, location.hash, navigate]);
-  // one clock of the section, shared with the list: a token that ends while the page is open shows as ended
+  // one clock of the section, shared with the list, at the pace of every shown time (`CLOCK_MS` of `TimeLabel`): a
+  // token that ends while the page is open shows as ended
   const now = useNow(true, CLOCK_MS);
   const done = useCallback(
     (email: string | null) => {

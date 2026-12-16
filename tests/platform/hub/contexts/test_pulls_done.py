@@ -1,12 +1,13 @@
 """U-HUB-tasks (completion, HOT-53; the owner on 2026-12-16: "es sollte nicht notwendig sein dass du die tasks manuell
 schliessen musst"): a task whose pull requests all ended closes by itself, also when no report arrives after its
 agent went idle (the job `contexts.pulls_done`, `agent_hub.tasks.completion.pulls_ended`) and when the device that
-opened a pull request does not report it (the watch's `merged` or `closed`, `completion.settle_watched`).
+opened a pull request does not report its merge (the watch's `merged`, `completion.settle_watched`; its `closed` is
+left to the device, so a reopened pull request stays watched).
 
 Red on the old state: the rule ran only when a device reported an outcome (`POST /v1/device/pr-outcomes`). A report
 that came while the agent still worked - the merge notice wakes it - answered `agent`, and the task stayed open until
-the device reported again, which a gone device never did; and the watch's read of a merged or closed pull request was
-booked only for a link no device reports (a `github.merge_base` row), so the pull request stayed "open" (`pr_open`).
+the device reported again, which a gone device never did; and the watch's read of a merged pull request was booked only
+for a link no device reports (a `github.merge_base` row), so the pull request stayed "open" (`pr_open`).
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.contexts.test_pr_outcomes import MERGED_AT, answer, idle, task_row
 from tests.platform.hub.contexts.test_pr_outcomes import item as outcome
 from tests.platform.hub.contexts.test_pr_outcomes import report as outcomes
-from tests.platform.hub.contexts.test_pr_watch import checkpoints_wg, item, report
+from tests.platform.hub.contexts.test_pr_watch import checkpoints_wg, item, report, watched
 from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -121,7 +122,8 @@ def test_a_merge_its_device_does_not_report_is_booked_from_the_watch(checkpoints
     """The device that opened the pull request has not reported its merge (it reads only every 15 minutes, never while
     the agent works, not at all once it is gone): the watch's `merged` is booked at once - the pull request no longer
     counts as open - and the task waits for that device's review facts (ADR-1153); with them it closes. A pull request
-    closed without a merge needs no facts: the watch's `closed` closes its idle task at once."""
+    closed without a merge is not booked from the watch (Review 2 of #1428, defect 2): it stays watched, so a reopen is
+    seen, and its device reports the close."""
     context = context_of(checkpoints)
     desk = checkpoints.outbox.desk
     checkpoints_wg[0] = str(desk.wg)
@@ -148,8 +150,41 @@ def test_a_merge_its_device_does_not_report_is_booked_from_the_watch(checkpoints
     assert device_link(checkpoints, other, tag=OTHER, sealed=sealed(second, f"device:{other}", tag=OTHER))[0] == 200
     settle(checkpoints, second, other)
     assert report(checkpoints, item("closed", tag=OTHER))[0] == 200
-    assert jobs.pr_watch_outcomes(context) == 1
-    assert closed_by_system(checkpoints, second)
+    assert jobs.pr_watch_outcomes(context) == 0
+    assert desk.rows("SELECT outcome FROM hub.pr_link WHERE tag = %s", OTHER) == [(None,)]
+    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [OTHER]  # still watched: a reopen is seen
+    assert report(checkpoints, item("clean", tag=OTHER))[0] == 200
+    assert task_row(checkpoints, second)["state"] == "idle"
+    status, body = outcomes(checkpoints, outcome(other, "closed", tag=OTHER))  # its device reports the close
+    assert (status, body["items"][0]["task"]) == (200, {"task_id": second, "state": "completed"})
+
+
+def test_a_merge_booked_from_the_watch_fixes_no_obligation_before_its_device_reported_it(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review 2 of #1428, defect 1: a merge the hub booked from the watch carries the hub's time of the read, which says
+    nothing of when GitHub merged it. While it waits for its review facts it is no fix of the task's obligation
+    (ADR-1153, `_FIX`), also when the watch read it after the Review 2 defect was seen; once its device reported it
+    with GitHub's time after the defect and its facts, it is."""
+    desk = checkpoints.outbox.desk
+    context = context_of(checkpoints)
+    checkpoints_wg[0] = str(desk.wg)
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session)[0] == 200
+    assert device_link(checkpoints, session, tag=OTHER, sealed=sealed(task, f"device:{session}", tag=OTHER))[0] == 200
+    defects = {**outcome(session), "reviews": {"review1": "ok", "review2": "defects"}}
+    status, body = outcomes(checkpoints, defects)
+    assert (status, body["items"][0]["obligation"]["state"]) == (200, "fix")
+    assert report(checkpoints, item("merged", tag=OTHER))[0] == 200
+    assert jobs.pr_watch_outcomes(context) == 1  # booked after the defect was seen, at the hub's time of the read
+    status, body = outcomes(checkpoints, defects)
+    assert (status, body["items"][0]["obligation"]["state"]) == (200, "fix")  # no fix yet
+    assert desk.rows("SELECT kind FROM hub.merge_obligation_step WHERE kind IN ('fixed', 'met')") == []
+    later = "2099-01-01T00:00:00.000Z"  # GitHub's time, after the defect was seen
+    fixed = {**outcome(session, tag=OTHER, at=later), "reviews": {"review1": "ok", "review2": "clean"}}
+    assert outcomes(checkpoints, fixed)[0] == 200
+    status, body = outcomes(checkpoints, defects)
+    assert (status, body["items"][0]["obligation"]["state"]) == (200, "met")
 
 
 def test_what_keeps_a_task_out_of_the_reconciliation(checkpoints: Checkpoints) -> None:

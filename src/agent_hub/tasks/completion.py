@@ -25,12 +25,15 @@ device here - a device reports only the links of its own `github.create_pull_req
 hub's time of the read, `open` again for a later `clean` or `conflict` read of a link it booked `closed`), audited
 `pr.outcome {epoch, outcome}` with the hub as actor, and applies the rule below to its task. An outcome recorded at or
 after the watch's read wins over that read.
-The job books the watch's `merged` or `closed` of every other link of a session as well, while no device reported it
-yet (the owner on 2026-12-16: "es sollte nicht notwendig sein dass du die tasks manuell schliessen musst"): the watch
-follows the task's newest main session to whatever device runs it and reads every few minutes, while the device that
-opened the pull request reads it only every `agent_runner.contexts.outcomes.RECHECK`, never while the task's agent
-works, and not at all once it is gone. A merged link of that kind keeps its task open until its device reported the
-review facts at the merged head (`reviews`, ADR-1153; the hub keeps the first, unread row of its facts).
+The job books the watch's `merged` of every other link of a session as well, while no device reported it yet (the
+owner on 2026-12-16: "es sollte nicht notwendig sein dass du die tasks manuell schliessen musst"): the watch follows
+the task's newest main session to whatever device runs it and reads every few minutes, while the device that opened
+the pull request reads it only every `agent_runner.contexts.outcomes.RECHECK`, never while the task's agent works, and
+not at all once it is gone. A merged link of that kind keeps its task open until its device reported the review facts
+at the merged head (`reviews`, ADR-1153; the hub keeps the first, unread row of its facts), and it is no fix of an
+obligation before (`obligations._FIX`): its `outcome_at` is the hub's time of the read until the device brings
+GitHub's. The watch's `closed` of such a link is not booked: a booked link leaves the watch and its device reports only
+pull requests that ended, so a pull request reopened after the read would stay `closed`.
 
 **Reconciliation** (`pulls_ended`, the job `contexts.pulls_done`): the rule is applied when an outcome arrives; a task
 on which an agent still worked then (an agent the merge notice woke) was left `agent` until the device's next report,
@@ -739,17 +742,21 @@ _WATCHED = (
     " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " WHERE {scope} AND t.state <> 'closed' AND l.session_id IS NOT NULL"
-    " AND ((l.outcome IS NULL AND w.state IN ('merged', 'closed'))"
+    " AND ((l.outcome IS NULL AND w.state = 'merged')"
+    f" OR (l.outcome IS NULL AND w.state = 'closed' AND {HUB_OUTCOME})"
     f" OR (l.outcome = 'closed' AND w.state IN ('clean', 'conflict') AND {HUB_OUTCOME}))"
     " AND NOT EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = l.task_id AND a.action = 'pr.outcome'"
     " AND a.target_id = l.tag AND (a.detail ->> 'epoch')::int = l.epoch AND a.at >= w.checked_at)"
 )
 """The pull requests of open tasks whose outcome the hub settles from the watch (module docstring "Outcomes the watch
-settles") and whose kept state says otherwise: reported `merged` or `closed` without an outcome - every link a session
-made, also one whose device reports it to `POST /v1/device/pr-outcomes` but has not yet -, or, for a link no device
-reports (`agent_hub.contexts.watch.HUB_OUTCOME`, which stays watched while it is `closed`), read `clean` or `conflict`
-after it was booked `closed` (reopened). An outcome recorded at or after the watch's read wins over it (a device's
-report, or this job's own booking that the next read has not confirmed): the read is older than what the link knows.
+settles") and whose kept state says otherwise: reported `merged` without an outcome - every link a session made, also
+one whose device reports it to `POST /v1/device/pr-outcomes` but has not yet (a merge is final) -, or, only for a link
+no device reports (`agent_hub.contexts.watch.HUB_OUTCOME`, which stays watched while it is `closed`), reported `closed`
+without an outcome, or read `clean` or `conflict` after it was booked `closed` (reopened). A device's link is never
+booked `closed` from the watch: a booked link leaves the watch, and its device reports only pull requests that ended,
+so a pull request reopened after that read would stay `closed` for ever. An outcome recorded at or after the watch's
+read wins over it (a device's report, or this job's own booking that the next read has not confirmed): the read is
+older than what the link knows.
 The last column says whether no device reports the link."""
 
 
