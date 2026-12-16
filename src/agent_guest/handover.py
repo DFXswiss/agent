@@ -145,6 +145,15 @@ class Executor:
     op_type: str
 
 
+def check_key(kem: bytes) -> None:
+    """``Invalid`` at ``/kem`` for an executor key nothing can be sealed to - a small-order point such as 32 zero bytes
+    passes the schema's ``b64u_32`` - found by a trial seal, so such an executor is never stored."""
+    try:
+        bootkey.seal_to(kem, P + b"kem-check\x00", b"")
+    except bootkey.BootKeyError:
+        raise Invalid("/kem") from None
+
+
 # -- the item sealed to the central executor (04-crypto.md section 4.15g) -------------------------------------------
 
 
@@ -155,10 +164,15 @@ def item_fields(kind: str, operation_id: str, session_id: str) -> dict[str, obje
 
 def seal_item(executor: Executor, operation_id: str, session_id: str, body: dict[str, Any]) -> dict[str, Any]:
     """The ``params`` item ``{fields, content, keys}`` of ``body`` (``{"params"}``, with ``transfer`` the envelope of
-    the operation's archive) for the named executor; ``TooLarge`` above the relay's bound."""
+    the operation's archive) for the named executor; ``TooLarge`` above the relay's bound, ``Invalid`` at ``/params``
+    for params body JSON cannot encode (a number out of range, a lone surrogate)."""
     fields = item_fields("params", operation_id, session_id)
+    try:
+        plaintext = body_json(body)
+    except ValueError:  # UnicodeEncodeError included
+        raise Invalid("/params") from None
     key = os.urandom(KEY_BYTES)
-    content = bootkey.aead_seal(key, body_json(body), P + LABEL_ITEM + canonical(fields))
+    content = bootkey.aead_seal(key, plaintext, P + LABEL_ITEM + canonical(fields))
     if encoded_bytes(content) > RELAY_BYTES:
         raise TooLarge
     info = P + LABEL_ITEM_KEY + canonical({**fields, "executor": executor.device})
@@ -202,12 +216,16 @@ def frame(part: bytes) -> bytes:
 
 class Upward:
     """One upward transfer of a plaintext file ``source`` of ``size`` bytes with SHA-256 ``sha256`` (b64u) to the named
-    executor: its data key, its key item, its ``envelope`` for the item and its sealed parts as frames."""
+    executor: its data key, its key item, its ``envelope`` for the item and its sealed parts as frames. The shared
+    format carries at least one byte (``transfer_header`` of ``agent_runner.central.handover``): ``Invalid`` at
+    ``/source`` for an empty file, ``TooLarge`` above ``ARCHIVE_BYTES``."""
 
     def __init__(
         self, executor: Executor, kind: str, *, operation_id: str, session_id: str, size: int, sha256: str
     ) -> None:
-        if not 1 <= size <= ARCHIVE_BYTES:
+        if size < 1:
+            raise Invalid("/source")
+        if size > ARCHIVE_BYTES:
             raise TooLarge
         self.parts = -(-size // PART_BYTES)
         self.header = header(

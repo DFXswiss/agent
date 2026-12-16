@@ -35,7 +35,7 @@ TAG_BYTES = 16
 
 class BootKeyError(Exception):
     """``bootkey_unavailable`` (the library does not load), ``hpke_short`` or ``decrypt_failed`` (04-crypto.md
-    section 8)."""
+    section 8), and ``key_invalid`` for a recipient key ``seal_to`` cannot seal to."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -108,16 +108,18 @@ NONCE_BYTES = 12
 
 
 def seal_to(public: bytes, info: bytes, plaintext: bytes) -> bytes:
-    """The single-shot HPKE seal of 04-crypto.md section 1 to the X25519 key ``public`` (``enc || ct``, empty AAD)."""
+    """The single-shot HPKE seal of 04-crypto.md section 1 to the X25519 key ``public`` (``enc || ct``, empty AAD);
+    ``key_invalid`` for a key that is not 32 bytes and for a small-order point (all zero bytes, for example), whose
+    shared secret the library refuses."""
     from cryptography.hazmat.primitives import hpke  # noqa: PLC0415
     from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey  # noqa: PLC0415
 
     suite = hpke.Suite(hpke.KEM.X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)
     try:
         recipient = X25519PublicKey.from_public_bytes(public)
+        sealed: bytes = suite.encrypt(plaintext, recipient, info=info)
     except ValueError:
         raise BootKeyError("key_invalid") from None
-    sealed: bytes = suite.encrypt(plaintext, recipient, info=info)
     return sealed
 
 

@@ -4,13 +4,16 @@ process, which alone holds the boot key and loads the pinned library (key-model.
 
 * ``PUT /v1/sessions/{id}/handover/{operation_id}`` - ``{executor, seq, kem, type}``: the central executor the hub
   named for the operation, its certification and X25519 device key as the runner checked them against its verified
-  platform log, and the operation's type -> ``{}``. A newer one replaces it (a new attempt has a new route).
+  platform log, and the operation's type -> ``{}``. A newer one replaces it (a new attempt has a new route). A key
+  nothing can be sealed to (a small-order point such as 32 zero bytes) is refused ``400 request_invalid`` ``/kem``
+  and never stored.
 * ``POST .../export`` - ``{kind, dir, paths?, object_format?}``: the one export of a ``github.commit``
   (``commit_snapshot``: the archive of ``files/export``) or of a ``github.merge_base`` (``workspace_listing``: one line
   ``path NUL blob NUL mode LF`` per file of that archive, sorted, with the git blob of ``object_format``), sealed to the
   named executor -> ``application/octet-stream``: the framed parts, and the headers ``X-Export-Files`` and
   ``X-Export-Bytes`` (the exported files and their bytes, for the runner's checks). The envelope stays here for the
-  operation's ``params`` item.
+  operation's ``params`` item. A listing of no file is ``400 request_invalid`` ``/dir``: a transfer carries at least
+  one byte.
 * ``POST .../params`` - ``{params}`` -> ``{item}``: the ``params`` item sealed to the named executor, with the envelope
   of the operation's export when one was made.
 * ``POST .../result`` - ``{sealed}`` -> ``{state}``: ``opened`` with ``{type, result}``; ``archive`` with ``{type,
@@ -109,6 +112,10 @@ def put_executor(context: ControlContext, request: Request) -> Response:
     _session(context, request.params["id"])
     data = request.data
     kem = handover.unb64u(data["kem"], "/kem")  # the schema's b64u_32: 32 canonical bytes
+    try:
+        handover.check_key(kem)  # a small-order point passes the schema; nothing could be sealed to it
+    except handover.Invalid as error:
+        raise HttpError("request_invalid", detail=[error.pointer]) from None
     executor = handover.Executor(str(data["executor"]), int(data["seq"]), kem, str(data["type"]))
     active = {session.id for session in context.state.sessions() if session.state not in INACTIVE_STATES}
     operations(context).put(_key(request), Operation(executor), active)
@@ -126,8 +133,8 @@ def seal_params(context: ControlContext, request: Request) -> Response:
         item = handover.seal_item(found.executor, operation_id, session_id, body)
     except handover.TooLarge:
         raise HttpError("size_exceeded") from None
-    except ValueError:  # a value body JSON cannot encode: a number out of range, a lone surrogate
-        raise HttpError("request_invalid", detail=["/params"]) from None
+    except handover.Invalid as error:  # a value body JSON cannot encode: a number out of range, a lone surrogate
+        raise HttpError("request_invalid", detail=[error.pointer]) from None
     return json_response({"item": item})
 
 
@@ -304,6 +311,8 @@ def export(context: ControlContext, request: Request) -> Response:
             while chunk := out.read(files.CHUNK):
                 whole.update(chunk)
             size = out.tell()
+        if size == 0:  # a listing of no file: the shared transfer format carries at least one byte
+            raise HttpError("request_invalid", detail=["/dir"])
         sha256 = handover.b64u(whole.digest())
         upward = handover.Upward(
             found.executor, kind, operation_id=operation_id, session_id=session_id, size=size, sha256=sha256

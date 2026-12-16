@@ -30,6 +30,7 @@ from agent_guest.state import Session
 from agent_runner.central import handover as runner
 from agent_runner.crypto import aead, hpke, keys
 from agent_runner.crypto.encoding import body_json
+from agent_runner.crypto.errors import CryptoError
 
 from .conftest import ControlClient
 
@@ -157,9 +158,15 @@ def test_an_upward_transfer_opens_at_the_executor_and_refuses_another_source() -
     for other in (plaintext[:-1], plaintext + b"x", plaintext[:-1] + b"y", b""):
         with pytest.raises(handover.Invalid):
             list(upward.frames(io.BytesIO(other)))
-    for size in (0, handover.ARCHIVE_BYTES + 1):
-        with pytest.raises(handover.TooLarge):
-            handover.Upward(executor, "commit_snapshot", size=size, sha256=sha256, **named)
+    # the shared format carries at least one byte: an empty file is no transfer, only above the bound is too large
+    with pytest.raises(handover.Invalid) as invalid:
+        handover.Upward(executor, "commit_snapshot", size=0, sha256=sha256, **named)
+    assert invalid.value.pointer == "/source"
+    with pytest.raises(CryptoError, match="header_invalid"):
+        runner.transfer_header(direction="up", kind="workspace_listing", size=0, parts=0, sha256=sha256, **named)
+    handover.Upward(executor, "commit_snapshot", size=handover.ARCHIVE_BYTES, sha256=sha256, **named)
+    with pytest.raises(handover.TooLarge):
+        handover.Upward(executor, "commit_snapshot", size=handover.ARCHIVE_BYTES + 1, sha256=sha256, **named)
 
 
 def test_a_result_opens_only_as_the_operations_result() -> None:
@@ -268,9 +275,16 @@ def test_a_downward_transfer_is_taken_only_whole() -> None:
 
 
 def test_the_bootkey_primitives() -> None:
-    with pytest.raises(bootkey.BootKeyError) as error:
-        bootkey.seal_to(bytes(31), b"info", b"x")
-    assert error.value.code == "key_invalid"
+    # a key of another length, and a small-order point of the right length (32 zero bytes) whose shared secret the
+    # library refuses inside the seal: both are key_invalid, never a plain ValueError
+    for public in (bytes(31), bytes(32)):
+        with pytest.raises(bootkey.BootKeyError) as error:
+            bootkey.seal_to(public, b"info", b"x")
+        assert error.value.code == "key_invalid"
+    with pytest.raises(handover.Invalid) as invalid:
+        handover.check_key(bytes(32))
+    assert invalid.value.pointer == "/kem"
+    handover.check_key(executor_identity().kem_public())
     key = os.urandom(32)
     blob = bootkey.aead_seal(key, b"plain", b"aad")
     assert bootkey.aead_open(key, blob, b"aad") == b"plain"
@@ -346,6 +360,30 @@ def test_routes_need_an_active_session_and_the_operations_executor(
     assert ("x", "y") not in routes.operations(context).items
 
 
+def test_an_executor_key_nothing_can_be_sealed_to_is_never_stored(
+    ws: Session, context: ControlContext, control_client: ControlClient
+) -> None:
+    # 32 zero bytes pass the schema's b64u_32 but are a small-order point: refused at /kem, before anything is stored
+    body = {"executor": EXECUTOR, "seq": 7, "kem": handover.b64u(bytes(32)), "type": "github.commit"}
+    reply = control_client.request("PUT", BASE, body)
+    assert (reply.status, reply.json()["error"], reply.json()["detail"]["pointers"]) == (
+        400,
+        "request_invalid",
+        ["/kem"],
+    )
+    assert (SID, OP) not in routes.operations(context).items
+    (Path(ws.workspace) / "r").mkdir()
+    (Path(ws.workspace) / "r" / "f").write_bytes(b"f")
+    for path, request in (("/export", {"kind": "commit_snapshot", "dir": "r"}), ("/params", {"params": {}})):
+        reply = control_client.request("POST", BASE + path, request)
+        assert (reply.status, reply.json()["error"]) == (409, "state_conflict")
+    # it replaces no executor named before either
+    identity = executor_identity()
+    put_executor(control_client, identity, "github.commit")
+    assert control_client.request("PUT", BASE, body).status == 400
+    assert routes.operations(context).items[(SID, OP)].executor.kem == identity.kem_public()
+
+
 def test_the_export_of_a_commit_and_its_params_item_open_at_the_executor(
     ws: Session, control_client: ControlClient
 ) -> None:
@@ -404,6 +442,22 @@ def test_the_workspace_listing_names_paths_blobs_and_modes(
 
     lines = [("a", blob(b"")), ("d/b", blob(b"bee\n"))]
     assert listing == b"".join(f"{path}\x00{sha}\x00100644\n".encode() for path, sha in lines)
+
+
+def test_a_workspace_listing_of_no_file_is_refused_at_dir(
+    ws: Session, context: ControlContext, control_client: ControlClient
+) -> None:
+    # the shared transfer format carries at least one byte (runner transfer_header): an empty listing is no transfer
+    put_executor(control_client, executor_identity(), "github.merge_base")
+    (Path(ws.workspace) / "empty").mkdir()
+    request = {"kind": "workspace_listing", "dir": "empty", "object_format": "sha1"}
+    reply = control_client.request("POST", BASE + "/export", request)
+    assert (reply.status, reply.json()["error"], reply.json()["detail"]["pointers"]) == (
+        400,
+        "request_invalid",
+        ["/dir"],
+    )
+    assert routes.operations(context).items[(SID, OP)].envelope is None
 
 
 def test_the_export_refuses_what_its_operation_does_not_send(
