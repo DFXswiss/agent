@@ -17,6 +17,7 @@ import { useNow } from '../countdown/useNow';
 import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { Invalid } from '../chat-items/workvm.run';
+import { useTaskOrg } from '../task-org';
 
 /** "Browser open", "Browser closed (idle)", … */
 export function useBrowserStateTitle(): (state: BrowserState) => string {
@@ -51,7 +52,8 @@ export default function StateCard({ item }: ChatItemProps) {
   const { t } = useI18n();
   const seconds = useSeconds();
   const title = useBrowserStateTitle();
-  const { org } = useParams();
+  // the org of the shown task (its page, also at `/orchestrator`), else the route's
+  const org = useTaskOrg(useParams().org);
   const state = parseBrowserState(body);
   if (state === null) return <Invalid />;
   const linked = sessionId !== null && org !== undefined;

@@ -296,6 +296,8 @@ describe('layout', () => {
     const own = '0190f000-0000-7000-8000-0000000000e2';
     const unknown = '0190f000-0000-7000-8000-0000000000e3';
     act(() => putTasks(harness.app.store, [taskRow({ org, wg: org, me }, { task_id: own }) as TaskRow]));
+    // while a row is still loading, the private org's channel runs without making it active (no stream in between)
+    const shown = vi.spyOn(harness.app, 'show');
     for (const task of [own, unknown]) {
       await act(async () => harness.router.navigate('/settings'));
       act(() => harness.app.store.update('session', (session) => ({ ...session, activeOrg: other })));
@@ -304,6 +306,9 @@ describe('layout', () => {
       expect(harness.router.state.location.pathname).toBe(`/o/${org}/t/${task}`);
     }
     expect(harness.app.store.getState().chat.loads[unknown]?.status).toBe('error');
+    // only the task whose row was not known yet was shown while it loaded; the one in the store was not
+    expect(shown.mock.calls).toEqual([[org]]);
+    expect(harness.app.shownOrg).toBeNull();
   });
 
   it('names a missing event head of a blocked org as none, like a missing log head', async () => {
