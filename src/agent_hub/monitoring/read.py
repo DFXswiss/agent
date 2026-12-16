@@ -86,7 +86,7 @@ from agent_hub.consumption.totals import context_share
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, GAUGES, MEMORY_GAUGES, RAW_RETENTION
+from agent_hub.monitoring.rollup import BUCKET_SECONDS, GAUGES, MEMORY_GAUGES, RAW_RETENTION, cores
 from agent_hub.orgs.rights import wg_access
 from agent_hub.scheduler.core import CAPACITY_FIELDS
 from agent_hub.stream.sse import readable_scopes
@@ -735,13 +735,14 @@ def job_cores(points: list[Point]) -> list[float | None]:
 
 def aggregate(metric: str, rollup: bool) -> str:
     """The SQL value of `metric` over a bucket of raw samples or rollups (module docstring, "Series"): a gauge's
-    average (the rollups weighted by their sample count), else the newest value."""
+    average (the rollups weighted by their sample count), else the newest value. `cpu_ratio` of raw samples is the
+    cores the rollup takes for it (`rollup.cores`), so a series reads the same figure from either table."""
     if metric in GAUGES:
         if rollup:
             return (
                 f"sum({metric}_avg::float8 * samples) / NULLIF(sum(samples) FILTER (WHERE {metric}_avg IS NOT NULL), 0)"
             )
-        return f"avg({metric})::float8"
+        return f"avg({cores('') if metric == 'cpu_ratio' else metric})::float8"
     value = "reachable::int" if metric == "reachable" else metric
     return f"(array_agg({value} ORDER BY ts DESC) FILTER (WHERE {value} IS NOT NULL))[1]"
 

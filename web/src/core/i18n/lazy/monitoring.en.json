@@ -114,6 +114,8 @@
   "hours.kind.session": "Claude sessions",
   "hours.kind.workvm": "Ubuntu VMs",
   "hours.kind.ci": "CI",
+  "hours.unit": "Axis in core hours per hour: 1 is one CPU core fully used for the whole hour.",
+  "hours.axis": "{value} core h",
   "hours.rest": "{count} further people",
   "hours.total": "Total",
   "hours.failed": "The used device capacity per hour could not be read: {reason}",
