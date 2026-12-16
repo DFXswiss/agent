@@ -66,7 +66,11 @@ async function tab(
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=terminal`);
   } else {
     setActiveOrg(t.store, options.hostedWhile);
-    mount(t, [{ path: '/orchestrator', element: <TaskScreen taskId={TASK} back="/app" /> }], '/orchestrator?tab=terminal');
+    mount(
+      t,
+      [{ path: '/orchestrator', element: <TaskScreen taskId={TASK} back="/app" /> }],
+      '/orchestrator?tab=terminal',
+    );
   }
   await screen.findByTestId('task.terminal');
   return t;

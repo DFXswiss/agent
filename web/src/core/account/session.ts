@@ -485,8 +485,9 @@ export class AppSession {
   }
 
   /**
-   * Makes `org` the active org: its live channel runs (one org at a time, 03-api.md section 5). The channel of the
-   * org before is stopped first; only then does the new one start, so a switch never holds two streams.
+   * Makes `org` the active org: its live channel runs (one org at a time, 03-api.md section 5), unless a page still
+   * shows another org (`show`), whose channel then runs until its last showing ends. The channel of the org before is
+   * stopped first; only then does the new one start, so a switch never holds two streams.
    */
   activate(org: string): void {
     setActiveOrg(this.store, org);
