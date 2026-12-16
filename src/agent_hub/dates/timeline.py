@@ -59,20 +59,35 @@ PAGE_DEFAULT, PAGE_MAX = 50, 200
 """The rows one page answers by default and at most."""
 LINKS_MAX = 1000
 """The most links one answer names (the links between the rows of one page)."""
-EPIC = "hub.task_level({t}.issue_type, {t}.type_id) = 'epic'"
+EPIC = (
+    "({t}.issue_type = 'epic' OR ({t}.issue_type = 'custom'"
+    " AND {t}.type_id IN (SELECT o.id FROM hub.issue_type o WHERE o.level = 'epic')))"
+)
+"""A task `{t}` of level epic: `hub.task_level(issue_type, type_id) = 'epic'` written out, so the planner filters by
+columns and reads the custom types once instead of calling the function for every task of the topic (E-87)."""
 SPAN = (
     "COALESCE({t}.start_date, {t}.due_date), COALESCE({t}.due_date, {t}.start_date),"
     " (SELECT min(COALESCE(c.start_date, c.due_date)) FROM hub.task c WHERE c.parent_id = {t}.id),"
     " (SELECT max(COALESCE(c.due_date, c.start_date)) FROM hub.task c WHERE c.parent_id = {t}.id)"
 )
 """The own bar of a task `{t}` and the bar of its direct children (module docstring, "Spans")."""
-BAR = (
-    "COALESCE({t}.start_date, {t}.due_date,"
-    " (SELECT min(COALESCE(c.start_date, c.due_date)) FROM hub.task c WHERE c.parent_id = {t}.id)) AS first,"
-    " COALESCE({t}.due_date, {t}.start_date,"
-    " (SELECT max(COALESCE(c.due_date, c.start_date)) FROM hub.task c WHERE c.parent_id = {t}.id)) AS last"
+SUMMARY = (
+    "WITH epics AS (SELECT t.id, t.status, t.start_date, t.due_date FROM hub.task t WHERE {scope}),"
+    " members AS (SELECT id, start_date, due_date FROM epics"
+    " UNION ALL SELECT c.id, c.start_date, c.due_date FROM hub.task c JOIN epics e ON c.parent_id = e.id),"
+    " below AS (SELECT c.parent_id, min(COALESCE(c.start_date, c.due_date)) AS first,"
+    " max(COALESCE(c.due_date, c.start_date)) AS last"
+    " FROM hub.task c JOIN members m ON c.parent_id = m.id GROUP BY c.parent_id),"
+    " bars AS (SELECT m.id, m.due_date, COALESCE(m.start_date, m.due_date, b.first) AS first,"
+    " COALESCE(m.due_date, m.start_date, b.last) AS last FROM members m LEFT JOIN below b ON b.parent_id = m.id)"
+    " SELECT (SELECT count(*) FROM epics WHERE status <> 'completed'),"
+    " (SELECT count(*) FROM bars WHERE due_date BETWEEN %s AND %s),"
+    " (SELECT count(*) FROM hub.task_link l JOIN bars a ON a.id = l.from_task_id"
+    " JOIN bars b ON b.id = l.to_task_id WHERE l.kind = 'blocks' AND a.last > b.first)"
 )
-"""The span of a task `{t}` as its first and last day (null without one): the same span `SPAN` answers."""
+"""The three figures of the summary over the rows of `{scope}` and their children, each task's span its first and last
+day as `SPAN` gives it (null without one). The children's bars come from one grouped join, not from a sub-select per
+task, so the statement stays far below the planner's cost of JIT compilation at the volume of production (E-87)."""
 
 
 @dataclass(frozen=True)
@@ -176,17 +191,7 @@ def _summary(connection: Connection, org: UUID, topic: UUID, readable: Sequence[
     scope, params = _scope(org, topic, readable, None)
     found = cast(
         tuple[int, int, int],
-        connection.execute(
-            f"WITH epics AS (SELECT t.id, t.status FROM hub.task t WHERE {scope}),"
-            " members AS (SELECT id FROM epics"
-            " UNION ALL SELECT c.id FROM hub.task c JOIN epics e ON c.parent_id = e.id),"
-            f" bars AS (SELECT x.id, x.due_date, {BAR.format(t='x')} FROM hub.task x JOIN members m ON m.id = x.id)"
-            " SELECT (SELECT count(*) FROM epics WHERE status <> 'completed'),"
-            " (SELECT count(*) FROM bars WHERE due_date BETWEEN %s AND %s),"
-            " (SELECT count(*) FROM hub.task_link l JOIN bars a ON a.id = l.from_task_id"
-            " JOIN bars b ON b.id = l.to_task_id WHERE l.kind = 'blocks' AND a.last > b.first)",
-            [*params, shown.first, shown.last],
-        ).fetchone(),
+        connection.execute(SUMMARY.format(scope=scope), [*params, shown.first, shown.last]).fetchone(),
     )
     return {"epics_open": found[0], "due_in_window": found[1], "late_links": found[2]}
 

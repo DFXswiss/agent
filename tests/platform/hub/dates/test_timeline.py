@@ -30,6 +30,7 @@ from tests.platform.hub.dates.support import (
 )
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.workitems.support import own_type
 
 Json = dict[str, Any]
 OFF: dict[str, Any] = {"extensions": {"contract": False}}
@@ -89,6 +90,20 @@ def test_the_epics_by_rank_with_their_spans_readers_and_links(desk: Desk) -> Non
     assert body["window"] == {"from": "2026-11-21", "to": "2027-02-19"}
     assert body["summary"] == {"epics_open": 4, "due_in_window": 4, "late_links": 1}
     assert (body["total"], body["next_cursor"]) == (4, None)
+
+
+def test_an_own_type_of_level_epic_is_a_row_and_one_of_another_level_is_not(desk: Desk) -> None:
+    set_clock(desk, "2026-11-21T12:00:00.123Z")
+    topic_id = topic(desk)
+    theme, chore = own_type(desk, "epic"), own_type(desk, "standard")
+    plain = epic_in(desk, topic_id)
+    themed = typed_task(desk, "custom", topic_id=topic_id, type_id=theme)
+    typed_task(desk, "custom", topic_id=topic_id, type_id=chore)
+    child = typed_task(desk, "story", parent=themed, due_date="2026-12-01")
+    body = ok(_get(desk, topic_id))
+    assert _ids(body) == [plain, themed]
+    assert body["summary"] == {"epics_open": 2, "due_in_window": 1, "late_links": 0}
+    assert _ids(ok(_get(desk, topic_id, parent=themed))) == [child]
 
 
 def test_a_blocking_task_due_on_the_day_the_blocked_one_starts_is_in_time(desk: Desk) -> None:
