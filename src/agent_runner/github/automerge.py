@@ -36,8 +36,9 @@ reader's read-only App and its copies of the rules this module once applied, `ag
 item carries the outcome of an attempt and `facts` null for a hub before it (`item`, `report`). Decision A of the
 owner (2026-12-15): `criteria` - the workgroup's protected branches, merge criteria and separate duties, sealed for the
 hub - is enforced where it always was enforced as well, by `github.merge`'s own checks under the merge lock
-(`merge_checks`), and decision D4 by the attempt's own read under the lock (`duties_hold`). A head agent CI's merge
-gate holds there (`gate_held`) is `outdated`, not counted: the hub cannot know which repositories the gate covers.
+(`merge_checks`), and decision D4 by the attempt's own read under the lock (`duties_hold`). A head whose checks agent
+CI's merge gate waits for there (`gate_held`) is `outdated`, not counted: the hub cannot know which repositories the
+gate covers; a gate without an app or a valid definition is `refused` `rights_denied`, counted.
 
 **Classes**: the answer that orders the attempt of a link merged by its class (`by_class`) names the class the hub
 decided on (`Attempt.change_class`; since ADR-1276 the hub merges only a head in a class); after such an attempt
@@ -675,16 +676,16 @@ async def merge_call(
     return (MERGED, None) if data.get("merged") is True else (REFUSED, "upstream_error")
 
 
-GATE_HELD = (merge.GATE_NO_APP, merge.GATE_UNDEFINED)
-"""The refusals of agent CI's merge gate that name no state of the checks (`merge._decide`)."""
 GATE_STATE = merge.GATE.split("{state}", 1)[0]
 """The start of the gate's refusal that names the state of the checks (`merge.GATE`)."""
 
 
 def gate_held(message: str) -> bool:
-    """The refusal of `merge._decide` is agent CI's merge gate (`merge.GATE`, `GATE_NO_APP`, `GATE_UNDEFINED`), not
-    the workgroup's criteria or separate duties, which refuse with their own texts (`criteria.refusal`)."""
-    return message in GATE_HELD or message.startswith(GATE_STATE)
+    """The refusal of `merge._decide` is agent CI's merge gate waiting for the head's checks (`merge.GATE`: missing,
+    pending or red): the head waits for its CI. A gate that holds for good - no app named (`merge.GATE_NO_APP`), no
+    valid `.agent/ci.json` on the base (`merge.GATE_UNDEFINED`) - is no wait, and neither are the workgroup's criteria
+    or separate duties, which refuse with their own texts (`criteria.refusal`): those are refused and counted."""
+    return message.startswith(GATE_STATE)
 
 
 async def merge_checks(
@@ -706,9 +707,9 @@ async def merge_checks(
         )
     except Refusal as refusal:
         if gate_held(str(refusal)):
-            # agent CI's merge gate holds the head (its checks missing, pending or red, or no app or definition yet):
-            # the head waits for its CI - `outdated`, never counted against the head (Review 2 of #1325 at 0a7357a1:
-            # the hub cannot know which repositories the CI controller gates)
+            # agent CI's merge gate waits for the head's checks (missing, pending or red): the head waits for its CI -
+            # `outdated`, never counted against the head (Review 2 of #1325 at 0a7357a1: the hub cannot know which
+            # repositories the CI controller gates); a gate without an app or a definition is refused below
             return OUTDATED, None
         code = CHECK_REFUSALS.get(refusal.code)
         return (OUTDATED, None) if code is None else (REFUSED, code)

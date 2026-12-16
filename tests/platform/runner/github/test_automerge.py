@@ -1475,12 +1475,12 @@ def test_githubs_merge_checks_refuse_before_the_merge_call(
     with_env(store_dsn, body)
 
 
-def test_agent_cis_merge_gate_holds_the_attempt_outdated_before_the_merge_call(
+def test_a_merge_gate_without_an_app_refuses_before_the_merge_call(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A gated repository whose CI controller named no app yet: `github.merge`'s gate holds the head
-    (`merge.GATE_NO_APP`). Review 2 of #1325 at 0a7357a1: the hub cannot know which repositories the controller gates,
-    so the head waits for its CI - `outdated`, never counted against the head - instead of `refused`."""
+    """A gated repository whose CI controller named no app yet: `github.merge`'s gate holds the head for good
+    (`merge.GATE_NO_APP`), so the attempt is `refused` `rights_denied` and counted - never ordered again without a
+    bound (Review 2 of #1325 at 430ca057)."""
     merger = Merger()
     merger.client.routes.update(commit_routes(HEAD, [run("lint")], []))
     merger.install(monkeypatch)
@@ -1493,10 +1493,31 @@ def test_agent_cis_merge_gate_holds_the_attempt_outdated_before_the_merge_call(
     monkeypatch.setattr(merge, "gate_of", gate_of)
 
     async def body(env: Any) -> None:
+        assert await carried(env) == automerge.REFUSED
+        assert (await rows(env))[0][2:4] == ("refused", "rights_denied")
+        assert merger.puts() == []
+        assert asked == [REPO]
+
+    with_env(store_dsn, body)
+
+
+def test_a_merge_gate_that_waits_for_the_checks_holds_the_attempt_outdated(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1325 at 0a7357a1: the hub cannot know which repositories the CI controller gates, so a head whose
+    checks the gate waits for (`merge.GATE`: pending) waits for its CI - `outdated`, never counted against the head."""
+    merger = Merger()
+    merger.install(monkeypatch)
+
+    async def decide(client: Any, **kwargs: Any) -> str:
+        raise kwargs["failure"]("rights_denied", message=merge.GATE.format(state="pending"))
+
+    monkeypatch.setattr(merge, "_decide", decide)
+
+    async def body(env: Any) -> None:
         assert await carried(env) == automerge.OUTDATED
         assert (await rows(env))[0][2:4] == ("outdated", None)
         assert merger.puts() == []
-        assert asked == [REPO]
 
     with_env(store_dsn, body)
 
@@ -1504,8 +1525,9 @@ def test_agent_cis_merge_gate_holds_the_attempt_outdated_before_the_merge_call(
 @pytest.mark.parametrize(
     ("message", "held"),
     [
-        (merge.GATE_NO_APP, True),
-        (merge.GATE_UNDEFINED, True),
+        # a gate that holds for good is refused and counted (no app named, no valid definition)
+        (merge.GATE_NO_APP, False),
+        (merge.GATE_UNDEFINED, False),
         (merge.GATE.format(state="pending"), True),
         (merge.GATE.format(state="missing agent/test"), True),
         # the workgroup's criteria and separate duties refuse with their own texts: refused and counted

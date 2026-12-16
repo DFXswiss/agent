@@ -408,13 +408,14 @@ So the attempt reads exactly that under the lock - the counted review comments o
 It refuses a breach, or a read GitHub refuses (a 403 that is no rate limit, a 404, an answer out of form), as `refused` with `rights_denied`, which the hub tells the session and counts against the head.
 A transient failure of GitHub under the lock (its rate limit, a 5xx, a network error) is no refusal: the attempt ends `outdated` without a code, is not counted against the head, and the hub orders it again on its next decision, so a quota stall never stops auto-merge of a head.
 Agent CI's merge gate is no fact the hub builds: the hub cannot know which repositories the CI controller gates.
-A head the gate holds under the lock (`merge._decide`: its checks of agent CI missing, pending or red, or no app or definition yet) ends the attempt `outdated` without a code, not counted against the head: the head waits for its CI and is ordered again.
+A head whose checks the gate waits for under the lock (`merge._decide`: its checks of agent CI missing, pending or red) ends the attempt `outdated` without a code, not counted against the head: the head waits for its CI and is ordered again.
+A gate that holds for good - no app named by the CI controller, no valid `.agent/ci.json` on the base - is `refused` with `rights_denied` and counted, so it stops after three refusals of the head instead of being ordered again without a bound.
 The other facts only the hub builds (changes requested, approvals, the named and required checks, the guard, the draft hold, the quiet time) are not read again under the lock; their freshness is the hub's (above), and `github.merge`'s own checks still hold the text rule, the A38 review rule and the light checks of the head.
 There is no feature switch and no fallback to the device's facts.
 
 The device reads no facts any more: a report item carries the outcome of an attempt and `facts` null, which a hub before this addendum requires and this hub ignores (also the facts an older runner still reports).
 An ordered attempt without the head in the clear - a link the previous hub left `merging` - is never carried out: the device records it `outdated` and reports it, so the new hub releases the link without counting it.
-The release raises the runner version (KONZEPT E-89: `RUNNER_VERSION` and `MINIMUM` 2), so the runners are updated before the hub.
+The release raises the runner version ([KONZEPT E-89](../KONZEPT.md#e-89): `RUNNER_VERSION` and `MINIMUM` 2), so the runners are updated before the hub.
 Every order names the head in the clear beside its key (`head_sha` of `attempt`, `dispatch`, `ready` and `tell`), and the device compares that head instead of a key of its own: under the merge lock the attempt reads the pull request again and merges only when it is open, at exactly the ordered head, on the locked base and mergeable without a conflict (`still`).
 The device's attempt row keeps the head (`runner.auto_merge_attempt.head_sha`), so a merge call whose answer was lost is settled `merged` only by a merge of exactly that head.
 The answer that orders the attempt of a classed link names the class (`change_class`), which the device's merge comment names; a tell of a red guard names its source (`guard_source`).
