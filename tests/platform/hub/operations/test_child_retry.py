@@ -192,9 +192,7 @@ def test_the_decision_names_the_attempt_of_each_refusal_whatever_the_clock_of_th
     _refuse(ops, child)
     (first_attempt,) = [found[0] for found in _attempts(ops, child)]
     # the child's creation as a hub process saw it whose clock ran a minute ahead of the one that stored the refusal
-    ops.desk.execute(
-        "UPDATE hub.session SET created_at = created_at + interval '1 minute' WHERE id = %s", child
-    )
+    ops.desk.execute("UPDATE hub.session SET created_at = created_at + interval '1 minute' WHERE id = %s", child)
     assert _state(ops, ops.device)["refused_children"] == [{"session_id": child, "attempt_id": first_attempt}]
     # the attempt is refused in turn: the child keeps its attempt, the attempt names the next one
     ops.scene.sessions[first_attempt] = ops.scene.sessions[child]
@@ -215,7 +213,12 @@ def test_no_attempt_for_a_closed_task_or_an_ending_parent(ops: Ops) -> None:
     ops.desk.walk(parent, "stopping")  # the parent begins to end
     _refuse(ops, child)
     assert _attempts(ops, child) == []
+    # the parent's device refused a child: it counts as full until its next heartbeat (`agent_hub.scheduler.load`), so
+    # the second child starts on it again only after one
+    ops.hub.clock.advance(1)
+    ops.desk.online(ops.device, CAPACITY)
     task2, _parent2, _operation2, child2 = _child(ops)
+    assert ops.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child2) == [(ops.device.id,)]
     # closed as the store closes a task: `closed_at` with the state (the check `task_check` of hub.task, 0001_hub.sql)
     ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task2)
     _refuse(ops, child2)
