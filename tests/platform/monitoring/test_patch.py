@@ -37,7 +37,9 @@ def test_render_for_a_known_device_adds_only_new_files_and_the_readme(infra: Pat
     # the CI queue rules of ADR-817, as they are
     assert read(infra, f"{ALERTING}/ci-queue.yaml") == assets.CI_ALERT_FILE.read_text(encoding="utf-8")
     folder = infra / STACK / "grafana/provisioning/dashboards/json/Agent platform"
-    assert sorted(path.name for path in folder.iterdir()) == sorted(f"{uid}.json" for uid in assets.DASHBOARD_UIDS)
+    assert sorted(path.name for path in folder.iterdir()) == sorted(
+        f"{uid}.json" for uid in (*assets.DASHBOARD_UIDS, *assets.HUB_DASHBOARD_UIDS)
+    )
     readme = read(infra, "infrastructure/runner-a/README.md")
     assert readme.startswith("# runner-a\n\nHost notes.\n\n## Agent runner textfile\n")
     assert f"sudo ln -sfn {RUNNER_DIR}/agent_runner.prom /opt/runner-a/textfile/agent_runner.prom" in readme

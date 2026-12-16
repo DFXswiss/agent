@@ -69,6 +69,38 @@ def test_refuses_other_rule_shapes(change: Any, message: str) -> None:
         rules.convert_rule(broken)
 
 
+def test_a_shown_figure_is_left_out_of_the_prometheus_rule() -> None:
+    """D and E (a figure the rule shows, ADR-1191 section 7: the count next to the worst duration) decide nothing."""
+    shown = rule("agent-hub-request-over-budget")
+    converted = rules.convert_rule(shown)
+    assert converted["expr"] == (
+        "(max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m]))"
+        " unless on (server, method, route) agent_hub_request_open_call) > 0.1"
+    )
+    assert rules.shown(shown) == (
+        "sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))"
+        " unless on (server, method, route) agent_hub_request_open_call"
+    )
+    assert rules.shown(rule("agent-runner-sync-fatal")) is None
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda r: r["data"].pop(), "condition C"),
+        (lambda r: r["data"][3].update(datasourceUid="loki"), "D must be an instant query"),
+        (lambda r: r["data"][3]["model"].update(instant=False), "D must be an instant query"),
+        (lambda r: r["data"][4]["model"].update(reducer="max"), "E must reduce D"),
+        (lambda r: r["data"][4]["model"].update(expression="A"), "E must reduce D"),
+    ],
+)
+def test_refuses_another_shape_of_a_shown_figure(change: Any, message: str) -> None:
+    broken = rule("agent-hub-statement-over-budget")
+    change(broken)
+    with pytest.raises(ValueError, match=message):
+        rules.convert_rule(broken)
+
+
 def test_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = tmp_path / "rules.yaml"
     assert rules.main(["--device", "runner-a", str(assets.ALERT_FILE), str(out)]) == 0

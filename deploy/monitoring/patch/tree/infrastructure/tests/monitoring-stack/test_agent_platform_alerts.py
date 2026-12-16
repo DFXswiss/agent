@@ -64,6 +64,9 @@ UIDS = [
     "agent-hub-github-app-events-missing",
     "agent-hub-github-hook-silent",
     "agent-hub-github-handoff-failed",
+    "agent-hub-request-over-budget",
+    "agent-hub-open-call-over-budget",
+    "agent-hub-statement-over-budget",
 ]
 
 
@@ -91,6 +94,11 @@ class AgentPlatformAlerts(unittest.TestCase):
             self.assertEqual(data["A"]["datasourceUid"], "prometheus", uid)
             self.assertEqual((data["B"]["model"]["reducer"], data["B"]["model"]["expression"]), ("last", "A"), uid)
             self.assertEqual(data["C"]["model"]["expression"], "B", uid)
+            # a second figure the rule shows: D on Prometheus, E its last value; no condition reads it
+            self.assertIn(set(data), ({"A", "B", "C"}, {"A", "B", "C", "D", "E"}), uid)
+            if "D" in data:
+                self.assertEqual(data["D"]["datasourceUid"], "prometheus", uid)
+                self.assertEqual((data["E"]["model"]["reducer"], data["E"]["model"]["expression"]), ("last", "D"), uid)
 
     def test_absence_has_one_zero_fallback_per_device(self):
         expr = {item["refId"]: item for item in self.rules[UIDS[0]]["data"]}["A"]["model"]["expr"]
@@ -102,7 +110,9 @@ class AgentPlatformAlerts(unittest.TestCase):
 
     def test_dashboards(self):
         uids = sorted(yaml.safe_load(path.read_text())["uid"] for path in DASHBOARDS)
-        self.assertEqual(uids, ["agent-platform-devices", "agent-platform-sessions", "agent-platform-vms"])
+        self.assertEqual(
+            uids, ["agent-platform-devices", "agent-platform-hub", "agent-platform-sessions", "agent-platform-vms"]
+        )
 
 
 if __name__ == "__main__":
