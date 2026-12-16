@@ -38,8 +38,22 @@ so a receiver tells "not there yet" from "lost" by the hub's answer and applies 
   request with the requesting device, the key and the signature (it only hands `boot_sig` on: the executor verifies
   it), drops the values of the operation still held for an earlier key and hints `reconcile` to the executor. From
   then the result and the git metadata go to the requesting device.
+- **The end of an operation** (`ended`, the signal `operation.finished` after the commit, `agent_hub.central.signals`):
+  the relay drops the operation's pre-check items and pre-check answer; its result and git metadata answer stay for
+  their delivery and re-delivery, until taken or `agent_hub.central.transfer.KEEP` after they came.
 
 "Handed over" means an operation routed to a central executor at its registration that has a route of this protocol.
+
+**The bound of a value** (`VALUE_CHARS`): measured on the value as it travels, its encoded text in the body - an item's
+`content`, a seal, a key item. A value above it is refused with `params_invalid` and the reason `chunked_form`: such a
+result, pre-check answer or git metadata answer takes the chunked form over the archive channel (04-crypto.md section
+4.15f). The relay never refuses a value only because its plaintext lies between 192 and 256 KiB.
+
+**The format** of the items, seals, key items and signatures is the one of `agent_runner.central.handover` (04-crypto.md
+sections 4.15f and 4.15g, pull request #1357): an item is `{fields, content, keys}` with exactly one key entry and
+always a `content` (a large `gitstate` item seals only its transfer envelope); every value of the executor is a seal
+with its `central-answer-sig`, and a key item of a data key travels next to its seal as `key: {sealed, sig}`, `sig`
+its own `central-answer-sig` of the kind `key`. The hub checks only sizes, presence and kinds and opens nothing.
 """
 
 from __future__ import annotations
@@ -62,8 +76,12 @@ from agent_hub.platformjoin.store import certified_seq
 Connection = psycopg.Connection[Any]
 PARAMS, CHECK, GITSTATE, RESULT, RESULT_GONE = "params", "check", "gitstate", "result", "result_gone"
 CAME, TAKEN, REDELIVER = "came", "taken", "redeliver"
-VALUE_BYTES = 256 * 1024
-"""The bound of one value of the relay: an item's content, a seal or a key item (03-api.md section 4.16a)."""
+VALUE_CHARS = 256 * 1024
+"""The bound of one value of the relay, measured on its encoded text as it travels in the body (module docstring)."""
+KEY_CHARS = 1024
+"""The bound of a key entry or key item: one data key sealed to one recipient (04-crypto.md section 4.15f)."""
+CHUNKED = "chunked_form"
+"""The reason of a refusal of a value above `VALUE_CHARS`: it takes the chunked form over the archive channel."""
 GONE_AFTER = timedelta(minutes=30)
 """A re-delivery no executor answered within this time is `gone` (03-api.md section 4.16a): the executor keeps its
 own copy at least 30 minutes after the operation ended."""
@@ -178,14 +196,21 @@ def _write(
     connection.execute(INSERT, (operation, session, step, kind, device, executor, key, sig, at))
 
 
-def _decoded(value: str, limit: int = VALUE_BYTES) -> bytes:
-    """A b64u value of the relay, at most `limit` bytes (`400 params_invalid` otherwise)."""
+def _decoded(value: str, pointer: str, limit: int = VALUE_CHARS) -> bytes:
+    """A b64u value of the relay at `pointer`, at most `limit` encoded characters as it travels (module docstring):
+    above `VALUE_CHARS` `400 params_invalid` with the reason `chunked_form`, a value that is not canonical base64url or
+    empty `400 params_invalid`."""
+    if len(value) > limit:
+        detail: dict[str, Any] = {"pointers": [pointer]}
+        if limit == VALUE_CHARS:
+            detail["reason"] = CHUNKED
+        raise HubError("params_invalid", detail=detail)
     try:
         raw = b64u_decode(value)
     except CryptoError:
-        raise HubError("params_invalid") from None
-    if not raw or len(raw) > limit:
-        raise HubError("params_invalid")
+        raise HubError("params_invalid", detail={"pointers": [pointer]}) from None
+    if not raw:
+        raise HubError("params_invalid", detail={"pointers": [pointer]})
     return raw
 
 
@@ -237,29 +262,25 @@ def route(
 
 def _check_items(items: Sequence[Mapping[str, Any]], operation: UUID, route_found: Route) -> None:
     """Exactly one `params` item and at most one `gitstate` item, each naming the operation, its session and the
-    sender of its kind, with one key entry for exactly the route's executor and certification (04-crypto.md section
-    4.15g); the content of a `gitstate` item above the bound travels over the archive channel, so such an item holds
-    only its key."""
+    sender of its kind, with one key entry for exactly the route's executor and certification, and its content within
+    the bound (04-crypto.md section 4.15g; a large `gitstate` item seals only its transfer envelope, so it has a
+    content as well)."""
     kinds = [item["fields"]["kind"] for item in items]
     if kinds.count(PARAMS) != 1 or kinds.count(GITSTATE) > 1:
-        raise HubError("params_invalid")
-    for item in items:
+        raise HubError("params_invalid", detail={"pointers": ["/items"]})
+    for index, item in enumerate(items):
         fields = item["fields"]
         if (
             UUID(fields["operation_id"]) != operation
             or UUID(fields["session_id"]) != route_found.session_id
             or fields["sender"] != SENDERS[fields["kind"]]
         ):
-            raise HubError("params_invalid")
-        content = item.get("content")
-        if content is None and fields["kind"] == PARAMS:
-            raise HubError("params_invalid")
-        if content is not None:
-            _decoded(content)
+            raise HubError("params_invalid", detail={"pointers": [f"/items/{index}/fields"]})
+        _decoded(item["content"], f"/items/{index}/content")
         [key] = item["keys"]
         if (UUID(key["device"]), key["seq"]) != (route_found.executor_id, route_found.executor_seq):
-            raise HubError("params_invalid")
-        _decoded(key["sealed"], 1024)
+            raise HubError("params_invalid", detail={"pointers": [f"/items/{index}/keys/0"]})
+        _decoded(key["sealed"], f"/items/{index}/keys/0/sealed", KEY_CHARS)
 
 
 def check_request(
@@ -287,23 +308,24 @@ def _recipient(record: Sequence[Row], routed: Routed) -> UUID:
 
 
 def _value(kind: str, sealed: str | None, key: Mapping[str, str] | None, sig: str | None) -> dict[str, Any]:
-    """The value a kind holds, in the form the contract allows (`400 params_invalid` otherwise): `check` a seal and its
-    signature; `gitstate` a seal or, above the bound, only its key item, with the signature of the seal; `result` a
-    seal, its signature and optionally the key item of its data key; `result_gone` nothing."""
+    """The value a kind holds, in the form of 04-crypto.md section 4.15f (`400 params_invalid` otherwise): `check` a
+    seal and its signature; `gitstate` and `result` a seal and its signature, and the key item of a data key when the
+    seal names the chunked form (`{"large": ...}`, `{"archive": ...}`); `result_gone` nothing."""
+    sealed_shape = sealed is not None and sig is not None
     shapes = {
-        CHECK: sealed is not None and key is None and sig is not None,
-        GITSTATE: (sealed is None) != (key is None) and (sig is None) == (sealed is None),
-        RESULT: sealed is not None and sig is not None,
+        CHECK: sealed_shape and key is None,
+        GITSTATE: sealed_shape,
+        RESULT: sealed_shape,
         RESULT_GONE: sealed is None and key is None and sig is None,
     }
     if not shapes[kind]:
-        raise HubError("params_invalid")
+        raise HubError("params_invalid", detail={"pointers": ["/kind"]})
     value: dict[str, Any] = {}
     if sealed is not None:
-        _decoded(sealed)
+        _decoded(sealed, "/sealed")
         value.update(sealed=sealed, sig=sig)
     if key is not None:
-        _decoded(key["sealed"])
+        _decoded(key["sealed"], "/key/sealed", KEY_CHARS)
         value["key"] = dict(key)
     return value
 
@@ -450,3 +472,15 @@ def redeliver(
     for kind in (GITSTATE, RESULT):  # sealed to an earlier key, or kept for the device the session left
         RELAY.take((operation, kind))
     return routed.executor_id
+
+
+ENDS_WITH = (PARAMS, CHECK)
+"""The values an operation's end drops (module docstring): its result and git metadata answer stay for their delivery
+and re-delivery."""
+
+
+def ended(operation: UUID) -> None:
+    """The operation reached a final state (the signal `operation.finished`, after the commit): the relay drops its
+    pre-check items and pre-check answer."""
+    for kind in ENDS_WITH:
+        RELAY.take((operation, kind))

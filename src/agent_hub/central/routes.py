@@ -29,7 +29,7 @@ The operation protocol (ADR-538 section 4b, step P4; the rules live in `agent_hu
 - `POST /v1/device/central-checks/route` (`device`): the central executor the hub names for an operation's pre-check;
 - `POST /v1/device/central-checks` (`device`): the pre-check request with its sealed items; the executor gets the hint
   `reconcile`;
-- `POST /v1/device/central-transfers/answer` (`device`, at most `ANSWER_BODY`): a value of the executor (`check`,
+- `POST /v1/device/central-transfers/answer` (`device`): a value of the executor (`check`,
   `gitstate`, `result`, `result_gone`); the session's device gets the hint `reconcile`;
 - `POST /v1/device/central-transfers/peek` and `/take` (`device`): the receiver reads a value and takes it;
 - `POST /v1/device/central-transfers/redeliver` (`device`): the session's current device asks for a result again;
@@ -333,13 +333,11 @@ async def post_minted_confirm(context: Context, principal: ActiveDevice, body: M
 # -- the operation protocol (ADR-538 section 4b, `agent_hub.central.transfers`) ------------------------------------
 
 B64U_PATTERN = r"^[A-Za-z0-9_-]+$"
-VALUE_CHARS = 349526
-"""b64u characters of `transfers.VALUE_BYTES` (256 KiB)."""
-ANSWER_BODY = 256 * 1024
-"""Bytes of the body of `POST /v1/device/central-transfers/answer` (03-api.md section 4.16a)."""
 OPERATION_TYPE_PATTERN = r"^[a-z][a-z_]*(\.[a-z][a-z_]*)+$"
-B64u = Annotated[StrictStr, Field(pattern=B64U_PATTERN, min_length=2, max_length=VALUE_CHARS)]
-KeySealed = Annotated[StrictStr, Field(pattern=B64U_PATTERN, min_length=43, max_length=1024)]
+B64u = Annotated[StrictStr, Field(pattern=B64U_PATTERN, min_length=2)]
+"""A value of the relay; its bound (`transfers.VALUE_CHARS`) is checked by `transfers`, whose refusal names the chunked
+form, within the default body limit of 1 MiB."""
+KeySealed = Annotated[StrictStr, Field(pattern=B64U_PATTERN, min_length=43, max_length=transfers.KEY_CHARS)]
 
 
 def _presence(context: HubContext) -> transfers.Presence:
@@ -376,7 +374,7 @@ class CentralItem(Closed):
     """An item sealed to the central executor the route named (04-crypto.md section 4.15g)."""
 
     fields: ItemFields
-    content: B64u | None = None
+    content: B64u
     keys: Annotated[list[ItemKey], Field(min_length=1, max_length=1)]
 
 
@@ -438,7 +436,7 @@ async def post_check_route(context: Context, principal: ActiveDevice, body: Rout
 @router.post("/v1/device/central-checks", auth="device", right="device")
 async def post_checks(context: Context, principal: ActiveDevice, body: ChecksRequest) -> dict[str, Any]:
     device, now = device_id(principal), context.clock()
-    items = [item.model_dump(exclude_none=True) for item in body.items]
+    items = [item.model_dump() for item in body.items]
     executor = await _run(
         context,
         lambda connection: transfers.check_request(
@@ -449,7 +447,7 @@ async def post_checks(context: Context, principal: ActiveDevice, body: ChecksReq
     return {}
 
 
-@router.post("/v1/device/central-transfers/answer", auth="device", right="device", max_body=ANSWER_BODY)
+@router.post("/v1/device/central-transfers/answer", auth="device", right="device")
 async def post_transfer_answer(context: Context, principal: ActiveDevice, body: AnswerRequest) -> dict[str, Any]:
     executor, now = device_id(principal), context.clock()
     key = None if body.key is None else body.key.model_dump()

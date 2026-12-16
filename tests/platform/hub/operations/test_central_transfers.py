@@ -17,6 +17,7 @@ from uuid import UUID
 import httpx
 import pytest
 
+from agent_hub import signals
 from agent_hub.central import store, transfers
 from agent_hub.central.transfer import KEEP, RELAY, Relay
 from agent_hub.crypto.encoding import b64u_encode
@@ -204,8 +205,7 @@ def test_the_pre_check_request_reaches_the_executor(scene: Scene, ops: Ops, publ
     operation = new_id()
     scene.route(operation, session)
     published.clear()
-    items = [scene.item(operation, session), scene.item(operation, session, "gitstate", content=None)]
-    items[1].pop("content")  # above the bound: only its key, the content goes over the archive channel
+    items = [scene.item(operation, session), scene.item(operation, session, "gitstate")]
     assert scene.request(operation, session, *items).json() == {}
     assert [str(entry.audience.id) for entry in published.items() if entry.frame == "reconcile"] == [scene.executor.id]
     assert scene.record(operation) == [("came", "params", scene.device.id, scene.executor.id)]
@@ -251,10 +251,10 @@ def test_a_pre_check_request_must_fit_its_route(scene: Scene, ops: Ops) -> None:
     for items in refused:
         response = scene.raw(scene.device, CHECKS, {"operation_id": operation, "items": items})
         assert (response.status_code, response.json()["error"]) == (400, "params_invalid"), items
+    # an item has a content in every form (04-crypto.md section 4.15g): the contract refuses one without
     params = scene.item(operation, session)
     params.pop("content")
-    response = scene.raw(scene.device, CHECKS, {"operation_id": operation, "items": [params]})
-    assert response.json()["error"] == "params_invalid"
+    assert scene.raw(scene.device, CHECKS, {"operation_id": operation, "items": [params]}).status_code == 400
     bad_key = scene.item(operation, session, keys=[{"device": scene.executor.id, "seq": SEQ, "sealed": "B" * 43}])
     response = scene.raw(scene.device, CHECKS, {"operation_id": operation, "items": [bad_key]})
     assert response.json()["error"] == "params_invalid"
@@ -263,6 +263,38 @@ def test_a_pre_check_request_must_fit_its_route(scene: Scene, ops: Ops) -> None:
     # only the device the route named sends it
     other = scene.post(scene.executor, CHECKS, {"operation_id": operation, "items": [scene.item(operation, session)]})
     assert other.status_code == 404
+
+
+def test_the_bound_of_a_value_is_its_encoded_text(scene: Scene, ops: Ops) -> None:
+    """A value of exactly the bound as it travels passes, also with 192 KiB of plaintext; one character more is
+    refused with the reason that names the chunked form."""
+    _task, session = ops.session()
+    operation = new_id()
+    scene.route(operation, session)
+    at_bound = b64u_encode(secrets.token_bytes(transfers.VALUE_CHARS * 3 // 4))
+    assert len(at_bound) == transfers.VALUE_CHARS
+    assert (
+        scene.raw(
+            scene.device,
+            CHECKS,
+            {"operation_id": operation, "items": [scene.item(operation, session, content=at_bound)]},
+        ).status_code
+        == 200
+    )
+    above = b64u_encode(secrets.token_bytes(transfers.VALUE_CHARS * 3 // 4 + 1))
+    response = scene.raw(
+        scene.device, CHECKS, {"operation_id": operation, "items": [scene.item(operation, session, content=above)]}
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == "params_invalid"
+    assert response.json()["detail"] == {"pointers": ["/items/0/content"], "reason": "chunked_form"}
+    scene.answer(operation, "check", sealed=at_bound, sig=b64u(64))
+    assert scene.peek(scene.device, operation, "check")["sealed"] == at_bound
+    response = scene.raw(
+        scene.executor, ANSWER, {"operation_id": operation, "kind": "check", "sealed": above, "sig": b64u(64)}
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == {"pointers": ["/sealed"], "reason": "chunked_form"}
 
 
 def test_the_pre_check_answer_reaches_the_session_device(scene: Scene, ops: Ops, published: MemoryPublisher) -> None:
@@ -323,7 +355,7 @@ def test_an_answer_must_have_its_form(scene: Scene, ops: Ops) -> None:
     refused = [
         ("check", {}),
         ("check", {**scene.sealed(), "key": key}),
-        ("gitstate", {**scene.sealed(), "key": key}),
+        ("gitstate", {"key": key}),  # a large git metadata answer has its seal as well (04-crypto.md 4.15f)
         ("gitstate", {"key": key, "sig": b64u(64)}),
         ("result", {"key": key}),
         ("result_gone", scene.sealed()),
@@ -337,11 +369,13 @@ def test_an_answer_must_have_its_form(scene: Scene, ops: Ops) -> None:
 
 
 def test_bounds_of_a_value() -> None:
-    assert len(transfers._decoded(b64u(64))) == 64
-    assert len(transfers._decoded(b64u(transfers.VALUE_BYTES))) == transfers.VALUE_BYTES
-    for value in ("", b64u(transfers.VALUE_BYTES + 1)):
-        with pytest.raises(HubError, match="params_invalid"):
-            transfers._decoded(value)
+    assert len(transfers._decoded(b64u(64), "/sealed")) == 64
+    with pytest.raises(HubError, match="params_invalid") as empty:
+        transfers._decoded("", "/sealed")
+    assert empty.value.detail == {"pointers": ["/sealed"]}
+    with pytest.raises(HubError, match="params_invalid") as key:
+        transfers._decoded("A" * (transfers.KEY_CHARS + 4), "/key/sealed", transfers.KEY_CHARS)
+    assert key.value.detail == {"pointers": ["/key/sealed"]}  # a key item never takes the chunked form
 
 
 # -- the result -----------------------------------------------------------------------------------------------------
@@ -351,7 +385,8 @@ def test_the_result_and_its_git_metadata_reach_the_session_device(scene: Scene, 
     operation, _session = scene.handed()
     assert scene.peek(scene.device, operation, "result") == {"pending": True}
     assert scene.peek(scene.device, operation, "gitstate") == {"pending": True}
-    gitstate = {"key": {"sealed": b64u(80), "sig": b64u(64)}}  # above the bound: only its key item
+    # above the bound: the seal names the chunked form ({"large": ...}) and the key item travels next to it
+    gitstate = {**scene.sealed(), "key": {"sealed": b64u(80), "sig": b64u(64)}}
     result = {**scene.sealed(), "key": {"sealed": b64u(80), "sig": b64u(64)}}
     assert scene.answer(operation, "gitstate", **gitstate).json() == {}
     assert scene.answer(operation, "result", **result).json() == {}
@@ -364,6 +399,38 @@ def test_the_result_and_its_git_metadata_reach_the_session_device(scene: Scene, 
     scene.take(scene.device, operation, "result")
     assert scene.peek(scene.device, operation, "result") == {"lost": "result_lost"}
     assert scene.peek(scene.device, operation, "gitstate") == {"lost": "gitstate_lost"}
+
+
+def test_the_end_of_an_operation_drops_its_pre_check_but_keeps_its_result(scene: Scene, ops: Ops) -> None:
+    """When the operation reaches a final state (the signal `operation.finished`), the relay drops its pre-check items
+    and answer; the result and the git metadata answer stay for their delivery and re-delivery."""
+    _task, session = ops.session()
+    operation = new_id()
+    scene.route(operation, session)
+    scene.request(operation, session)
+    scene.answer(operation, "check", **scene.sealed())
+    body = ops.request(session, "github.commit", operation=operation, dedupe=f"ended-{operation}")
+    assert ops.register(body).json()["executor_id"] == scene.executor.id
+    result, gitstate = scene.sealed(), scene.sealed()
+    scene.answer(operation, "gitstate", **gitstate)
+    scene.answer(operation, "result", **result)
+    assert RELAY.held() == 4
+    ops.step(operation, "expired", error_code="timeout")
+    assert RELAY.held() == 2
+    assert scene.peek(scene.executor, operation, "params") == {"lost": "params_lost"}
+    assert scene.peek(scene.device, operation, "check") == {"lost": "check_lost"}
+    assert scene.peek(scene.device, operation, "gitstate") == gitstate
+    assert scene.peek(scene.device, operation, "result") == result
+    # an operation that never passed the relay holds nothing to drop
+    signals.emit(
+        "operation.finished",
+        operation_id=UUID(new_id()),
+        session_id=UUID(session),
+        task_id=UUID(new_id()),
+        org_id=UUID(new_id()),
+        state="succeeded",
+    )
+    assert RELAY.held() == 2
 
 
 def test_no_git_metadata_for_an_operation_without_git_state(scene: Scene) -> None:

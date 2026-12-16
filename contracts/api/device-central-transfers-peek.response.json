@@ -23,7 +23,7 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]+$",
           "minLength": 2,
-          "maxLength": 349526
+          "maxLength": 262144
         },
         "sig": {
           "$ref": "../common.json#/$defs/b64u_64"
@@ -35,19 +35,6 @@
       "required": [
         "sealed",
         "sig"
-      ],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "description": "a git metadata answer above 256 KiB: only the key item of its chunked form",
-      "properties": {
-        "key": {
-          "$ref": "device-central-transfers-answer.request.json#/$defs/key_item"
-        }
-      },
-      "required": [
-        "key"
       ],
       "additionalProperties": false
     },

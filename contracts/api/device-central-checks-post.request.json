@@ -67,8 +67,8 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]+$",
           "minLength": 2,
-          "maxLength": 349526,
-          "description": "nonce(12) and AES-256-GCM of the body under the item's data key, at most 256 KiB; absent only for a gitstate item above that bound, whose content goes up over the archive channel (04-crypto.md section 4.15g)"
+          "maxLength": 262144,
+          "description": "nonce(12) and AES-256-GCM of the body under the item's data key, at most 256 KiB as it travels (the encoded text); a gitstate item above that bound seals only its transfer envelope, and its content goes up over the archive channel (04-crypto.md section 4.15g, agent_runner.central.handover)"
         },
         "keys": {
           "type": "array",
@@ -102,6 +102,7 @@
       },
       "required": [
         "fields",
+        "content",
         "keys"
       ],
       "additionalProperties": false
