@@ -52,6 +52,8 @@ AUDIT_ACTIONS = frozenset(
         "read.me.model_credentials",
         "read.device.model_credential",
         "read.platform.central_secrets",
+        "build_rule.put",
+        "read.platform.build_rules",
         "read.device.central_secrets",
         "renewal_handover.put",
         "renewal_handover.confirm",

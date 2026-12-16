@@ -3643,6 +3643,12 @@ judges only the newest of each device, the one with the highest `seq`.
 - Method and path: `POST /v1/platform/central-secrets`
   - Auth, right: root
   - Answer: body `{items}` (1-100 items of 04-crypto.md §4.15e) → `{results: [{id, device, version, result}]}`: `stored`, `kept`, `not_central`, `stale` or `conflict` (below); a bad signature `400 params_invalid`; audit `central_secret.put` `{stored, kept, refused}` when one was stored; hint `reconcile` to every executor that got one
+- Method and path: `GET /v1/platform/build-rules` **(step P4)**
+  - Auth, right: root
+  - Answer: `{rules: [item]}`: the newest version of every build rule as its root-signed item of 04-crypto.md §4.15i, removed rules included, by label (ADR-538 §4c; read resource `platform.build_rules`)
+- Method and path: `POST /v1/platform/build-rules` **(step P4)**
+  - Auth, right: root
+  - Answer: body `{item}` (04-crypto.md §4.15i) → `{id, version, result, reason?}`: `stored`, `kept`, `stale`, `conflict` or `refused` with its reason (below); a bad signature `400 params_invalid`; audit `build_rule.put` `{result, version}` when it was stored
 - Method and path: `GET /v1/device/central-secrets`
   - Auth, right: device:session
   - Answer: `{secrets}`: the items of the newest versions sealed to the asking device, only for a valid central executor that announced `central.secrets` (read resource `device.central_secrets`)
@@ -3786,6 +3792,13 @@ of a stored version and recipient `conflict`; `GET /v1/platform/central-secrets`
 `platform.central_secrets`) lists the newest version of every secret without its ciphertext; `GET
 /v1/device/central-secrets` (read `device.central_secrets`) gives a valid central executor that announced
 `central.secrets` the items of the newest versions sealed to it, any other device none.
+The kinds are `platform_model_key`, `platform_management_key`, `operator_subscription` and, for the image builds of ADR-538 §4c (step P4), `registry_token` and `github_app` (hub migration `20261216102453_central_build_records`); the hub stores and lists them alike and opens none.
+**The build rules** (ADR-538 §4c point 1, step P4): `POST /v1/platform/build-rules` (root) stores one version `{item: {id, version, label, removed, rule, created_at, sig}}` of a build rule signed by the platform root (04-crypto.md §4.15i), in clear in `hub.build_rule`, appended and never changed (E-66).
+It answers `{id, version, result}`: `stored`, `kept` (the same item again), `stale` (below the newest version) or `conflict` (another item of a stored version).
+A rule it does not take is `refused` with `reason`: the content check (`build_branch_production`, `build_tag_reserved`, `vm_size_invalid`, `build_rule_invalid`).
+The checks across the rules refuse with `build_rule_conflict` (the image and tag, the image from another repository, or the branch of the same repository of another rule in force), `label_taken` (a version of another ID ever carried the label: a label belongs to one ID for good), `label_changed` (the version renames its rule) or `task_unknown` (the rule's fixed task does not exist).
+An item the root did not sign is `params_invalid`.
+`GET /v1/platform/build-rules` (root, read `platform.build_rules`) lists the newest version of every rule as its signed item, removed rules (`removed` true, `rule` null) included, by label.
 The hub names `secrets` only
 while such an executor is online (the presence rule of the routing, §8.3) and holds the newest version of both the
 platform key and the management key (metadata of `hub.central_secret`); before the operator imported both, every
