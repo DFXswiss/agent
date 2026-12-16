@@ -24,25 +24,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
-- Partly measured: 5 rows.
-- Not measured: 374 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- Routes: 520 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 20 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside; #1420 adds M9).
-- Routes: 521 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 20 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 9 that held in every measured cell.
-- Partly measured: 5 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 19 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 that held in every measured cell.
-- Partly measured: 7 rows.
-- Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- #1397 adds the two routes `GET` and `POST /v1/platform/build-rules` and three measured rows that held in every measured cell: [M10](#m10), [M11](#m11) and [M12](#m12).
-- Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
-- Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
-- Partly measured: 4 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Routes: 524 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
+- Measured per request: 27 rows - 13 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 14 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside; #1397 adds [M10](#m10), [M11](#m11) and [M12](#m12)).
+- Partly measured: 6 rows.
+- Not measured: 370 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 
 ## Violations
