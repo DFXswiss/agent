@@ -1122,6 +1122,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("told_key", T),  # 20261214182732_auto_merge_finished
         ("ordered", U),  # 20261214182732_auto_merge_finished
         ("reason_detail", J),  # 20261215194512_auto_merge_read_reasons (ADR-1316 P5)
+        ("class_reason", T),  # 20261216021500_auto_merge_class_reason
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided

@@ -2282,7 +2282,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
   `.agent/ci.json`, den Guard, den Treiber),
   wird nie automatisch gemerged.
-  Die Arbeitsweise `auto_merge` ist nie von selbst an; seit dem Entscheid des Owners vom 2026-12-14 merged der Hub aber jeden fertigen Pull Request in `develop` auch ohne sie (Nachtrag unten).
+  Die Arbeitsweise `auto_merge` ist nie von selbst an; seit dem Entscheid des Owners vom 2026-12-14 merged der Hub aber jeden fertigen Pull Request in `develop` auch ohne sie, seit dem 2026-12-15 nur in einer Klasse ohne Wirkung in Produktion (Nachträge unten).
 - **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
   Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor.
   Einschalten kann nur eine
@@ -2292,6 +2292,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „Wie der Task“ ist damit der Normalfall und heisst: der Hub merged, sobald der Pull Request fertig ist.
   „Aus“ bei einem Pull Request ist der ausdrückliche Verzicht einer Person, und der Schalter der Arbeitsgruppe ist der Notstopp.
   Releases, Pull Requests aus Forks und Änderungen geschützter Pfade bleiben bei einer Person.
+- **Nachtrag (Regel des Owners vom 2026-12-15):** „Auto-Merge ist nur für Tests, Funktionen hinter einem deaktivierten PRD-Schalter oder Bugfixes.“
+  Der Hub merged nur einen Pull Request, dessen Stand in einer Klasse ohne Wirkung in Produktion liegt; jeden anderen merged eine Person ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
