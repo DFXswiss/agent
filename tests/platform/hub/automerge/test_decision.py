@@ -77,8 +77,8 @@ PINNED_PROTECTED_PATHS = (
     "contracts/audit/*auto_merge*.json",
     "contracts/enums/auto-merge-reasons.json",
 )
-"""ADR-695 section 4: the built-in protected paths, pinned (the device's matcher proves they cover the gate,
-`tests/platform/runner/github/test_automerge.py`)."""
+"""ADR-695 section 4: the built-in protected paths, pinned (the hub's matcher proves they cover the gate,
+`tests/platform/hub/automerge/test_protected_gate.py`)."""
 
 
 def test_the_built_in_protected_paths_are_pinned() -> None:
