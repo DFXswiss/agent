@@ -523,9 +523,10 @@ _WRITE_ALL = (
     " updated_at = GREATEST(%s, a.updated_at + interval '1 microsecond')"
     " FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::text[], %s::uuid[], %s::timestamptz[], %s::int[], %s::int[],"
     " %s::int[], %s::timestamptz[]) AS k(task_id, category, reason, ref_kind, ref_id, since, seq, subagents_total,"
-    " subagents_active, wait_until) WHERE a.task_id = k.task_id"
+    " subagents_active, wait_until) WHERE a.task_id = k.task_id RETURNING " + ROW_COLUMNS
 )
-"""The changed records of `refresh_all`, in one statement."""
+"""The changed records of `refresh_all`, in one statement that answers them as stored (`ROW_COLUMNS`): no second
+statement reads them back (ADR-1191)."""
 
 
 def refresh_all(
@@ -566,16 +567,13 @@ def refresh_all(
         "subagents_active",
         "wait_until",
     )
-    connection.execute(
+    found = connection.execute(
         _WRITE_ALL,
         (
             now,
             [task_id for task_id, _stored in written],
             *([getattr(stored, name) for _task_id, stored in written] for name in columns),
         ),
-    )
-    found = connection.execute(
-        f"SELECT {ROW_COLUMNS} FROM hub.task_attention a WHERE a.task_id = ANY(%s::uuid[])", (list(changed),)
     ).fetchall()
     records = {cast(UUID, row[0]): attention_json(row) for row in found}
     for task_id, (current, stored, new, read) in changed.items():
