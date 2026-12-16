@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from agent_core.passkey.webauthn import verify_registration
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.auth import approval_passkeys, jobs
 from agent_hub.auth.ceremonies import lock_credential_id
@@ -173,13 +174,11 @@ def test_a_finish_after_the_release_of_its_registration_stores_nothing(
     hub = browser.hub
     started = begin(browser, client, account).json()
     credential = browser.authenticator.create(started["options"])
-    verify = approval_passkeys.verify_registration
-
     def release_meanwhile(**arguments: Any) -> Any:
         # the release runs after the request was authenticated and its ceremony taken, before anything is stored
         hub.clock.advance(24 * 3600)
         assert jobs.release_orphan_registrations(hub.app.state.hub) == 1
-        return verify(**arguments)
+        return verify_registration(**arguments)
 
     monkeypatch.setattr(approval_passkeys, "verify_registration", release_meanwhile)
     refused = finish(client, started, credential)
