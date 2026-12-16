@@ -38,7 +38,7 @@ class _Cursor:
 
 
 def route_starts_pass(context: Any) -> int:
-    """One pass (module docstring); the number of starts stored."""
+    """One pass (module docstring); the number of rows of `hub.prompt_route_start` it really inserted."""
     with context.pool.connection() as connection:
         tasks = [row[0] for row in connection.execute(TASKS_SQL, (_Cursor.last, BATCH)).fetchall()]
     _Cursor.last = tasks[-1] if len(tasks) == BATCH else _FIRST

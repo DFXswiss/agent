@@ -432,7 +432,7 @@ under the task lock, which a follow-up takes after the prompt lock."""
 START_SQL = (
     "INSERT INTO hub.prompt_route_start (session_id, task_id, created_at, seq_mark, sessions_before, recorded_at)"
     " SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::timestamptz[], %s::bigint[], %s::int[], %s::timestamptz[])"
-    " ON CONFLICT DO NOTHING"
+    " ON CONFLICT DO NOTHING RETURNING session_id"
 )
 FOLLOWED_SQL = (
     "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session n ON n.task_id = s.task_id AND n.depth = 0"
@@ -492,14 +492,15 @@ def _free(connection: Connection, task_ids: Sequence[UUID]) -> list[UUID]:
 
 
 def record_starts(connection: Connection, task_ids: Sequence[UUID | str], now: datetime) -> int:
-    """Store every new start of the routing of the tasks (module docstring, "Starts"), the number stored.
+    """Store every new start of the routing of the tasks (module docstring, "Starts"); the number of rows really
+    inserted (a row with the same start and fingerprint that exists already, `ON CONFLICT DO NOTHING`, counts not).
 
     A task whose prompt lock a follow-up holds is skipped (its prompt would make the start unusable at once; the job or
     the next end stores it later). For the others, first their fingerprint (`MARKS_SQL`), then the routing from their
     newest start that is still one: a main session is stored as a start when every main session from that start up to
     its predecessor has ended (`stopped`/`failed`, check 3), its predecessor hands it nothing (`hands_on`), and it was
     among the main sessions of the fingerprint, with that fingerprint (`seq_mark`, `sessions_before`: its position
-    there). A start recorded again with the same fingerprint changes nothing."""
+    there). A start recorded again with the same fingerprint changes nothing and is not counted."""
     tasks = _free(connection, [UUID(str(task)) for task in task_ids])
     if not tasks:
         return 0
@@ -521,8 +522,8 @@ def record_starts(connection: Connection, task_ids: Sequence[UUID | str], now: d
     if not new:
         return 0
     columns = list(zip(*new, strict=True))
-    connection.execute(START_SQL, (*[list(column) for column in columns], [now] * len(new)))
-    return len(new)
+    inserted = connection.execute(START_SQL, (*[list(column) for column in columns], [now] * len(new))).fetchall()
+    return len(inserted)
 
 
 def record_starts_after_end(connection: Connection, task_id: UUID | str, session_id: UUID | str, now: datetime) -> None:

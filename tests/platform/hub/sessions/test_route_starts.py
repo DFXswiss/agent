@@ -593,6 +593,29 @@ def test_no_start_after_a_main_session_that_has_not_ended(migrated_db: HubDataba
     assert [item.event_id for item in _routed_alike(migrated_db, scene, newest).pending] == [str(prompt)]
 
 
+def test_a_start_found_again_with_the_same_fingerprint_is_not_counted(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`record_starts` (and so `route_starts_pass`) counts the rows it really inserted: a start it finds again with the
+    same fingerprint is skipped by `ON CONFLICT DO NOTHING` and not counted (here the routing is made to start before
+    the stored start again, so it finds that start once more)."""
+    scene = _scene(migrated_db, pending=False)
+    created = scene.at + timedelta(minutes=5)
+    with migrated_db.connect(migrated_db.writer_role) as hub:
+        _successor(hub, scene, created, None)
+        assert prompts.record_starts(hub, [scene.task], created) == 1
+        hub.commit()
+        monkeypatch.setattr(
+            prompts,
+            "STARTS_OF_TASKS_SQL",
+            "SELECT w.task_id, NULL::timestamptz, NULL::uuid FROM unnest(%s::uuid[]) AS w(task_id)",
+        )
+        assert prompts.record_starts(hub, [scene.task], created) == 0
+        hub.commit()
+        found = hub.execute("SELECT count(*) FROM hub.prompt_route_start WHERE task_id = %s", (scene.task,)).fetchone()
+    assert found == (1,)
+
+
 def test_a_start_whose_prompt_lock_is_held_is_stored_later(migrated_db: HubDatabase) -> None:
     """A follow-up of another transaction holds the task's prompt lock: `record_starts` skips the task without waiting
     for it; once the lock is free (the follow-up rolled back) the next record stores the start."""
