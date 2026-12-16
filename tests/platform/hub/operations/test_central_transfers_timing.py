@@ -207,7 +207,8 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
         plan(ops, device_state.TRANSFERS, UUID(scene.device.id), since, device_state.PAGE),
         plan(ops, channel.NEWEST, UUID(executors[0].id)),
     ):
-        assert "Seq Scan on central_transfer" not in text and "Seq Scan on central_channel" not in text, text
+        assert "Seq Scan on central_transfer" not in text, text
+        assert "Seq Scan on central_channel" not in text, text
     scene.executor = executors[0]  # the one the routing names
     assert ops.desk.rows("SELECT count(*) >= %s FROM hub.membership_entry", MEMBERSHIP_ENTRIES) == [(True,)]
     assert ops.desk.rows("SELECT count(*) >= %s FROM hub.device WHERE kind = 'platform'", DEVICES) == [(True,)]

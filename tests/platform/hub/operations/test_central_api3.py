@@ -61,7 +61,7 @@ def without_at(entries: list[Json]) -> list[Json]:
     return [{key: value for key, value in entry.items() if key != "at"} for entry in entries]
 
 
-# -- the outbox item central_channel ------------------------------------------------------------------------------------
+# -- the outbox item central_channel -----------------------------------------------------------------------------------
 
 
 def test_only_a_valid_central_executor_reports_its_archive_channel(scene: Scene, ops: Ops) -> None:
@@ -101,6 +101,21 @@ def test_an_address_out_of_form_is_refused(scene: Scene, ops: Ops) -> None:
             ("rejected", "request_invalid")
         ], url
     assert channels(scene) == []
+
+
+def test_a_refused_relay_key_is_acknowledged_rejected(scene: Scene, ops: Ops) -> None:
+    """The audit detail of `outbox.rejected` names every item kind: a refused `relay_key` (here for a session the
+    pushing device does not run) is acknowledged `rejected` with its audit row, never `503`, so the outbox goes on."""
+    session = scene.session()  # it runs on scene.device, not on the executor
+    seq = ops.outbox.position(scene.executor) + 1
+    body = {"session_id": session, "boot_key": b64u_encode(bytes(32)), "at": ops.outbox.now(-0.01)}
+    response = ops.outbox.push(outbox_item(seq, "relay_key", body), device=scene.executor)
+    assert response.status_code == 200, response.text
+    assert [(row["status"], row.get("error")) for row in response.json()["results"]] == [("rejected", "forbidden")]
+    assert ops.desk.rows("SELECT count(*) FROM hub.relay_key") == [(0,)]
+    assert [(row["item_kind"], row["origin_seq"], row["code"]) for row in ops.outbox.rejected_audit()] == [
+        ("relay_key", seq, "forbidden")
+    ]
 
 
 # -- operations of api 3 -----------------------------------------------------------------------------------------------

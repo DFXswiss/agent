@@ -2305,6 +2305,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "access_refused",
                         "job_memory",
                         "orchestrator_claim",
+                        "relay_key",
+                        "central_channel",
                     ],
                 }
             ],

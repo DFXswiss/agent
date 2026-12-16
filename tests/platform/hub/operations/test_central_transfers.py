@@ -130,7 +130,9 @@ class Scene:
         boot_sig = sign_boot(signer, boot_key=boot_key, operation_id=operation, session_id=session)
         return {"handover": True, "boot_key": boot_key, "boot_sig": boot_sig}
 
-    def registration(self, session: str, operation: str, op_type: str = "github.commit", *, handed: bool = True) -> Json:
+    def registration(
+        self, session: str, operation: str, op_type: str = "github.commit", *, handed: bool = True
+    ) -> Json:
         """The body of the registration of the session's device, with the hand-over unless `handed` is False."""
         body = self.ops.request(session, op_type, operation=operation, dedupe=f"handed-{operation}", device=self.device)
         return {**body, **(self.handover(session, operation) if handed else {})}
