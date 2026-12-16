@@ -5613,6 +5613,11 @@ Until the execution of a handed-over operation follows, it answers every pre-che
   They are coordination and run on the hub by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9; ADR-538 §4b points 6 and 7); this section gives the runner no part in them.
   Until those packages are built, the runner reports outcomes and runs the keeper of §12.1 as today; who writes the keeper's merge commit is ADR-1316 D-4, and only if it is the central executor does the runner carry the keeper's sealed export and import over the archive channel.
 
+The session device's side of the points above is built in `agent_runner.central.session` (part 4 of P4) and not wired yet, since nothing calls it.
+It covers the route with the device's own check of the named executor at its `seq`, the hand-over of its key, the guest's `params` item with the runner's `gitstate` item and the pre-check answer.
+It also gives the fields of a registration with `handover`, and delivers the git metadata answer and the result through the guest, with `redeliver` and `gone` as above.
+Until the wiring follows (the registration at the hub, `central.transfers`, the guest's export with the checks of step 3 on its metadata, the writing of the held git metadata into the store), §12 holds for every session; a value in the chunked form waits for the archive channel.
+
 ## 13. Subagents (ADR-088, ADR-038)
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of

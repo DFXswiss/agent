@@ -4903,6 +4903,9 @@ covers that.
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P2): a runner device seals and sends a pending renewal and carries out the hub's answer; nothing is chosen
 - Module: `src/agent_runner/central/role.py`
   - Items: none - reads the hub's flag and the root-signed central certificates, which it checks against the verified platform log and the device's own keys (a cryptographic check, ADR-820 section 3 item 3); whether this installation is a central executor follows from that check alone, with no setting of its own
+- Module: `src/agent_runner/central/session.py`
+  - Items: none - the session device's part of the operation protocol (ADR-538 section 4b, step P4 part 4): it carries values between the guest and the hub's transfer relay and takes the routed executor only when its own certificate check confirms it (ADR-820 section 3 item 3)
+  - It waits, asks again or ends exactly as the hub's answer says (`pending`, `lost`, `gone`); no time of its own, nothing is chosen
 - Module: `src/agent_runner/cfpages/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/cfpages/access.py`

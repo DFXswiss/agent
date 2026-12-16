@@ -114,6 +114,11 @@
     "agent_runner.central.renewals": {
       "/v1/device/renewal-handovers": "credential"
     },
+    "agent_runner.central.session": {
+      "/v1/device/central-checks": "credential",
+      "/v1/device/central-checks/route": "credential",
+      "/v1/device/central-transfers/redeliver": "credential"
+    },
     "agent_runner.central_models.records": {
       "/v1/device/model-credentials/{}/{}": "credential"
     },
