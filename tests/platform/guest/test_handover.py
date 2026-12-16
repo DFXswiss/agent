@@ -136,6 +136,43 @@ UNENCODABLE = (b'{"a":1,"a":2}', b'{"a":1e400}', b'{"a":"\\ud800"}')
 a lone surrogate."""
 
 
+def nested(depth: int) -> bytes:
+    """A body JSON whose deepest value lies ``depth`` levels below the root."""
+    return b'{"a":' * depth + b"1" + b"}" * depth
+
+
+def test_the_parser_allows_the_depth_of_the_runner_and_the_web() -> None:
+    """#1367: the root is depth 0, a value at ``MAX_DEPTH`` (64) is taken, one deeper is ``Invalid`` - on every Python
+    version, also 3.14, whose decoder parses 50000 levels without a ``RecursionError``."""
+    assert handover.MAX_DEPTH == 64
+    assert handover.parse(nested(64), "/p") == json.loads(nested(64))
+    assert handover.parse(b"[" * 65 + b"]" * 65, "/p") is not None  # an empty container at depth 64
+    for raw_json in (nested(65), b"[" * 66 + b"]" * 66, b"[" * 50_000 + b"1" + b"]" * 50_000):
+        with pytest.raises(handover.Invalid) as error:
+            handover.parse(raw_json, "/p")
+        assert error.value.pointer == "/p"
+    assert handover.within_depth([[]])
+    assert not handover.within_depth(json.loads(nested(65)))
+
+
+def test_an_item_is_sealed_only_with_a_body_the_executor_parses() -> None:
+    """``seal_item`` refuses a body deeper than ``MAX_DEPTH`` before it seals it (``Invalid`` at ``/params``); a body
+    at the limit opens at the runner's ``open_item``."""
+    identity = executor_identity()
+    executor = guest_executor(identity, "web.request")
+    at_limit: Json = {"params": json.loads(nested(63))}
+    item = handover.seal_item(executor, OP, SID, at_limit)
+    named = {"operation_id": OP, "session_id": SID, "executor": EXECUTOR}
+    assert runner.open_item(identity.kem, item, seq=7, **named) == ("params", at_limit)
+    deep: Any = 1
+    for _ in range(50_000):
+        deep = [deep]
+    for body in ({"params": json.loads(nested(64))}, {"params": deep}):
+        with pytest.raises(handover.Invalid) as error:
+            handover.seal_item(executor, OP, SID, body)
+        assert error.value.pointer == "/params"
+
+
 def test_an_item_is_bounded_by_its_encoded_content() -> None:
     identity = executor_identity()
     executor = guest_executor(identity)
