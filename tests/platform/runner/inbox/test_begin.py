@@ -270,6 +270,39 @@ def test_a_begin_that_does_not_reach_the_position_moves_nothing(rig: Rig, monkey
     asyncio.run(body())
 
 
+def test_more_without_a_new_event_is_no_end(rig: Rig) -> None:
+    """An answer with `more` that brings no new event of the scope is out of contract: the begin fails and moves
+    nothing (the state events below the position are never skipped), and a fetch raises `FetchFailed`."""
+
+    async def body() -> None:
+        world, spec, head = history(5)
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            original = env.hub.route
+            stalled = [True]
+
+            def route(method: str, target: str, body: Any) -> Any:
+                if stalled[0] and target.startswith(f"/v1/device/pull?cursor={wg}:"):
+                    heads = {"heads": {wg: head}} if "heads=true" in target else {}
+                    return 200, {"events": [], "more": True, **heads}
+                return original(method, target, body)
+
+            env.hub.route = route  # type: ignore[method-assign]
+            inbox, recorder = await begun(env)
+            assert recorder.seen == []
+            assert await cursors(env) == {spec.org: 1}
+            assert await start_rows(env) == {}
+            assert f"runner.inbox begin_failed scope={wg} error=BeginUnfinished" in env.log()
+            stalled[0] = False
+            await inbox.pull_all()
+            assert await cursors(env) == {wg: head, spec.org: 1}
+            stalled[0] = True
+            with pytest.raises(FetchFailed, match="no_progress"):
+                await inbox.fetch(wg, ("prompt",), after=3, upto=4, limit=1)
+
+    asyncio.run(body())
+
+
 def test_a_fetch_follows_its_pages_up_to_the_ceiling(rig: Rig) -> None:
     """A fetch over several pages, with an answer that holds what was not asked and an event beyond the ceiling."""
 

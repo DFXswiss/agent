@@ -337,8 +337,10 @@ class Inbox:
                     break
                 position, moved = item.scope_seq, True
                 handled += await self._take(run, conn, item, org=org, scope=WG, refreshed=refreshed)
-            if not more or not moved or position >= head:  # reached the position: nothing more to ask
+            if not more or position >= head:  # reached the position: nothing more to ask
                 break
+            if not moved:  # `more` without a new event of the scope: out of contract, never taken as the end
+                raise BeginUnfinished("no_progress")
         else:
             raise BeginUnfinished(f"rounds={MAX_ROUNDS}")  # never a cursor over state events it did not take
         assert head is not None
@@ -399,33 +401,49 @@ class Inbox:
                 raise FetchFailed("scope_not_pulled")
             org, scope = scopes[scope_id]
             run = Run(context=self.context, sync=sync, book=book)
-            position, handled, refreshed = after, 0, [False]
             query = f"&kinds={','.join(sorted(kinds))}&limit={limit}{filters}"
             try:
-                for _ in range(MAX_ROUNDS):
-                    items, more = parse_page(
-                        await sync.client.request("GET", f"{TARGET}?cursor={scope_id}:{position}{query}")
-                    )
-                    moved = False
-                    for item in items:
-                        if item.scope_id != scope_id or item.scope_seq <= position:
-                            continue
-                        if item.scope_seq > ceiling:
-                            more = False
-                            break
-                        position, moved = item.scope_seq, True
-                        handled += await self._take(run, conn, item, org=org, scope=scope, refreshed=refreshed)
-                    if not more or not moved or position >= ceiling:  # reached the ceiling: nothing more to ask
-                        break
-                else:
-                    raise FetchFailed(f"unfinished rounds={MAX_ROUNDS}")  # never a part for the whole
+                return await self._pages(run, conn, scope_id, query, org=org, scope=scope, after=after, ceiling=ceiling)
             except FetchFailed:
                 raise
             except (_Held, _Stopped) as waits:
                 raise FetchFailed("key_or_log_waiting" if isinstance(waits, _Held) else "org_stopped") from None
             except Exception as failed:  # the hub, an answer out of contract, a consumer: the named read failed
                 raise FetchFailed(describe(failed)) from None
-            return handled
+
+    async def _pages(
+        self,
+        run: Run,
+        conn: AsyncConnection[Any],
+        scope_id: str,
+        query: str,
+        *,
+        org: str,
+        scope: str,
+        after: int,
+        ceiling: int,
+    ) -> int:
+        """The pages of a `fetch` after `after` up to `ceiling`; the number handled now. `FetchFailed` for an answer
+        that does not move or pages beyond `MAX_ROUNDS`: never a part for the whole."""
+        position, handled, refreshed = after, 0, [False]
+        for _ in range(MAX_ROUNDS):
+            items, more = parse_page(
+                await run.sync.client.request("GET", f"{TARGET}?cursor={scope_id}:{position}{query}")
+            )
+            moved = False
+            for item in items:
+                if item.scope_id != scope_id or item.scope_seq <= position:
+                    continue
+                if item.scope_seq > ceiling:
+                    more = False
+                    break
+                position, moved = item.scope_seq, True
+                handled += await self._take(run, conn, item, org=org, scope=scope, refreshed=refreshed)
+            if not more or position >= ceiling:  # reached the ceiling: nothing more to ask
+                return handled
+            if not moved:  # `more` without a new event of the scope: out of contract
+                raise FetchFailed("no_progress")
+        raise FetchFailed(f"unfinished rounds={MAX_ROUNDS}")
 
     async def _commit(
         self,

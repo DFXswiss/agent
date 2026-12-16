@@ -73,7 +73,8 @@ import psycopg
 from agent_hub.device.access import DeviceView, OrgView
 from agent_hub.errors import HubError
 from agent_hub.events import watched
-from agent_hub.events.read import PAGE_BYTES, EventPage, first_older_seq, first_seq, head, read_events
+from agent_hub.events.read import PAGE_BYTES, EventPage, first_older_seq, first_seq, read_events
+from agent_hub.events.read import heads as read_heads
 from agent_hub.events.store import served
 from agent_hub.log.events import KIND_RULES
 from agent_hub.log.state import ORG
@@ -285,8 +286,9 @@ def pull_page(
             drained.append(str(cursor.scope_id))
         more = more or page.next_after is not None
     answer: dict[str, Any] = {"events": events, "more": more}
-    if heads:
-        answer["heads"] = {str(cursor.scope_id): head(connection, cursor.scope_id) for cursor, _scope in scoped}
+    if heads:  # one statement for every requested scope
+        found = read_heads(connection, [cursor.scope_id for cursor, _scope in scoped])
+        answer["heads"] = {str(scope_id): seq for scope_id, seq in found.items()}
     return PullPage(answer, tuple(drained))
 
 
