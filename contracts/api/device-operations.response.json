@@ -259,6 +259,20 @@
             "refused"
           ],
           "additionalProperties": false
+        },
+        "runner_outdated": {
+          "type": "object",
+          "description": "a refusal with the code runner_outdated, only to a device whose runner announced code.runner_outdated, also on a repetition: the registration field the hub needs and the device's runner does not send (contracts/changes/RUNNER-OUTDATED.md)",
+          "properties": {
+            "needs": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          "required": [
+            "needs"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
