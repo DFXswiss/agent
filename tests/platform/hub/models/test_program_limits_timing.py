@@ -3,6 +3,7 @@ pinned to the second agent program (`limits.ACCESS_KEY`, `limits.LIMIT_KEY`: a s
 the grace read of a family's own record (`limits._RENEWED`) and the limit reads of the second program's own step
 (`access.program_step`) answer within 100 ms each at a volume like production's - many sessions of many owners, most
 of them ended, a long log of decisions and limits, and many stored records - and so do a whole decision of a pinned
+session, the device's outbox (`POST /v1/device/outbox`) with an observation, a success and a runner's refusal of that
 session, the decision after a stored record of the second program (`occasions.credential_stored`) and a reading of
 the owners' own subscriptions under the family's key (`occasions.unserved`). The reads of the live sessions' orders
 start from the partial index `session_live` and never scan `hub.session`."""
@@ -23,7 +24,7 @@ from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
-from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
+from tests.platform.hub.models.test_program_limits import FAMILY, _now, _observe, _pinned, _record, _refuse, _wait
 
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
@@ -186,6 +187,11 @@ def _slowest(call: Callable[[], object]) -> float:
     return slowest
 
 
+def _ok(result: Any) -> None:
+    """The hub took the outbox item."""
+    assert result == ("ok", None), result
+
+
 def _nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
     """`node` of a JSON plan and every node below it (sub-plans and init-plans included)."""
     yield node
@@ -284,6 +290,17 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
             "access.program_step": _slowest(lambda: access.program_step(connection, facts)),
         }
     figures["access.decide (pinned session)"] = _slowest(lambda: _decide(keys, codex, now, again=True))
+    # the device's outbox (`POST /v1/device/outbox`, an open call of ADR-1191 section 5) with the items whose handlers
+    # read the orders and limits this change touches (`agent_hub.models.outbox`: `limits.ordered`, `observe`,
+    # `success`, `refuse`), each through the hub's application from the request to the last byte, past the grace of
+    # the session's order
+    _wait(keys, 120)
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    figures["POST /v1/device/outbox (access_observation)"] = _slowest(lambda: _ok(_observe(keys, codex, "429")))
+    figures["POST /v1/device/outbox (usage success)"] = _slowest(
+        lambda: _ok(keys.bill.meter.usage(codex, keys.device, output_tokens=7))
+    )
+    figures["POST /v1/device/outbox (access_refused)"] = _slowest(lambda: _ok(_refuse(keys, codex)))
     # the routes that store the second program's own subscription (`PUT /v1/me/credentials/{kind}`,
     # `PUT /v1/device/credentials/{owner}/{kind}`) decide again after their commit (`occasions.credential_stored`),
     # which ends the blocks of the family's key (`limits.renewed`): each call finds one to end
@@ -305,5 +322,6 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
         figures["occasions.unserved (own:<family>:<owner>)"] = _slowest(
             lambda: occasions.unserved(connection, read, keys.hub.config)
         )
-    print("\n".join(f"E-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
+    # one line per timed call, each at the start of a line (pytest's progress may stand before the first print)
+    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures

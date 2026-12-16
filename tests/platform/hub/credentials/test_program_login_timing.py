@@ -4,7 +4,9 @@ its device check (`store._program_login_device`, `409 peer_outdated` and stored)
 `GET /v1/device/credentials/{owner}/{kind}` of the second program's record (with the switch `multi_agent` on, and off,
 where it answers `404` and clears the notice) and the client's choice of a device for that login
 (`GET /v1/me/devices?purpose=program_login`) - over many device requests, stored records and change notices of other
-users. Each route is measured through the hub's application, from the request to the last byte of its answer."""
+users - and so do the two routes that store the second program's subscription, each ending a block of the family's
+key, over the limits as well. Each route is measured through the hub's application, from the request to the last byte
+of its answer."""
 
 from __future__ import annotations
 
@@ -15,17 +17,20 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.models import limits, occasions
 from agent_hub.requests import store
 from tests.platform.hub.conftest import switched_off
-from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import (
     LOGIN_BODY,
     NO_CONTRACT,
     PROGRAM_LOGIN,
+    _device_put,
     _request,
     program_device,
 )
-from tests.platform.hub.models.test_program_limits_timing import clone
+from tests.platform.hub.models.test_program_limits_timing import _HISTORY, _LIMITS, LIMITS, OWNERS, clone
+from tests.platform.hub.orgs.support import Actor, new_id
 
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
@@ -88,6 +93,43 @@ def _status(response: Any, status: int) -> None:
     assert response.status_code == status, response.text
 
 
+def _report(figures: dict[str, float]) -> None:
+    """One `E-87` line per timed call, each at the start of a line (pytest's progress may stand before the first)."""
+    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
+
+
+KIND = "openai_subscription"
+FAMILY = occasions.PROGRAM_SUBSCRIPTIONS[KIND]
+_BLOCK = (
+    "INSERT INTO hub.access_limit (id, access_key, kind, at, until, ended_at, org_id, session_id, device_id,"
+    " created_at) VALUES (gen_random_uuid(), %s, 'blocked', %s, NULL, NULL, %s, gen_random_uuid(), %s, %s)"
+)
+_OPEN = "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL"
+
+
+def _limits(desk: Desk, owner: psycopg.Connection[Any], writer: Actor) -> None:
+    """The limits ever kept (`LIMITS` of other owners, as the timing test of the limit statements loads them) and the
+    writer's own history under the family's key."""
+    values = {"now": desk.hub.clock(), "org": new_id(), "device": desk.scene.device.id, "owners": OWNERS}
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_LIMITS, {**values, "count": LIMITS})
+        connection.execute(_HISTORY, {**values, "keys": [limits.own_key(writer.id, FAMILY)]})
+    owner.execute("ANALYZE hub.access_limit")
+
+
+def _blocks(desk: Desk, key: str) -> int:
+    [(count,)] = desk.world.rows(_OPEN, key)
+    return int(count)
+
+
+def _block(desk: Desk, key: str) -> None:
+    """An open block of `key`, the one before it ended by the previous write."""
+    assert _blocks(desk, key) == 0
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_BLOCK, (key, now, new_id(), desk.scene.device.id, now))
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_login_and_record_answer_within_100_ms_at_production_volume(
@@ -121,7 +163,56 @@ def test_the_second_programs_login_and_record_answer_within_100_ms_at_production
     figures["GET /v1/me/devices?purpose=program_login"] = _slowest(
         lambda: _status(writer.browser.get(DEVICES, params={"purpose": "program_login"}), 200)
     )
-    print("\n".join(f"E-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
+    _report(figures)
+    assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_routes_that_store_the_second_programs_subscription_answer_within_100_ms_at_production_volume(
+    desk: Desk, owner: psycopg.Connection[Any]
+) -> None:
+    """The owner's `PUT /v1/me/credentials/openai_subscription` and the device's
+    `PUT /v1/device/credentials/{owner}/openai_subscription` while it answers the owner's `program.login`, each through
+    the hub's application from the request to the last byte: every call stores the next version of the record, and the
+    decision after its commit (`occasions.credential_stored`) ends the open block of the family's own key that was made
+    before the call, outside the measure - over the requests, records and notices of the other cases and the limits
+    the timing test of the limit statements loads."""
+    writer, device = desk.scene.writer, desk.scene.device
+    first = desk.record(writer, KIND, body=PROGRAM_LOGIN)
+    assert desk.put(writer, first, 0).status_code == 200
+    _estate(desk, owner, _request(desk, writer, device))
+    _limits(desk, owner, writer)
+    program_device(desk, device)
+    request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
+    key, client = limits.own_key(writer.id, FAMILY), desk.client(device)
+    stored = [1]  # the version of the record the hub holds
+
+    def next_version(author: Actor) -> Json:
+        _block(desk, key)
+        return desk.record(
+            writer, KIND, author=author, version=stored[0] + 1, record_id=first["header"]["id"], body=PROGRAM_LOGIN
+        )
+
+    def by_owner(record: Json) -> None:
+        _status(desk.put(writer, record, stored[0]), 200)
+        stored[0] += 1
+
+    def by_device(record: Json) -> None:
+        _status(_device_put(client, writer, record, stored[0], request_id), 200)
+        stored[0] += 1
+
+    figures = {
+        "PUT /v1/me/credentials/openai_subscription (a block ended)": _slowest_sent(
+            lambda: next_version(writer), by_owner
+        ),
+        "PUT /v1/device/credentials/{owner}/openai_subscription (a block ended)": _slowest_sent(
+            lambda: next_version(device), by_device
+        ),
+    }
+    assert _blocks(desk, key) == 0
+    assert stored == [1 + 2 * TRIES]
+    _report(figures)
     assert all(seconds < BOUND for seconds in figures.values()), figures
 
 
@@ -137,5 +228,5 @@ def test_with_multi_agent_off_the_read_of_a_second_program_kind_answers_within_1
     client = desk.client(device)
     path = f"/v1/device/credentials/{writer.id}/openai_subscription"
     slowest = _slowest(lambda: _status(client.get(path, extensions=NO_CONTRACT), 404))
-    print(f"E-87 GET /v1/device/credentials/{{owner}}/openai_subscription (switch off, 404): {slowest * 1000:.1f} ms")
+    _report({"GET /v1/device/credentials/{owner}/openai_subscription (switch off, 404)": slowest})
     assert slowest < BOUND
