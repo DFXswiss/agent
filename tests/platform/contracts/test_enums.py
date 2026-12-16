@@ -287,6 +287,8 @@ ADR1027_CREDENTIALS_AUDIT = "central_credential.put central_credential.remove"
 ADR538_P3_AUDIT = (
     "relay_grant.put central_secret.put"  # ADR-538 sections 3a and 5 (contracts/changes/ADR-538-P3-relay.md)
 )
+# ADR-538 section 4c (contracts/changes/ADR-538-P4-Q3-central-builds.md): a central image build took a new state
+ADR538_BUILDS_AUDIT = "central_build.state central_build.read"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task

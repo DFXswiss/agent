@@ -12,6 +12,8 @@ revocation when a chooser loses `wg:write` (`modes.signals`). A test holds this 
 - `switch_off`: a mode that is not on is answered unchanged; otherwise the row becomes `off` with the reason and
   `task.mode_off` is audited. The driver state stays with the row (a later `on` starts the driver afresh: it is
   cleared then).
+- `keep_hub_driver`: the driver state of a mode the hub runs itself (ADR-1417), written by its hub job; it never
+  switches a mode on or off.
 - `active(connection, task_id)`: the modes that are on, in the API form (`common.json#/$defs/task_mode`), by name.
 - `devices_of(connection, task_id)`: the devices of the task's live sessions, which get `reconcile {}` after a change.
 """
@@ -31,7 +33,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.modes.catalog import Mode
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit
 
 Connection = psycopg.Connection[Any]
 ON, OFF = "on", "off"
@@ -195,7 +197,9 @@ def store_driver(
 ) -> bool:
     """Keep the driver state a device reported while the mode is on; whether the mode is on. A report older than the
     stored one changes nothing; a new step name is audited (`task.mode_driver`), a report within the same step only
-    stored (the drivers' operations carry their own audit, ADR-098 section 4)."""
+    stored (the drivers' operations carry their own audit, ADR-098 section 4). Its only caller, the device route, takes
+    no report of a mode without a device driver (`catalog.driven`, ADR-1417), so no device ever overwrites what the
+    hub decided (rule E-76)."""
     row = connection.execute(
         "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'on' FOR UPDATE",
         (task.id, name),
@@ -217,6 +221,29 @@ def store_driver(
         connection, Actor("device", device), "task.mode_driver", task, now, detail={"mode": name, "step": state["step"]}
     )
     return True
+
+
+def keep_hub_driver(
+    connection: Connection,
+    task: TaskRow,
+    name: str,
+    state: dict[str, Any],
+    *,
+    now: datetime,
+    audited: bool,
+    device: UUID | None = None,
+) -> None:
+    """Keep the driver state of a mode the hub runs itself (ADR-1417 section 2: `coordinator`) on the mode's row, which
+    the caller holds `FOR UPDATE` while the mode is on. `audited`: the change is audited `task.mode_driver` with the
+    state's step - a new step by the hub, as a device's new step is (`store_driver`), or a device's report of a job it
+    handed (`device`) by that device."""
+    connection.execute(
+        "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s AND mode = %s", (Jsonb(state), task.id, name)
+    )
+    if audited:
+        actor = HUB if device is None else Actor("device", device)
+        detail = {"mode": name, "step": state["step"]}
+        audit(connection, actor, "task.mode_driver", task, now, detail=detail, device_id=device)
 
 
 def devices_of(connection: Connection, task_id: UUID) -> list[UUID]:

@@ -1,0 +1,6 @@
+{
+  "summary": "get_task takes the optional inputs ci, ci_check and ci_before and then answers ci, one page of the task's ci.check events with the masked failure tail of a red check; the runner adds ci only for a call that named one of these inputs, which a guest without this change cannot send.",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

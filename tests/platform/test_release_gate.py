@@ -440,16 +440,45 @@ def test_no_open_release_pull_request_posts_nothing_and_ends_green(tmp_path: Pat
         release_pull(base={"ref": "develop"}),
         release_pull(base={"ref": "Main"}),
         release_pull(state="closed"),
+        release_pull(state="closed", merged=False),
+        release_pull(state="closed", merged=True, base={"ref": "develop"}),
+        release_pull(state="closed", merged="true"),
         release_pull(base={}),
     ],
 )
 def test_a_pull_request_that_is_not_open_into_main_gets_no_status(tmp_path: Path, pull: dict[str, Any]) -> None:
     """The lookup keeps only open pull requests into main (also when the API ignored the filter); the required run of
-    such a pull request judges nothing and ends red."""
+    such a pull request judges nothing and ends red - also one closed without merge or merged into another base."""
     assert run_release_gate(tmp_path, pulls=[pull], unfiltered_pulls=True).statuses == []
     run = run_release_gate(tmp_path / "pr", pulls=[pull], event="pull_request", expect="red")
     assert run.statuses == []
     assert "pull request 7 is not open into main; nothing judged" in run.output
+
+
+@pytest.mark.parametrize("event_head", [HEAD, OLDER])
+def test_the_required_run_of_a_release_pull_request_already_merged_into_main_ends_green(
+    tmp_path: Path, event_head: str
+) -> None:
+    """A `pull_request` run that raced the merge (observed on DFXswiss/agent#1335, run 49761436491) finds the release
+    pull request merged into main: the merge cannot be undone, so it judges nothing, posts nothing and ends green,
+    even when failing suites or no records would have made an open release pull request red."""
+    runs, jobs = green_runs()
+    runs["test.yml"][-1]["conclusion"] = "failure"
+    pull = release_pull(state="closed", merged=True)
+    run = run_release_gate(
+        tmp_path,
+        pulls=[pull],
+        runs=runs,
+        jobs=jobs,
+        comments=[],
+        event="pull_request",
+        event_head=event_head,
+        expect="green",
+    )
+    assert run.statuses == []
+    assert run.cancels == []
+    assert "pull request 7 is already merged into main; nothing judged" in run.output
+    assert not [call for call in run.calls if "/actions/" in call[1] or "/issues/" in call[1]]
 
 
 @pytest.mark.parametrize(
@@ -1268,6 +1297,16 @@ MUTATIONS = (
     ("no-moved-head-check", 'if pull["head"]["sha"] != event_head:', "if False:"),
     ("any-base", 'and (pull.get("base") or {}).get("ref") == "main"', ""),
     ("any-head-branch", 'if pull["head"].get("ref") != "staging" or', "if False and"),
+    (
+        "merged-any-base",
+        'if (pull.get("base") or {}).get("ref") == "main" and pull.get("merged") is True:',
+        'if pull.get("merged") is True:',
+    ),
+    (
+        "closed-counts-as-merged",
+        'if (pull.get("base") or {}).get("ref") == "main" and pull.get("merged") is True:',
+        'if (pull.get("base") or {}).get("ref") == "main" and pull.get("state") != "open":',
+    ),
 )
 
 
@@ -1590,6 +1629,20 @@ def head_from_fork(tmp_path: Path, script: str) -> bool:
     return _gate(tmp_path, script, pulls=pulls, unfiltered_pulls=True).final() == "failure"
 
 
+@scenario
+def merged_into_develop(tmp_path: Path, script: str) -> bool:
+    pulls = [release_pull(state="closed", merged=True, base={"ref": "develop"})]
+    run = _gate(tmp_path, script, pulls=pulls, event="pull_request", expect="red")
+    return "pull request 7 is not open into main; nothing judged" in run.output
+
+
+@scenario
+def closed_without_merge(tmp_path: Path, script: str) -> bool:
+    pulls = [release_pull(state="closed", merged=False)]
+    run = _gate(tmp_path, script, pulls=pulls, event="pull_request", expect="red")
+    return "pull request 7 is not open into main; nothing judged" in run.output
+
+
 MUTATION_SCENARIO = {
     "drop-e2e": "e2e_failed",
     "drop-light": "pr_check_failed",
@@ -1641,6 +1694,8 @@ MUTATION_SCENARIO = {
     "no-moved-head-check": "moved_head",
     "any-base": "base_develop_unfiltered",
     "any-head-branch": "head_from_fork",
+    "merged-any-base": "merged_into_develop",
+    "closed-counts-as-merged": "closed_without_merge",
 }
 
 

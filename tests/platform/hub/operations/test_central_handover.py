@@ -15,6 +15,7 @@ from __future__ import annotations
 import secrets
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.central import store
@@ -139,6 +140,37 @@ def test_a_registration_without_the_hand_over_stays_with_the_device(scene: Scene
     assert (again.status_code, again.json()["error"]) == (409, "id_conflict")
     # without any route either
     assert scene.register(session, new_id(), "mail.find", handed=False) == {"state": "accepted"}
+
+
+@pytest.mark.parametrize(
+    ("key", "sig"),
+    [
+        (b"k" * 32, None),
+        (None, b"s" * 64),
+        (b"k" * 31, b"s" * 64),
+        (b"k" * 32, b"s" * 63),
+        (b"k" * 64, b"s" * 32),
+    ],
+)
+def test_the_database_takes_the_boot_key_and_its_signature_only_together(
+    scene: Scene, ops: Ops, key: bytes | None, sig: bytes | None
+) -> None:
+    """The check `operation_handover_boot` (migration 20261216063512_operation_handover; 02-data-model.md section 2.5:
+    both or neither): a key without a signature, a signature without a key and a wrong length are refused by the
+    database itself, also where the hub's own code would never write them; NULL in both and 32 and 64 bytes are
+    taken."""
+    session = scene.session()
+    operation = new_id()
+    assert scene.register(session, operation, handed=False) == {"state": "accepted"}
+    write = "UPDATE hub.operation SET boot_key = %s, boot_sig = %s WHERE id = %s"
+    with pytest.raises(psycopg.errors.CheckViolation, match="operation_handover_boot"):
+        ops.desk.execute(write, key, sig, operation)
+    assert boot(ops, operation) == (None, None)
+    whole = (secrets.token_bytes(32), secrets.token_bytes(64))
+    ops.desk.execute(write, *whole, operation)
+    assert boot(ops, operation) == whole
+    ops.desk.execute(write, None, None, operation)
+    assert boot(ops, operation) == (None, None)
 
 
 def test_a_hand_over_without_a_route_is_lost(scene: Scene, ops: Ops) -> None:
