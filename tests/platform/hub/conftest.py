@@ -707,7 +707,8 @@ def check_contract_response(response: httpx.Response) -> None:
     response.read()
     rel = endpoint.row["response"] if response.status_code < 300 else "api/error.response.json"
     if rel is not None and request.method != "HEAD":
-        contracts_registry().validate(rel, response.json())
+        # the body's text, checked once per distinct text (`Contracts.validate_text`): the same text is the same answer
+        contracts_registry().validate_text(rel, response.content)
 
 
 class RequestSigner(httpx.Auth):

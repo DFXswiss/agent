@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-handover.request.json",
+  "title": "guest PUT /v1/sessions/{id}/handover/{operation_id} request",
+  "description": "The central executor the hub named for a handed-over operation (ADR-538 section 4b, guest change ADR-538-P4-transfer; 03-api.md section 7.1), as the runner checked its central certificate and device key at seq against its verified platform log, and the operation's type.",
+  "type": "object",
+  "properties": {
+    "executor": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "kem": {
+      "$ref": "../common.json#/$defs/b64u_32",
+      "description": "the executor's X25519 device key"
+    },
+    "type": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "maxLength": 64
+    }
+  },
+  "required": [
+    "executor",
+    "seq",
+    "kem",
+    "type"
+  ],
+  "additionalProperties": false
+}

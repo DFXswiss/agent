@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import time
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -65,8 +66,15 @@ from agent_platform import urgencyhold
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
-from agent_platform.inbox import now_ms
 from agent_runner.crypto.encoding import format_time
+
+
+def now_ms() -> int:
+    """The device's time in milliseconds. Defined here and not taken from `agent_platform.inbox`: that import closed
+    the cycle `inbox` -> `optimize` -> `tasks` -> `urgencyhold` -> `subsummary` -> `inbox`, so a process whose first
+    import was `inbox` (or a module that imports it first, such as `orgskills`) failed with an ImportError."""
+    return int(time.time() * 1000)
+
 
 ROUTE = "/v1/me/subscriptions/summary"
 OPERATOR = "operator"

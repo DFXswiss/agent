@@ -450,6 +450,9 @@ CORE_PULL_TABLES = (
     # ADR-1035 amendment 1 (migration `20261214222314_core_pull_ignore`): the pull requests a person ignores, each by
     # its row of `hub.core_pull` (bound to a listed core repository through that row)
     "core_pull_ignore",
+    # ADR-1316 P5 (migration `20261215213012_core_pull_facts`, #1325): the facts of auto-merge the hub builds itself for
+    # a pull request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set)
+    "core_pull_facts",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset({"core_pull_ignore"})

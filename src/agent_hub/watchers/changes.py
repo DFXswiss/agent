@@ -35,7 +35,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -120,7 +120,18 @@ def snapshot(connection: Connection, switches: Switches, task_id: UUID) -> Snaps
     """The task before a write (`Snapshot`); None while the feature is off."""
     if not switches.enabled(WORK_MANAGEMENT):
         return None
-    return fields.stored(connection, task_id), _awaited(connection, task_id), _closed(connection, task_id)
+    # the three parts in one statement (ADR-1191): the values `fields.stored` reads, then what `_awaited` and `_closed`
+    # read, of the same row
+    names = tuple(fields.registered())
+    row = cast(
+        tuple[Any, ...],
+        connection.execute(
+            f"SELECT {', '.join(names)}, (SELECT a.ref_id FROM hub.task_attention a WHERE a.task_id = t.id"
+            " AND a.category = %s AND a.reason = %s LIMIT 1), t.state = 'closed' FROM hub.task t WHERE t.id = %s",
+            (*ASSIGNED, task_id),
+        ).fetchone(),
+    )
+    return dict(zip(names, row[: len(names)], strict=True)), row[len(names)], bool(row[len(names) + 1])
 
 
 def changed(
@@ -132,11 +143,14 @@ def changed(
     user: UUID,
     now: datetime,
     effects: Effects,
+    after: Mapping[str, Any] | None = None,
 ) -> None:
-    """The write of `user` between `snapshot` and now changed the task (module docstring)."""
+    """The write of `user` between `snapshot` and now changed the task (module docstring). `after`: the stored values
+    of the registered fields as the writer read them once its writes of the task's row were done
+    (`agent_hub.tasks.fields.update`); None: read here."""
     if before is None:
         return
-    after = fields.stored(connection, task.id)
+    after = fields.stored(connection, task.id) if after is None else after
     known = fields.registered()
     names = [name for name, entry in known.items() if entry.notifies and before[0][name] != after[name]]
     if not names:

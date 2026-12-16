@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-handover-params.request.json",
+  "title": "guest POST /v1/sessions/{id}/handover/{operation_id}/params request",
+  "description": "The whole parameters of the handed-over operation, sealed by the guest to the named executor as the params item of 04-crypto.md section 4.15g.",
+  "type": "object",
+  "properties": {
+    "params": {
+      "type": "object",
+      "description": "the whole parameters as the session sent them; the executor executes them only when their stored form equals the registered one",
+      "additionalProperties": {}
+    }
+  },
+  "required": [
+    "params"
+  ],
+  "additionalProperties": false
+}

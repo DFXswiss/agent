@@ -4,7 +4,9 @@ section 3; contracts/changes/KOR-29.md).
 The guest journals every call of a work VM tool and of a platform browser tool (`browser_*`, section 13.4) as
 `workvm.call {pending_id, tool, arguments}` and waits for the answer. The handler runs inside the journal page's
 transaction: it resolves the session from the journal of the workgroup VM that carried the record (`journal.session`: a
-session of another VM is ignored, so a guest can only drive the work VM of its own sessions), checks the body against
+session of another VM drives nothing, so a guest can only drive the work VM of its own sessions; its call is answered
+at once with the tool error `unavailable`, `ELSEWHERE`, and the fact line `runner.workvm call_elsewhere` - before, it
+got no answer and its guest's call ended only at its own time limit), checks the body against
 the closed argument rules of the contracts (the guest has already validated them; the runner does not trust it) and
 answers the call in the background with the result of `WorkVms.call` (`Browsers.call` for a browser tool), or with a
 tool error. A pending call is taken once even when its page is read again. Nothing of the call is recorded as a read:
@@ -30,10 +32,11 @@ Every call is answered within the time its guest waits (`guest_waits`: `wait_sec
 answer's way to the guest. A call that has not ended by then is answered with the tool error `timeout` (`SLOW`) and
 goes on without its caller; its own result is not sent (the guest no longer waits for it) and its end is logged
 (`runner.workvm call_slow`, with its seconds). A guest gave up on a call it no longer knows (`404 not_found`, its
-pending call expired): that answer is late, logged once (`runner.workvm answer_late`) and never sent again. A guest
-that refuses the answer itself (`400 request_invalid`: its contracts do not take it) gets the tool error `unavailable`
-(`REFUSED`) instead, once, so the session is not left waiting; the refusal is logged with the guest's code and
-pointers (`runner.workvm answer_refused`). Only a guest that could not be reached is asked again (`ANSWER_ATTEMPTS`).
+pending call expired, or ended unanswered at its tool's time limit, `pending_unanswered`): that answer is late,
+logged once (`runner.workvm answer_late`) and never sent again. A guest that refuses the answer itself
+(`400 request_invalid`: its contracts do not take it) gets the tool error `unavailable` (`REFUSED`) instead, once, so
+the session is not left waiting; the refusal is logged with the guest's code and pointers
+(`runner.workvm answer_refused`). Only a guest that could not be reached is asked again (`ANSWER_ATTEMPTS`).
 """
 
 from __future__ import annotations
@@ -92,6 +95,11 @@ SLOW = (
 """The tool error `timeout` of a call that has not ended when its guest stops waiting (module docstring)."""
 REFUSED = "The answer of the work VM call could not be delivered to this session. Try again."
 """The tool error `unavailable` that replaces an answer the guest refused (`400 request_invalid`)."""
+ELSEWHERE = (
+    "The platform does not run this session on this VM right now, so the work VM call was not started. Try again in a"
+    " minute."
+)
+"""The tool error `unavailable` of a call whose session does not run on the VM that journaled it (module docstring)."""
 GONE = frozenset({"not_found"})
 """Guest codes of a pending call it no longer knows: it expired, the guest gave up on it (a late answer)."""
 DONE = frozenset({"state_conflict"})
@@ -389,11 +397,8 @@ class Calls:
         """Answer one call in the background (`ending`: the session or its main session was released or cut here and
         is stored `stopping`, read by the journal handler, `moving.session_moving` - the call is refused like one the
         gate or the leaving mark refuses)."""
-        if pending_id in self.answered:
+        if not self._take(pending_id):
             return None
-        self.answered[pending_id] = None
-        while len(self.answered) > PENDING_MEMORY:
-            del self.answered[next(iter(self.answered))]
         # the move of the task (ADR-631): the gate of a cut decision or the leaving mark refuses the call, and a call
         # that begins is counted at once - both without an await, so a decision sees every call that began
         moves = moves_of(env.context)
@@ -412,6 +417,30 @@ class Calls:
                 moved=moved,
                 crowded=crowded,
             )
+        )
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return task
+
+    def _take(self, pending_id: str) -> bool:
+        """Whether the call is new (a pending call is taken once, also when its page is read again); it is
+        remembered, the oldest beyond `PENDING_MEMORY` forgotten."""
+        if pending_id in self.answered:
+            return False
+        self.answered[pending_id] = None
+        while len(self.answered) > PENDING_MEMORY:
+            del self.answered[next(iter(self.answered))]
+        return True
+
+    def elsewhere(self, env: Any, vm: VmRow, *, pending_id: str, tool: str) -> asyncio.Task[None] | None:
+        """Answer a call of a session that does not run on `vm` with the tool error `unavailable` (`ELSEWHERE`) in the
+        background, once; nothing of the call runs (module docstring)."""
+        if not self._take(pending_id):
+            return None
+        env.log(f"runner.workvm call_elsewhere vm_id={vm.id} pending_id={pending_id} tool={tool}")
+        answer = _error("unavailable", ELSEWHERE)
+        task = asyncio.ensure_future(
+            self._deliver(env, vm, pending_id, tool=tool, answer=answer, begun=time.monotonic())
         )
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
@@ -583,9 +612,21 @@ def calls_for(context: Any) -> Calls:
     return calls
 
 
+def elsewhere(env: Any, vm: VmRow, record: JournalRecord) -> None:
+    """A call of a session of another VM (moved) or of none of this runner: nothing runs, but a valid call is answered
+    with a named error at once (`ELSEWHERE`) instead of waiting until its tool gives up; an invalid one is left as it
+    was (the loop's fact line). Also the priority lane's path (`sessions.lookahead`)."""
+    try:
+        pending_id, tool, _ = parse(record.body)
+    except JournalRecordInvalid:
+        return
+    calls_for(env.context).elsewhere(env, vm, pending_id=pending_id, tool=tool)
+
+
 async def workvm_call(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
     session = await journal.session(conn, record)
     if session is None:
+        elsewhere(journal.env, journal.vm, record)
         return
     pending_id, tool, arguments = parse(record.body)
     refused = await profile_check.tool(conn, session, tool, machine(tool, arguments))

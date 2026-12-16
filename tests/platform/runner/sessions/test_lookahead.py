@@ -29,6 +29,7 @@ from agent_runner.sessions import lookahead, readwatch
 from agent_runner.sessions.consume import PART_RECORDS, VmJournal
 from agent_runner.sessions.extensions import state_observers
 from agent_runner.sync.outbox import LOCK_ID
+from agent_runner.workvm import journal as workvm_journal
 
 from ..queries.kit import ALICE, RKit
 from ..queries.kit import run as run_queries
@@ -116,6 +117,31 @@ def test_a_read_is_answered_while_the_journal_loop_waits_for_the_outbox_lock(rig
         assert [audit["action"] for audit in await kit.read_audits()] == ["read.session.list_operations"]
         assert [answer for pid, answer in guest.answers() if pid == pending] == [answer_of(kit, pending)]
         assert any("query_audit_late tool=list_operations" in line for line in kit.skit.lines)
+
+    run_queries(rig, body)
+
+
+def test_a_work_vm_call_of_a_session_not_on_this_vm_is_answered_while_the_loop_waits(rig: Rig) -> None:
+    """2026-12-16 (bursts of `guest.error pending_expired`): the work VM call of a session of this runner that does not
+    run on the VM that journaled it gets the named error `unavailable` (`ELSEWHERE`) from the lane, also while the
+    journal loop waits for the outbox lock. Red before: the lane dropped it and the loop too - no answer at all."""
+
+    async def body(kit: RKit) -> None:
+        sid = await kit.session(1)
+        await kit.instruct(sid, ALICE)
+        output_part(kit, sid)
+        async with await psycopg.AsyncConnection.connect(rig.dsn, autocommit=True) as conn:
+            await conn.execute("UPDATE runner.session SET vm_id = NULL WHERE id = %s", (sid,))
+        pending = uuid7()
+        call = {"pending_id": pending, "tool": "workvm_status", "arguments": {}}
+        kit.skit.guest.emit(sid, "workvm.call", call, NOW_TS)
+        async with outbox_lock(rig.dsn) as holder, journal_running(kit, holder):
+            await until(lambda: answer_of(kit, pending) is not None, "the named error while the lock is held")
+            assert answer_of(kit, pending) == {
+                "status": "error",
+                "error": {"error": "unavailable", "message": workvm_journal.ELSEWHERE},
+            }
+            assert kit.skit.guest.acked == 0  # the loop still waits for the lock
 
     run_queries(rig, body)
 
@@ -312,6 +338,31 @@ def test_a_hand_over_that_fails_is_left_to_the_loop(rig: Rig, error: Exception) 
             assert unhandled == [
                 f"runner.journal lookahead_unhandled vm_id={row.id} kind=platform.query seq=1 error=RuntimeError"
             ]
+
+    run_queries(rig, body)
+
+
+def test_the_lane_leaves_a_read_of_a_session_on_another_vm_to_the_loop(rig: Rig) -> None:
+    """Only the kinds of `ELSEWHERE_KINDS` of a session on another VM are answered by the lane; a read of such a
+    session reaches no handler and gets no answer from the lane (the loop logs it, `foreign_session`)."""
+
+    async def body(kit: RKit) -> None:
+        sid = await kit.session(1)
+        row = await kit.skit.ops.vm()
+        async with await psycopg.AsyncConnection.connect(rig.dsn, autocommit=True) as conn:
+            await conn.execute("UPDATE runner.session SET vm_id = NULL WHERE id = %s", (sid,))
+        called: list[Any] = []
+
+        async def handler(*args: Any) -> None:
+            called.append(args)
+
+        journal = VmJournal(kit.skit.ops.kit.session_env, row, handlers={"platform.query": handler})
+        lane = lookahead.Lookahead(journal, 0)
+        lane.spawn(record(1, "platform.query", sid=sid))
+        await asyncio.gather(*list(lane.tasks))
+        assert called == []
+        assert kit.skit.guest.answers() == []
+        assert "platform.query" not in lookahead.ELSEWHERE_KINDS
 
     run_queries(rig, body)
 

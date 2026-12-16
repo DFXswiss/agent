@@ -121,6 +121,15 @@ SPEC_GUEST = {
         "run_id task_id interpreter script salt last_ok_at state timeout_s",
         "outcome error_code started_at ended_at hits state note operations",
     ),
+    # an operation handed to a central executor (ADR-538 section 4b, guest change ADR-538-P4-transfer)
+    ("PUT", "/v1/sessions/{id}/handover/{operation_id}"): ("executor seq kem type", ""),
+    ("POST", "/v1/sessions/{id}/handover/{operation_id}/export"): ("kind dir paths object_format", "files bytes"),
+    ("POST", "/v1/sessions/{id}/handover/{operation_id}/params"): ("params", "item"),
+    ("POST", "/v1/sessions/{id}/handover/{operation_id}/result"): ("sealed", "state type result boot_key"),
+    ("POST", "/v1/sessions/{id}/handover/{operation_id}/transfer"): (
+        "dir replace changes",
+        "state files bytes type result boot_key",
+    ),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (

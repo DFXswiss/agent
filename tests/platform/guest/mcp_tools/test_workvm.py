@@ -81,14 +81,18 @@ class RecordingControl:
         self.reply = reply
         self.created: list[tuple[str, str, dict[str, Any]]] = []
         self.waits: list[float] = []
+        self.finals: list[bool] = []
 
     def pending_create(self, session_id: str, kind: str, body: dict[str, Any]) -> str:
         self.created.append((session_id, kind, body))
         return PENDING_ID
 
-    def pending_wait(self, pending_id: str, session_id: str, timeout: float) -> dict[str, Any] | None:
+    def pending_wait(
+        self, pending_id: str, session_id: str, timeout: float, final: bool = False
+    ) -> dict[str, Any] | None:
         assert (pending_id, session_id) == (PENDING_ID, SESSION_ID)
         self.waits.append(timeout)
+        self.finals.append(final)
         return self.reply
 
 
@@ -98,13 +102,25 @@ class DeadControl(RecordingControl):
 
 
 class DeadWait(RecordingControl):
-    def pending_wait(self, pending_id: str, session_id: str, timeout: float) -> dict[str, Any] | None:
+    def pending_wait(
+        self, pending_id: str, session_id: str, timeout: float, final: bool = False
+    ) -> dict[str, Any] | None:
         raise ApiSockError("unavailable")
 
 
 def run(schemas: SchemaSet, control: RecordingControl, tool: str, arguments: dict[str, Any]) -> Any:
     call = ToolCall(tool, SESSION_ID, arguments, control, schemas)  # type: ignore[arg-type]
     return load_tools()[tool].handler(call)
+
+
+@pytest.mark.parametrize("tool", ["workvm_status", "browser_snapshot"])
+def test_the_only_wait_of_a_call_is_its_last(schemas: SchemaSet, tool: str) -> None:
+    """2026-12-16: the tool's one wait is `final`, so a call unanswered then ends at once in the control process
+    (`guest.error pending_unanswered`) instead of an hour later (`pending_expired`)."""
+    control = RecordingControl()
+    with pytest.raises(ToolError):
+        run(schemas, control, tool, {})
+    assert control.finals == [True]
 
 
 def test_the_wait_limits_follow_the_specification() -> None:

@@ -1,0 +1,70 @@
+"""U-HUB-tasks (ADR-906 section 6; work package WM-10): the derived codes and the safety net over the large workgroup of
+`tests/platform/hub/tasks/test_query_cost.py` (its module docstring), moved unchanged into a file of their own so each
+file fits a part of the job `timing` (`scripts/affected_tests.py` `TIMING_SECONDS`). The seed, the fixture and the
+helpers are those of `test_query_cost.py`. Marked `timing` (`tests/platform/pytest.ini`): it compares wall-clock time
+with a bound."""
+
+from __future__ import annotations
+
+import pytest
+
+from agent_hub.attention.derive import overview_of, situation_of
+from agent_hub.http import limits
+from agent_hub.tasks import query, query_fields
+from tests.platform.hub.tasks import query_cost_scene as large
+from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.tasks.test_query_cost import (
+    _leaf,
+    _most,
+    _text,
+    seeded,  # noqa: F401 - the fixture of test_query_cost.py
+)
+
+pytestmark = pytest.mark.timing
+
+
+def test_the_derived_codes_are_what_the_attention_record_says(seeded: tuple[Desk, large.Large]) -> None:  # noqa: F811
+    """`ATTENTION` of the tasks' query fields answers for every record of the seeded workgroup - every situation,
+    closed tasks, tasks without a record - the overview and the situation that `overview_of` and `situation_of`
+    derive from it."""
+    desk, _scene = seeded
+    alias, select = query_fields.ATTENTION
+    rows = desk.rows(
+        f"SELECT a.category, a.reason, {alias}.situation, {alias}.overview, count(*) FROM hub.task t"
+        f" LEFT JOIN hub.task_attention a ON a.task_id = t.id LEFT JOIN LATERAL ({select}) {alias} ON TRUE"
+        " GROUP BY 1, 2, 3, 4"
+    )
+    seen = set()
+    for category, reason, situation, overview, _count in rows:
+        if category is None:
+            assert (situation, overview) == (None, None)
+            continue
+        assert (situation, overview) == (situation_of(category, reason), overview_of(category, reason)), (
+            category,
+            reason,
+        )
+        seen.add(situation)
+    assert seen == {*query.registered()["situation"].codes, None}
+
+
+def test_a_statement_of_the_worst_trees_over_its_time_is_refused(
+    seeded: tuple[Desk, large.Large],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The safety net with a real statement: with a millisecond for a statement over the large workgroup the
+    counters and the list are refused as too expensive, and the next request - with the time of the hub - is
+    answered on the same connections."""
+    desk, scene = seeded
+    writer = desk.scene.writer
+    tree = _text(_most(_leaf("situation", "empty"), "or"))
+    monkeypatch.setattr(query, "STATEMENT_TIMEOUT_MS", 1)
+    for _round in range(12):
+        counted = writer.browser.get(f"/v1/orgs/{desk.org}/tasks/counts", params={"query": tree, "group": "topic"})
+        assert (counted.status_code, counted.json()["error"]) == (413, "quota_exceeded"), counted.text
+        assert counted.json()["detail"] == {"quota": {"scope": "query", "limit": 1, "used": 1}}
+    monkeypatch.undo()
+    monkeypatch.setattr(limits.RateLimiter, "hit", lambda _self, _kind, _identity: None)
+    for _round in range(12):
+        again = writer.browser.get(f"/v1/orgs/{desk.org}/tasks/counts", params={"query": tree})
+        assert again.status_code == 200, again.text
+        assert 0 < again.json()["total"] < scene.tasks

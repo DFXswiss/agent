@@ -646,8 +646,10 @@ def test_control_routes_match_the_contract(contracts_dir: Path) -> None:
     for route in registry.control_routes():
         row = contract[(route.method, route.path)]
         assert route.request_schema == row["request"]
-        # request_kind of contracts/guest/INDEX.json: query -> no body, query+tar -> raw tar body, body -> JSON
-        assert {"query": "none", "query+tar": "raw"}.get(row["request_kind"], "json") == route.body
+        # request_kind of contracts/guest/INDEX.json: query -> no body, query+tar -> raw tar body, query+parts -> raw
+        # framed parts of a sealed transfer (ADR-538 section 4b), body -> JSON
+        raw = {"query": "none", "query+tar": "raw", "query+parts": "raw"}
+        assert raw.get(row["request_kind"], "json") == route.body
 
 
 # ---------------------------------------------------------------- configuration
@@ -715,15 +717,22 @@ def test_config_names_are_documented() -> None:
 
 
 def test_guest_imports_only_the_standard_library(repo_root: Path) -> None:
-    """The one stated exception (key-model.md KM-37, ADR-538 section 3): ``bootkey.py`` imports pyca ``cryptography``
-    for the boot key of the control process, and no other module of the guest imports anything outside the standard
-    library (``tests/platform/test_import_boundaries.py`` holds the same rule for the whole repository)."""
+    """The one stated exception (key-model.md KM-37, ADR-538 sections 3 and 4b): ``bootkey.py`` imports pyca
+    ``cryptography`` for the boot key of the control process and for the seal to the named central executor and the
+    parts of a transfer (one import statement per primitive, inside its function), and no other module of the guest
+    imports anything outside the standard library (``tests/platform/test_import_boundaries.py`` holds the same rule for
+    the whole repository)."""
     allowed = set(sys.stdlib_module_names) | {"agent_guest", "__future__"}
     exception = [
         "bootkey.py: cryptography",
         "bootkey.py: cryptography.exceptions",
+        "bootkey.py: cryptography.exceptions",
+        "bootkey.py: cryptography.hazmat.primitives",
         "bootkey.py: cryptography.hazmat.primitives",
         "bootkey.py: cryptography.hazmat.primitives.asymmetric.x25519",
+        "bootkey.py: cryptography.hazmat.primitives.asymmetric.x25519",
+        "bootkey.py: cryptography.hazmat.primitives.ciphers.aead",
+        "bootkey.py: cryptography.hazmat.primitives.ciphers.aead",
     ]
     offenders = []
     for path in sorted((repo_root / "src" / "agent_guest").rglob("*.py")):
