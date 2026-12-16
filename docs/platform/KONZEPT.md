@@ -4319,6 +4319,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     D-4: Der Hub erkennt und weist nur an; jeden Commit macht die Session selbst mit ihren eigenen Operationen, und der Branch-Keeper schreibt keinen Commit.
     D-5: Für die Textprüfung des verschobenen Ziels wendet der Gast eine Regel an, die der Hub schickt (ADR-820 D-820-5); ihr GitHub-Teil kommt aus dem Zustand des Hubs.
     D-6: Der Hub reiht die CI-Jobs ein und stellt je Job ein kurzlebiges Lese-Token für ein Repository aus, das nur die CI-VM des Jobs erhält; ein Image-Build pusht ebenso mit einem Registry-Token je Job.
+    Für Image-Builds eingeschränkt am 2026-12-16 durch [ADR-538](adr/538-a-runner-is-only-hardware.md) Abschnitt 4c Punkt 6 (Pull Request #1396): die Build-VM erhält kein Token; der zentrale Ausführer holt den Code und pusht.
     D-7 (neu): Die Bedingung `criteria` des Auto-Merge (Merge-Kriterien der Workgroup, getrennte Pflichten, geschützte Branches und dass der Mergende weder Autor noch Committer noch Reviewer ist) prüft nur die Prüfung vor dem Merge unter der Merge-Sperre unmittelbar vor dem Merge-Aufruf; ein Verstoß ist eine laute Ablehnung, die die Regel nennt, und alle übrigen Fakten bildet der Hub selbst.
 - Regel / Stelle: [E-81](#e-81) Weitere Agentenprogramme
   - Gebauter Stand heute: Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029).

@@ -193,6 +193,7 @@ D-1 is open: that mandate left out everything that touches a secret, so nobody d
   A CI job checks out the head it tests.
   Decided: the hub queues the CI jobs and mints, per job, a short-lived read token for one repository that only the job's CI VM receives.
   An image build pushes the same way, with a registry token per job.
+  Narrowed 2026-12-16 for image builds by [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 6 (pull request #1396): the build VM receives no token; the central executor fetches the code and pushes.
 - **D-7 The auto-merge condition `criteria`.**
   The condition `criteria` covers the merge criteria of the workgroup, separate duties, protected branches and that the merger is no author, committer or reviewer.
   Decided: it is checked only right before the merge call, by the pre-merge check under the merge lock.
