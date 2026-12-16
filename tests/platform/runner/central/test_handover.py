@@ -424,6 +424,49 @@ def test_an_item_names_an_upward_transfer_of_its_kind_only() -> None:
         handover.open_item(executor.kem, no_dict, **named)
 
 
+# -- the relay's bound is measured on the encoded value --------------------------------------------------------------
+
+AT_BOUND = handover.RELAY_BYTES * 3 // 4
+"""The raw bytes whose b64u text is exactly `RELAY_BYTES` characters (196608 bytes -> 262144 characters)."""
+
+
+def test_the_relay_bound_counts_the_b64u_text_of_the_seal() -> None:
+    for size in (0, 1, 2, 3, 4, AT_BOUND, AT_BOUND + 1):
+        assert handover.encoded_bytes(bytes(size)) == len(b64u_encode(bytes(size)))
+    assert handover.encoded_bytes(bytes(AT_BOUND)) == handover.RELAY_BYTES
+    assert handover.in_relay(bytes(AT_BOUND))
+    assert not handover.in_relay(bytes(AT_BOUND + 1))
+    # a result of about 200 KiB of raw seal is below the raw bound but above the encoded one: chunked form
+    boot = X25519PrivateKey.generate()
+    fields = handover.result_fields(**IDS, recipient=handover.BOOT)
+    public = boot.public_key().public_bytes_raw()
+    sealed = handover.seal_result(public, fields, op_type="web.request", result={"body": "x" * 200 * 1024})
+    assert len(sealed) < handover.RELAY_BYTES
+    assert not handover.in_relay(sealed)
+    small = handover.seal_result(public, fields, op_type="web.request", result={"body": "x" * 1024})
+    assert handover.in_relay(small)
+
+
+def test_an_item_is_bounded_by_the_b64u_text_of_its_content() -> None:
+    executor = identity()
+    public = executor.kem_public()
+    fields = handover.item_fields(kind="params", operation_id=OPERATION, session_id=SESSION)
+    named: Json = {"operation_id": OPERATION, "session_id": SESSION, "executor": EXECUTOR, "seq": 7}
+    # content = nonce(12) + body JSON + tag(16); body JSON = {"params":{"body":"..."}} = 22 characters + the text
+    overhead = aead.NONCE_BYTES + aead.TAG_BYTES + len(body_json({"params": {"body": ""}}))
+    just_under: Json = {"params": {"body": "x" * (AT_BOUND - overhead)}}
+    sealed: Json = handover.seal_item(public, fields, just_under, executor=EXECUTOR, seq=7)
+    assert len(sealed["content"]) == handover.RELAY_BYTES
+    assert handover.open_item(executor.kem, sealed, **named) == ("params", just_under)
+    just_over: Json = {"params": {"body": "x" * (AT_BOUND - overhead + 1)}}
+    with refused("size_exceeded"):
+        handover.seal_item(public, fields, just_over, executor=EXECUTOR, seq=7)
+    with refused("size_exceeded"):
+        handover.open_item(executor.kem, {**sealed, "content": b64u_encode(bytes(AT_BOUND + 1))}, **named)
+    with refused("header_invalid"):
+        handover.open_item(executor.kem, {**sealed, "content": 1}, **named)
+
+
 # -- a kind or direction that is no text -----------------------------------------------------------------------------
 
 NOT_TEXT: list[Any] = [["checkout"], {"kind": "checkout"}, 1, None]

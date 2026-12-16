@@ -117,7 +117,8 @@ PART_BYTES = 1024 * 1024
 PART_CT_BYTES = aead.NONCE_BYTES + PART_BYTES + aead.TAG_BYTES
 """The largest sealed part."""
 RELAY_BYTES = 256 * 1024
-"""The bound of one value of the hub's transfer relay, and of the sealed content of an item."""
+"""The bound of one value of the hub's transfer relay, measured on the value as it travels: the b64u text of a seal
+(a result, an answer, a key item) or of an item's sealed content (`encoded_bytes`), never on its raw bytes."""
 RESULT_BYTES = 64 * 1024 * 1024
 """The largest result and the largest git metadata in the chunked form."""
 ARCHIVE_BYTES = 512 * 1024 * 1024
@@ -144,6 +145,18 @@ def one_of(value: object, names: Collection[str]) -> str:
     if not isinstance(value, str) or value not in names:
         fail("header_invalid")
     return value
+
+
+def encoded_bytes(sealed: bytes) -> int:
+    """The size of a sealed value as it travels: the length of its b64u text (4 characters per 3 bytes, no padding)."""
+    return -(-len(sealed) * 4 // 3)
+
+
+def in_relay(sealed: bytes) -> bool:
+    """Whether a sealed result, answer or key item travels through the hub's transfer relay as it is: its b64u text is
+    at most `RELAY_BYTES`; a larger one takes the chunked form (a result `{"large"}` or `{"archive"}`, a git metadata
+    answer `{"large"}`, 04-crypto.md section 4.15f)."""
+    return encoded_bytes(sealed) <= RELAY_BYTES
 
 
 def new_key() -> bytes:
@@ -585,12 +598,12 @@ def seal_item(
     ephemeral: X25519PrivateKey | None = None,
 ) -> dict[str, object]:
     """`{"fields", "content", "keys"}` with one key entry, the named executor of certification `seq` (`key`, `nonce`
-    and `ephemeral` only for the vectors; `size_exceeded` above `RELAY_BYTES` of content)."""
+    and `ephemeral` only for the vectors; `size_exceeded` when the b64u text of the content is above `RELAY_BYTES`)."""
     checked = check_item_fields(item_fields_)
     plaintext = body_json(_item_body(checked, body))
     data_key = new_key() if key is None else require_bytes(key, DATA_KEY_BYTES)
     content = aead.seal_blob(data_key, plaintext, P + LABEL_ITEM + canonical(checked), nonce)
-    if len(content) > RELAY_BYTES:
+    if not in_relay(content):
         fail("size_exceeded")
     sealed = hpke.seal(executor_public, _item_key_info(checked, executor), data_key, ephemeral)
     entry = {"device": executor, "sealed": b64u_encode(sealed), "seq": require_int(seq, 0, MAX_SEQ)}
@@ -609,7 +622,10 @@ def check_item(value: object, *, operation_id: str, session_id: str, executor: s
     fields.uuid(entry["device"])
     require_int(entry["seq"], 0, MAX_SEQ)
     b64u_decode(entry["sealed"])
-    b64u_decode(item["content"])
+    content = item["content"]
+    if isinstance(content, str) and len(content) > RELAY_BYTES:  # the bound of the value as it travels
+        fail("size_exceeded")
+    b64u_decode(content)
     named = (checked["operation_id"], checked["session_id"], entry["device"], entry["seq"])
     if named != (operation_id, session_id, executor, seq):
         raise ItemRefused
@@ -626,7 +642,5 @@ def open_item(
     entry = cast(list[dict[str, object]], item["keys"])[0]
     data_key = hpke.open_(executor_key, _item_key_info(checked, executor), b64u_decode(entry["sealed"]))
     content = b64u_decode(item["content"])
-    if len(content) > RELAY_BYTES:
-        fail("size_exceeded")
     body = aead.open_blob(require_bytes(data_key, DATA_KEY_BYTES), content, P + LABEL_ITEM + canonical(checked))
     return one_of(checked["kind"], ITEM_KINDS), _item_body(checked, parse_json(body))
