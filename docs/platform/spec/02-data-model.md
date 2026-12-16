@@ -883,7 +883,8 @@ the column, so the migration writes no history row) keep every overwritten value
 
 - Table: `operation`
   - Columns: `id` PK, `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `actor_id` (task owner), `github_identity` NULL, `triggered_by` NULL (KOR-47), `type`, `state` CHECK in (`received`,`rejected`,`accepted`,`duplicate`,`denied`,`executing`,`succeeded`,`failed`,`expired`), `error_code` NULL, `retryable` bool, `dedupe_epoch` NULL, `dedupe_tag` NULL, `duplicate_of` NULL, `attempt` int,
-    `params_event_id` NULL, `result_event_id` NULL, `created_at` (session request time), `decided_at`, `started_at`, `finished_at`, `executor_id` NULL (hub migration `20261210111730_central_executor`; partial indexes `operation_executor_open` (`executor_id`,`decided_at`) WHERE open and `operation_routed` (`device_id`,`decided_at`) WHERE `executor_id` IS NOT NULL)
+    `params_event_id` NULL, `result_event_id` NULL, `created_at` (session request time), `decided_at`, `started_at`, `finished_at`, `executor_id` NULL (hub migration `20261210111730_central_executor`; partial indexes `operation_executor_open` (`executor_id`,`decided_at`) WHERE open and `operation_routed` (`device_id`,`decided_at`) WHERE `executor_id` IS NOT NULL;
+    for the field `routed` of the desired state `operation_routed_open` (`device_id`,`decided_at`,`id`) WHERE routed and open and `operation_routed_finished` (`device_id`,`finished_at`) WHERE routed, built concurrently, hub migration `20261216141431_operation_routed_window_indexes`)
     `boot_key` bytea(32) NULL and `boot_sig` bytea(64) NULL, both or neither (check `operation_handover_boot`, hub migration `20261216063512_operation_handover`)
   - Notes: `executor_id`: the central executor the hub routed an accepted credential operation to (ADR-538 step P1, 03-api.md §8.3); NULL: the session's device executes it.
     `boot_key`, `boot_sig`: the session's boot key and the device's signature over it that a registration names with its hand-over (ADR-538 §4b point 1, 03-api.md §8.3), set with the row and never changed; the hub only stores, compares and hands them on; NULL without a hand-over
@@ -1366,16 +1367,18 @@ the column, so the migration writes no history row) keep every overwritten value
 - Table: `relay_key`
   - Columns: PK `id` bigserial, `session_id` → `session`, `device_id`, `boot_key` bytea (32 bytes), `reported_at`; writer grants SELECT, INSERT (hub migration `20261212130513_relay_grants`)
   - Notes: the public boot keys runners reported for their sessions (outbox item `relay_key`, ADR-538 §3a): appended, never changed or deleted (E-66); the newest row of a session counts (`agent_hub.central.relay`)
-- Table: `central_channel` **(Target of ADR-538 §4b, step P4, not built)**
-  - Columns: PK `id` bigserial, `executor_id` → `device`, `url`, `reported_at`; writer grants SELECT, INSERT
+- Table: `central_channel`
+  - Columns: PK `id` bigserial, `executor_id` (no foreign key, like `central_certificate`), `url` (`https`, printable ASCII, at most 2048 characters), `reported_at`; index (`executor_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216122457_central_channel`)
   - Notes: the URLs of the central executors' archive channels (outbox item `central_channel`, accepted only from a valid central executor; 03-api.md §4.16a and §6.1): routing metadata, appended, never changed or deleted (E-66); the newest row per executor counts and is named as `channel` in the answer of `central-checks/route` and in `central.transfers`
+    Hub-wide like the certificates: every org export carries it completely (`agent_hub.central.channel`).
 - Table: `central_route`
   - Columns: PK `id` bigserial, `operation_id`, `session_id`, `device_id` (the session's device that asked), `type`, `executor_id`, `executor_seq` bigint ≥ 0 (the executor's certification the guest seals to), `routed_at`; index (`operation_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216020141_central_transfer`)
   - Notes: the central executor the hub named for an operation's pre-check (`POST /v1/device/central-checks/route`, ADR-538 §4b, `agent_hub.central.transfers`): appended, never changed or deleted (E-66); a new route of the same operation is a new row, and the newest row counts.
 - Table: `central_transfer`
   - Columns: PK `id` bigserial, `operation_id`, `session_id`, `step` (`came`, `taken`, `redeliver`), `kind` NULL (`params`, `check`, `gitstate`, `result`, `result_gone`; NULL exactly for `redeliver`),
     `device_id` (the session's device: the sender of `params`, the receiver of every other kind, the requester of a re-delivery), `executor_id`, `boot_key` bytea(32) NULL and `boot_sig` bytea(64) NULL (exactly for `redeliver`), `at`;
-    index (`operation_id`, `id`); writer grants SELECT, INSERT (hub migration `20261216020141_central_transfer`)
+    index (`operation_id`, `id`); writer grants SELECT, INSERT (hub migration `20261216020141_central_transfer`);
+    partial indexes (`executor_id`, `at`, `id`) for `came` of `params` and for `redeliver`, and (`device_id`, `at`, `id`) for `came` of every other kind, for the lists of `central` `api` 3 (hub migration `20261216122457_central_channel`)
   - Notes: the hub's record of the transfer relay of a handed-over operation (03-api.md §4.16a): every value that came into the relay, every value a receiver took and every request for re-delivery, metadata only - no item, no seal, no size.
     `peek` answers `pending`, `lost` and `gone` from it, also after a restart of the hub, which loses what the relay held in memory; appended, never changed or deleted (E-66).
 - Table: `relay_grant`

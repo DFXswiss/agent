@@ -198,7 +198,7 @@ def test_a_decertified_executor_loses_the_role(desk: Desk, two: tuple[Actor, Act
     view = desk.hub.root.get("/v1/platform/central").json()
     assert (len(view["certificates"]), view["valid"]) == (1, [])  # the row stays (E-66), the role is gone
     assert central_state(desk, second) == {
-        "api": 2,
+        "api": 3,
         "functions": [],
         "executor": False,
         "certificates": [],
@@ -215,7 +215,7 @@ def test_a_decertified_executor_loses_the_role(desk: Desk, two: tuple[Actor, Act
 def test_nothing_changes_without_a_central_executor(desk: Desk, two: tuple[Actor, Actor]) -> None:
     first, _second = two
     empty = {
-        "api": 2,
+        "api": 3,
         "functions": [],
         "executor": False,
         "certificates": [],

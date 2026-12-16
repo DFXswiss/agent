@@ -307,6 +307,9 @@ CPU and disk.
 - Name: `RELAY_URL` / `RELAY_LISTEN`
   - Default: empty / empty
   - Notes: ADR-538 §3a, a central executor only (refused on org devices; both or neither): the base URL at which the guests reach its central model relay (`https://…/relay/v1`, named in every grant it issues) and the `host:port` the relay listens on behind the host's TLS front (§10.2a)
+- Name: `ARCHIVE_URL`
+  - Default: empty
+  - Notes: ADR-538 §4b point 3, a central executor only (refused on org devices): the `https` URL of its archive channel (printable ASCII, at most 2048 characters, also in test mode), which it reports to the hub in the outbox item `central_channel` (§10.6b); the channel itself is a later step
 - Name: `MAC_MDM_COMMAND` / `MAC_OPERATORS`
   - Default: empty / empty
   - Notes: ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`)
@@ -3681,6 +3684,10 @@ While a read failed or a listed record is missing, outdated or does not open, th
 A disconnect of the owner then revokes the token there exactly as `github.revoke` does on the minting device.
 An entry that does not open, names another hash or fields it cannot bind is confirmed `refused`; the platform log decides a wait (`sender_unknown`, `log_behind`) as for a renewal.
 Log: `runner.central minted_taken`, `minted_confirmed`, `minted_take_refused`, `minted_take_waiting`, `minted_confirm_failed`.
+
+**A central executor reports its archive channel** (step P4, ADR-538 §4b point 3, `central.channel.report`, reconcile step `central_channel`, order 73): with the setting `ARCHIVE_URL`, while a valid certificate names the installation and the hub's `central.api` is 3 or more, it writes the outbox item `central_channel {url, at}` once per URL and daemon start (03-api.md §6.1).
+The hub names the address as routing metadata in the route of a pre-check and in `central.transfers`; the channel itself is a later step.
+Log: `runner.central channel_reported`.
 
 Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
 issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over

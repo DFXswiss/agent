@@ -926,6 +926,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: the writer may only insert, every value that came, value taken and re-delivery"
             " asked adds a row (20261216020141_central_transfer, central/transfers.py)",
         ),
+        "central_channel": (
+            "kept",
+            "never deleted or changed: the writer may only insert, every address a central executor reports adds a row"
+            " (20261216122457_central_channel, central/channel.py)",
+        ),
         "job_memory": (
             "kept",
             "never deleted or changed: the writer may only read and insert, a repeated item of the same job changes"
