@@ -4545,6 +4545,8 @@ waits while one of its attempt rows is not reported, unless the device recorded 
 `auto_merge`).
 Its report item carries `auto_merge
 {facts, attempt}`.
+The round's facts reads are the type of work `auto_merge` (`automerge.KIND`, set by `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: background work, held below the background floor and counted as its own consumer.
+An attempt (`carry_out`) is the type of work `auto_merge_attempt` (`automerge.ATTEMPT_KIND`) without a session: its reads under `github.merge`'s lock and the merge call are in the read lane, and as one of `quota.UNFRESH_KINDS` each of its reads asks GitHub.
 The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
 an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
 the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
@@ -5062,7 +5064,7 @@ Pipeline for every `request_operation`:
 Rate limits: honour `Retry-After`, `x-ratelimit-remaining = 0` → wait until reset (≤ 60 s else retryable failure).
 Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-holds-up-work.md) admits every request by
 its lane: writes always (and every further request of a step that sent a write to a repository or a GraphQL mutation;
-not the mint of an App token), background work (keeper, outcome reads) only above 30 % of the quota owner's budget, reads
+not the mint of an App token), background work (keeper, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
 even part of the window (a session's own operation requests; background work for it is not counted); a held request
 is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again - (held
