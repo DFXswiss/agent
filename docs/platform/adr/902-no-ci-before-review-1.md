@@ -432,6 +432,7 @@ A dispatch on develop, staging or main always runs them: on develop the comparis
 (the ref is compared with case, as in the job's first step, so a branch `Develop` is compared like any feature branch).
 Every push run of develop, staging and main runs them, because two pull requests that each fit the budget can exceed it
 together.
+Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
 The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.

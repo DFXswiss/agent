@@ -5892,7 +5892,7 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
 # job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
 # `make platform-web-check` when the change touches what that build reads, and every push run of develop, staging and
-# main runs it.
+# main and every run of the merge queue of develop (ADR-1458) runs it.
 
 WEB_CHECK_STEP = "The release build checks of the web client"
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
@@ -6047,6 +6047,16 @@ DISPATCH = "workflow_dispatch"
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
         # every push run of develop, staging or main runs them: two changes that fit alone can exceed the budget
         ({"event": "push", "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+        # every run of the merge queue of develop runs them on the merge result (ADR-1458): it is no dispatch, so it
+        # never compares and never skips
+        (
+            {
+                "event": "merge_group",
+                "changed": "docs/a.md",
+                "ref": "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40,
+            },
+            True,
+        ),
     ],
 )
 def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
