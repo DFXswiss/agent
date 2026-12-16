@@ -4293,6 +4293,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `PUT /v1/device/tasks/{task}/modes/{mode}/driver` **(KOR-75)**
   - Right: device:wg
   - Request → Response: `{driver: {step, counters, next_at, at}}` → `{on}`: the driver state as metadata while the mode is on (an older report changes nothing; a new step name is audited `task.mode_driver`); the device state section `task_modes {api, tasks}` carries the modes and the last reported state of the tasks of the device's live sessions
+    A mode without a device driver (`drivers: []` in the catalogue, such as `auto_merge`, `monitor` and `coordinator`; ADR-1417) takes no report: `404 not_found`, nothing changes; its `driver` in `task_modes` is always null, since the hub keeps such a state for itself.
 - Endpoint: `POST /v1/device/pr-links`
   - Right: device:session
   - Request → Response: `{session_id,epoch,tag,sealed?}` → `{replayed}`: the opaque tag of a pull request a session of the task created - the main session or a subagent (a subagent's link was refused with `400` at `/session_id` before DRAFT-PR) - (ADR-072 §8) and its sealed body (`04-crypto.md` §4.11a, KOR-48;

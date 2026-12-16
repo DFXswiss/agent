@@ -120,6 +120,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 - The test driver requests `github.list_identities` once and wakes the session with it.
 - A mode without a driver (`drivers: []`, as `auto_merge`) is never worked by `run_once`: what it changes is decided
   elsewhere (section 8).
+  The hub takes no driver report for it (`404 not_found`) and sends its `driver` in `task_modes` as null: a state the
+  hub keeps for such a mode (the coordinator's, ADR-1417) stays at the hub.
 
 ## 8. The mode `auto_merge`
 
