@@ -101,8 +101,10 @@ BEGIN
   IF own = 'subtask' AND NEW.parent_id IS NOT NULL THEN
     SELECT s.id INTO followed FROM hub.task p JOIN hub.sprint s ON s.id = p.sprint_id
       WHERE p.id = NEW.parent_id AND s.state IN ('planned', 'active') AND s.archived_at IS NULL;
-    IF NOT (NEW.status = 'completed' AND NEW.sprint_id IS NOT DISTINCT FROM OLD.sprint_id
-        AND EXISTS (SELECT 1 FROM hub.sprint s WHERE s.id = NEW.sprint_id AND s.state = 'closed')) THEN
+    IF NEW.status = 'completed' AND EXISTS (SELECT 1 FROM hub.sprint s WHERE s.id = OLD.sprint_id AND s.state = 'closed')
+    THEN
+      NEW.sprint_id := OLD.sprint_id;
+    ELSE
       NEW.sprint_id := followed;
     END IF;
   END IF;

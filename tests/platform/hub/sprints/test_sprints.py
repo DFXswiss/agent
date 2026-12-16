@@ -74,13 +74,16 @@ def test_days_are_both_or_neither_in_order_and_bounded(desk: Desk) -> None:
         ({"start_date": START}, "/end_date"),
         ({"end_date": END}, "/start_date"),
         ({"start_date": END, "end_date": START}, "/end_date"),
-        ({"start_date": "2026-01-01", "end_date": "2027-01-01"}, "/end_date"),
+        ({"start_date": "2026-01-01", "end_date": "2027-01-02"}, "/end_date"),
         ({"start_date": "2026-02-30", "end_date": END}, "/start_date"),
     ]
     for body, pointer in cases:
-        assert refusal(put_sprint(desk, sprint, **body)) == (400, "request_invalid", {"pointers": [pointer]}), body
-    longest = ok(put_sprint(desk, sprint, start_date="2026-01-01", end_date="2026-12-31"))["sprint"]
-    assert (longest["start_date"], longest["end_date"]) == ("2026-01-01", "2026-12-31")
+        response = put_sprint(desk, sprint, checked=False, **body)
+        assert response.status_code == 400, (body, response.text)
+        assert refusal(response) == (400, "request_invalid", {"pointers": [pointer]}), body
+    # 366 days, the first and the last counted
+    longest = ok(put_sprint(desk, sprint, start_date="2026-01-01", end_date="2027-01-01"))["sprint"]
+    assert (longest["start_date"], longest["end_date"]) == ("2026-01-01", "2027-01-01")
     cleared = ok(put_sprint(desk, sprint, start_date=None, end_date=None))["sprint"]
     assert cleared["start_date"] is None
     assert refusal(put_sprint(desk, sprint, board_id=scrum(desk)[0])) == (
@@ -145,7 +148,7 @@ def test_a_planned_sprint_is_archived_and_restored(desk: Desk) -> None:
     assert refusal(act(desk, sprint, "start", start_date=START, end_date=END)) == (
         409,
         "conflict",
-        {"reason": "state"},
+        {"reason": "archived"},
     )
     assert refusal(put_sprint(desk, sprint, start_date=START, end_date=END)) == (
         409,
@@ -175,8 +178,10 @@ def test_the_sprints_of_a_board_are_listed_page_by_page(desk: Desk) -> None:
     assert [s["sprint_id"] for s in everything["sprints"]] == made[::-1]
     closed = ok(get(desk, f"/boards/{board}/sprints", state="closed"))
     assert [s["sprint_id"] for s in closed["sprints"]] == [made[0]]
+    path = f"/v1/orgs/{desk.org}/boards/{board}/sprints"
     for params in ({"state": "future"}, {"archived": "false"}, {"before": "0"}, {"before": "2001"}, {"limit": "201"}):
-        assert get(desk, f"/boards/{board}/sprints", **params).status_code == 400, params
+        response = desk.scene.reader.browser.get(path, params=params, extensions={"contract": False})
+        assert response.status_code == 400, params
     assert get(desk, f"/boards/{new_id()}/sprints").status_code == 404
 
 
@@ -212,9 +217,10 @@ def test_reading_is_a_member_s_and_planning_a_member_s_with_write(desk: Desk) ->
     assert ok(get(desk, f"/sprints/{sprint}", desk.scene.reader))["sprint"]["sprint_id"] == sprint
     for missing in (new_id(), "x", "0" * 36):
         assert get(desk, f"/sprints/{missing}").status_code in (404, 400)
-    outsider = desk.scene.world.person("stranger")
+    outsider = desk.scene.world.user()
     assert get(desk, f"/sprints/{sprint}", outsider).status_code == 404
-    assert put_sprint(desk, new_id(), outsider, board_id=board).status_code == 404
-    assert act(desk, sprint, "start", outsider, start_date=START, end_date=END).status_code == 404
+    # a write of a person who is no member is refused as every write of the organization is (`rights.require`)
+    assert put_sprint(desk, new_id(), outsider, board_id=board).status_code == 403
+    assert act(desk, sprint, "start", outsider, start_date=START, end_date=END).status_code == 403
     # a reader of the organization plans like every member (D-906-2): planning is the writers' of the tasks
     assert start(desk, sprint, desk.scene.reader)["sprint"]["state"] == "active"

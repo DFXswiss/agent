@@ -37,6 +37,18 @@ __all__ = [
 ]
 
 
+def read_wg(desk: Desk, *readers: Actor) -> str:
+    """A further workgroup of the organization that `readers` read without writing (and the admin writes)."""
+    draft, admin = desk.scene.draft, desk.scene.admin
+    wg = new_id()
+    draft.add("wg_create", admin, wg=wg, epoch=1)
+    for reader in readers:
+        draft.add("grant", admin, subject=reader.id, wg=wg, access="read")
+    response = draft.post(admin, draft.wraps(admin, "wg", wg, 1, [admin, *readers]))
+    assert response.status_code == 200, response.text
+    return wg
+
+
 def scrum(desk: Desk, topic_id: str | None = None, unit: str = "tasks") -> tuple[str, str]:
     """`(board, topic)`: a stored Scrum board of a topic (a new one unless named) with the three categories as columns,
     counting in `unit`."""

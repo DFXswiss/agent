@@ -1407,10 +1407,10 @@
       }
     },
     {
-      "text": "points = #3",
+      "text": "velocity = #3",
       "error": {
         "code": "field_unknown",
-        "name": "points"
+        "name": "velocity"
       }
     },
     {
