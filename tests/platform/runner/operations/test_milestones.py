@@ -80,7 +80,9 @@ def test_a_refused_work_fails_with_its_error_and_sentence(rig: Rig, reason: str)
         op = await kit_.run(sid, "milestone.link_task", {"milestone_id": MILESTONE})
         assert (op.state, op.error_code) == ("failed", "params_invalid")
         message = (op.answer or {}).get("error", {}).get("message")
-        assert message == MILESTONE_MESSAGES.get(reason)
+        # a reason without its own sentence gets the sentence of its code, as every error without a message (#1293:
+        # `failures.conforming_message`), never none
+        assert message == MILESTONE_MESSAGES.get(reason, "The operation failed with the code params_invalid.")
 
     run(rig, body)
 

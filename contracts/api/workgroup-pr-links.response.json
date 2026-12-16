@@ -103,10 +103,18 @@
   ],
   "anyOf": [
     {
-      "description": "the first page of a workgroup's open list: counts, with stale_people while the feature pulls_stale_by_person is on",
+      "description": "the first page of a workgroup's open list: counts, with stale_people while the feature pulls_stale_by_person is on (every property of the answer, so counts is defined where it is required)",
+      "properties": {
+        "items": {},
+        "next_cursor": {},
+        "titles": {},
+        "counts": {},
+        "stale_people": {}
+      },
       "required": [
         "counts"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
       "description": "every other answer: no stale_people without counts (contracts/changes/PR-STALE-BY-PERSON.md)",

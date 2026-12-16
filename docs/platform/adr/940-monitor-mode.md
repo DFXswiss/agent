@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the hub) with this ADR, the second (P2,
 the operations, the runs and the wakes) in pull request #949
+Amended by work package P4 of ADR-1316 (rule E-88, pull request #1316): the hub writes the text of the notices to the owner's hosted orchestrator and hands them through its generic notice route (`GET /v1/device/notices`, `POST /v1/device/notices/{id}`); the section `monitor` of the device state no longer lists them, and `PUT /v1/device/monitor/notices/{notice}` is gone (§7, §10).
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-69](../KONZEPT.md#e-69), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§10 Punkt 3](../KONZEPT.md#k-10-b3)
 - Deviates from DESIGN.md: no
@@ -385,14 +386,14 @@ run:
     prompt is its session's own and never goes along) and still orders the `turn_end` - told rather than lost, the
     orchestrator reads the task's last answer.
     So no watch is lost, and none that can no longer end holds a place of the device's list.
-    The section `monitor` of the device state takes the owners from the hosted orchestrator sessions live on the
+    The hub's notices (ADR-1316 P4) take the owners from the hosted orchestrator sessions live on the
     requesting device and lists, per owner, the newest undelivered notice of each task: a newer event of a task
     supersedes its older pending ones.
-    The device hands an owner's listed notices to the session as **one** platform
-    prompt (one turn of the orchestrator, not one per notice; each task's number with its latest event) through the
-    wake of working modes (an instruction of a person goes first, a paused session is resumed), for nobody with the
-    cause `monitor`, and reports them with one report (`PUT /v1/device/monitor/notices/{notice}`: the newest in the
-    path, all listed ones in the body).
+    The hub writes an owner's listed notices as **one** platform prompt (one turn of the orchestrator, not one per
+    notice; each task's number with its latest event) and lists it with the hub's notices (`GET /v1/device/notices`,
+    ADR-1316 P4); the device hands it unchanged through the wake of working modes (an instruction of a person goes
+    first, a paused session is resumed), for nobody with the cause `monitor`, and reports it with one report
+    (`POST /v1/device/notices/{notice}`: the newest in the path, all listed ones in `covers`).
     Each listed notice is delivered with the older notices of its task it
     superseded, audited `monitor.notice` per listed notice (with the delivery and the number it superseded).
   - **From Telegram to a monitor**: a text of a linked account is a prompt of the orchestrator (ADR-706 §4).
@@ -479,10 +480,10 @@ run:
   - Name: `PUT /v1/device/tasks/{task}/monitor/interval`
   - Who: `device:wg`
   - What: the outcome of an executing `monitor.configure`; audited `monitor.update`
-- Kind: device route (P3)
-  - Name: `PUT /v1/device/monitor/notices/{notice}`
+- Kind: device route (ADR-1316 P4)
+  - Name: `GET /v1/device/notices`, `POST /v1/device/notices/{id}`
   - Who: `device:any`
-  - What: body `{notices}`: the listed notices of one owner were delivered as one prompt to the owner's hosted orchestrator by the device of its live session, `{notice}` the newest; each with the older ones of its task it superseded; audited `monitor.notice`
+  - What: the listed notices of one owner, with the hub's text, as one prompt to the owner's hosted orchestrator by the device of its live session, `{id}` the newest; `delivered` delivers each with the older ones of its task it superseded; audited `monitor.notice`
 - Kind: device route (P3)
   - Name: `PUT /v1/device/tasks/{task}/monitor/turns/{ref}`
   - Who: `device:wg`

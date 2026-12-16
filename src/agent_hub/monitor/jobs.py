@@ -19,6 +19,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.monitor import store
 from agent_hub.monitorops import placement
+from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.sessions.effects import Effects
 
@@ -44,6 +45,8 @@ def sweep(context: Any) -> int:
             effects.org_frame(frame["org_id"], "task", frame)
         for device in swept.devices:
             effects.hint(device, "reconcile", {})
+        for device in swept.notified:
+            effects.hint(device, NOTICE_HINT, {})
         effects.flush()
         publish_rows(swept.notices, context.pool)
         told += len(swept.devices)

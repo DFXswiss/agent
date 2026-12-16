@@ -32,6 +32,7 @@ import type { ChartData, Range } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
 import {
   byName,
   operatorOrgs,
@@ -250,6 +251,9 @@ export interface Summary {
   /** Null only when the read asked for the other variant (`VariantName`, SUB-VARIANT). */
   readonly general: Variant | null;
   readonly fable: Variant | null;
+  /** How many tasks the pause by urgency holds now per organization, with its thresholds (`urgency_holds`, ADR-1148
+   *  section 7.3, `core/urgency/hold.ts`); null while the feature is off (the hub names none) or malformed. */
+  readonly urgencyHolds: UrgencyHolds | null;
 }
 
 /** The one variant of the switch "Fable" a read asks for (SUB-VARIANT): the page shows one at a time, and the hub then
@@ -583,6 +587,7 @@ export function parseSummary(body: unknown): Summary {
     asking: asking(body.owner_requests),
     general: body.general === null ? null : variant(body.general),
     fable: body.fable === null ? null : variant(body.fable),
+    urgencyHolds: urgencyHolds(body.urgency_holds),
   };
 }
 

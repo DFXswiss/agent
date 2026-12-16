@@ -3608,6 +3608,7 @@ device state and the stored platform log.
 Every runner of this release announces the features `central.requests` and
 `central.measurement` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
 `RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
+Since step P4 `sync.ws.CENTRAL_FEATURES` also holds `central.revocation`, under the same rule.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
 `quota_poll_owners` names, with the code of §10.6.
 
@@ -3648,6 +3649,25 @@ know yet waits for the log (`reason=sender_unknown`); a record it is itself writ
 another entry not yet confirmed, is taken after that one ended.
 A refusal closes only this executor's copy at the hub.
 Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `confirm_failed`.
+
+**A runner device hands its minted GitHub tokens over** (step P4, `central.minted.hand_all`, reconcile step
+`central_minted`, order 72): while `functions` names `revocation` and no valid certificate names this installation,
+every row of `runner.github_minted` (the owner and the SHA-256 of a token this device minted, `github.revoke`, KOR-40)
+is sealed for every central executor it confirmed (at most 8, by device ID; 04-crypto.md §4.15h), signed and sent with
+`POST /v1/device/minted-handovers`.
+The hub's answer is carried out: `handed: false` - the row stays and this device revokes the token itself on a disconnect, as before; `handed: true` - the row stays and is handed again with the next reconcile; `confirmed: true` with `outcome: kept` - one executor kept the hash and the row is deleted (`github.revoke.drop_digest`).
+`outcome: refused` (the newest copy of every executor is refused) is never a confirmation: the row stays, the log says so once (`runner.central minted_refused`), the device keeps revoking the token itself, and `doctor` `hardware_only` keeps naming `store:github_minted`, so the strip waits for it.
+No confirmed executor, a refusal or a transport error: the row stays, the log says so (`runner.central minted_waiting`, `minted_failed`), and the next reconcile tries again.
+Until the row is deleted the device still revokes the token itself on a disconnect.
+
+**A central executor keeps them** (`central.minted.take`, only while a valid certificate names the installation): for each entry of `central.minted` it checks the sender's signature with the sender's key from its own verified platform log, opens the seal with its device key and checks that the hash yields the entry's `ref`.
+It then notes the hash in its own `runner.github_minted` (`github.revoke.keep_digest`), reads the owner's GitHub records into its credential cache (`credentials.identities.refresh`) and confirms its copy `kept` (`POST /v1/device/minted-handovers/confirm`).
+It confirms only once a cached `github` record of the owner (the legacy kind or an identity record) opens to a token whose SHA-256 is the handed hash, or every record the hub names for the owner was read completely and none holds it.
+Read completely means: the legacy kind of a user was read (a record that opens, or `404`), and every identity record of the owner's list is cached at its listed version and opens; then a reconnect replaced the token or the owner has none, and keeping its hash is harmless.
+While a read failed or a listed record is missing, outdated or does not open, the copy stays open (`minted_take_waiting … reason=record_unread`) and is tried again with the next reconcile, so no copy stays open once the records are readable.
+A disconnect of the owner then revokes the token there exactly as `github.revoke` does on the minting device.
+An entry that does not open, names another hash or fields it cannot bind is confirmed `refused`; the platform log decides a wait (`sender_unknown`, `log_behind`) as for a renewal.
+Log: `runner.central minted_taken`, `minted_confirmed`, `minted_take_refused`, `minted_take_waiting`, `minted_confirm_failed`.
 
 Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
 issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over
@@ -3771,6 +3791,8 @@ what the runner does: it carries the order out and reports facts.
   (`hub.session.wait_until`, `dfx_choice`, `wait_at`); the runner sends no `session_wait` for a model wait (the item
   stays for the wait on GitHub quota, cause `github_quota`, and for the continuation after a model error, cause
   `model_retry`, below).
+  The hub may also order a wait while the ordered access is usable: the urgency rule holds a main session on the organization's subscriptions while their free figure is below the threshold of the task's urgency (`cause.reason` `urgency_hold`, ADR-1148 §5; the switch `urgency_quota_pause` of `src/agent_hub/features.json`).
+  The runner carries out such an order like every wait and reads neither the reason, a threshold nor a figure: it suspends the session with `model_quota_exhausted`, holds its prompts, and continues an interrupted turn with the sentence of an available access once the order names the access without a wait.
 - **Running sessions** (reconcile step `model_fallback`, after `billing`, on every desired state and every 5 s; one
   run at a time per daemon – a run that starts while another is still working waits for it, so two runs never pause
   or resume the same session concurrently).
@@ -4397,10 +4419,203 @@ key after the account is checked, registers it with `POST /user/ssh_signing_keys
 (`signing:"registered"`); GitHub's `403`/`404` (scope `write:ssh_signing_key` missing) is `signing:"scope_missing"`,
 another refusal `signing:"refused"`; the connection is stored either way.
 
-### 11.5 Pull-request state (removed)
+### 11.5 Pull-request state (removed), branch keeper, conflict watch, auto-merge and auto-fix
 
 No device reads the state of a pull request: the device request `github.pull_status` (ADR-084 §2, KOR-48) is removed.
 The hub keeps the state of the pull requests of the core repositories itself (ADR-1137), and the agent tool and the web client read it there (ADR-1316 work package P2; 11-agent-access.md §8.4, 06-web.md §5.6).
+
+The branch keeper (`github.keeper`, `keeper_migrations`, ADR-386 §3) keeps numbered series as described there.
+In an
+ID series it converts the branch's new numbered migrations to IDs (bytes unchanged) and moves the branch's new ID
+migrations after them, or restamps an ID that is not unique together with the branch's later ID migrations, in the
+merge commit; the IDs come from the time of the round or one above every ID of the base, the branch and the open pull
+requests that share one, skip every ID another open pull request has, and never pass 14 digits (ADR-504 §6).
+On a
+repair branch (ADR-504 §7) it renames nothing in the repaired series and its notice ends with the repair sentence.
+
+**The central conflict watch** (`github.watch`, ADR-608) runs in the keeper's tick before the keeper.
+`GET
+/v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or
+linked the pull request and in whatever state that session is; the device opens each with the workgroup key and reads
+the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip.
+GitHub's `mergeable` false only
+starts the check: GitHub keeps `mergeable` of an older base tip until it recomputed, so the conflict
+counts once the keeper's merge of the current base tip into the head confirms it - also for a pull request from a
+fork, whose head commit the repository holds (`refs/pull/<n>/head`); until then, and for `mergeable` null with the
+`mergeable_state` `dirty` of an earlier computation, the link is `checking` and nothing is told (c92f3ca0).
+The keeper's
+watch of a pull request from a fork decides the same way, and the notice of a fork's conflict names the files and the
+steps the rules allow - a signed merge commit on the fork's branch -, never a rebase.
+A pull request a task moved
+into the repository before (a succeeded `github.create_branch` of the task in the repository at the fork's head
+commit, `keeper.moved`) is `checking` and told no more.
+A new conflict - a base tip without a keeper
+row, a new head whose conflicting files differ or are not named (not computed here), or a conflict that
+comes back after the pull request was read `clean` - gets a `conflict` row with the files of the keeper's merge.
+An idle
+or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a
+turn (`working`, `agent_starting`, `prompt_delivering`) gets the notice handed to its guest at once, which holds it
+until the turn ends and tells the agent at its next tool answer (#498); for a `failed` or `stopped` session the notice
+is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to the hub, which starts a new main session of
+the open task where ADR-608 §3 allows it.
+The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this
+device are handed over the same way.
+A conflict the hub reports as told (`told_key`) is not told again.
+A pull request
+a task ran `github.merge_base` on (any of its sessions on this device; the device reads its own operation journal) without a link of its own is watched for its live newest main
+session only and told by
+the watch in every live state - never by the keeper, which must not merge into another task's branch.
+An untold keeper
+notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
+merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) and a conflict GitHub reports in two rounds of the watch on the same base tip and head (the keeper's round counts none, c92f3ca0) although the keeper's merge finds none (a rename on both sides, which it does not detect) are told without their file list.
+The links' rounds run at most eight at
+a time (`watch.PARALLEL`).
+A session in a turn that holds or took a notice of the same conflicting files for an older base tip and the
+same head gets no second one until it is idle (a notice handed before the pull request was last read `clean` does not
+count: that conflict was fixed and came back).
+The watch reads as the keeper acts, for the task owner while the owner
+still writes in the workgroup (`acting.writing_owner`, ADR-636; `owner_gone`/`no_owner` otherwise), whoever started the
+last turn.
+An idle or suspended session on a head branch protected in the workgroup, which the keeper leaves alone, is
+told by the watch; a notice counts as told once the
+session's agent took it (its platform prompt accepted), and a session that ends before leaves the conflict untold, so it
+is sealed for the hub; a notice is attributed in the audit to the person of the last turn, else to the person sealed
+into a notice the hub relays for the link (ADR-636: attribution only).
+A link the device could not read or open is reported `checking`, so it goes
+behind the others in the hub's order.
+ADR-608 amendment of 2026-12-12: an assignment item with `tell` true is the hub's order to tell its conflict by the
+watch itself in every live state - an idle or suspended session too (resumed), with the keeper's prompt ID and text,
+so the conflict is still told once; the device decides nothing about it and `tell` absent or false leaves an idle
+session to the keeper as above.
+Every report of `checking`, and of a conflict not told, carries `reason`: what
+happened this round - `unopened` (no record of the session, a link or epoch it cannot open), `owner_gone`/`no_owner`,
+`identity`, `not_connected`, `repo_not_allowed`, `quota`, `pending` (GitHub or the keeper's merge has not settled it),
+`github`, `failed`; for a conflict `keeper` (left to the keeper's round), `waiting` (a person's prompt, a pause or the
+session's lock comes first), `handed` (not taken yet), `in_turn` (the same files on the same head in a turn).
+An item
+may name a closed task's link for the open task that works on it: it is opened with the sealed body and origin the
+item carries, like any link.
+
+**Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
+the watching device measures and carries out (ADR-820).
+An assignment item with `auto_merge` is a link the hub made a
+candidate, or one whose outcome the hub has not taken yet (also of an ended pull request, a closed task, a link a
+person's setting restarted, a link nothing wants any more, with the workgroup switch off or without a valid merge
+account, ADR-695 §10 point 2): for such a link that may not carry the attempt out (no candidate, or restarted by a
+person's setting) the hub sends `attempt` null with the attempt's ID in `pending_attempt` (and `identity_id` null
+while the workgroup holds it): the device carries nothing out and reads nothing, reports the outcome it stored for that
+ID, and writes an ID it has no row for as `outdated` (it never began it; the row keeps a later order of the ID from
+being carried out) and reports that; an item without it is read and reported exactly as before.
+A link the device
+cannot open (no record of its session, no key of its epoch) is reported `checking`; with an `auto_merge` in its form it
+carries nothing out and reads nothing, and the attempt it names (`attempt` or `pending_attempt`) is reported like a
+pending one, with facts null (`unopened_item`).
+A row without an outcome (the daemon stopped during its merge call) is
+settled from the pull request with the merge account (`outcome_of`): while `identity_id` is null, or while the device
+cannot open the link, it is not reported, and nothing merges meanwhile.
+After each round the device names its
+unreported attempt rows (the oldest 100) to the hub (`POST /v1/device/auto-merge-attempts`) and marks reported, also
+without an outcome, exactly those the hub answers it no longer awaits (`settled`: no link is `merging` with them any
+more); a refusal (an older hub without the route) or an unreachable hub changes nothing.
+The wipe of a closed task
+waits while one of its attempt rows is not reported, unless the device recorded the task `gone` (§6.8, gate
+`auto_merge`).
+Its report item carries `auto_merge
+{facts, attempt}`.
+The round's facts reads are the type of work `auto_merge` (`automerge.KIND`, set by `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: background work, held below the background floor and counted as its own consumer.
+An attempt (`carry_out`) is the type of work `auto_merge_attempt` (`automerge.ATTEMPT_KIND`) without a session: its reads under `github.merge`'s lock and the merge call are in the read lane, and as one of `quota.UNFRESH_KINDS` each of its reads asks GitHub.
+The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
+an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
+the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
+(`none`, `held`, `pending`, `unavailable`); the base against `auto_merge.bases` of the trusted `.github/pr-guard.json`
+on the default branch (default `develop`), the hub's `release_bases`, the default branch, `a38.exclude` and the bases of
+the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts - for a repository in `a38.guard_removed` of the
+shipped approval policy instead the gate's verdict, the newest check run `agent/approval` on the head from the App
+`check_app_id` (ADR-871, second addendum of 2026-12-11);
+the newest second-run review comment the guard counts on the head (`clean` only when its block names exactly the head
+and reports the integer defects 0, else `defects` or `missing`, also for an opener in `one_review_authors` without a
+second run), and with `finished` the first run the same way (`review1`); the checks of the head and of GitHub's merge
+commit, `success` only when every one ran and concluded `success` (skipped, neutral and cancelled are `failure`; left
+out are only the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows`, matched by check suite
+whatever their conclusion, for a run without a check suite the cancellers' skipped `nothing to run` job, and the
+unexpanded matrix placeholder; a head with nothing but such runs and the verdicts is `none`; workflow runs that do not
+read keep `failure`; ADR-695 addendum of 2026-12-15);
+`agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
+`clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
+merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
+list GitHub cuts counts as protected); the approvals of the head; the named checks; the head commit's time.
+Since ADR-1153 the fact `review2` is `clean` only with the model the approval policy names for the base (`review2_model`), and `missing` instead of `waived` for an opener in `one_review_authors` without a second run: that list waives no Review 2 for a merge.
+Only flags,
+state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
+04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch).
+A fact that cannot be read is
+its failing value; a pull request, trusted file or head that cannot be read, a head that moved while the facts were
+read, or an `auto_merge` that misses a field or names no merge account (ADR-820 §4) is `facts` null; the oldest
+outcome the hub has not taken is reported also then.
+An `attempt` the assignment or the answer of
+a report orders is carried out once per ID (`runner.auto_merge_attempt`, written before anything else, so a restart
+never repeats it): the facts are read again right before the merge call, and only with the same `head_key` and
+`facts_key` does the device call `PUT …/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`; `405` is
+`refused` `rights_denied`, `409` `refused` `merge_outdated`, another failure `refused` `upstream_error`
+(`github_not_connected` without the merge account), otherwise the attempt is `outdated` and nothing is called.
+The
+outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
+longer awaits the attempt; an attempt the daemon stopped in during the merge call is settled by the pull request
+(`merged` when GitHub reports it merged, else `outdated`).
+
+**Auto-fix: the hub's orders "fix merge conflicts"** (`github.autofix`, ADR-1088 section 6): the hub decides from its
+central pull request state; the device reads nothing of GitHub for it and only hands over (ADR-820).
+The daemon task `github_fix_orders` fetches `GET /v1/device/fix-orders` with every hint `fix_order_now {}` and, for a
+lost hint, with the branch keeper's tick.
+The answer is `{orders: [{id, task_id, session_id, priority, prompt_id, text, chat, rehand_after_s, hold_s}]}`: `text`
+the instruction the hub built (v2 with its reason line), handed unchanged; `prompt_id` the hub's prompt ID of the order
+for that session; `chat` `{repo, number, head_sha, base_ref, base_sha}` for the chat event; `rehand_after_s` and
+`hold_s` whole seconds (1 to 86400) the hub sets.
+An order that is malformed, has another priority than 1, or names a session this device does not run as the task's
+main session hands nothing; a hub without the route (an older one, or the feature `auto_fix_conflicts` off) is logged
+once.
+A `working` session or one in a start state after the agent came up, and an `idle` or `suspended` one (resumed), get the
+text at once with `first` (guest change `ADR-1088-first`): the guest queues it behind the prompt in delivery and ahead
+of every other waiting one; the device waits for the deliverer's lock instead of yielding to a person's waiting prompt.
+Its row in `runner.platform_prompt` carries the cause `fix_order`, no person, `priority` 1, `handed_at` and
+`hold_until`, now plus the order's `hold_s` (runner migration `20261214083159_conflict_fix_priority`): while it is not
+accepted and its hold has not ended, the deliverer hands no person's prompt that was not handed yet to the session.
+An order handed to an `idle` or `suspended` session that is still not accepted `rehand_after_s` after its `handed_at`
+(the guest withdrew it) is handed again under the same prompt ID; a working session's guest keeps it.
+A credit or model pause holds the hand-over like a person's prompt, and the start states before the agent came up wait.
+With the first hand-over that reaches the guest the device writes the sealed task event `pr.fix_instruction`
+`{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version, priority, session_id}` from the order.
+Each outcome goes once to `POST /v1/device/fix-orders/{id}` as `{outcome, session_id, code}`: `handed`, `taken` (its
+platform prompt was accepted), `lost` (the session is `stopping`, `stopped` or `failed` and its agent did not take it,
+also when it was never handed: the hub wakes the task) or `refused` with the guest's code - `guest_unsupported` for an
+older guest that refuses `first` (the order is never handed without its priority, and its row holds no person's
+prompt), `prompt_id_reused` when another session of the device holds the prompt ID; a refused order is not handed again
+while the hub lists it.
+While the feature is on, every item of the conflict watch's assignment carries `auto_fix {open, fixing}` for the link's
+watching task, not for the link: `open` whether the task has such an order open or running, `fixing` the pull requests
+(`<owner>/<name>#<number>`, possibly none) those orders fix.
+The hub cannot read a sealed link, so the watch matches itself: it holds back only a link whose own pull request,
+opened on the device, is in `fixing` (the repository compared without case; an entry of another form names none).
+That link's conflict is read and reported with the reason `handed`, and the watch, a relayed notice and the keeper hand
+no conflict notice of it (the link is no candidate of the keeper), so a conflict gets one prompt; every other conflicting
+pull request of the task is told as before.
+
+**The hub's notices to sessions** (`agent_runner.notices`, ADR-1316 P4, rule E-88): the hub writes the text of every
+notice it sends to a session and decides who gets it; the device writes no text and judges nothing.
+The daemon task `notices` fetches `GET /v1/device/notices` with every hint `notice_now {}` and, for a lost hint, with
+the branch keeper's tick.
+The answer is `{notices: [{id, kind, session_id, prompt_id, text, line, covers}]}`, only of sessions this device runs:
+`text` the hub's prompt, handed unchanged; `line` the hub's sender line, shown after the platform's mark; `prompt_id`
+the same for every hand-over of the notice to its session; `covers` the stored notices the one prompt carries.
+A notice that is malformed, or of a kind the device does not know, hands nothing and is logged with its ID only; a hub
+without the route (an older one) is logged once.
+The notice goes through the wake of working modes (an instruction of a person goes first, a paused session is resumed),
+stored for nobody with the cause of its kind (`monitor` for the notices of monitors to the hosted orchestrator).
+Each outcome goes once to `POST /v1/device/notices/{id}` as `{kind, outcome, session_id, covers}`: `delivered`, or
+`held` while the session cannot take it now; the hub lists a held notice again, and an outcome the hub could not be told
+is reported with the next fetch.
+Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
+device state no longer lists them, and the reconcile step `monitor` no longer hands them.
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
@@ -4842,7 +5057,7 @@ Pipeline for every `request_operation`:
 Rate limits: honour `Retry-After`, `x-ratelimit-remaining = 0` → wait until reset (≤ 60 s else retryable failure).
 Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-holds-up-work.md) admits every request by
 its lane: writes always (and every further request of a step that sent a write to a repository or a GraphQL mutation;
-not the mint of an App token), background work (keeper, outcome reads) only above 30 % of the quota owner's budget, reads
+not the mint of an App token), background work (keeper, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
 even part of the window (a session's own operation requests; background work for it is not counted); a held request
 is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again - (held

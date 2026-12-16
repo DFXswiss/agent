@@ -88,7 +88,7 @@ def monitor_work(connection: Connection, task_ids: Sequence[UUID], now: datetime
     or a run that is due (`agent_hub.monitorops.placement.due`), only while the monitor's mode is on and the task
     open; or, for the task of an owner's hosted orchestrator, a notice of the owner's monitors not yet delivered
     (`agent_hub.monitorops.notices.listed`). A device below the minimum gets none of them (`agent_hub.monitor.store`,
-    `agent_hub.monitor.device_state`), so such work counts like a pending prompt."""
+    `agent_hub.monitor.device_state`, `agent_hub.notices.routes`), so such work counts like a pending prompt."""
     if not task_ids:
         return set()
     wanted = [str(task) for task in task_ids]

@@ -107,6 +107,7 @@ SPEC_OPERATION_ERRORS = (
     " review_duplicate"  # ADR-1145 (contracts/changes/ADR-1145.md)
     " vm_size_invalid"  # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md)
     " merge_release_base"  # ADR-695 addendum of 2026-12-14 (contracts/changes/MERGE-RELEASE-BASE.md)
+    " runner_outdated"  # the hub's compatibility window (contracts/changes/RUNNER-OUTDATED.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -273,8 +274,11 @@ KOR56_AUDIT = "support.people support.write support.name"
 # ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
 # ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device;
-# step P2: a platform device handed a pending renewal to the central executors, and one of them confirmed it
-ADR538_AUDIT = "platform_central.put renewal_handover.put renewal_handover.confirm"
+# step P2: a platform device handed a pending renewal to the central executors, and one of them confirmed it;
+# step P4: a platform device handed the hash of a minted GitHub token to them, and one of them confirmed its copy
+ADR538_AUDIT = (
+    "platform_central.put renewal_handover.put renewal_handover.confirm minted_handover.put minted_handover.confirm"
+)
 # ADR-1027 (contracts/changes/ADR-1027-credentials.md): a model-access record sealed only to the central executor
 # stored or hidden
 ADR1027_CREDENTIALS_AUDIT = "central_credential.put central_credential.remove"
@@ -398,7 +402,8 @@ SPEC_ATTENTION = {
         " vm_set_aside"  # HOT-34
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
         " skills_unavailable"  # ADR-433 section 5
-        " conflict_untold",  # ADR-608 amendment of 2026-12-12
+        " conflict_untold"  # ADR-608 amendment of 2026-12-12
+        " urgency_hold",  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
@@ -594,6 +599,9 @@ PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
 """A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
 (ADR-1106)."""
+URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
+"""ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
+the free subscription quota of its organization was low, and released it."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 
@@ -798,7 +806,8 @@ def test_enum_files_are_described() -> None:
 
 
 SPEC_AUTO_MERGE_REASONS = (
-    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review1"
+    "workgroup_off no_merge_account read_throttled read_failed not_tied not_core not_read_yet unread"
+    " closed draft fork release_base base_not_allowed draft_hold guard review1"
     " review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
     " approvals named_checks quiet_time refused outdated stopped"
 )

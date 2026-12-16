@@ -99,14 +99,6 @@
         "device:wg"
       ],
       "section": "6.1"
-    },
-    {
-      "method": "PUT",
-      "path": "/v1/device/monitor/notices/{notice}",
-      "rights": [
-        "device:any"
-      ],
-      "section": "6.1"
     }
   ]
 }

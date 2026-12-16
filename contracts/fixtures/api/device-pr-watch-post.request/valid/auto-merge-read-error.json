@@ -1,0 +1,21 @@
+{
+  "items": [
+    {
+      "wg_id": "0193002d-0000-7000-8000-000000000010",
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "state": "clean",
+      "conflict_key": null,
+      "auto_merge": {
+        "facts": null,
+        "attempt": null,
+        "read_error": {
+          "code": "rate_limited",
+          "status": 403,
+          "remaining": 0,
+          "reset_at": "2026-12-15T19:13:01.000Z"
+        }
+      }
+    }
+  ]
+}

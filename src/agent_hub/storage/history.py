@@ -861,6 +861,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " once, nothing else; both steps are audited (renewal_handover.put, renewal_handover.confirm;"
             " 20261211140635_renewal_handover, central/renewals.py)",
         ),
+        "minted_handover": (
+            "kept",
+            "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
+            " once, nothing else; both steps are audited (minted_handover.put, minted_handover.confirm;"
+            " 20261215193222_minted_handover, central/minted.py)",
+        ),
         "job_memory": (
             "kept",
             "never deleted or changed: the writer may only read and insert, a repeated item of the same job changes"
@@ -916,6 +922,18 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted; ended_at is set once by a newer fact (a reading, an answered request, a new login) with the"
             " fact in ended_by, a new limit adds a row (20261210100510_access_limits,"
             " 20261214163844_access_limit_ended_by, models/limits.py)",
+        ),
+        "urgency_hold": (
+            "kept",
+            "never deleted; released_at, release_cause and release_percent are set once at the hold's end, a new hold"
+            " adds a row, and both are audited (session.urgency_held, session.urgency_released;"
+            " 20261214121724_urgency_hold, urgency/store.py)",
+        ),
+        "urgency_figure": (
+            "3c",
+            "the figure of an organization per variant, computed from its subscription readings, which the hub keeps"
+            " (subscriptions/summary.py); a newer computation overwrites it, and the figure a hold began at stays in"
+            " urgency_hold and its audit (20261215092422_urgency_figure, urgency/store.py)",
         ),
     }
 )

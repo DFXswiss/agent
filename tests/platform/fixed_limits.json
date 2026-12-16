@@ -1995,6 +1995,9 @@
   "src/agent_hub/central/renewals.py": {
    "MAX_ITEMS": "answer"
   },
+  "src/agent_hub/central/minted.py": {
+   "MAX_ITEMS": "answer"
+  },
   "src/agent_hub/central/routes.py": {
    "SEALED_MAX": "size"
   },
@@ -2209,6 +2212,12 @@
   },
   "src/agent_hub/operations/reviews.py": {
    "POSTED_MAX": "answer"
+  },
+  "src/agent_hub/notices/routes.py": {
+   "CODE_MAX": "size"
+  },
+  "src/agent_runner/notices/delivery.py": {
+   "TEXT_MAX": "size"
   }
  },
  "slices": {
@@ -2596,13 +2605,13 @@
    "/oneOf/1/properties/vm_switch_at/maxProperties": "answer",
    "/oneOf/1/properties/vm_upgrade_version/maximum": "integer",
    "/oneOf/1/properties/central/properties/renewals/maxItems": "page",
+   "/oneOf/1/properties/central/properties/minted/maxItems": "page",
    "/oneOf/1/properties/monitor/properties/runs/items/properties/timeout_s/maximum": "time",
    "/oneOf/1/properties/monitor/properties/runs/maxItems": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/changed/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/cleared/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/new/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/maxItems": "answer",
-   "/oneOf/1/properties/monitor/properties/notices/maxItems": "page",
    "/oneOf/1/properties/monitor/properties/turns/maxItems": "page",
    "/oneOf/1/properties/central/properties/relay/properties/sessions/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/disabled_tools/maxItems": "answer",
@@ -2808,6 +2817,8 @@
    "/$defs/auto_merge_conditions/properties/quiet_minutes/maximum": "setting",
    "/$defs/auto_merge_facts/properties/approvals/maximum": "external",
    "/$defs/auto_merge_facts/properties/merge_methods/maxItems": "external",
+   "/$defs/auto_merge_read_detail/properties/status/maximum": "external",
+   "/$defs/auto_merge_read_error/properties/status/maximum": "external",
    "/$defs/board/properties/columns/maxItems": "answer",
    "/$defs/board/properties/position/maximum": "integer",
    "/$defs/board/properties/unmapped/maxItems": "answer",
@@ -2904,6 +2915,7 @@
    "/$defs/topic_types/properties/hidden/maximum": "open",
    "/$defs/topic_types/properties/offered/maximum": "open",
    "/$defs/topic_types/properties/types/maxItems": "open",
+   "/$defs/urgency_percent/maximum": "integer",
    "/$defs/vault_policy/properties/tasks/anyOf/0/maxItems": "answer",
    "/$defs/vault_policy/properties/tools/anyOf/0/maxItems": "answer",
    "/$defs/vault_policy/properties/wgs/maxItems": "answer",
@@ -3332,6 +3344,9 @@
   },
   "contracts/audit/session.pr_resealed.json": {
    "/properties/epoch/maximum": "integer"
+  },
+  "contracts/audit/session.urgency_held.json": {
+   "/properties/threshold/maximum": "integer"
   },
   "contracts/common.json": {
    "/$defs/agent_gen/maximum": "integer",
@@ -3956,9 +3971,6 @@
   "contracts/api/device-monitor-mute-put.request.json": {
    "/properties/hours/maximum": "time"
   },
-  "contracts/api/device-monitor-notice-put.request.json": {
-   "/properties/notices/maxItems": "page"
-  },
   "contracts/api/device-monitor-run-put.request.json": {
    "/properties/hits/maxItems": "answer",
    "/properties/operations/maximum": "integer"
@@ -4062,6 +4074,12 @@
   "contracts/api/device-renewal-handovers-post.request.json": {
    "/properties/items/maxItems": "answer"
   },
+  "contracts/api/device-minted-handovers-post.request.json": {
+   "/properties/items/maxItems": "answer"
+  },
+  "contracts/audit/minted_handover.put.json": {
+   "/properties/executors/maximum": "answer"
+  },
   "contracts/audit/renewal_handover.confirm.json": {
    "/properties/base_version/maximum": "integer"
   },
@@ -4075,7 +4093,8 @@
    "/properties/conditions/properties/github_approvals/maximum": "setting"
   },
   "contracts/audit/pr.auto_merge.json": {
-   "/properties/approvals/maximum": "external"
+   "/properties/approvals/maximum": "external",
+   "/properties/read_status/maximum": "external"
   },
   "contracts/audit/pr.auto_merge_setting.json": {
    "/properties/quiet_minutes/maximum": "setting",
@@ -4346,6 +4365,13 @@
   },
   "contracts/api/device-pr-involvement-post.request.json": {
    "/$defs/pull/properties/number/maximum": "integer"
+  },
+  "contracts/api/device-notice-post.request.json": {
+   "/properties/covers/maxItems": "answer"
+  },
+  "contracts/api/device-notices.response.json": {
+   "/properties/notices/items/properties/covers/maxItems": "answer",
+   "/properties/notices/maxItems": "page"
   }
  }
 }

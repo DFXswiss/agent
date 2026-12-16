@@ -869,6 +869,32 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason", T),  # migration 20261210100511_access_orders: the reason of a runner's refusal (`access_refused`)
         ("ended_by", T),  # migration 20261214163844_access_limit_ended_by: the newer fact that set `ended_at`
     ],
+    # the holds of main sessions by their task's urgency (ADR-1148 section 6, migration 20261214121724_urgency_hold):
+    # IDs, codes, figures and times
+    "urgency_hold": [
+        ("id", U),
+        ("session_id", U),
+        ("task_id", U),
+        ("org_id", U),
+        ("urgency", T),
+        ("threshold", R),
+        ("variant", T),
+        ("free_percent", R),
+        ("measured_at", TS),
+        ("held_at", TS),
+        ("released_at", TS),
+        ("release_cause", T),
+        ("release_percent", R),
+    ],
+    # the figure of an organization per variant as the hub last computed it for the holds (ADR-1148 section 7,
+    # migration 20261215092422_urgency_figure): an ID, a code, a figure and times
+    "urgency_figure": [
+        ("org_id", U),
+        ("variant", T),
+        ("free_percent", R),
+        ("measured_at", TS),
+        ("computed_at", TS),
+    ],
     "vm": [
         ("id", T),
         ("device_id", U),
@@ -1088,6 +1114,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("readied", T),  # 20261214182732_auto_merge_finished
         ("told_key", T),  # 20261214182732_auto_merge_finished
         ("ordered", U),  # 20261214182732_auto_merge_finished
+        ("reason_detail", J),  # 20261215194512_auto_merge_read_reasons (ADR-1316 P5)
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
@@ -1274,6 +1301,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # the one-review waiver list of the repository's `.github/pr-guard.json` (ADR-1137 sections 4 and 5, migration
         # 20261214152049_core_repo_one_review)
         ("one_review_authors", A),
+        # the reader's newest failed read with GitHub's code, status and words and its budget then (ADR-1316 P5,
+        # migration 20261215194512_auto_merge_read_reasons)
+        ("read_failure", T),
+        ("read_failure_status", INT),
+        ("read_failure_words", T),
+        ("read_failure_at", TS),
+        ("read_failure_remaining", INT),
+        ("read_failure_reset_at", TS),
     ],
     "core_branch": [
         ("id", U),
@@ -2429,6 +2464,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("confirmed_by", U),
         ("outcome", T),
     ],
+    # the minted GitHub tokens handed to a central executor (ADR-538 section 6, migration
+    # 20261215193222_minted_handover)
+    "minted_handover": [
+        ("id", U),
+        ("device_id", U),
+        ("executor_id", U),
+        ("executor_seq", BI),
+        ("owner_id", U),
+        ("ref", T),
+        ("sealed", B),
+        ("sig", B),
+        ("created_at", TS),
+        ("confirmed_at", TS),
+        ("confirmed_by", U),
+        ("outcome", T),
+    ],
     # the central model relay: the boot keys runners reported and the grants of the central executors (ADR-538
     # section 3a, migration 20261212130513_relay_grants), and the operator's secrets sealed to the executors (section
     # 5, migration 20261212130514_central_secrets)
@@ -2630,6 +2681,9 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    # the figure of an organization per variant the hub last computed for the holds by urgency (ADR-1148 section 7,
+    # migration 20261215092422_urgency_figure)
+    "urgency_figure": ("org_id", "variant"),
     # every key a task was given in a topic: a number is the topic's, never reused (ADR-906 section 2)
     "task_key": ("topic_id", "number"),
     # a held send per operation and subject (vault item or mailbox): each subject's user confirms an own hold (ADR-904
@@ -2730,6 +2784,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "platform_key_wrap": ("epoch", "device_id"),
     "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
     "renewal_handover": ("id",),  # ADR-538 section 6, step P2 (20261211140635_renewal_handover)
+    "minted_handover": ("id",),  # ADR-538 section 6, step P4 (20261215193222_minted_handover)
     # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
     "central_secret": ("id", "version", "device_id"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
@@ -3014,6 +3069,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         # one live review comment of a kind per pull request, head and result - defects and, for Review 2, blocks_merge,
         # a null equal to another (ADR-1145, migration 20261214181503_review_claims)
         ("review_claim", "wg_id, tag, head, run, defects, blocks_merge) NULLS NOT DISTINCT WHERE (released_at IS NULL"),
+        # one open hold per session (ADR-1148 section 6, migration 20261214121724_urgency_hold)
+        ("urgency_hold", "session_id) WHERE (released_at IS NULL"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -3159,7 +3216,13 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("access_observation", "(org_id, received_at)"),
         ("access_limit", "(access_key, at)"),
         ("access_limit", "(org_id, created_at)"),
-        # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
+        # ADR-1148 section 6, migration 20261214121724_urgency_hold: the holds of a task by time, the open holds of an
+        # organization
+        ("urgency_hold", "(task_id, held_at)"),
+        (
+            "urgency_hold",
+            "(org_id) WHERE (released_at IS NULL)",
+        ),  # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
@@ -3597,6 +3660,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "work_log",
             "session_access",
             "access_limit",
+            "urgency_hold",
+            "urgency_figure",
             "vault_item",
             "vault_send",
             "mailbox_write",
@@ -3604,6 +3669,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "repo_snapshot",
             "repo_item",
             "renewal_handover",
+            "minted_handover",
             "monitor",
             "monitor_run",
             "monitor_hit",
@@ -3641,7 +3707,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # 20261214110324_core_pulls); an ignored core pull request is ended by a mark (migration
             # 20261214222314_core_pull_ignore);
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
-            # 20261211140635_renewal_handover);
+            # 20261211140635_renewal_handover); a handed-over minted token alike (migration
+            # 20261215193222_minted_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
             # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
             # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types);
@@ -3649,6 +3716,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
+            # a hold by urgency is ended by a mark, never deleted (ADR-1148, migration 20261214121724_urgency_hold),
+            # and the figure kept for it is overwritten by a newer one (migration 20261215092422_urgency_figure);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
             # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
             # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration

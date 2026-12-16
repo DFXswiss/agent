@@ -31,6 +31,13 @@ def _old(desk: Desk, device: Actor, version: int | None = None) -> None:
     desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, device.id)
 
 
+def _notices(fleet: Fleet, device: Actor) -> list[str]:
+    """The stored notices the device's `GET /v1/device/notices` hands (the `covers` of each listed notice)."""
+    answer = fleet.client(device).get("/v1/device/notices")
+    assert answer.status_code == 200, answer.text
+    return [covered for item in answer.json()["notices"] for covered in item["covers"]]
+
+
 def _prompted(desk: Desk, task: str) -> str:
     """A follow-up prompt of the writer; its event ID."""
     desk.hub.clock.advance(1)
@@ -299,8 +306,8 @@ def test_a_run_ordered_before_the_device_fell_below_stays_listed(two: Desk, flee
 
 def test_a_resting_hosted_orchestrator_with_an_undelivered_notice_continues_elsewhere(two: Desk, fleet: Fleet) -> None:
     """Review 2 at b70062c, point 2: a notice to the owner's hosted orchestrator is work like a wake - an old device
-    lists none (`notices` of its device state), the notice counts as monitor work, and the resting orchestrator session
-    continues on a compliant device, which lists the notice once the session is live there."""
+    lists none (`GET /v1/device/notices`, ADR-1316 P4), the notice counts as monitor work, and the resting
+    orchestrator session continues on a compliant device, which lists the notice once the session is live there."""
     device, other = two.scene.device, two.scene.other_device
     task, lost = working(two)
     two.transition(lost, "idle")
@@ -320,9 +327,9 @@ def test_a_resting_hosted_orchestrator_with_an_undelivered_notice_continues_else
         owner,
         now,
     )
-    assert [item["notice_id"] for item in state(fleet, device)["monitor"]["notices"]] == [notice]
+    assert _notices(fleet, device) == [notice]
     _old(two, device)
-    assert state(fleet, device)["monitor"]["notices"] == []
+    assert _notices(fleet, device) == []
     with two.hub.pool.connection() as connection:
         assert outdated.monitor_work(connection, [UUID(task)], two.hub.clock()) == {UUID(task)}
         assert outdated.due(connection, {device.id}, two.hub.clock()) == [UUID(task)]
@@ -330,7 +337,7 @@ def test_a_resting_hosted_orchestrator_with_an_undelivered_notice_continues_else
     successor = mains(two, task)[1]
     assert successor[3:] == (other.id, lost)
     two.walk(successor[0], "vm_assigning", "prompt_delivering", "idle", device=other)
-    assert [item["notice_id"] for item in state(fleet, other)["monitor"]["notices"]] == [notice]
+    assert _notices(fleet, other) == [notice]
     # delivered: nothing more to do
     two.execute(
         "UPDATE hub.monitor_notice SET delivered_at = %s, delivered_by = %s WHERE id = %s", now, other.id, notice

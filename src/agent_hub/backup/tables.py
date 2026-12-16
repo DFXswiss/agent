@@ -354,6 +354,11 @@ RULES: tuple[TableRule, ...] = (
     # 6): the append-only record of the observations, and the limits with their ends
     TableRule("access_observation", ORG_ROWS, append_only=True),
     TableRule("access_limit", ORG_ROWS),
+    # the holds of the org's main sessions by their task's urgency (ADR-1148 section 6): ended by a mark, never deleted
+    TableRule("urgency_hold", ORG_ROWS),
+    # the figure of the org per variant as the hub last computed it for those holds (ADR-1148 section 6 point 5):
+    # overwritten by a newer computation, never deleted
+    TableRule("urgency_figure", ORG_ROWS),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
     TableRule("operation", ORG_ROWS),
     TableRule("operation_transition", OPERATION_ROWS, append_only=True),
@@ -522,6 +527,8 @@ RULES: tuple[TableRule, ...] = (
     # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
     # row is kept, its confirmation is set once (E-66).
     TableRule("renewal_handover", ALL_ROWS),
+    # the minted GitHub tokens runner devices handed to a central executor (ADR-538 section 6, step P4), alike
+    TableRule("minted_handover", ALL_ROWS),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),

@@ -532,6 +532,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"
             " confirmation (ADR-538 section 6, step P2; the writer has no DELETE)",
         ),
+        "minted_handover": (
+            "record",
+            "one per minted GitHub token a runner device handed over and central executor it is sealed to, kept with"
+            " its confirmation (ADR-538 section 6, step P4; the writer has no DELETE)",
+        ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---
@@ -594,6 +599,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per limit the hub made from the observations; ended by its time or a newer fact, never deleted (E-66,"
             " ADR-818 section 6)",
+        ),
+        "urgency_figure": (
+            "latest",
+            "one per organization and variant, the figure the hub last computed for the holds by urgency, replaced by a"
+            " newer computation (ADR-1148 section 6 point 5)",
+        ),
+        "urgency_hold": (
+            "record",
+            "one per hold of a main session by its task's urgency; ended by a mark, never deleted (E-66, ADR-1148"
+            " section 6)",
         ),
         "access_decision": (
             "record",

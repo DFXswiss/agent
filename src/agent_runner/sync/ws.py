@@ -101,6 +101,7 @@ FEATURES = (
     "terminal.files",
     "task.model",
     "telegram",
+    "code.runner_outdated",
     "model.access_order",
     "orchestrator.lookups",
     "model.relay",
@@ -139,6 +140,10 @@ resolution, which binds it (ADR-791), counting the week of its model's family (A
 the Telegram bridge of the hosted orchestrator and its device request `telegram.link` (ADR-706), so the hub sends a
 link only to such a device and names an older one (`409 peer_outdated`) instead of letting it answer `upstream_error`
 (production 2026-12-10: the devices still ran a runner without the bridge after the hub's release);
+`code.runner_outdated` - it knows the operation error code `runner_outdated` and the field `runner_outdated: {needs}`
+of a registration answer (`agent_hub.compat`), so the hub answers that code only to such a device and to an older one,
+whose list of codes does not hold it, the code of the same refusal before (`params_invalid`, for a `github.merge`
+`rights_denied`);
 `model.access_order` - it carries out the access order of a session (`sessions[].access`, `child_access`;
 `model.ordered`) and chooses no model access itself towards a hub that decides it (ADR-818 section 5), so the hub
 counts an order for this device as a placement and answers `child_access` to it; `orchestrator.lookups` - it takes
@@ -179,12 +184,13 @@ def _ci_area(home: Any) -> bool:
     return found is not None and found.spool is not None
 
 
-CENTRAL_FEATURES = ("central.requests", "central.measurement")
-"""What a central executor of this release takes (ADR-538 step P2; the hub's `agent_hub.central.store.FEATURES`): the
-device requests that need a credential (`claude.login`, `credential.check`, `mailbox.check`), and the measurement and
-renewal of subscriptions. A capability of the release, announced by every runner of it: the hub gives a device those
-functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so the announcement
-alone makes no device a central executor (ADR-820 section 3)."""
+CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.revocation")
+"""What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
+`agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
+`mailbox.check`), the measurement and renewal of subscriptions, and the revocation of the GitHub tokens the runner
+devices minted (`agent_runner.central.minted`). A capability of the release, announced by every runner of it: the hub
+gives a device those functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so
+the announcement alone makes no device a central executor (ADR-820 section 3)."""
 RELAY_FEATURES = ("central.relay", "central.secrets")
 """The central model relay (ADR-538 section 3a) and the operator's secrets sealed to the executor (section 5, read only
 by the relay's task): a capability report, announced only while the installation can serve them - `RELAY_URL` and

@@ -1406,6 +1406,26 @@ The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`,
 - **Vectors.**
   The step that builds this format adds its vectors to `contracts/vectors/`: two executor keys, an item of each kind sealed to the first, and an item of another operation, a key entry under the second executor's `info` and a changed byte of the content and of a key, each with its error.
 
+### 4.15h A minted GitHub token handed to a central executor **(new, ADR-538 §6 and §7 item 5, step P4, rule E-62)**
+
+A runner device hands each row of `runner.github_minted` - the owner and the SHA-256 of a GitHub token it minted through the device flow, never the token - to the central executors, so that a disconnect still revokes the token at GitHub after the strip of step P6 (`agent_hub.crypto.central`, 03-api.md §4.16a).
+"Sealed to the central executor" means, before step P5, the device key of every certified central executor, one item each, as in §4.15c.
+
+- **Reference.**
+  `ref = hex(SHA-256(P‖"central-minted-ref\0"‖token_sha256))`, where `token_sha256` is the 64 lower-case hex digits of the row.
+  The hub names a hand-over by it and keeps one copy per sender, owner, reference, executor and certification, without learning the token's hash.
+- **Fields.**
+  `fields = {"owner","recipient","ref","sender","v":1}`: the owner, the central executor and the handing device (UUIDv7 each) and the reference.
+- **Sealed.**
+  `HPKE(recipient's X25519 device key, info = P‖"central-minted\0"‖canonical(fields), canonical({"token_sha256"}))`.
+  The executor takes it only when the opened hash yields `ref`; any other key or form is refused.
+- **Signature.**
+  `Ed25519_sender(P‖"central-minted\0"‖canonical(fields + {"sealed"}))`.
+  The hub checks it with the sender's public key; the executor checks it again with the sender's key from its own verified platform log and judges a decertified sender or a failing signature against the hub's platform-log head as in §4.15c.
+- **Recipients.**
+  As in §4.15c, for the central executors that take the function `revocation`.
+- From step P5 "sealed to the central executor" means the central platform key (the note of §4.15); this form then ends with the re-sealing that step describes.
+
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
 - **Key pair:** the existing form of agent and device keys, X25519 `kem` + Ed25519 `sig`, drawn by the client
@@ -2118,6 +2138,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: counts, totals, filters and the change feed of the overview without opening anything; the task of a pull request
 - Data: Pull requests of the core repositories (ADR-1137 section 4, every column; rule E-83), only for the repositories `docs/a38.md` lists as core repositories: per repository its name (also of a private one), alias, GitHub's ID, whether it is private, its default branch, when it was listed and unlisted, the count of open issues, the time, error and reader state of its newest read;
   the details of its reader state: the reconciliation interval (`reconcile_seconds`) while `ok` and the reset time (`reader_reset_at`) while `throttled`;
+  the newest failed read of the repository by the hub's reader until a reconciliation succeeds (`hub.core_repo.read_failure*`, ADR-1316 P5): GitHub's code, the HTTP status, GitHub's own message of at most 200 printable characters, the time, the points remaining and the reset of the App's budget then;
+  per link of auto-merge what the hub knows about a reason without facts of its head (`hub.auto_merge_state.reason_detail`, ADR-1316 P5): the source of the failed read, GitHub's code, HTTP status and message, the time, the points remaining, the reset and the period of the reader's reconciliation - flags, codes, counts, times and GitHub's message only, never a name, path or text of a repository;
   the GitHub logins of the one-review waiver of its `.github/pr-guard.json` (`one_review_authors`);
   per listed branch its name, head SHA, CI state and counts, the time of its read, when it was listed and unlisted;
   per pull request its number, title (at most 300 characters), author login, the names of its labels, GitHub's review decision (`reviewDecision`), draft, state, base and head branch, head SHA;
