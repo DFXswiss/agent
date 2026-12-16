@@ -92,7 +92,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
-    RELEASE_GATE_FILE: "192a840ef61255f6e09b85527d94f72b974881de45c0fa4ae170135bb2632190",
+    RELEASE_GATE_FILE: "4f6233bfc7288a6901f44ae2addcf37043d00b058eada2d4b4b446062c679193",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -112,7 +112,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "1fd67507bca8abb19f8cc901b183dc3cef220ec04f34a0686ccded197f24e6fc",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "1b2eb1f8f43f0ad95e8658a4802d1b84ea87afea884aa289b3d3c5dc3ef9d0da",
+    f"{WF}{RELEASE_GATE_FILE}": "fe08c2222be2b8c569b1bd34d7d51e65d4197e2f949d7945a3f75f03b8e44350",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -235,6 +235,7 @@ RELEASE_GATE = (
 )
 """The exact job condition of the release signal of the consumer example (`examples/a38-pr-event.yml`)."""
 RELEASE_GATE_CONDITION = (
+    "github.event_name == 'schedule' || "
     "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || "
     "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
     "github.head_ref == 'staging' && github.base_ref == 'main') || "
@@ -245,14 +246,15 @@ RELEASE_GATE_CONDITION = (
     "github.event.workflow_run.head_repository.full_name == github.repository && "
     "github.event.workflow_run.head_branch == 'staging')"
 )
-"""The exact job condition of the release gate: a person's dispatch on main, the release pull request staging -> main of
-this repository, a comment on a pull request whose body holds the release-record marker or held it before the edit, or
-a requested, running or completed run of a light workflow or heavy suite on staging. Any other pull request into main
-gets a skipped job, which posts no status; a skipped job counts as passed for a required workflow, so this job holds
-nothing for such a pull request by itself: the required workflow `release source branch` (`platform-release-source.yml`,
-`REFUSAL`), which runs on every pull request into main and fails for any head other than staging of this repository,
-blocks it. The status main requires stays missing only because the skipped job's check run (`release gate run`) carries
-no status context's name: a skipped check run named `release gate` would satisfy the required status `release gate`.
+"""The exact job condition of the release gate: the schedule, a person's dispatch on main, the release pull request
+staging -> main of this repository, a comment on a pull request whose body holds the release-record marker or held it
+before the edit, or a requested, running or completed run of a light workflow or heavy suite on staging. Any other
+pull request into main gets a skipped job, which posts no status; a skipped job counts as passed for a required
+workflow, so this job holds nothing for such a pull request by itself: the required workflow `release source branch`
+(`platform-release-source.yml`, `REFUSAL`), which runs on every pull request into main and fails for any head other
+than staging of this repository, blocks it. The status main requires stays missing only because the skipped job's check
+run (`release gate run`) carries no status context's name: a skipped check run named `release gate` would satisfy the
+required status `release gate`.
 A record comment on a pull request into
 develop takes a runner for seconds: the script judges the open release pull request again through the API (a stated
 deviation of ADR-902 like the gate's own review comments: it reads, builds nothing)."""
@@ -396,6 +398,9 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         "issue_comment": {"types": ["created", "edited", "deleted"]},
         "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": RELEASE_GATE_FOLLOW_TYPES},
         "workflow_dispatch": {},
+        # GitHub promises no `workflow_run` for a run the workflow token dispatched: the schedule judges a suite the
+        # gate started at the latest 15 minutes after it ended (ADR-1065 section 8)
+        "schedule": {"cron": ["*/15 * * * *"]},
     },
     "platform-runner.yml": MANUAL_ONLY,
     "platform-static.yml": LIGHT_TRIGGER_SET,

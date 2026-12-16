@@ -78,7 +78,11 @@ def fail(path):
 def posted():
     log = os.environ["FAKE_LOG"]
     return [json.loads(line) for line in open(log).read().splitlines()] if os.path.exists(log) else []
-SELF_RUNS = "repos/DFXswiss/agent/actions/workflows/platform-release-gate.yml/runs?per_page=100"
+SELF_RUNS = "repos/DFXswiss/agent/actions/workflows/platform-release-gate.yml/runs?"
+def listings():
+    return sum(1 for line in open(os.environ["FAKE_CALLS"]).read().splitlines() if SELF_RUNS in line)
+def seen(fragment):
+    return sum(1 for line in open(os.environ["FAKE_CALLS"]).read().splitlines() if fragment in line)
 def dispatched():
     log = os.environ["FAKE_DISPATCHES"]
     return open(log).read().splitlines() if os.path.exists(log) else []
@@ -130,16 +134,27 @@ elif path.startswith("repos/DFXswiss/agent/commits/") and path.endswith("/status
         for c, e in newest.items()
     ]}))
 elif path == "repos/DFXswiss/agent/branches/staging":
-    print(json.dumps({"name": "staging", "commit": {"sha": state["staging"]}}))
-elif path == SELF_RUNS:
-    seen = sum(1 for line in open(os.environ["FAKE_CALLS"]).read().splitlines() if SELF_RUNS in line)
-    runs = [run for run in state["gate_runs"] if seen > run.get("after", 0)]
+    head = state["staging_after_dispatch"] if dispatched() and state.get("staging_after_dispatch") else state["staging"]
+    print(json.dumps({"name": "staging", "commit": {"sha": head}}))
+elif path.startswith(SELF_RUNS):
+    params = dict(item.split("=", 1) for item in path.partition("?")[2].split("&"))
+    assert params.get("per_page") == "100" and set(params) <= {"per_page", "status"}, path
+    count = listings()
+    runs = []
+    for run in state["gate_runs"]:
+        if count <= run.get("after", 0):
+            continue
+        run = dict(run)
+        if count > run.get("done_after", 10**9):
+            run.update({"status": "completed", "conclusion": "success"})
+        if params.get("status") in (None, run["status"]):
+            runs.append(run)
     print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
 elif "/actions/workflows/" in path:
     name, _, query = path.split("/actions/workflows/", 1)[1].partition("/runs?")
     params = dict(item.split("=", 1) for item in query.split("&"))
     runs = list(state["runs"].get(name, []))
-    if state.get("dispatch_appears", True):
+    if state.get("dispatch_appears", True) and seen(f"/actions/workflows/{name}/runs?") > state.get("appear_after", 0):
         for number, started in enumerate(dispatched()):
             if started == name:
                 runs.append({
@@ -153,8 +168,9 @@ elif "/actions/workflows/" in path:
 elif "/actions/runs/" in path and "/jobs?" in path:
     assert paginate and "filter=latest" in path, args
     run_id = path.split("/actions/runs/", 1)[1].split("/", 1)[0]
+    done = [run for run in state["gate_runs"] if str(run["id"]) == run_id and listings() > run.get("done_after", 10**9)]
     for job in state["jobs"].get(run_id, []):
-        print(json.dumps(job))
+        print(json.dumps({**job, "status": "completed", "conclusion": "success"} if done else job))
 elif path.startswith("repos/DFXswiss/agent/issues/") and path.endswith("/comments?per_page=100"):
     assert paginate
     number = path.split("/issues/", 1)[1].split("/", 1)[0]
@@ -336,6 +352,10 @@ def run_release_gate(
     staging: str = HEAD,
     gate_runs: list[dict[str, Any]] | None = None,
     dispatch_appears: bool = True,
+    appear_after: int = 0,
+    staging_after_dispatch: str | None = None,
+    order_wait: str = "0",
+    appear_wait: str = "0",
     expect: str = "green",
     script: str | None = None,
 ) -> Run:
@@ -365,6 +385,8 @@ def run_release_gate(
         "staging": staging,
         "gate_runs": gate_runs or [],
         "dispatch_appears": dispatch_appears,
+        "appear_after": appear_after,
+        "staging_after_dispatch": staging_after_dispatch,
     }
     (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
     log, call_log, cancel_log = tmp_path / "log", tmp_path / "calls", tmp_path / "cancels"
@@ -382,8 +404,9 @@ def run_release_gate(
         "REF": ref,
         "RUN_ID": run_id,
         "RUN_URL": run_url,
-        "ORDER_WAIT_SECONDS": "0",
-        "APPEAR_SECONDS": "0",
+        "ORDER_WAIT_SECONDS": order_wait,
+        "APPEAR_SECONDS": appear_wait,
+        "POLL_SECONDS": "0",
     }
     if recorders is not None:
         env["RECORDERS"] = recorders
@@ -630,7 +653,7 @@ def test_a_run_superseded_while_it_judges_stops_before_its_first_post(tmp_path: 
     """A newer run that starts after this run checked at its start (the third listing of the gate's runs is the one
     before the first post) stops it before any status."""
     run = run_release_gate(
-        tmp_path, gate_runs=[gate_run(5000, after=2)], jobs=_with_gate_jobs(gate_jobs(5000, "in_progress"))
+        tmp_path, gate_runs=[gate_run(5000, after=3)], jobs=_with_gate_jobs(gate_jobs(5000, "in_progress"))
     )
     assert run.statuses == []
     assert "release gate: superseded; run 5000 judges" in run.output
@@ -638,14 +661,54 @@ def test_a_run_superseded_while_it_judges_stops_before_its_first_post(tmp_path: 
 
 @pytest.mark.parametrize("status", ["queued", "in_progress"])
 def test_an_older_judging_run_is_waited_for_and_a_wait_too_long_fails_closed(tmp_path: Path, status: str) -> None:
+    """Review 1 finding 1: a run that breaks in the order wait sets the overall status pending, so the older run it
+    may have superseded never leaves an older `success` standing."""
+    existing = [{"sha": HEAD, "context": CONTEXT, "state": "success", "description": "old", "target_url": "x"}]
     run = run_release_gate(
         tmp_path,
         gate_runs=[gate_run(4000, status=status)],
         jobs=_with_gate_jobs(gate_jobs(4000, status)),
+        existing=existing,
         expect="red",
     )
-    assert run.statuses == []
+    assert run.final() == "pending"
+    assert run.description() == "could not judge this head; it is judged again on the next event"
     assert "older runs [4000] still judge" in run.output
+
+
+def test_a_run_that_breaks_before_the_lookup_still_sets_pending(tmp_path: Path) -> None:
+    run = run_release_gate(tmp_path, fail=["platform-release-gate.yml/runs?"], expect="red")
+    assert run.final() == "pending"
+
+
+def test_an_older_run_that_ends_during_the_wait_lets_the_newer_judge(tmp_path: Path) -> None:
+    run = run_release_gate(
+        tmp_path,
+        gate_runs=[gate_run(4000, done_after=4)],
+        jobs=_with_gate_jobs(gate_jobs(4000, "in_progress")),
+        order_wait="30",
+    )
+    assert "waiting for the older runs [4000]" in run.output
+    assert run.final() == "success"
+
+
+def test_a_run_superseded_while_it_waits_stops_green(tmp_path: Path) -> None:
+    jobs = _with_gate_jobs({**gate_jobs(4000, "in_progress"), **gate_jobs(5000, "in_progress")})
+    run = run_release_gate(tmp_path, gate_runs=[gate_run(4000), gate_run(5000, after=3)], jobs=jobs, order_wait="30")
+    assert "waiting for the older runs [4000]" in run.output
+    assert "release gate: superseded; run 5000 judges" in run.output
+    assert run.statuses == []
+
+
+def test_a_run_skipped_or_cancelled_by_github_is_passed_over_without_reading_its_jobs(tmp_path: Path) -> None:
+    """Review 1 finding 2: the request budget of the workflow token."""
+    runs = [
+        gate_run(5000, status="completed", conclusion="skipped"),
+        gate_run(5001, status="completed", conclusion="cancelled"),
+    ]
+    run = run_release_gate(tmp_path, gate_runs=runs)
+    assert run.final() == "success"
+    assert not [call for call in run.calls if any("/actions/runs/500" in arg for arg in call)]
 
 
 @pytest.mark.parametrize(
@@ -672,7 +735,7 @@ def test_no_run_of_the_gate_shares_a_concurrency_group() -> None:
 
 
 @pytest.mark.parametrize("workflow", sorted(HEAVY))
-def test_a_missing_suite_of_the_staging_head_is_started_once(tmp_path: Path, workflow: str) -> None:
+def test_a_missing_suite_of_the_staging_head_is_started_and_then_shows_running(tmp_path: Path, workflow: str) -> None:
     """Owner's words of 2026-12-16 ("das scheint mir ein fehler zu sein" on suites that wait for a person): the gate
     starts a heavy suite that has no counted run at the newest staging head, once, and then shows it running."""
     runs, jobs = green_runs()
@@ -681,8 +744,32 @@ def test_a_missing_suite_of_the_staging_head_is_started_once(tmp_path: Path, wor
     assert run.dispatches == [workflow]
     assert run.final(SUITE_CONTEXTS[workflow]) == "pending"
     assert run.description(SUITE_CONTEXTS[workflow]) == "running (attempt 1)"
-    again = run_release_gate(tmp_path / "again", runs=runs, jobs=jobs, event="workflow_run")
-    assert again.dispatches == [workflow]  # the fake keeps no log across runs: each run starts what it misses
+
+
+def test_the_gate_waits_until_the_started_run_shows(tmp_path: Path) -> None:
+    runs, jobs = green_runs()
+    runs["test.yml"] = []
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, appear_after=3, appear_wait="30")
+    assert run.dispatches == ["test.yml"]
+    assert run.description(SUITE_CONTEXTS["test.yml"]) == "running (attempt 1)"
+    assert sum(1 for call in run.calls if any("/actions/workflows/test.yml/runs?" in arg for arg in call)) >= 4
+
+
+def test_a_staging_head_that_moved_after_the_start_is_left_to_the_next_run(tmp_path: Path) -> None:
+    runs, jobs = green_runs()
+    runs["test.yml"] = []
+    run = run_release_gate(
+        tmp_path, runs=runs, jobs=jobs, dispatch_appears=False, staging_after_dispatch=OTHER, appear_wait="30"
+    )
+    assert run.dispatches == ["test.yml"]
+    assert "staging moved after the start of test.yml; the next run judges" in run.output
+
+
+@pytest.mark.parametrize("staging", ["", "main", HEAD.upper()])
+def test_a_staging_head_that_is_no_commit_fails_closed(tmp_path: Path, staging: str) -> None:
+    run = run_release_gate(tmp_path, staging=staging, expect="red")
+    assert run.dispatches == []
+    assert run.final() == "pending"
 
 
 @pytest.mark.parametrize("event", ["pull_request", "issue_comment", "workflow_run"])
@@ -1294,7 +1381,11 @@ def test_the_gate_runs_on_every_event_that_can_change_an_item() -> None:
     names = [workflows()[name]["name"] for name in (*LIGHT, *HEAVY)]
     assert on["workflow_run"] == {"workflows": names, "types": ["requested", "in_progress", "completed"]}
     assert on["workflow_dispatch"] is None
+    # Review 1 finding 3: GitHub promises no `workflow_run` for a run the workflow token dispatched, so the schedule
+    # judges a started suite at the latest 15 minutes after it ended
+    assert on["schedule"] == [{"cron": "*/15 * * * *"}]
     condition = normal(data["jobs"]["gate"]["if"])
+    assert condition.startswith("github.event_name == 'schedule' || ")
     assert "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')" in condition
 
 
@@ -1329,11 +1420,25 @@ MUTATIONS = (
     ("overall-success-early", "if waiting:", "if False:"),
     (
         "no-superseded-check-at-start",
-        "    check_superseded(repo)\n    wait_for_older(repo)",
-        "    wait_for_older(repo)",
+        "        check_superseded(repo)\n        wait_for_older(repo)",
+        "        wait_for_older(repo)",
     ),
     ("no-superseded-check-before-post", "if ordered:\n        check_superseded(repo)", "if False:\n        pass"),
-    ("no-order-wait", "    wait_for_older(repo)\n    owner", "    owner"),
+    (
+        "no-order-wait",
+        "    wait_for_older(repo)\n        pulls = release_pulls(repo)",
+        "    pulls = release_pulls(repo)",
+    ),
+    (
+        "broken-run-no-pending",
+        "for pull in pulls:\n            wanted = item(",
+        "for pull in []:\n            wanted = item(",
+    ),
+    (
+        "passed-over-runs-read",
+        'and run.get("conclusion") not in PASSED_OVER',
+        "",
+    ),
     (
         "skipped-newer-supersedes",
         'if job.get("status") != "completed" or job.get("conclusion") in ("success", "failure"):',
@@ -1503,7 +1608,7 @@ def superseded_at_start_judges_nothing(tmp_path: Path, script: str) -> bool:
 @scenario
 def superseded_before_post(tmp_path: Path, script: str) -> bool:
     jobs = _with_gate_jobs(gate_jobs(5000, "in_progress"))
-    return _gate(tmp_path, script, gate_runs=[gate_run(5000, after=2)], jobs=jobs).statuses == []
+    return _gate(tmp_path, script, gate_runs=[gate_run(5000, after=3)], jobs=jobs).statuses == []
 
 
 @scenario
@@ -1522,7 +1627,19 @@ def skipped_newer_supersedes_nothing(tmp_path: Path, script: str) -> bool:
 @scenario
 def older_judging_run_is_waited_for(tmp_path: Path, script: str) -> bool:
     jobs = _with_gate_jobs(gate_jobs(4000, "in_progress"))
-    return _gate(tmp_path, script, gate_runs=[gate_run(4000)], jobs=jobs, expect="red").statuses == []
+    return "still judge" in _gate(tmp_path, script, gate_runs=[gate_run(4000)], jobs=jobs, expect="red").output
+
+
+@scenario
+def broken_order_wait_sets_pending(tmp_path: Path, script: str) -> bool:
+    jobs = _with_gate_jobs(gate_jobs(4000, "in_progress"))
+    return _gate(tmp_path, script, gate_runs=[gate_run(4000)], jobs=jobs, expect="red").final() == "pending"
+
+
+@scenario
+def passed_over_runs_are_not_read(tmp_path: Path, script: str) -> bool:
+    run = _gate(tmp_path, script, gate_runs=[gate_run(5000, status="completed", conclusion="skipped")])
+    return not [call for call in run.calls if any("/actions/runs/5000" in arg for arg in call)]
 
 
 @scenario
@@ -1775,6 +1892,8 @@ MUTATION_SCENARIO = {
     "no-superseded-check-at-start": "superseded_at_start_judges_nothing",
     "no-superseded-check-before-post": "superseded_before_post",
     "no-order-wait": "older_judging_run_is_waited_for",
+    "broken-run-no-pending": "broken_order_wait_sets_pending",
+    "passed-over-runs-read": "passed_over_runs_are_not_read",
     "skipped-newer-supersedes": "skipped_newer_supersedes_nothing",
     "superseded-red": "superseded_ends_green",
     "no-start": "missing_suite_is_started",

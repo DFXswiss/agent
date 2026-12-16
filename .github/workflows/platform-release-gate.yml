@@ -4,27 +4,27 @@
 # record and a Cloudflare security review record. This workflow judges that and shows it on the head as commit
 # statuses: one per heavy suite (`release gate / <suite>`), one per record (`release gate / release review`,
 # `release gate / Cloudflare security review`) and the overall `release gate`. The ruleset of main requires the status
-# `release gate` from the source GitHub Actions and requires this workflow file of main to pass ("Require workflows to
-# pass"), which GitHub enforces through the run of the `pull_request` event of the release pull request's head. No
-# check, status, job or workflow name of it contains the name of the standard.
+# `release gate` from the source GitHub Actions; that status holds the merge (owner's choice "c" of 2026-12-16), since
+# the required `pull_request` run of this workflow always ends green unless it breaks. No check, status, job or workflow
+# name of it contains the name of the standard.
 #
 # The states of an item, on the head and with the deciding run (or comment) as its link: a heavy suite without a counted
-# run is `pending` ("not started - start by hand: ..."), its newest counted run queued, waiting or in progress is
-# `pending` ("running (attempt N)"), a newest run that succeeded with every job of its latest attempt succeeded is
-# `success`, anything else (failure, cancelled, timed out, skipped, a job that did not succeed) is `failure` ("failed:
-# <conclusion>; start a new run by hand"). A record kind without any entry is `pending` ("not recorded yet"), one that
-# passes the record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall
-# `release gate` is `success` only when every item (the light checks and the head included) is `success`, `failure`
-# when any item is `failure`, else `pending`. The light checks get no status of their own (their push runs are checks of
-# the head already); they count for the overall status.
+# run is `pending` ("not started - the release gate starts it on the next event"), its newest counted run queued,
+# waiting or in progress is `pending` ("running (attempt N)"), a newest run that succeeded with every job of its latest
+# attempt succeeded is `success`, anything else (failure, cancelled, timed out, skipped, a job that did not succeed) is
+# `failure` ("failed: <conclusion>; start a new run by hand"). A record kind without any entry is `pending` ("not
+# recorded yet"), one that passes the record rule below is `success`, a `fail` or a blocked entry is `failure` with its
+# fixed reason. The overall `release gate` is `success` only when every item (the light checks and the head included) is
+# `success`, `failure` when any item is `failure`, else `pending`. The light checks get no status of their own (their
+# push runs are checks of the head already); they count for the overall status.
 #
 # The status alone is forgeable. A commit status cannot be tied to one workflow file: every account that can push a
 # branch of this repository - a person or an agent - can add a workflow with a `push` or `pull_request` trigger and
 # `statuses: write`, and GitHub runs it on that push before any review (the limit of ADR-902 that platform-static.yml
 # names), with the source GitHub Actions; other tokens with the right to write statuses exist as well (the App of the
-# guard action, the dispatch token of the deploy workflow, a personal token). Only the ruleset rule "Require workflows
-# to pass" pinned to this file on main ties the merge to this workflow's own run. Without that rule the gate does not
-# hold against an account, an agent included, that pushes a workflow.
+# guard action, the dispatch token of the deploy workflow, a personal token). The ruleset's source GitHub Actions keeps
+# out the other tokens, not a workflow a branch adds; the owner accepted that residual with the choice "c" (ADR-1065
+# section 8). The rule "Require workflows to pass" for this file holds nothing by the run's conclusion, which is green.
 #
 # A skipped job counts as passed for a required workflow. This job is skipped for every pull request into main that is
 # not staging of this repository (another head branch, a fork), so for those it holds nothing by itself: there the
@@ -54,12 +54,14 @@
 # marker, or held it before the edit (`changes.body.from`, so editing the marker out of a record judges again); (c) a
 # run of one of the six workflows on staging of this repository is requested, in progress or completed, also a run that
 # names no pull request (a manual run), so a suite shows `running` while it runs; (d) a person dispatches it on main
-# (Actions -> release gate -> Run workflow, branch main). Every other event gives a skipped job. Every judging run
-# starts the missing heavy suites of the staging head, looks up the open release pull requests staging -> main of this
-# repository through the API, judges each, posts the statuses that changed and ends green; with none it posts nothing.
-# (b) and (c) run the workflow file of the default branch, (a) the one of the pull request's merge commit (with the
-# ruleset: the one of main), (d) the one of main; a dispatch on any other branch is skipped, and its script refuses it
-# as well.
+# (Actions -> release gate -> Run workflow, branch main); (e) the schedule, every 15 minutes on the default branch,
+# because GitHub does not promise a `workflow_run` event for a run that the workflow token dispatched, so a suite the
+# gate started is judged at the latest 15 minutes after it ended. Every other event gives a skipped job. Every judging
+# run starts the missing heavy suites of the staging head, looks up the open release pull requests staging -> main of
+# this repository through the API, judges each, posts the statuses that changed and ends green; with none it posts
+# nothing. (b), (c) and (e) run the workflow file of the default branch, (a) the one of the pull request's merge commit
+# (with the ruleset: the one of main), (d) the one of main; a dispatch on any other branch is skipped, and its script
+# refuses it as well.
 #
 # Order without a cancelled check: no run of this workflow is in a shared concurrency group, so GitHub cancels none of
 # them; a superseded run that GitHub cancelled would leave a cancelled check run on the newest commit (the runs of
@@ -68,8 +70,10 @@
 # older judging run of this workflow is queued or running, and a run that finds a newer judging run - at its start or
 # before any status it posts - stops at once and ends green ("superseded; run N judges"). So the newest run judges
 # last and only it posts after a newer one started; a judging run is one whose job `release gate run` was not skipped.
-# A run that waits longer than ORDER_WAIT_SECONDS for an older one breaks and ends red, with the overall status set to
-# pending (fail closed).
+# A run that breaks anywhere - an API error, or a wait longer than ORDER_WAIT_SECONDS for an older run - sets the
+# overall status of every open release pull request it can read to pending before it ends red (fail closed), so an
+# older run it superseded never leaves an older `success` standing. Runs that GitHub skipped or cancelled are passed
+# over by their run conclusion without reading their jobs, which keeps the workflow token's request budget.
 #
 # Statuses are posted only when they change (state, the description as posted - at most 140 characters - and the link
 # compared with the newest status of the context on the head; the link of an item is its deciding run, its comment or
@@ -119,6 +123,8 @@ on:
     workflows: [platform-static, platform-pr-check, test, platform-runner, platform-web, platform-web-e2e]
     types: [requested, in_progress, completed]
   workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
 
 permissions:
   actions: write
@@ -134,6 +140,7 @@ jobs:
     # counts as passed) on every pull request into main that is no release pull request.
     name: release gate run
     if: >-
+      github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
       github.head_ref == 'staging' && github.base_ref == 'main') ||
@@ -189,8 +196,9 @@ jobs:
           SELF = "platform-release-gate.yml"
           JOB = "release gate run"
           BRANCH = "staging"
-          POLL_SECONDS = 5
+          POLL_SECONDS = 15
           APPEAR_SECONDS = 120
+          PASSED_OVER = ("skipped", "cancelled")
 
 
           class Superseded(Exception):
@@ -348,10 +356,19 @@ jobs:
               return int(run_id)
 
 
-          def gate_runs(repo):
-              """The newest runs of this workflow, as the API lists them."""
-              answer = api(f"repos/{repo}/actions/workflows/{SELF}/runs?per_page=100")
-              return [run for run in answer.get("workflow_runs") or [] if isinstance(run.get("id"), int)]
+          def gate_runs(repo, status=None):
+              """The newest runs of this workflow (or those of one status), as the API lists them; a run that GitHub
+              skipped or cancelled is passed over by its run conclusion, without a read of its jobs."""
+              query = f"status={status}&per_page=100" if status else "per_page=100"
+              answer = api(f"repos/{repo}/actions/workflows/{SELF}/runs?{query}")
+              return [
+                  run for run in answer.get("workflow_runs") or []
+                  if isinstance(run.get("id"), int) and run.get("conclusion") not in PASSED_OVER
+              ]
+
+
+          def poll_seconds():
+              return float(os.environ.get("POLL_SECONDS", str(POLL_SECONDS)))
 
 
           def gate_job(repo, run):
@@ -381,18 +398,21 @@ jobs:
               deadline = time.monotonic() + int(os.environ.get("ORDER_WAIT_SECONDS", "600"))
               while True:
                   busy = []
-                  for run in gate_runs(repo):
-                      if run["id"] < own and run.get("status") != "completed":
-                          job = gate_job(repo, run)
-                          if job is not None and job.get("status") != "completed":
-                              busy.append(run["id"])
+                  # only queued and running runs can still judge; each status is listed on its own, so a busy hour
+                  # with more than 100 newer runs never pushes an older judging run off the page
+                  for status in ("queued", "in_progress"):
+                      for run in gate_runs(repo, status):
+                          if run["id"] < own:
+                              job = gate_job(repo, run)
+                              if job is not None and job.get("status") != "completed":
+                                  busy.append(run["id"])
                   if not busy:
                       return
                   if time.monotonic() >= deadline:
-                      raise RuntimeError(f"older runs {busy} still judge; the order of the runs cannot be kept")
-                  print(f"release gate: waiting for the older runs {busy}")
+                      raise RuntimeError(f"older runs {sorted(busy)} still judge; the order of the runs cannot be kept")
+                  print(f"release gate: waiting for the older runs {sorted(busy)}")
                   sys.stdout.flush()
-                  time.sleep(POLL_SECONDS)
+                  time.sleep(poll_seconds())
                   check_superseded(repo)
 
 
@@ -416,7 +436,7 @@ jobs:
                           return
                       if time.monotonic() >= deadline:
                           raise RuntimeError(f"the started run of {workflow} does not show at {head}")
-                      time.sleep(POLL_SECONDS)
+                      time.sleep(poll_seconds())
 
 
           def suite_item(repo, workflow, name, context, head):
@@ -550,22 +570,36 @@ jobs:
               sys.exit(1)
 
 
-          def judge_all(repo):
-              """One judging run: keep the order of the runs, start the missing suites, judge every open release pull
-              request."""
-              check_superseded(repo)
-              wait_for_older(repo)
+          def release_pulls(repo):
+              """The open release pull requests staging -> main of this repository (also when the API ignored the
+              filter, only open pull requests into main)."""
               owner = repo.split("/", 1)[0]
               query = f"repos/{repo}/pulls?state=open&base=main&head={owner}:staging&per_page=100"
-              pulls = [
+              return [
                   pull for pull in lines(query, ".[] | tojson")
                   if pull.get("state") == "open" and (pull.get("base") or {}).get("ref") == "main"
               ]
+
+
+          def judge_all(repo):
+              """One judging run: keep the order of the runs, start the missing suites, judge every open release pull
+              request."""
+              pulls = None
               try:
+                  check_superseded(repo)
+                  wait_for_older(repo)
+                  pulls = release_pulls(repo)
                   start_suites(repo)
               except Superseded:
                   raise
               except Exception:
+                  # fail closed: a broken run sets every open release pull request it can read to pending, so an
+                  # older run it superseded never leaves an older `success` standing
+                  if pulls is None:
+                      try:
+                          pulls = release_pulls(repo)
+                      except Exception:
+                          pulls = []
                   for pull in pulls:
                       wanted = item(CONTEXT, CONTEXT, "pending", "could not judge this head; it is judged again on the next event", os.environ.get("RUN_URL", ""))
                       post(repo, pull["head"]["sha"], wanted, {}, ordered=False)
