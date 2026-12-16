@@ -4504,6 +4504,7 @@ the client shows nothing of this section and sends no `handling`.
   its vCPUs and of its job limit (vCPUs − 1); a workgroup VM's busy time stands once, in its "CPU" cell (a work VM's
   "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "not measured", like the memory
   inside the VM.
+  Where the runner cannot read a work VM's host process (slot accounts), its "CPU" cell and chart show the cores of the hub's rule instead, the busy share of its vCPUs times its vCPUs (`08-monitoring.md` §6.3a).
   The badge is a judgement of the sample: a row whose sample turned stale shows none.
   The charts add the
   CPU pressure ("CPU pressure", PSI some avg10) and the load and, for a work VM only, "CPU busy" (the busy share of its

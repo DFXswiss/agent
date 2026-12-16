@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/build_rule.put.json",
+  "title": "audit detail build_rule.put",
+  "description": "detail of audit rows with action build_rule.put: the operator stored a version of a root-signed build rule of the image builds (ADR-538 section 4c point 1): the result and the version. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "result": {
+      "type": "string",
+      "enum": [
+        "stored"
+      ]
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "result",
+    "version"
+  ],
+  "additionalProperties": false
+}

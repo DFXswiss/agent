@@ -246,7 +246,8 @@ def operator_of(desk: Desk) -> Any:
 
 
 def args(**over: Any) -> argparse.Namespace:
-    values = {"kind": "platform-key", "file": None, "remove": False, "name": None, "owner": None}
+    values: dict[str, Any] = {"kind": "platform-key", "file": None, "remove": False, "name": None, "owner": None}
+    values.update({name: None for names in cli.KIND_OPTIONS.values() for name in names})
     values.update(over)
     return argparse.Namespace(**values)
 
@@ -309,11 +310,11 @@ def test_the_operator_command_refuses(operator_of: Any, tmp_path: Path) -> None:
     with pytest.raises(cli.Refused):
         cli.put_secret(operator_of([], [], None), args(remove=True), io.StringIO())  # no log
     with pytest.raises(cli.Refused):
-        cli.secret_value(tmp_path / "missing")
+        cli.secret_value(str(tmp_path / "missing"))
     bad = tmp_path / "bad"
     bad.write_text("two words")
     with pytest.raises(cli.Refused):
-        cli.secret_value(bad)
+        cli.secret_value(str(bad))
 
 
 def test_an_executor_opens_what_the_command_sealed() -> None:

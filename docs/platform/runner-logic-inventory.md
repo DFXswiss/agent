@@ -5068,6 +5068,8 @@ covers that.
   - Items: none - crypto: byte copy of the hub's form of the model-access records sealed to the central executor (ADR-1027), opened only by `central_models`
 - Module: `src/agent_runner/crypto/centralsecrets/__init__.py`
   - Items: none - docstring only (package marker)
+- Module: `src/agent_runner/crypto/centralsecrets/buildrule.py`
+  - Items: none - byte copy of the hub's build rule format and its root signature check (ADR-538 section 4c point 1; 04-crypto.md section 4.15i): the bounds of a rule's fields are the format's, which the root signs and the hub checks, not a decision of the device (format, crypto)
 - Module: `src/agent_runner/crypto/centralsecrets/secretformat.py`
   - Items: none - byte copy of the hub's central secret format, used by the vector section only (format, crypto)
 - Module: `src/agent_runner/crypto/centralsecrets/vectors.py`
