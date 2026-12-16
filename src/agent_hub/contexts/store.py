@@ -966,13 +966,18 @@ def _by_count(item: tuple[str, int]) -> tuple[int, str]:
 
 _OPEN_COUNTS = (
     f"SELECT count(*) FILTER (WHERE k.state = 'conflict'), count(*) FILTER (WHERE {automerge.WAITING_SQL})"
-    " FROM hub.pr_link LEFT JOIN hub.pr_link_watch k"
-    f" ON k.wg_id = pr_link.wg_id AND k.epoch = pr_link.epoch AND k.tag = pr_link.tag{automerge.WAITING_JOINS}"
-    f" WHERE pr_link.wg_id = %s{OPEN_FILTER}"
+    " FROM (SELECT wg_id, epoch, tag, task_id FROM hub.pr_link"
+    f" WHERE pr_link.wg_id = %s{OPEN_FILTER} OFFSET 0) pr_link"
+    " LEFT JOIN LATERAL (SELECT k.state FROM hub.pr_link_watch k"
+    " WHERE k.wg_id = pr_link.wg_id AND k.epoch = pr_link.epoch AND k.tag = pr_link.tag LIMIT 1) k ON true"
+    f"{automerge.WAITING_JOINS}"
 ).format(link="pr_link")
 """`conflict` and `waiting` of `counts` in one aggregate over the open links (`OPEN_FILTER`, the partial index
 `pr_link_open`): the kept watch state of an open link (no outcome) is its watch row's (`watch.watches`); `waiting` is
-the rule of `automerge.view` in SQL (`automerge.WAITING_SQL`)."""
+the rule of `automerge.view` in SQL (`automerge.WAITING_SQL`). The open links are found first (`OFFSET 0` keeps the
+planner from moving the filter after the joins), then each fact of an open link is one lookup of its table's primary
+key, whatever the planner expects (`automerge.WAITING_JOINS`): no fact is read for a link without an outcome that the
+watch read `merged` or `closed`, and no table is read by the workgroup alone once per link (ADR-1191)."""
 
 
 def open_counts(connection: Connection, wg_id: UUID, every: list[Any], *, now: datetime) -> dict[str, int]:
