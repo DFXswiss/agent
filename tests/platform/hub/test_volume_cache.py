@@ -227,24 +227,6 @@ def test_the_rows_go_through_the_cache_into_a_migrated_database(
         assert admin.execute("SELECT 1 FROM hub.principal WHERE id = %s", (later,)).fetchone() is None
     assert triggers(migrated_db) == modes
     assert sequences(migrated_db) == counters
-    # the steady state of a production database (`settle`): every table of the hub vacuumed and with statistics
-    with migrated_db.admin() as admin:
-        unsettled = admin.execute(
-            "SELECT relname FROM pg_catalog.pg_stat_user_tables WHERE schemaname = 'hub'"
-            " AND (last_vacuum IS NULL OR last_analyze IS NULL) ORDER BY 1"
-        ).fetchall()
-    assert unsettled == []
-
-
-def test_a_seeded_lane_settles_its_database_after_storing_the_entry(
-    cache_module: ModuleType, migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    admin_url = admin_url_of(migrated_db)
-    settled: list[str] = []
-    monkeypatch.setattr(cache_module, "settle", settled.append)
-    cache_module.store(tmp_path, "k3", admin_url, {"state": "done"}, "12" * 32)
-    assert settled == [admin_url]
-    assert cache_module.usable(tmp_path, "k3") is not None
 
 
 def test_an_expired_entry_is_replaced_and_a_failed_restore_switches_the_triggers_back(

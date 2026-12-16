@@ -155,67 +155,27 @@ the list `GET /v1/monitors` (`agent_hub.monitor.routes.listed`)."""
 MONITOR_STATE_SQL = f"SELECT {MONITOR_STATE} FROM (SELECT t.id AS id) x {monitor_joins('x.id')}"
 """SQL over a task `t`: `MONITOR_STATE` in the row's own statement (one LEFT JOIN on `hub.monitor` and the mode, never a
 read per row)."""
-_PR_LINKS_PER_ROW = (
-    "NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed')",
-    "(SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id)",
-    "(SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL)",
-)
-"""The three figures of a task's links in `TASK_COLUMNS`, each read for its row: no link that is open or merged, the
-number of links, the number without an outcome."""
-
-
-def pr_links_join(page: str, alias: str) -> str:
-    """The LEFT JOIN of the figures of the links of every task of `page` (a relation with the column `id`, for example a
-    CTE of a page's tasks) as `alias` (`total`, `open`, `live`): one read of `hub.pr_link` for the whole page, for
-    `task_columns(alias)`. The figures per row would read the links three times per row, and inside a subquery the
-    planner can estimate the links of a task only as the average over all tasks, which scans the table when a few tasks
-    hold many links (the volume data set: 1,000 links of two tasks, WM-08)."""
-    return (
-        f"LEFT JOIN (SELECT l.task_id, count(*) AS total, count(*) FILTER (WHERE l.outcome IS NULL) AS open,"
-        f" bool_or(l.outcome IS DISTINCT FROM 'closed') AS live FROM hub.pr_link l"
-        f" WHERE l.task_id IN (SELECT id FROM {page}) GROUP BY l.task_id) {alias} ON {alias}.task_id = t.id"
-    )
-
-
-def task_columns(pr_links: str | None = None) -> str:
-    """`TASK_COLUMNS`; with `pr_links`, the alias of a `pr_links_join`, the three figures of the links come from it
-    instead of one read per row - the same values (no row of the join: no link)."""
-    live, total, open_ = (
-        _PR_LINKS_PER_ROW
-        if pr_links is None
-        else (
-            f"NOT coalesce({pr_links}.live, false)",
-            f"coalesce({pr_links}.total, 0)",
-            f"coalesce({pr_links}.open, 0)",
-        )
-    )
-    return (
-        "t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, t.created_at, t.state_at, t.last_activity_at,"
-        " t.closed_at,"
-        " (SELECT s.id FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC"
-        " LIMIT 1),"
-        " (SELECT e.id FROM hub.event e WHERE e.task_id = t.id AND e.scope_id = t.wg_id AND e.kind = 'task.meta'"
-        " ORDER BY e.scope_seq DESC LIMIT 1),"
-        " t.github_identity, t.model_id, t.agent_profile, t.number,"
-        " (SELECT e.id FROM hub.event e WHERE e.task_id = t.id AND e.scope_id = t.wg_id AND e.kind = 'task.agent_name'"
-        " ORDER BY e.scope_seq DESC LIMIT 1),"
-        " t.analysis, t.handling, t.status, t.urgency, t.assignee_id, t.topic_id, t.placement_device_id,"
-        " t.placement_vm_id,"
-        " (SELECT jsonb_agg(jsonb_build_object('mode', m.mode, 'version', m.version, 'chosen_by', m.chosen_by,"
-        " 'way', m.way, 'origin_task', m.origin_task,"
-        " 'changed_at', to_char(m.changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) ORDER BY m.mode)"
-        " FROM hub.task_mode m WHERE m.task_id = t.id AND m.state = 'on'),"
-        " t.completed_by,"
-        " (SELECT min(s.draft_missing_since) FROM hub.session s WHERE s.task_id = t.id AND t.state <> 'closed'"
-        f" AND {live}),"
-        f" {total},"
-        f" {open_},"
-        f" ({MONITOR_STATE_SQL}),"
-        f"{_TASK_COLUMNS_REST}"
-    )
-
-
-_TASK_COLUMNS_REST = (
+TASK_COLUMNS = (
+    "t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, t.created_at, t.state_at, t.last_activity_at,"
+    " t.closed_at,"
+    " (SELECT s.id FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC"
+    " LIMIT 1),"
+    " (SELECT e.id FROM hub.event e WHERE e.task_id = t.id AND e.scope_id = t.wg_id AND e.kind = 'task.meta'"
+    " ORDER BY e.scope_seq DESC LIMIT 1),"
+    " t.github_identity, t.model_id, t.agent_profile, t.number,"
+    " (SELECT e.id FROM hub.event e WHERE e.task_id = t.id AND e.scope_id = t.wg_id AND e.kind = 'task.agent_name'"
+    " ORDER BY e.scope_seq DESC LIMIT 1),"
+    " t.analysis, t.handling, t.status, t.urgency, t.assignee_id, t.topic_id, t.placement_device_id, t.placement_vm_id,"
+    " (SELECT jsonb_agg(jsonb_build_object('mode', m.mode, 'version', m.version, 'chosen_by', m.chosen_by,"
+    " 'way', m.way, 'origin_task', m.origin_task,"
+    " 'changed_at', to_char(m.changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) ORDER BY m.mode)"
+    " FROM hub.task_mode m WHERE m.task_id = t.id AND m.state = 'on'),"
+    " t.completed_by,"
+    " (SELECT min(s.draft_missing_since) FROM hub.session s WHERE s.task_id = t.id AND t.state <> 'closed'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed')),"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL),"
+    f" ({MONITOR_STATE_SQL}),"
     " (SELECT jsonb_build_object('agent_program', c.agent_program, 'provider_family', c.provider_family,"
     " 'access_kind', c.access_kind, 'model_id', t.model_id) FROM hub.task_combination c WHERE c.task_id = t.id),"
     " t.status_id, t.resolution_id, t.status_at,"
@@ -227,7 +187,6 @@ _TASK_COLUMNS_REST = (
     " t.estimate_seconds, t.remaining_seconds,"
     " (SELECT COALESCE(sum(l.seconds), 0) FROM hub.work_log l WHERE l.task_id = t.id AND l.voided_at IS NULL)"
 )
-TASK_COLUMNS = task_columns()
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
 the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
 completed (HOT-53; `completed_by` only when known), the "no PR" mark (contracts/changes/DRAFT-PR.md;

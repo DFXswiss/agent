@@ -19,9 +19,7 @@ schema or the code that writes it changes. `scripts/hub_test_server.py --volume-
   but the `KEEP` used last are removed, never one used within `PROTECT`; a data set shrunk by `VOLUME_COUNTS` is
   never stored;
 - a hub test server with a usable entry restores the rows into its freshly migrated database before the hub starts
-  (`TRUNCATE` of every table, `pg_restore --data-only` as replica, then `settle`: statistics and a checkpoint, the
-  steady state of a production database) and its device double takes over the state; a freshly seeded lane settles
-  its database after storing the entry;
+  (`TRUNCATE` of every table, `pg_restore --data-only` as replica) and its device double takes over the state;
   without one, one lane takes the seeding lock (`claim`), its device double seeds at once and stores a new entry
   (written to a temporary directory and renamed); the other lanes wait for that entry and restore it, or take the lock
   over when its holder ended without one.
@@ -256,21 +254,7 @@ def store(cache: Path, name: str, admin_url: str, state: dict[str, Any], signing
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
     prune(cache)
-    # the freshly seeded lane measures next, like a restored one: the same steady state first
-    settle(admin_url)
     return cache / name
-
-
-def settle(admin_url: str) -> None:
-    """Brings the database at `admin_url` into the steady state of a production database before the hub measures it:
-    statistics and the visibility map for every table (`VACUUM (ANALYZE)`; production has them from autovacuum), and no
-    write-ahead log of the bulk load waiting for a checkpoint (`CHECKPOINT`). Without it the restore's WAL forces
-    checkpoints that run for minutes while the volume gate measures, and a commit waits for the flush meanwhile: single
-    requests of every route over 100 ms (#1395, rule E-87) that a production database without a bulk load just before
-    never sees."""
-    with psycopg.connect(admin_url, autocommit=True) as connection:
-        connection.execute("VACUUM (ANALYZE)")
-        connection.execute("CHECKPOINT")
 
 
 ENABLE = {"O": "ENABLE", "A": "ENABLE ALWAYS", "R": "ENABLE REPLICA", "D": "DISABLE"}
@@ -319,4 +303,3 @@ def restore(admin_url: str, entry: Path) -> None:
             )
         finally:
             switch(ENABLE)
-    settle(admin_url)
