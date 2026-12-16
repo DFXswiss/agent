@@ -29,11 +29,15 @@
    "MAX_FIGURE": "integer",
    "MAX_STATUS_BYTES": "size"
   },
+  "src/agent_hub/centralbuilds/store.py": {
+   "limit": "external"
+  },
   "src/agent_hub/pulls/github_app.py": {
    "MAX_BODY_BYTES": "size",
    "MAX_TOKEN_CHARS": "size",
    "MAX_WAIT_SECONDS": "time",
-   "ETAGS_MAX": "resource"
+   "ETAGS_MAX": "resource",
+   "limit": "external"
   },
   "src/agent_hub/loki/answer.py": {
    "MAX_ANSWER_BYTES": "size",
@@ -4269,6 +4273,9 @@
   "contracts/api/platform-central-secrets-post.response.json": {
    "/properties/results/items/properties/version/maximum": "integer",
    "/properties/results/maxItems": "answer"
+  },
+  "contracts/audit/central_build.read.json": {
+   "/properties/status/anyOf/0/maximum": "external"
   },
   "contracts/audit/central_secret.put.json": {
    "/properties/kept/maximum": "answer",
