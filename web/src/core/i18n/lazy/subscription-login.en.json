@@ -18,6 +18,7 @@
   "empty": "No subscription yet.",
   "primary": "Own sessions",
   "unnamed": "Subscription",
+  "email.unknown": "e-mail unknown",
   "state.logged_in": "Logged in",
   "state.not_logged_in": "Not logged in",
   "state.login_needed": "Login needed",

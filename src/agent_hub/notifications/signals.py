@@ -34,6 +34,7 @@ from uuid import UUID
 
 from agent_hub import signals
 from agent_hub.db.pool import transaction
+from agent_hub.http import timing
 from agent_hub.notifications import pings, rules
 from agent_hub.sessions import prompts
 from agent_hub.stream import presence
@@ -65,7 +66,8 @@ def run(work: Work) -> None:
 def _queue(work: Work) -> None:
     if _context.get("hub") is not None:
         _pending[:] = [future for future in _pending if not future.done()]
-        _pending.append(_worker.submit(run, work))
+        # the worker thread carries no context: its statements count under `signal notifications` (http.timing)
+        _pending.append(_worker.submit(timing.owned("signal", "notifications", run), work))
 
 
 def queue(work: Work) -> None:
@@ -171,7 +173,7 @@ def _offline(device: UUID) -> Work:
         with transaction(context.pool) as connection:
             now = context.clock()
             if not presence.is_online(connection, device, now, context.config.device_online_seconds):
-                pending = prompts.device_pending(connection, device, gate=context.config.capacity_move)
+                pending = prompts.device_pending(connection, device)
                 rows = rules.waiting_rule(connection, pending, now)
         rules.publish_rows(rows, context.pool)
 

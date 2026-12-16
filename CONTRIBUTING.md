@@ -48,13 +48,20 @@ The review does not change files.
   Changed by [E-83](docs/platform/KONZEPT.md#e-83) (2026-12-14): for the pull requests of the core repositories the hub application is not blind; it reads them itself with the key of a read-only GitHub App and keeps their state in the clear ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   Devices of an organization keep only what A25 point 3 names, until D-538-1; enrolling one with those functions is no exception.
   This rule takes precedence over every older text that allows more.
+- **No work below the minimum runner version** ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a rule of the owner, in the owner's words: „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
+  Every release has one runner version, `agent_runner.sync.ws.RUNNER_VERSION`, and its hub expects exactly that one (`agent_hub.device.runner_version.MINIMUM`, kept equal by a test).
+  When a change makes the hub need something an older runner does not carry out, raise both in the same change.
+  Such a release releases its runners first and then its hub ([platform-release.md §1.2](docs/platform/runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); name it in the pull request's `Deploy concerns`.
+  The runner only reports the number; the hub decides: every path that gives a device work takes its candidates from `agent_hub.scheduler.load` or checks the minimum, never places work on a device below it as a fallback, and never stops running work because of it.
+  No setting, no feature switch and no second number holds the minimum.
 - **A customer orders a VM in packages of 1, 2, 4, 8 or 12 CPU cores, nothing else** ([KONZEPT E-84](docs/platform/KONZEPT.md#e-84), changing [E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner.
   A Lima VM the hub hands out has a size of the class table of its device (`contracts/vm/packages.json`, one table per class);
   the class sold, M6, has N packages of 1 core and 2 GiB RAM, offered only as N = 1, 2, 4, 8 or 12: 2N GiB RAM, except that 12 cores get all the device's VM memory, and 15N GiB disk given free with the cores,
   never chosen on its own and never overbooked on a device of class M6 (the operator's own devices of class M5 keep how many VMs they hold, [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md) D15).
-  Every request for a VM states the number of CPU cores N, the only size input; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  The number of CPU cores N is the only size input of a request for a VM; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  Default = 1 core when no size is given (owner decision of 2026-12-15, [KONZEPT E-84](docs/platform/KONZEPT.md#e-84) point 2): a VM request that names no size (no cores and no resource declaration) gets 1 core, for every guest; the hub names it, the device only applies it.
   Session, work, test, browser, subagent and pool VMs and CI runs are treated identically.
-  Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding, fallback or default for a request),
+  Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding or fallback for a request; an invalid size is refused at once),
   never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
 - **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
   All data the hub receives that is informative or useful in any way is under a complete deletion ban.
@@ -375,6 +382,7 @@ A pull request whose floor value is above `fail_under` raises `fail_under` to it
 
 Tests marked `timing` assert wall-clock bounds.
 Coverage tracing slows the measured code, so CI runs them in a separate step without it.
+The platform suite runs them in the job `timing` of `platform-runner`, one at a time (`-n 0`) and never next to the four workers of a shard; their calls run without the tracer there (`tests/platform/conftest.py`).
 Run the same measurement locally with:
 
 ```sh
@@ -412,7 +420,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, the `timing` tests, and the job `pytest` with the coverage floor.
   - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
 - Suite: `platform-runner`
-  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
+  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in three parts of their own, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.
@@ -531,6 +539,9 @@ Ready for review requires all of:
    Then one comment whose lanes are the first review run, and a later comment whose lanes are the second review run.
    That first comment stays valid for a later commit that still contains its head when that head is after the pull request base and every file changed between it and the current head ends with `.md`.
    Then mark the GitHub pull request ready for review (`isDraft=false`).
+   The platform never takes that step without both reviews ([ADR-1298](docs/platform/adr/1298-no-ready-before-review-1-and-review-2.md)): `github.update_pull_request` with `draft` false, every path of the platform and `web.request` are refused with `rights_denied` and `ready_rule=<code>` unless a valid Review 1 and a clean Review 2 comment of exactly the current head exist.
+   For Ready through the platform `one_review_authors` waives no Review 2 either, and where the trusted .github/pr-guard.json sets `lifecycle.auto_ready` (as here) the platform never marks ready: a person does.
+   The pull requests of a task are always opened as drafts (`new_pull_not_draft`); only the release pull requests of the CI controller are not (ADR-1298 decision 6).
    When spine and pr-review are attached, `agent allow --action pr-ready` only checks task state (`pushing` or `pr-review`); it is not the leave-draft verdict.
    Do not mark ready if it denies.
    Ready for review is still not merge and not completion.

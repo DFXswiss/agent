@@ -2261,6 +2261,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden.
   Keine Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
+- **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
+  Ein Kern-Repository ohne `staging` braucht für seinen Release-Pull-Request `develop` → `main` nur dessen eigene Prüfungen, kein Release-Review, kein Cloudflare-Security-Review und kein Release-Gate (Abschnitt 4).
+  Für `staging` → `main` ändert sich nichts.
 
 <a id="e-60"></a>
 
@@ -2423,7 +2426,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
   **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
-  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; ob er dafür einen eigenen Schreibzugang hält, ist offen ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), D-1).
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; zum Schreiben hält er eine zweite App, die nur er hat ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), Entscheid D-1 vom 2026-12-15).
 
 <a id="e-63"></a>
 
@@ -3451,7 +3454,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Grösse gibt es nicht.
      Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
      **Geändert durch [E-84](#e-84)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.
-     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1, 2, 4, 8 oder 12; jede Anforderung, auch die einer Session-VM und eines CI-Laufs, nennt die Kerne, und die VM hat genau diese Kerne, zweimal so viele GiB RAM (mit 12 Kernen in der Klasse M6 allen RAM des Geräts, [E-84](#e-84) Punkt 12) und fünfzehnmal so viele GiB Festplatte.
+     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1, 2, 4, 8 oder 12; die einzige Grössenangabe jeder Anforderung, auch der einer Session-VM und eines CI-Laufs, ist die Anzahl Kerne, ohne sie 1 Kern ([E-84](#e-84) Punkt 2).
+     Die VM hat genau diese Kerne, zweimal so viele GiB RAM (mit 12 Kernen in der Klasse M6 allen RAM des Geräts, [E-84](#e-84) Punkt 12) und fünfzehnmal so viele GiB Festplatte.
   2. **Obergrenze.**
      Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.
      Wer mehr
@@ -3712,7 +3716,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-84"></a>
 
-### E-84 – VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM: die Grössen 1, 2, 4, 8 und 12 Kerne, jede Anforderung nennt die Kerne
+### E-84 – VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM: die Grössen 1, 2, 4, 8 und 12 Kerne, die einzige Grössenangabe sind die Kerne, ohne sie 1 Kern
 
 - **Datum:** 2026-12-14
 - **Regel:**
@@ -3727,9 +3731,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Auf Geräten der Klasse M6 wird sie nicht überbucht: Die Festplatten aller VMs, die ein solches Gerät vergibt, passen zusammen auf das Gerät (zur Klasse M5 Punkt 11).
      Herleitung der 15 GiB (Messung auf dem Mac Mini M6 der Plattform, 2026-12-14): eine SSD von 256 GB gibt etwa 245 GB = 228 GiB; 12 × 15 = 180 GiB lassen 48 GiB (etwa 52 GB) für macOS, Images und den Runner.
      15 GiB ist die grösste ganze Zahl mit sicherer Reserve: 16 GiB liessen nur 36 GiB, ohne Platz für ein macOS-Update, und 20 GiB je Paket (240 GiB) passten nicht ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D3).
-  2. **Jede Anforderung nennt die Kerne.**
-     Wer eine VM anfordert, nennt immer die Anzahl CPU-Kerne N; RAM und alles Übrige ergeben sich daraus.
-     Eine Anforderung ohne Kerne, mit einer Zahl, die nicht in der Grössentabelle der Klasse steht, oder mit einem RAM oder einer Festplatte, die nicht zu dieser Grösse gehören, wird abgelehnt; es gibt keine Rundung, keinen Ausweichwert und keine Voreinstellung für eine Anforderung.
+  2. **Die einzige Grössenangabe sind die Kerne; ohne sie 1 Kern.**
+     Die einzige Grössenangabe einer Anforderung ist die Anzahl CPU-Kerne N; RAM und alles Übrige ergeben sich daraus.
+     Eine Anforderung mit einer Zahl, die nicht in der Grössentabelle der Klasse steht, mit einem Grössennamen oder mit einem RAM oder einer Festplatte, die nicht zu dieser Grösse gehören, wird sofort abgelehnt; es gibt keine Rundung und keinen Ausweichwert.
+     Voreinstellung (Entscheid des Auftraggebers vom 2026-12-15, in seinen Worten: „wenn man nichts mitgibt bekommt man 1 Kern“): Eine Anforderung einer VM, die keine Grösse nennt (keine Kerne und keine Ressourcen-Deklaration), bekommt 1 Kern, bei jedem Gast; der Hub gibt diesen Wert vor, das Gerät wendet ihn nur an ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Addendum 2026-12-15).
   3. **Alle Arten gleich.**
      Session-VM, Arbeits-VM, Test-VM, Browser-VM, die VM eines Subagenten, vorbereitete VMs eines Pools und CI-Läufe für GitHub werden in diesem Punkt identisch behandelt.
   4. **Die grösste passt auf die Mindesthardware.**
@@ -3951,9 +3956,38 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Das Lesen scheiterte, das Gerät verschluckte den Fehler, und der Hub zeigte „unread“ ohne Fehler und ohne Kontingent; die Kette im Code und was davon belegt ist, steht in ADR-1316, Kontext.
   Schärft [E-76](#e-76) (ein Gerät entscheidet nichts) und [E-78](#e-78) (reine VM-Hoster): für die Koordination führt das Gerät auch nichts aus; die Aufteilung „der Hub entscheidet, das Gerät führt aus“ von [ADR-820](adr/820-a-device-decides-nothing.md) gilt nur noch für die Ausführung.
   Ändert [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 und §6 und [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) (das überwachende Gerät führt den Merge aus).
-  Ein Schreibzugang des Hubs zu GitHub wäre eine weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83); er ist offen (ADR-1316, offene Entscheidung D-1).
-- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, offene Entscheidungen D-1 bis D-6); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
+  Der Schreibzugang des Hubs zu GitHub, eine zweite App nur für den Hub, ist eine weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83) (ADR-1316, Entscheid D-1 vom 2026-12-15).
+- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-1 bis D-7 vom 2026-12-15); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
+
+<a id="e-89"></a>
+
+### E-89 – Ein Gerät, dessen Runner unter der erwarteten Mindestversion läuft, bekommt vom Hub keine Aufträge
+
+- **Datum:** 2026-12-15
+- **Regel:**
+  1. **Eine Runner-Version je Release.**
+     Jedes Release hat eine Runner-Version, eine ganze Zahl; der Hub eines Releases erwartet die Version seines eigenen Releases als Mindestversion.
+     Die Zahl steht einmal im Repository (`agent_runner.sync.ws.RUNNER_VERSION`, gleich `agent_hub.device.runner_version.MINIMUM`), nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
+     Ein Release erhöht sie, wenn sein Hub den Runner dieses Releases braucht.
+  2. **Der Runner meldet, der Hub entscheidet** ([E-76](#e-76)).
+     Der Runner nennt seine Version bei jeder Verbindung seines Live-Kanals; ein Runner, der keine nennt, ist älter als diese Regel und liegt unter jeder Mindestversion.
+  3. **Keine Aufträge unter der Mindestversion.**
+     Ein solches Gerät bekommt keine neue Session, keine Folge-Session, keinen Umzug, keinen Subagenten, keine neue Geräte-Anfrage und als zentraler Ausführer keine Operation.
+     Auch ein neuer Prompt, eine neue Anweisung an einen Subagenten und die Läufe und Weckrufe eines Monitors sind Aufträge: Für sie gilt das Gerät wie ein Gerät, das offline ist.
+     Als zentraler Ausführer übernimmt es keine Funktion.
+     Die ruhende Session macht als Nachfolgerin auf einem Gerät mit der Mindestversion weiter, aus dem neuesten Checkpoint, wie nach einem Geräteausfall; ein Subagent dort endet wie einer auf einem ausgefallenen Gerät.
+     Was dort läuft, wird nicht beendet.
+     Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
+  4. **Sichtbar.**
+     Die Gerätelisten zeigen `below_minimum_version` mit der laufenden und der erwarteten Version.
+  5. **Runner zuerst.**
+     Ein Release, das die Runner-Version erhöht, bringt zuerst seine Runner und danach seinen Hub aus; ein älterer Hub ignoriert die gemeldete Version.
+     Die Regel gilt für jedes Gerät, auch für eines, das einer Organisation gehört: Es aktualisiert sich selbst aus dem veröffentlichten Paket, oder sein Eigentümer installiert es, und bis dahin bekommt es keine neuen Aufträge.
+- **Wortlaut:** „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
+- **Bezug:** Anlass: Am 2026-12-15 lief ein Hub-Release den Runnern voraus, und jeder Kommentar und jede Work-VM der Sessions auf Geräten mit älterem Runner scheiterte.
+  Ergänzt [E-76](#e-76) (das Gerät entscheidet nichts) und [E-78](#e-78) (gleiche, austauschbare Geräte).
+- **Umsetzung:** gebaut – [ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), ohne Feature-Schalter.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4247,9 +4281,17 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-78](#e-78), [E-88](#e-88) Koordination auf den Runner-Geräten
   - Gebauter Stand heute (`develop` 6bb135b): Die Runner-Geräte koordinieren noch selbst.
     Sie überwachen die Pull Requests und lesen die Fakten des Auto-Merge (`github/watch.py`, `github/automerge.py`), mergen, markieren bereit und starten das CI-Gate, prüfen den Text der Pull Requests, halten die Branches aktuell und prüfen verschobene Ziele (`github/keeper.py`, `github/moved_target.py`).
-    Sie führen das Approval-Gate aus, lesen die Repository-Übersicht und den Zustand eines Pull Requests auf Anfrage (`github.pull_status`), melden Ergebnisse und Pflichten gemergter Pull Requests, koordinieren im CI-Controller, liefern Notizen an Sessions aus und betreiben die Treiber der Arbeitsweisen und die Telegram-Brücke.
+    Sie führen das Approval-Gate aus, lesen den Zustand eines Pull Requests auf Anfrage (`github.pull_status`), melden Ergebnisse und Pflichten gemergter Pull Requests, koordinieren im CI-Controller, liefern Notizen an Sessions aus und betreiben die Treiber der Arbeitsweisen und die Telegram-Brücke.
     Die vollständige Liste mit Klassen steht in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält sie fest
-  - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P6 und P11a nach dem Entscheid D-1, P10 nach D-1 und D-3, P9 nach D-4 und D-5, P11b nach D-6
+  - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P1 ist mit Pull Request #1317 erledigt.
+    Die Entscheide D-1 bis D-7 hat der Auftraggeber am 2026-12-15 getroffen (Anweisung von 22:15 MEZ: jeweils die empfohlene Option), ADR-1316 Abschnitt 9.
+    D-1: Eine zweite GitHub App, die nur der Hub hält, mit genau den nötigen Schreibrechten (Inhalte und Pull Requests für Merge und Bereit-Markieren, Actions für den Start des Gates, Checks und Commit-Status); ihr Schlüssel liegt wie der der lesenden App in der Dienstumgebung des Hubs, Anlegen und Installieren ist ein Schritt des Betreibers.
+    D-2: Die Koordination des Hubs umfasst jedes Repository, in dem die Apps des Hubs installiert sind; der Hub hält Repository und Nummer jedes verknüpften Pull Requests im Klartext, wie ADR-1137 für die Core-Repositories.
+    D-3: Alles am zentralen Ausführer von ADR-538, was Koordination ist (Approval-Gate, Messen von Kontingenten und Abos, Audits von Webhooks und Apps), wandert in den Prozess des Hubs; die Verwahrung der Zugangsdaten für Sessions (Modell-Relay, Logins) bleibt bei ADR-538 P4 bis P6.
+    D-4: Der Hub erkennt und weist nur an; jeden Commit macht die Session selbst mit ihren eigenen Operationen, und der Branch-Keeper schreibt keinen Commit.
+    D-5: Für die Textprüfung des verschobenen Ziels wendet der Gast eine Regel an, die der Hub schickt (ADR-820 D-820-5); ihr GitHub-Teil kommt aus dem Zustand des Hubs.
+    D-6: Der Hub reiht die CI-Jobs ein und stellt je Job ein kurzlebiges Lese-Token für ein Repository aus, das nur die CI-VM des Jobs erhält; ein Image-Build pusht ebenso mit einem Registry-Token je Job.
+    D-7 (neu): Die Bedingung `criteria` des Auto-Merge (Merge-Kriterien der Workgroup, getrennte Pflichten, geschützte Branches und dass der Mergende weder Autor noch Committer noch Reviewer ist) prüft nur die Prüfung vor dem Merge unter der Merge-Sperre unmittelbar vor dem Merge-Aufruf; ein Verstoß ist eine laute Ablehnung, die die Regel nennt, und alle übrigen Fakten bildet der Hub selbst.
 - Regel / Stelle: [E-81](#e-81) Weitere Agentenprogramme
   - Gebauter Stand heute: Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029).
     Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
@@ -4419,10 +4461,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     seit ADR-706 §11 und §12 auch `sendChatAction`, `setMessageReaction` und `setMyCommands`), liest die Texte der verknüpften Chats im Klartext, lädt deren Sprachnachrichten (seit ADR-908 auch Bilder und Dateien) herunter und trägt den Ton (bei einem Bild oder einer Datei deren Bytes) (im Speicher, nur für die Übergabe) zum Gast der VM des Orchestrators, der ihn transkribiert,
     und spiegelt die Antworten des Orchestrators im Klartext dorthin; er beantwortet auch die Geräteanfrage `telegram.link` und schreibt dabei neue Versionen des Datensatzes.
     Benannt in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „Deviation from E-62 / ADR-538 (open owner decision)“.
-    Bis zum Entscheid des Auftraggebers ist das eine offene Abweichung, keine erteilte Ausnahme.
+    Seit dem Entscheid vom 2026-12-15 (Variante A) ist das eine benannte, offene Abweichung, keine erteilte Ausnahme.
     Varianten: (A) eine benannte, offene Abweichung für die Telegram-Brücke, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6 von ADR-538, und ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) in ADR-538; (B) Abfragen, Senden und Verknüpfen zurückhalten, bis der zentrale Ausführungsdienst besteht, und nur die Teile ohne Token ausliefern
-  - Schließt: Entscheid des Auftraggebers offen (A oder B).
-    [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); es fehlt nur ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4), den der Entscheid des Auftraggebers ergänzt.
+  - Schließt: Entscheid getroffen am 2026-12-15: Variante A (Auftrag des Auftraggebers vom 2026-12-15, 22:15 MEZ, „entscheide selbst“; Pull Request #1320).
+    Die Brücke ist eine benannte, offene Abweichung, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6; ihr Paketschritt steht in ADR-538 (eine Zeile in §2 und ein Eintrag in P4).
+    Das Verschieben des laufenden Bot-Tokens ist davon ausgenommen (ein laufender Zugang).
+    [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) P12 zählt die Brücke zur Koordination; ob ein Teil, der das Token hält, auf den Hub geht, ist dort D-3.
+    [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) steht seit dem 2026-12-15 dort (Pull Request #1320).
     P0 gilt auch („nothing new is moved onto a runner device“), und die Abweichung endet spätestens mit P6: der Strip entfernt den Credential-Cache, über den die Brücke den Datensatz liest, und die Scope-Schlüssel `cred` und `platform` von den Runner-Geräten.
     Die Texte der Session, die der Runner dabei liest, deckt ADR-538 §4a mit P7 schon ab: nach P7 liest oder versiegelt der Runner keinen Session-Inhalt mehr, und die Liste in §4a ist eine Bestandsaufnahme, keine Definition (wer sie dann versiegelt, ist D-538-3); dafür braucht es keine Ergänzung
 - Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – bewusst nicht geänderte Stellen (Stand 2026-12-08; alle übrigen Stellen der Liste vom 2026-12-07 sind umgesetzt, [ADR-111](adr/111-bounded-hub-storage.md) §7)
@@ -4486,7 +4531,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
     Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
 - Regel / Stelle: [E-79](#e-79), [E-84](#e-84) Mindesthardware und Preis
-  - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16), und jede Anforderung nennt die Kerne.
+  - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16); die einzige Grössenangabe einer Anforderung sind die Kerne, ohne sie 1 Kern ([E-84](#e-84) Punkt 2).
     Die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys nennt ihre Kerne (`cpus`, Pull Request #1173: `platform` 8, `legacy` 8, `static` 4, `web` 8; Grössen, die jede Klasse anbietet, sodass jeder Check auf jeder Geräteklasse läuft, E-78).
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
     Die Preisliste vom 2026-12-14 (0,072 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-84 Punkt 5).

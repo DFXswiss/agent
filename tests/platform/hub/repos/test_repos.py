@@ -1,19 +1,20 @@
-"""U-HUB-repos (ADR-1035): the watched list of an organization (admins write, readers of the workgroup read), the reader
-the hub chooses (the online valid central executor with the smallest ID that announced `central.repo_overview` and is
-a member of the organization), its reports (versions only on a change, the older one kept, every change appended),
-the overview read with counts, totals, pull requests, tasks and changes, and the live frames."""
+"""U-HUB-repos (ADR-1035): the watched list of an organization (admins write, readers of the workgroup read), the
+overview read with counts, totals, pull requests, tasks and changes of the rows already stored, and the live frames.
+The device reader that wrote those rows is removed (ADR-1137 section 9): its routes answer `404`, and no device gets a
+hint; the tests seed the stored rows directly (`stored`)."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.repos import store
 from agent_hub.stream import publish
-from tests.platform.hub.central.test_central import certificate, features, join, post, root_public
+from tests.platform.hub.central.test_central import certificate, features, join, post
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -44,7 +45,8 @@ def added(desk: Desk) -> str:
 
 
 def reader(desk: Desk) -> Actor:
-    """A valid central executor that announced the overview, a member of the scene's org, online."""
+    """A valid central executor that announced the removed reader's feature, a member of the scene's org, online: what
+    an older runner still looks like."""
     device, _ = desk.fleet.platform_device()
     join(desk, device)
     post(desk, certificate(desk, device))
@@ -79,10 +81,74 @@ SNAPSHOT: Json = {
 }
 
 
-def report(desk: Desk, device: Actor, watch: str, **body: Any) -> Any:
-    return desk.client(device).post(
-        f"/v1/device/repo-overview/{watch}", json={"read_at": "2026-12-12T12:00:00.000Z", **body}
+def _change(connection: Any, org: str, watch: str, now: datetime, kind: str, **fields: Any) -> None:
+    connection.execute(
+        "INSERT INTO hub.repo_change (id, org_id, watch_id, at, kind, tag, item_id, ref, from_value, to_value)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            new_id(),
+            org,
+            watch,
+            now,
+            kind,
+            fields.get("tag"),
+            fields.get("item_id"),
+            fields.get("ref"),
+            fields.get("before"),
+            fields.get("after"),
+        ),
     )
+
+
+def stored(desk: Desk, watch: str, *, snapshot: Json | None = None, pulls: list[Json] | None = None) -> None:
+    """The rows the removed device reader left for an entry: a snapshot (the older one superseded, a changed branch
+    appended as a change) and new open pull requests (each appended as `opened`)."""
+    org, now = desk.scene.org, desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        if snapshot is not None:
+            branches = [snapshot["branches"][name] for name in store.BRANCHES]
+            current = connection.execute(
+                "SELECT id, ci_develop, ci_staging, ci_main FROM hub.repo_snapshot"
+                " WHERE watch_id = %s AND superseded_at IS NULL",
+                (watch,),
+            ).fetchone()
+            if current is not None:
+                connection.execute("UPDATE hub.repo_snapshot SET superseded_at = %s WHERE id = %s", (now, current[0]))
+                for name, before, after in zip(store.BRANCHES, current[1:], branches, strict=True):
+                    if before != after:
+                        _change(connection, org, watch, now, "branch", ref=name, before=before, after=after)
+            connection.execute(
+                "INSERT INTO hub.repo_snapshot (id, org_id, watch_id, at, private, open_issues, ci_develop,"
+                " ci_staging, ci_main) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (new_id(), org, watch, now, snapshot["private"], snapshot["open_issues"], *branches),
+            )
+        for item in pulls or []:
+            item_id = new_id()
+            connection.execute(
+                "INSERT INTO hub.repo_item (id, org_id, watch_id, tag, at, state, class, draft, release, counted, ci,"
+                " mergeable, review, fp, epoch, sealed, links)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    item_id,
+                    org,
+                    watch,
+                    item["tag"],
+                    now,
+                    item["state"],
+                    item["class"],
+                    item["draft"],
+                    item["release"],
+                    item["counted"],
+                    item["ci"],
+                    item["mergeable"],
+                    item["review"],
+                    item["fp"],
+                    item["epoch"],
+                    item["sealed"],
+                    Jsonb([[link["epoch"], link["tag"]] for link in item["links"]]),
+                ),
+            )
+            _change(connection, org, watch, now, "opened", tag=item["tag"], item_id=item_id, after=item["class"])
 
 
 def overview(
@@ -152,149 +218,41 @@ def test_the_list_refuses_another_orgs_workgroup_and_too_many(desk: Desk, monkey
     assert add(desk).json()["error"] == "quota_exceeded"
 
 
-def test_an_added_entry_hints_the_reader(desk: Desk, published: publish.MemoryPublisher) -> None:
-    device = reader(desk)
+def test_a_change_of_the_list_hints_no_device(desk: Desk, published: publish.MemoryPublisher) -> None:
+    """The device reader is removed (ADR-1137 section 9): a change of the list reaches only the readers' browsers, also
+    while an older runner still announces the removed reader's feature."""
+    reader(desk)
     watch = added(desk)
-    assert [item.audience.id for item in frames(published, "repo_overview") if item.audience.kind == "device"] == [
-        UUID(device.id)
-    ]
+    assert [item.audience.kind for item in frames(published, "repo_overview")] == ["org"]
     published.clear()
     desk.scene.admin.browser.post(f"{watches_path(desk)}/{watch}/remove", json={})
-    assert [item.audience.kind for item in frames(published, "repo_overview")] == ["org", "device"]
+    assert [item.audience.kind for item in frames(published, "repo_overview")] == ["org"]
+    assert "repo_overview" not in publish.DEVICE_HINTS
 
 
-# -- the reader --------------------------------------------------------------------------------------------------------
+def test_the_device_routes_are_gone(desk: Desk) -> None:
+    watch, device = added(desk), reader(desk)
+    client = desk.client(device)
+    assert client.get("/v1/device/repo-overview", extensions=NOT_CONTRACT).status_code == 404
+    found = client.post(
+        f"/v1/device/repo-overview/{watch}", json={"read_at": "2026-12-12T12:00:00.000Z"}, extensions=NOT_CONTRACT
+    )
+    assert found.status_code == 404
+    # nothing was written for the entry
+    assert desk.fleet.rows("SELECT read_at, read_error, read_by FROM hub.repo_watch WHERE id = %s", watch) == [
+        (None, None, None)
+    ]
 
 
-def test_only_the_reader_gets_the_entries(desk: Desk) -> None:
+def test_the_stored_read_metadata_is_listed(desk: Desk) -> None:
+    """The `read_*` columns the removed reader wrote stay readable on the entry (E-66)."""
     watch = added(desk)
-    first, _ = desk.fleet.platform_device()
-    assert desk.client(first).get("/v1/device/repo-overview").json() == {
-        "entries": [],
-        "refresh_s": store.REFRESH_S,
-        "live_refresh_s": store.LIVE_REFRESH_S,
-        "min_interval_s": store.MIN_INTERVAL_S,
-    }
-    device = reader(desk)
-    found = desk.client(device).get("/v1/device/repo-overview").json()["entries"]
-    assert found == [
-        {
-            "watch_id": watch,
-            "org_id": desk.scene.org,
-            "wg_id": desk.scene.wg,
-            "epoch": 1,
-            "sealed": SEALED,
-            "added_by": desk.scene.admin.id,
-            "open": [],
-        }
-    ]
-    # the open pull requests the hub holds come with the entry, an ended one does not
-    report(desk, device, watch, pulls=[pull(1), pull(2)])
-    report(desk, device, watch, pulls=[pull(2, state="closed")])
-    found = desk.client(device).get("/v1/device/repo-overview").json()["entries"]
-    assert found[0]["open"] == [{"tag": tag(1), "epoch": 1, "sealed": BODY}]
-    # a device of an organization is refused, an offline reader is none
-    assert desk.client(desk.scene.device).get("/v1/device/repo-overview").status_code == 403
+    at = datetime.fromisoformat("2026-12-12T12:00:00+00:00")
     desk.fleet.execute(
-        "UPDATE hub.device_presence SET last_heartbeat_at = %s WHERE device_id = %s",
-        desk.hub.clock() - timedelta(hours=1),
-        device.id,
+        "UPDATE hub.repo_watch SET read_at = %s, read_error = 'github_not_connected' WHERE id = %s", at, watch
     )
-    assert desk.client(device).get("/v1/device/repo-overview").json()["entries"] == []
-    with desk.hub.pool.connection() as connection:
-        assert store.reader_of(connection, UUID(desk.scene.org), root_public(), desk.hub.clock(), 30) is None
-
-
-def test_no_central_executor_means_no_reader(desk: Desk) -> None:
-    with desk.hub.pool.connection() as connection:
-        assert store.reader_of(connection, UUID(desk.scene.org), root_public(), desk.hub.clock(), 30) is None
-
-
-# -- the report --------------------------------------------------------------------------------------------------------
-
-
-def test_a_report_keeps_versions_only_on_a_change(desk: Desk, published: publish.MemoryPublisher) -> None:
-    watch, device = added(desk), reader(desk)
-    published.clear()
-    first = report(
-        desk, device, watch, snapshot=SNAPSHOT, pulls=[pull(1), pull(2, **{"class": "draft", "draft": True})]
-    )
-    assert first.json() == {"changed": True}
-    assert [item.data for item in frames(published, "repo_overview")] == [
-        {"org_id": desk.scene.org, "wg_id": desk.scene.wg}
-    ]
-    published.clear()
-    again = report(
-        desk, device, watch, snapshot=SNAPSHOT, pulls=[pull(1), pull(2, **{"class": "draft", "draft": True})]
-    )
-    assert again.json() == {"changed": False}
-    assert frames(published, "repo_overview") == []
-    # a class change, a merge and a branch that turned red
-    red = {**SNAPSHOT, "branches": {**SNAPSHOT["branches"], "develop": "failure"}}
-    changed = report(
-        desk, device, watch, snapshot=red, pulls=[pull(1, **{"class": "red", "ci": "failure"}), pull(2, state="merged")]
-    )
-    assert changed.json() == {"changed": True}
-    kinds = desk.fleet.rows("SELECT kind, tag, ref, from_value, to_value FROM hub.repo_change ORDER BY at, id")
-    assert sorted(kinds, key=str) == sorted(
-        [
-            ("opened", tag(1), None, None, "ready"),
-            ("opened", tag(2), None, None, "draft"),
-            ("class", tag(1), None, "ready", "red"),
-            ("merged", tag(2), None, None, "ready"),
-            ("branch", None, "develop", "success", "failure"),
-        ],
-        key=str,
-    )
-    # every version stays, the older ones superseded
-    assert desk.fleet.rows("SELECT count(*), count(superseded_at) FROM hub.repo_item") == [(4, 2)]
-    assert desk.fleet.rows("SELECT count(*), count(superseded_at) FROM hub.repo_snapshot") == [(2, 1)]
-    # a new content (`fp`) or state without a new class is a version without a change of its own
-    assert report(desk, device, watch, pulls=[pull(1, **{"class": "red", "ci": "failure", "fp": tag(80)})]).json() == {
-        "changed": True
-    }
-    assert desk.fleet.rows("SELECT count(*) FROM hub.repo_change") == [(5,)]
-    # the end of a pull request the hub never held open is nothing to tell
-    assert report(desk, device, watch, pulls=[pull(3, state="closed")]).json() == {"changed": False}
-    # new link tags alone (a key rotation) are a version too, so the pull request keeps its task; the same tags in
-    # another order are none
-    links = [{"epoch": 1, "tag": tag(51)}, {"epoch": 1, "tag": tag(52)}]
-    red = {"class": "red", "ci": "failure", "fp": tag(80)}
-    assert report(desk, device, watch, pulls=[pull(1, **red, links=links)]).json() == {"changed": True}
-    assert report(desk, device, watch, pulls=[pull(1, **red, links=links[::-1])]).json() == {"changed": False}
-    assert desk.fleet.rows("SELECT count(*) FROM hub.repo_change") == [(5,)]
-
-
-def test_a_failed_read_is_kept_on_the_entry(desk: Desk) -> None:
-    watch, device = added(desk), reader(desk)
-    assert report(desk, device, watch, error="github_not_connected").json() == {"changed": True}
-    assert report(desk, device, watch, error="github_not_connected").json() == {"changed": False}
     listed = desk.scene.reader.browser.get(watches_path(desk)).json()["watches"][0]
     assert (listed["read_error"], listed["read_at"]) == ("github_not_connected", "2026-12-12T12:00:00.000Z")
-    assert report(desk, device, watch, snapshot=SNAPSHOT).json() == {"changed": True}
-    assert desk.scene.reader.browser.get(watches_path(desk)).json()["watches"][0]["read_error"] is None
-
-
-def test_a_report_of_another_device_or_form_is_refused(desk: Desk) -> None:
-    watch = added(desk)
-    stranger, _ = desk.fleet.platform_device()
-    assert report(desk, stranger, watch, snapshot=SNAPSHOT).status_code == 404
-    device = reader(desk)
-    assert report(desk, desk.scene.device, watch, snapshot=SNAPSHOT).status_code == 403
-    assert report(desk, device, new_id(), snapshot=SNAPSHOT).status_code == 404
-    assert report(desk, device, watch, pulls=[pull(1), pull(1)]).status_code == 400
-    # a body or a link tag under an epoch the workgroup does not have opens for nobody
-    for changes, pointer in (
-        ({"epoch": 9}, "/pulls/0/epoch"),
-        ({"links": [{"epoch": 9, "tag": tag(51)}]}, "/pulls/0/links"),
-    ):
-        refused = report(desk, device, watch, pulls=[pull(1, **changes)])
-        assert refused.status_code == 400
-        assert refused.json()["detail"]["pointers"] == [pointer]
-    bad = desk.client(device).post(
-        f"/v1/device/repo-overview/{watch}", json={"read_at": "yesterday"}, extensions=NOT_CONTRACT
-    )
-    assert bad.status_code == 400
 
 
 # -- the read ----------------------------------------------------------------------------------------------------------
@@ -319,7 +277,7 @@ def linked(desk: Desk, index: int, *, closed: bool = False, ended: bool = False)
 
 
 def test_the_overview_counts_and_lists(desk: Desk) -> None:
-    watch, device = added(desk), reader(desk)
+    watch = added(desk)
     living, closed = linked(desk, 1), linked(desk, 2, closed=True)
     pulls = [
         pull(1, links=[{"epoch": 1, "tag": tag(51)}]),
@@ -332,7 +290,7 @@ def test_the_overview_counts_and_lists(desk: Desk) -> None:
         pull(8, **{"class": "waiting", "ci": "pending"}),
     ]
     red = {**SNAPSHOT, "branches": {"develop": "success", "staging": "failure", "main": None}}
-    assert report(desk, device, watch, snapshot=red, pulls=pulls).status_code == 200
+    stored(desk, watch, snapshot=red, pulls=pulls)
     found = overview(desk).json()
     counts = {"open": 6, "draft": 1, "conflict": 1, "red": 1, "ready": 1, "superseded": 1, "open_issues": 3}
     assert found["totals"] == counts
@@ -375,13 +333,13 @@ def test_an_entry_of_a_workgroup_the_caller_does_not_read_is_left_out(desk: Desk
     """The permission check itself (`rights.can` in `store.readable_wgs`) on a real workgroup the reader does not
     read: the reader neither lists nor counts its entry, nor reads its changes or its pull requests; an org admin, who
     reads every workgroup (ADR-058), does."""
-    shown, device = added(desk), reader(desk)
+    shown = added(desk)
     hidden = hidden_workgroup(desk)
     secret = add(desk, wg_id=hidden)
     assert secret.status_code == 200, secret.text
     watch = str(secret.json()["id"])
-    report(desk, device, watch, snapshot=SNAPSHOT, pulls=[pull(1)])
-    report(desk, device, shown, snapshot=SNAPSHOT, pulls=[pull(2)])
+    stored(desk, watch, snapshot=SNAPSHOT, pulls=[pull(1)])
+    stored(desk, shown, snapshot=SNAPSHOT, pulls=[pull(2)])
     listed = desk.scene.reader.browser.get(watches_path(desk)).json()["watches"]
     assert [item["id"] for item in listed] == [shown]
     seen = overview(desk).json()
@@ -410,11 +368,11 @@ def test_the_overview_shows_an_unread_entry_and_hides_unreadable_ones(desk: Desk
 
 
 def test_the_changes_are_cut_at_the_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    watch, device = added(desk), reader(desk)
+    watch = added(desk)
     # the clock writes microseconds, the answer names milliseconds: a page goes on in the answer's time
     desk.hub.clock.advance(0.0003)
-    report(desk, device, watch, snapshot=SNAPSHOT, pulls=[pull(1), pull(2), pull(3)])
-    report(desk, device, watch, snapshot={**SNAPSHOT, "branches": {**SNAPSHOT["branches"], "main": "failure"}})
+    stored(desk, watch, snapshot=SNAPSHOT, pulls=[pull(1), pull(2), pull(3)])
+    stored(desk, watch, snapshot={**SNAPSHOT, "branches": {**SNAPSHOT["branches"], "main": "failure"}})
     monkeypatch.setattr(store, "CHANGES_MAX", 2)
     found = overview(desk, since="2026-01-01T00:00:00.000Z", watch=watch).json()
     assert (len(found["changes"]), found["more"]) == (2, True)
@@ -447,7 +405,6 @@ def test_store_helpers_without_entries(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection:
         assert store._counts(connection, []) == {}
         assert store._snapshots(connection, []) == {}
-        assert store._open_pulls(connection, []) == {}
         assert store._tasks(connection, UUID(desk.scene.wg), []) == {}
         org = UUID(desk.scene.org)
         assert store.changes(connection, org, UUID(desk.scene.reader.id), desk.hub.clock()) == {

@@ -6383,42 +6383,6 @@
     },
     {
       "method": "GET",
-      "path": "/v1/device/repo-overview",
-      "name": "device-repo-overview",
-      "section": "6.1",
-      "auth": "device",
-      "rights": [
-        "device"
-      ],
-      "path_params": {},
-      "request_kind": "query",
-      "request": "api/device-repo-overview.request.json",
-      "response": "api/device-repo-overview.response.json",
-      "read_resource": "device.repo_overview",
-      "streaming": false,
-      "owner": "ADR-1035"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/device/repo-overview/{watch}",
-      "name": "device-repo-overview-report",
-      "section": "6.1",
-      "auth": "device",
-      "rights": [
-        "device"
-      ],
-      "path_params": {
-        "watch": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/device-repo-overview-report.request.json",
-      "response": "api/device-repo-overview-report.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-1035"
-    },
-    {
-      "method": "GET",
       "path": "/v1/orgs/{org}/pulls/summary",
       "name": "pulls-summary",
       "section": "4.20",

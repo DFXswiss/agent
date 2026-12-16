@@ -216,7 +216,7 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_device_capacity_low`
-  - Type: gauge (1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it - really free or still to be promised, whichever is less; the CPU is no part of it any more, ADR-819 §8; ADR-364; which of them the hub names, CAPACITY-STATE)
+  - Type: gauge (1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it - really free (without a reading of the host's memory: still to be promised, whichever is less; ADR-364 addendum of 2026-12-15); the CPU is no part of it any more, ADR-819 §8; ADR-364; which of them the hub names, CAPACITY-STATE)
   - Labels: –
 - Metric: `agent_runner_store_connections` (the daemon's store connections: `in_use`, `idle`; HOT-40, 05-runner.md §1.3 `STORE_CONNECTIONS`) / `agent_runner_store_connections_max` / `agent_runner_store_connection_requests_waiting` (requests waiting for a connection; above 0 for long is the bottleneck, `runner doctor` check `store_connections`)
   - Type: gauge
@@ -241,6 +241,7 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
 - Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `other` -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
   `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request), `fresh` (a kept answer within its fresh window, no request), `coalesced` (the answer of the same read on its way, no request), `batched` (a read of the keeper's or the watch's round answered from the round's GraphQL query, endpoint `POST /graphql`, no request; ADR-809);
   HOT-52, ADR-370, ADR-798, ADR-809) / `agent_runner_github_session_requests_total` (counted requests per session; target of ADR-538, rule E-62: counted by the central executor that runs the GitHub operations and the keeper's reads, from step P4)
+    Amended 2026-12-15 by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9): the keeper's reads and the outcome reads (`keeper`, `outcomes`) run on the hub with its own budget, so the central executor counts only the GitHub operations it runs.
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome` / `session`
 - Metric: `agent_runner_github_rate_limit` / `agent_runner_github_rate_remaining` / `agent_runner_github_rate_reset_timestamp_seconds` (a GitHub account's quota as its last answer named it; HOT-52, ADR-370; target of ADR-538, rule E-62: reported by the central executor, not by a runner device of the platform, from step P4)
@@ -263,6 +264,11 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
   hub textfile, `agent_hub.scheduler.health`, rule E-78 point 6, `03-api.md` §4.6.2 point 8)
   - Type: gauge
   - Labels: `device`
+- Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
+  - Type: gauge / counter
+  - Labels: `urgency` (`low`, `normal`, `high`; a line for each, 0 without a hold)
+  - Written only while the switch `urgency_quota_pause` (`src/agent_hub/features.json`) is on; switched off, the textfile has neither metric.
+  - No alert: a hold is the intended behaviour.
 - Metric: `agent_runner_device_vms_broken`
   - Type: gauge (workgroup VMs set aside after a failed restart, kept for the analysis; HOT-34, `05-runner.md` §3.3)
   - Labels: –
@@ -411,6 +417,45 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
 
 Device-level host metrics (CPU, RAM, disk, network, boot time) are **not** duplicated: they come from the
 existing node_exporter + `macos-memory-free.sh` series under the same `server` label.
+
+### 3.1 Durations of hub requests and statements
+
+Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
+The hub measures it itself (`agent_hub.http.timing`); how an operator reads it is in [hub-operation.md §7](../runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule).
+
+- **Request duration.**
+  A `plain` request and a `long_poll` are timed to the last body message of their response, a `stream` to the response start, a `websocket` to its accept or close; a request that sends none of these is timed to its end.
+  The figures of a `stream` and a `websocket` therefore end at the response start, accept or close: they are narrower than the measure of ADR-1191 section 2 (to the last byte of the answer) and say nothing about how long such a call stays open after it.
+  The histogram `agent_hub_pulls_read_seconds` (ADR-1137 §7) is a different measure: it times only the read of a core pull request route, while `agent_hub_request_duration_seconds` times the whole request as above, so a call of such a route counts in both.
+- **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over 100 ms.
+  - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=`
+  - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
+- **Statements in pipeline mode.**
+  psycopg gives no duration per statement in a pipeline: a statement queued there counts its send under its own shape, and the server's time counts under the fixed shape `PIPELINE WAIT` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
+
+The fields, statuses, owners and what is and is not timed are defined in `agent_hub.http.timing` (module docstring) and pinned by `tests/platform/hub/core/test_timing.py`.
+
+- Metric: `agent_hub_request_duration_seconds` (`_bucket`, `_sum`, `_count`; server-side duration of hub requests by route)
+  - Type: histogram
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_requests_over_budget_total` (hub requests by route that took longer than 100 ms)
+  - Type: counter
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_request_duration_seconds_max` (longest hub request by route since the copy of the file before)
+  - Type: gauge
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_statements_total` (database statements and transaction commands of the hub by owner and shape) / `agent_hub_statement_seconds_total` (time of those statements) / `agent_hub_statements_over_budget_total` (those statements that took longer than 100 ms)
+  - Type: counter
+  - Labels: `owner`, `statement`
+- Metric: `agent_hub_statement_duration_seconds_max` (longest such statement since the copy of the file before)
+  - Type: gauge
+  - Labels: `owner`, `statement`
+- Metric: `agent_hub_statement_info` (the start of a statement shape's text)
+  - Type: gauge
+  - Labels: `statement`, `sql`
+- Metric: `agent_hub_timing_failures_total` (failures of the hub's duration measurement; the work went on)
+  - Type: counter
+  - Labels: –
 
 ## 4. Sink B – hub (web display and user-owned devices)
 

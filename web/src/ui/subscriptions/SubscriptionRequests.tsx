@@ -18,7 +18,7 @@ export function SubscriptionRequests({
   readonly asking: readonly string[] | null;
   readonly now: number;
 }) {
-  const { t, rowName } = useTexts();
+  const { t, fullName } = useTexts();
   const asking = rows === null ? [] : ownerRequests(rows, named);
   if (asking.length === 0) return null;
   return (
@@ -31,7 +31,7 @@ export function SubscriptionRequests({
           data-key={row.key}
         >
           <span className="font-medium" data-testid="attention.subscription.name">
-            {t('subscriptions.needs.item', { name: rowName(row) })}
+            {t('subscriptions.needs.item', { name: fullName(row) })}
           </span>
           <NeedLine row={row} now={now} />
         </li>

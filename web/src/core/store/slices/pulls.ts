@@ -321,8 +321,22 @@ export interface AutoMerge {
   readonly reason: string | null;
   /** Why the head is in no class while `reason` is `not_eligible` (ADR-1276, `auto_merge_class_reason`), else null. */
   readonly classReason: string | null;
+  /** What the hub knows about a reason without facts of the head (ADR-1316 P5); null where it names none. */
+  readonly detail: AutoMergeDetail | null;
   readonly refusals: number;
   readonly updatedAt: string | null;
+}
+
+/** `auto_merge_read_detail` of contracts/api/objects.json: each value only when the hub names it. */
+export interface AutoMergeDetail {
+  readonly source?: 'hub' | 'device';
+  readonly code?: string;
+  readonly status?: number;
+  readonly message?: string;
+  readonly at?: string;
+  readonly remaining?: number;
+  readonly resetAt?: string;
+  readonly reconcileSeconds?: number;
 }
 
 /** `pr_link_outcome` of contracts/api/objects.json. */

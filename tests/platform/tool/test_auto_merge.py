@@ -28,6 +28,15 @@ MERGE = {
     "refusals": 0,
     "updated_at": "2026-12-11T10:00:00.000Z",
 }
+THROTTLED = {
+    "code": "rate_limited",
+    "status": 403,
+    "message": "API rate limit exceeded for installation ID 1.",
+    "at": "2026-12-15T18:30:30.000Z",
+    "remaining": 0,
+    "reset_at": "2026-12-15T19:13:01.000Z",
+}
+"""The hub's detail of `read_throttled` in the incident of 2026-12-15 (ADR-1316 P5)."""
 
 
 def bodies(hub: HubFake, method: str, suffix: str) -> list[Any]:
@@ -76,9 +85,14 @@ def test_valid_auto_merge_and_conditions() -> None:
     assert pulls.valid_auto_merge({**MERGE, "reason": None, "state": "merged", "refusals": 3})
     for reason in pulls.AUTO_MERGE_REASONS:
         assert pulls.valid_auto_merge({**MERGE, "reason": reason})
+    assert pulls.valid_auto_merge({**MERGE, "reason": "read_throttled", "detail": THROTTLED})
+    assert pulls.valid_auto_merge({**MERGE, "reason": "not_tied", "detail": {}})
     for wrong in (
         "x",
         {**MERGE, "extra": 1},
+        {**MERGE, "detail": "x"},
+        {**MERGE, "detail": None},  # absent, never null (contracts/changes/ADR-695.md, "Reasons without facts")
+        {**MERGE, "detail": {"secret": 1}},
         {key: value for key, value in MERGE.items() if key != "reason"},
         {**MERGE, "setting": "auto"},
         {**MERGE, "conditions": "x"},
@@ -134,6 +148,42 @@ def test_a_head_in_no_class_shows_why() -> None:
     assert pulls.auto_merge_line({**MERGE, "reason": "not_eligible"}) == "Auto-merge: waiting - not_eligible"
     for wrong in ("because", 1, "not_eligible"):
         assert not pulls.valid_auto_merge({**waiting, "class_reason": wrong}), wrong
+
+
+@pytest.mark.parametrize(
+    ("reason", "detail", "line"),
+    [
+        (
+            "read_throttled",
+            THROTTLED,
+            "Auto-merge: waiting - read_throttled until 2026-12-15 19:13 UTC, GitHub: rate_limited, HTTP 403,"
+            ' "API rate limit exceeded for installation ID 1.", 0 points left, at 2026-12-15 18:30 UTC',
+        ),
+        (
+            "read_failed",
+            {"source": "hub", "code": "unavailable", "status": 502, "at": "2026-12-15T18:30:30.000Z"},
+            "Auto-merge: waiting - read_failed the hub's read, GitHub: unavailable, HTTP 502, at 2026-12-15 18:30 UTC",
+        ),
+        ("read_failed", {"source": "device"}, "Auto-merge: waiting - read_failed the device's read, no cause named"),
+        (
+            "read_throttled",
+            {"source": "device", "code": "rate_limited", "status": 403, "remaining": 0},
+            "Auto-merge: waiting - read_throttled the device's read, GitHub: rate_limited, HTTP 403, 0 points left",
+        ),
+        ("not_read_yet", {"reconcile_seconds": 60}, "Auto-merge: waiting - not_read_yet within 60 s"),
+        ("not_tied", {}, "Auto-merge: waiting - not_tied"),
+        # values out of their form are left out, never shown raw
+        (
+            "read_throttled",
+            {"reset_at": "soon", "at": 5, "status": True, "remaining": False, "reconcile_seconds": True, "code": 7},
+            "Auto-merge: waiting - read_throttled",
+        ),
+    ],
+    ids=["throttled", "hub-failed", "device-no-cause", "device-held", "not-read-yet", "not-tied", "out-of-form"],
+)
+def test_auto_merge_line_names_why_the_hub_has_no_facts(reason: str, detail: dict[str, Any], line: str) -> None:
+    """ADR-1316 P5: `pr show` names why the hub has no facts of the head, with what the hub knows."""
+    assert pulls.auto_merge_line({**MERGE, "reason": reason, "detail": detail}) == line
 
 
 def test_pr_show_and_list_carry_the_links_auto_merge(tool: Tool, hub: HubFake, account: User) -> None:

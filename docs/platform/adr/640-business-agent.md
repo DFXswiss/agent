@@ -224,11 +224,20 @@ under "VM move" above); before, it never left the workspace checkpoint, sealed f
 ([ADR-072](072-session-context-resume.md) §3).
 
 #### 2.4 Pauses by quota, credit and cap
-- **Quota (urgency rule, task 01a2421b, pull request #639, in progress):** as a `low` task it is paused when the
-  platform's net free quota falls below 10 % and continues by itself when it is back above.
+- **Quota (urgency rule, [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)):** as a
+  `low` task its main session is held while the net free figure of the subscriptions its organization's sessions may
+  use is below 10 %, and continues by itself once the figure is back at 10 % (after a hold of at least 15 minutes).
+  The rule acts only while its switch `urgency_quota_pause` is on (`src/agent_hub/features.json`).
+  The hub holds it with a wait of its access order; the attention record of the task is `blocked/urgency_hold`
+  (`needs_decision/credit_empty` while the organization's credit is used up), and `urgency_hold` of
+  `GET /v1/tasks/{task}` names the hold.
+  The rule holds only a main session on the organization's subscriptions: on another access kind it is not held.
+  A raise of the task's urgency whose threshold the figure reaches lifts the hold at once, and so does `urgent` always.
   While it is paused the
   driver's wakes wait (they are never lost) and the report is replaced by a **fixed-text mail** the driver itself
   requests (§4.4) – no model is needed for it.
+  The driver's wakes are prompts of the held session.
+  The hub names the hold, the driver does not judge the figure (rule E-76): it reads the hold from the hub's answer.
 - **Credit:** the operator's organization is billed like every organization (ADR-062 §6); an exhausted organization
   pauses it like every task.
 - **Daily cap:** a driver requests operations and cannot call a session's read tool such as `get_usage`.

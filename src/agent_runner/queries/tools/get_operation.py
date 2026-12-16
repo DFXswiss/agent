@@ -50,7 +50,8 @@ async def get_operation(call: QueryCall) -> QueryOutcome:
         answer = await pipeline.wait_answer(operation_id, wait)
         assert answer is not None
         async with common.store(call.context) as (conn, _key):
-            answer = await guest_features.answer_for(conn, call.session.vm_id, answer)  # before HOT-33 or ADR-390
+            # before HOT-33 or ADR-390; `runner_outdated` by the operation's type
+            answer = await guest_features.answer_for(conn, call.session.vm_id, answer, op.type)
             if _woken(answer, op, call.session.id):
                 answer = await note.noted(conn, call.session, answer, note.OPERATION, op.type)
         return common.ok(answer, 1, target_kind="operation", target_id=operation_id, read_wg_id=scope.wg_id)

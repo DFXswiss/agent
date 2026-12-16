@@ -323,7 +323,7 @@ function Account({
   /** `li` in a plain list; `div` inside the `<li>` of a windowed list (`SharedRow`). */
   readonly as?: 'li' | 'div';
 }) {
-  const { t, age, rowName, rowTitle, sharedText, netText } = useTexts();
+  const { t, age, rowName, rowTitle, emailText, sharedText, netText } = useTexts();
   const when = useWhen();
   const { open, button, id } = useOpen();
   const { row, account } = entry;
@@ -334,6 +334,8 @@ function Account({
   // the accessible name of its bars (with the ID of another owner's subscription) and the name its line shows
   const name = rowName(row);
   const shownName = rowTitle(row);
+  // the address of its account, or "e-mail unknown" for an own record that names none
+  const email = emailText(row);
   // a subscription that needs something says since when itself (`NeedLine`), never "old"
   const old = read !== null && now - read > OLD_MS && row.need === null;
   // one only to look at is never "usable" and never red: it shows what is left and when it resets; its category says so
@@ -355,7 +357,16 @@ function Account({
       <span className="min-w-0">
         <span className="font-medium">{shownName}</span>
         {/* the address once: an unnamed subscription is named by it already */}
-        {row.email !== null && row.email !== name && <span className="text-gray-600"> {row.email}</span>}
+        {email !== null && email !== name && (
+          <span
+            className="text-gray-600"
+            data-testid="subscriptions.account.email"
+            data-known={row.email !== null ? 'yes' : 'no'}
+          >
+            {' '}
+            {email}
+          </span>
+        )}
       </span>
     </button>
   );

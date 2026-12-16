@@ -166,6 +166,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("retire_reason", T),
         # migration 20261214092727_device_vm_class: the stored class of the device (ADR-1085 D15)
         ("vm_class", T),
+        # migration 20261215141500_device_runner_version: the runner version of the last connection (E-89, ADR-1299)
+        ("runner_version", INT),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
     # section 2.8)
@@ -183,6 +185,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("last_heartbeat_at", TS),
         ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
         ("disconnected_at", TS),  # migration 0095_device_presence_kept: when the row's connection ended
+        # migration 20261215141500_device_runner_version: the connection's runner version was judged (E-89)
+        ("runner_reported", BOOL),
     ],
     # the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)
     "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],
@@ -865,6 +869,32 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason", T),  # migration 20261210100511_access_orders: the reason of a runner's refusal (`access_refused`)
         ("ended_by", T),  # migration 20261214163844_access_limit_ended_by: the newer fact that set `ended_at`
     ],
+    # the holds of main sessions by their task's urgency (ADR-1148 section 6, migration 20261214121724_urgency_hold):
+    # IDs, codes, figures and times
+    "urgency_hold": [
+        ("id", U),
+        ("session_id", U),
+        ("task_id", U),
+        ("org_id", U),
+        ("urgency", T),
+        ("threshold", R),
+        ("variant", T),
+        ("free_percent", R),
+        ("measured_at", TS),
+        ("held_at", TS),
+        ("released_at", TS),
+        ("release_cause", T),
+        ("release_percent", R),
+    ],
+    # the figure of an organization per variant as the hub last computed it for the holds (ADR-1148 section 7,
+    # migration 20261215092422_urgency_figure): an ID, a code, a figure and times
+    "urgency_figure": [
+        ("org_id", U),
+        ("variant", T),
+        ("free_percent", R),
+        ("measured_at", TS),
+        ("computed_at", TS),
+    ],
     "vm": [
         ("id", T),
         ("device_id", U),
@@ -1084,7 +1114,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("readied", T),  # 20261214182732_auto_merge_finished
         ("told_key", T),  # 20261214182732_auto_merge_finished
         ("ordered", U),  # 20261214182732_auto_merge_finished
-        ("class_reason", T),  # 20261215105049_auto_merge_class_reason
+        ("reason_detail", J),  # 20261215194512_auto_merge_read_reasons (ADR-1316 P5)
+        ("class_reason", T),  # 20261216021500_auto_merge_class_reason
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
@@ -1271,6 +1302,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # the one-review waiver list of the repository's `.github/pr-guard.json` (ADR-1137 sections 4 and 5, migration
         # 20261214152049_core_repo_one_review)
         ("one_review_authors", A),
+        # the reader's newest failed read with GitHub's code, status and words and its budget then (ADR-1316 P5,
+        # migration 20261215194512_auto_merge_read_reasons)
+        ("read_failure", T),
+        ("read_failure_status", INT),
+        ("read_failure_words", T),
+        ("read_failure_at", TS),
+        ("read_failure_remaining", INT),
+        ("read_failure_reset_at", TS),
     ],
     "core_branch": [
         ("id", U),
@@ -2627,6 +2666,9 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    # the figure of an organization per variant the hub last computed for the holds by urgency (ADR-1148 section 7,
+    # migration 20261215092422_urgency_figure)
+    "urgency_figure": ("org_id", "variant"),
     # every key a task was given in a topic: a number is the topic's, never reused (ADR-906 section 2)
     "task_key": ("topic_id", "number"),
     # a held send per operation and subject (vault item or mailbox): each subject's user confirms an own hold (ADR-904
@@ -2811,26 +2853,68 @@ def test_tables_and_columns_equal_the_specification(owner: psycopg.Connection[An
         assert actual[table] == columns, table
 
 
-def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[Any]) -> None:
-    names = owner.execute(
-        "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'hub'"
-        " UNION ALL SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub'"
+COLUMN = "column"
+"""The kind `_hub_names` gives a column (a relation carries its `pg_class.relkind`)."""
+
+
+def _hub_names(connection: psycopg.Connection[Any]) -> list[tuple[str, str, str | None]]:
+    """Every relation of schema `hub` as `(name, relkind, indexed table)` (the table only for an index) and every
+    column as `(name, COLUMN, None)`."""
+    rows = connection.execute(
+        "SELECT c.relname, c.relkind::text, t.relname FROM pg_class c"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " LEFT JOIN pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = i.indrelid"
+        " WHERE n.nspname = 'hub'"
+        " UNION ALL SELECT column_name, %s, NULL FROM information_schema.columns WHERE table_schema = 'hub'",
+        (COLUMN,),
     ).fetchall()
-    for (name,) in names:
+    return [(str(row[0]), str(row[1]), None if row[2] is None else str(row[2])) for row in rows]
+
+
+def _names_pull_request(name: str) -> bool:
+    """The name of a relation, index or column says it holds pull-request data (ADR-072 section 8), but for the
+    exceptions named below. No index has an exception of its own: the one index that had one, `audit_pr_outcome` on
+    `hub.audit` (#1327), is built as `audit_link_outcome` and dropped by migration
+    `20261215201500_audit_link_outcome`."""
+    if name.startswith(("pr_link", "pr_involvement", "milestone_pr")):
+        # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link
+        # rows a milestone holds, ADR-1049)
+        return False
+    if name.startswith("core_pull"):
+        # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
+        # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
+        return False
+    if name.startswith("pr_fix") or name == "pull_id":
+        # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
+        # the core repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
+        return False
+    return re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name) is not None
+
+
+def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[Any]) -> None:
+    for name, kind, table in _hub_names(owner):
         assert "project" not in name
-        if name.startswith(("pr_link", "pr_involvement", "milestone_pr")):
-            # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link
-            # rows a milestone holds, ADR-1049)
-            continue
-        if name.startswith("core_pull"):
-            # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
-            # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
-            continue
-        if name.startswith("pr_fix") or name == "pull_id":
-            # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
-            # the core repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
-            continue
-        assert not re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name), name
+        assert not _names_pull_request(name), (name, kind, table)
+
+
+def test_the_index_of_pull_request_outcomes_is_named_by_the_rule(owner: psycopg.Connection[Any]) -> None:
+    """The index of the audit rows `pr.outcome` is `audit_link_outcome` on `hub.audit`, and `audit_pr_outcome` is gone
+    (migration `20261215201500_audit_link_outcome`), so the rule keeps no exception for it: that name is refused as an
+    index, also on `hub.audit`, as a table or as a column, like any other `audit_pr_` name; and a real index, table and
+    column of such a name are found by the schema check."""
+    names = _hub_names(owner)
+    assert ("audit_link_outcome", "i", "audit") in names
+    assert [entry for entry in names if entry[0] == "audit_pr_outcome"] == []
+    assert not _names_pull_request("audit_link_outcome")
+    for refused in ("audit_pr_outcome", "audit_pr_other", "audit_pr_number"):
+        assert _names_pull_request(refused), refused
+    with owner.transaction(force_rollback=True):
+        owner.execute("CREATE TABLE hub.audit_pr_probe (audit_pr_note integer)")
+        owner.execute("CREATE INDEX audit_pr_outcome ON hub.audit (task_id, target_id) WHERE action = 'pr.outcome'")
+        found = [entry for entry in _hub_names(owner) if _names_pull_request(entry[0])]
+    assert ("audit_pr_probe", "r", None) in found
+    assert ("audit_pr_note", COLUMN, None) in found
+    assert ("audit_pr_outcome", "i", "audit") in found
 
 
 def test_no_column_names_confidential_plaintext(owner: psycopg.Connection[Any]) -> None:
@@ -2969,6 +3053,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         # one live review comment of a kind per pull request, head and result - defects and, for Review 2, blocks_merge,
         # a null equal to another (ADR-1145, migration 20261214181503_review_claims)
         ("review_claim", "wg_id, tag, head, run, defects, blocks_merge) NULLS NOT DISTINCT WHERE (released_at IS NULL"),
+        # one open hold per session (ADR-1148 section 6, migration 20261214121724_urgency_hold)
+        ("urgency_hold", "session_id) WHERE (released_at IS NULL"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -3114,7 +3200,13 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("access_observation", "(org_id, received_at)"),
         ("access_limit", "(access_key, at)"),
         ("access_limit", "(org_id, created_at)"),
-        # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
+        # ADR-1148 section 6, migration 20261214121724_urgency_hold: the holds of a task by time, the open holds of an
+        # organization
+        ("urgency_hold", "(task_id, held_at)"),
+        (
+            "urgency_hold",
+            "(org_id) WHERE (released_at IS NULL)",
+        ),  # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
@@ -3552,6 +3644,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "work_log",
             "session_access",
             "access_limit",
+            "urgency_hold",
+            "urgency_figure",
             "vault_item",
             "vault_send",
             "mailbox_write",
@@ -3604,6 +3698,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
+            # a hold by urgency is ended by a mark, never deleted (ADR-1148, migration 20261214121724_urgency_hold),
+            # and the figure kept for it is overwritten by a newer one (migration 20261215092422_urgency_figure);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
             # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
             # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration

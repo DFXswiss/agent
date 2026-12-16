@@ -158,10 +158,9 @@ from agent_runner.operations.extensions import (
     PrecheckResult,
     finished_notifier,
     known_code,
-    message_text,
     prechecks,
 )
-from agent_runner.operations.failures import hub_reason
+from agent_runner.operations.failures import conforming_message, hub_reason
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import check as profile_check
@@ -366,12 +365,13 @@ def precheck_message(exc: BaseException) -> str:
     )
 
 
-def clean_error(error: Mapping[str, Any]) -> dict[str, Any]:
-    """The members of an operation error object that the contract allows (`ops/objects.json#/$defs/error`)."""
-    out: dict[str, Any] = {"code": known_code(error.get("code"))}
-    message, pointers, retryable = message_text(error.get("message")), error.get("pointers"), error.get("retryable")
-    if message is not None:
-        out["message"] = message
+def clean_error(error: Mapping[str, Any], *, refused: bool = True) -> dict[str, Any]:
+    """The members of an operation error object that the contract allows (`ops/objects.json#/$defs/error`), always with
+    a message: one outside the contract is made conforming, a missing one names the code (`conforming_message`;
+    `refused` false for the error of an operation that failed)."""
+    code = known_code(error.get("code"))
+    out: dict[str, Any] = {"code": code, "message": conforming_message(error.get("message"), code, refused=refused)}
+    pointers, retryable = error.get("pointers"), error.get("retryable")
     out.update(failures.contract_pointers(pointers))
     if isinstance(retryable, bool):
         out["retryable"] = retryable
@@ -1156,7 +1156,7 @@ class Pipeline:
             # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
             text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))
         else:
-            text = hub_reason(op.type, decision.state, code)
+            text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}
 
     async def _contradicted(self, op: Operation, decision: register.Decision, error: dict[str, Any]) -> Operation:
@@ -1331,10 +1331,11 @@ class Pipeline:
             fields: dict[str, object] = {"state": "succeeded", "result": result}
         else:
             code = known_code(failure.code)
-            error: dict[str, Any] = {"code": code, "retryable": failure.retryable}
-            message = message_text(failure.message)
-            if message is not None:
-                error["message"] = message
+            error: dict[str, Any] = {
+                "code": code,
+                "retryable": failure.retryable,
+                "message": conforming_message(failure.message, code, refused=False),
+            }
             body = {"operation_id": op.id, "status": "failed", **connection, "error": error}
             draft = self._result_draft(op, event_id, body, at)
             answer = {"operation_id": op.id, "status": "failed", "error": error}
@@ -1430,7 +1431,7 @@ class Pipeline:
                 "result": contentfree.answer(op.type, outcome.result or {}),
             }
         assert outcome.error is not None
-        return {"operation_id": op.id, "status": "failed", "error": clean_error(outcome.error)}
+        return {"operation_id": op.id, "status": "failed", "error": clean_error(outcome.error, refused=False)}
 
     # -- answer --------------------------------------------------------------------------------------------------
 
@@ -1445,7 +1446,7 @@ class Pipeline:
             self.line(f"answer_undeliverable operation_id={op.id} vm_id={op.vm_id} reason={gone}")
         sent = op.answer
         if not delivered:  # a guest before HOT-33 or ADR-390 gets the form it knows (`guest_features`)
-            sent = await guest_features.answer_for(self.env.db, op.vm_id, sent)
+            sent = await guest_features.answer_for(self.env.db, op.vm_id, sent, op.type)
         for attempt in range(0 if delivered else ANSWER_ATTEMPTS):
             assert row is not None
             try:

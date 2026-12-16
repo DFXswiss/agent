@@ -26,7 +26,7 @@ import httpx
 import pytest
 
 from agent_doubles.github.repos import CheckRun, CommitStatus
-from agent_runner.github import app, merge, ops, pullbatch, pullquery, pulls, quota
+from agent_runner.github import app, merge, ops, pull_update, pullbatch, pullquery, pulls, quota
 from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError, RateGate
 
 from .conftest import PUBLIC, REPO, TOKEN, GitHub
@@ -113,7 +113,7 @@ def test_a_client_reads_with_its_read_token_and_writes_with_its_own() -> None:
             await client.request("GET", f"/repos/{REPO}")
             await client.request("POST", f"/repos/{REPO}/issues", body={"title": "t"})
             await client.graphql_read("query Q { x }", {})
-            await client.graphql("mutation M { x }", {})
+            await client.graphql(pull_update.TO_DRAFT, {"id": "PR_1"})  # a mutation the runner sends (ADR-1298)
             await client.download(f"/repos/{REPO}/tarball/{A}", lambda _chunk: None, max_bytes=10)
         assert seen == [
             ("GET", f"Bearer {READ}"),

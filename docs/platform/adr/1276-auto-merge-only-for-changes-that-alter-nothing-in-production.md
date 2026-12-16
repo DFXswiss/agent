@@ -73,7 +73,7 @@ Why this split:
 ### 4. Fail closed and visible
 
 - A head in no class is no merge, also with every other condition met.
-- A candidate whose head is in no class waits `not_eligible`, checked right after `unread` and before every other condition, so a head that can never merge shows why at once.
+- A candidate whose head is in no class waits `not_eligible`, checked right after the reasons without facts (ADR-1316 P5: `read_throttled` to `not_read_yet`, and `unread` of a previous hub) and before every other condition, so a head that can never merge shows why at once.
 - The link answer carries `class_reason` only while it waits so: `no_class` when the device reported the head in no class, `unread` when a link the hub asked reported none (a runner before the classes), `not_asked` for a link set `on` or of a task with the mode.
   The web and `pr show` of the agent tool show "Auto-merge: waiting - not_eligible: <reason>"; the reason is audited on the task (`pr.auto_merge`, event `waiting`).
 - The task's session is not told of `not_eligible`: the device writes the notices of auto-merge today, and a new notice there is coordination on the runner; the hub tells it once it writes the notices itself (ADR-1316, P4).
@@ -86,7 +86,7 @@ No workgroup, task or pull request setting can lift it.
 
 ### 6. Where it is built
 
-- Hub: `agent_hub.automerge.conditions` (`not_eligible`, `CLASSES`, `CLASS_REASONS`, `class_reason`), `agent_hub.automerge.store` (`class_reason` with the state, the view and the audit), migration `20261215105049_auto_merge_class_reason`.
+- Hub: `agent_hub.automerge.conditions` (`not_eligible`, `CLASSES`, `CLASS_REASONS`, `class_reason`), `agent_hub.automerge.store` (`class_reason` with the state, the view and the audit), migration `20261216021500_auto_merge_class_reason`.
 - Device: unchanged.
 - Contracts: `contracts/changes/ADR-1276.md`.
 - Clients: the web's auto-merge line and the agent tool's `pr show` show `not_eligible: <reason>`.

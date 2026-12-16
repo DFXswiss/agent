@@ -1149,12 +1149,20 @@ The real host is the only limit; there is no count of VM slots (ADR-364, `agent_
 memory plus its host share of 208 MiB; the host's real use is read with `vm_stat` as macOS counts it (anonymous less
 purgeable + wired + compressor pages; the file cache is free memory the OS gives back, ADR-953):
 
-    real room    = physical RAM − real use − base need − VMs admitted but not yet measured   (hard floor)
+    real room    = physical RAM − real use − base need − clones in flight − VMs still settling   (hard floor)
     promise room = MEMORY_OVERCOMMIT (2) × budget_mib − memory promised to every VM not stopped
+    room         = real room, up to the count ceiling max_vms     (with a reading, ADR-364 addendum of 2026-12-15)
     room         = min(real room, promise room)          (without a reading the promise is the real use)
 
+A VM settles while it boots, for the `START_S` (30 s) a booting VM holds its core in (§3.8) - a clone or restart, a warm pool VM added or handed to a session,
+a work, browser, test or CI VM started, resumed or handed over from its warm pool (`Admission.settling_mib`) - and a
+work VM pool entry while it boots: its guest has not touched its memory yet, so it counts with its whole memory and
+host share beside the reading, as long as the VM still holds its memory (deleted or stopped, it counts no more).
+With a reading, no more VMs run than `max_vms` (MEMORY_OVERCOMMIT × RAM in VMs of 2 GiB with their host share, the
+count the daemon's open files are sized for, `files.need`).
 A new VM fits when its memory plus host share fits into the room; what idle work VMs yield (§3.7) counts for a
-workgroup VM, not for the warm pool's refill.
+workgroup VM, not for the warm pool's refill - with a reading by their configured size, at most the real use, and once
+they gave way the workgroup VM's start reads the room again and is refused with `memory` when it is still short.
 Stopped VMs hold nothing (RAM is returned on stop; Spike A
 high-water-mark finding).
 Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
@@ -1163,7 +1171,8 @@ the room takes now (derived from the bytes; the free slots follow the RAM only, 
 **Disk (ADR-1085 D3, not overbooked on the sold class):** on a device of the sold class (`M6`) the disks of every VM of the device that is not deleted plus the disk of a new VM stay within the size of the VM volume less `HOST_DISK_RESERVE_GIB` = 40 GiB (`vm.capacity.disk_room_gib`).
 On a device of a class that is not sold (`M5`, the operator's own) there is no such bound and the disk checks of before stay: a clone needs the former 20 GiB of free disk, and the work VM quota counts the former disks (`vm_size.former_disk_gib`), so such a device holds at least as many VMs at once as before the packages (owner rule of 2026-12-14).
 Every VM counts: workgroup VMs in the pool, assigning, running, stopping or stopped, work, test, browser, login and CI VMs and work VM pool entries, each with 15 GiB per core; a workgroup VM row from before the packages counts with its former 20 GiB (`LEGACY_VM_DISK_GIB`).
-Clones and pool VMs in flight count until their row exists.
+A stopped workgroup VM cannot grow and counts only with the GiB its instance really allocated, at most its disk (`vm.capacity.booked_disk_gib`, ADR-1085 D3 addendum of 2026-12-15); its restart books the rest of its disk against the same room (`VmManager._restart_disk`), and an instance that cannot be measured counts with its whole disk.
+Clones and pool VMs in flight count until their row exists, and the growth a restart books counts until the restart ended, in the room of every area (`Admission.pending_disk`, which the work VMs' `disk_room_of` counts as well).
 The VM volume is the one of `$LIMA_HOME`, measured as its APFS container, which the volume of the work VM slot homes shares.
 The reserve covers what the host keeps on that volume: macOS (about 20 GB), the golden and work VM images (about 4 GiB each really used), the store, logs, context checkpoints and a macOS update.
 With it the smallest sold device, a Mac mini M6 with a 256 GB SSD (228 GiB), keeps 188 GiB, so its 12 packages of 15 GiB (180 GiB) always fit; an M5 Mac Studio with 1 TB (931 GiB) keeps 891 GiB, enough for 36 cores even at 24 GiB per core (864 GiB; the ratio of M5 is open, for the time being the one of M6).
@@ -1648,8 +1657,9 @@ use it up to 100 %.
   any more (Release 44, 2026-12-02: macOS counts briefly waiting threads of the virtualisation in it - load 38.1 on 36
   cores with 18 % idle - and it lags a minute, so the admission stayed shut for 13 minutes, then let four starts
   through in three seconds); the VM's RAM plus its host share fits into the room
-  of §3.4 - the memory the host really has free beyond its base need, and the bounded promise of the VMs of every kind
-  (ADR-364); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
+  of §3.4 - the memory the host really has free beyond its base need less the VMs still settling, up to the count
+  ceiling; without a reading also the bounded promise of the VMs of every kind (ADR-364 and its addendum of
+  2026-12-15); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).
 - **Running work is never ended** to make room.
   What gives way: warm pool entries (they stay while the volume of the
@@ -1665,6 +1675,9 @@ use it up to 100 %.
   (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
   starts on a VM with room go on meanwhile (Release 44, 2026-12-02: a golden build refused three starts for 30 s with
   two-thirds of the RAM free).
+  A refusal `disk` by the disk booking (`disk_room_gib=`, §3.4) does not pass on its own and is not waited for (`vm.lifecycle.LastingRefusal`): the session fails at once (2026-12-15: a subagent waited 60 s for it and then ended as `failed`).
+  The hub places the next attempt of a main session; a refused child session ends `failed`, and a next attempt for it is the follow-up pull request 1310.
+  A start refused for capacity names the step and the resource in the `details` of its `session.status` event (`step` `vm`, `capacity`, `cause`; `sessions.failure.vm_details`).
   No host check of a new main session runs before it any more (§3.3, ADR-819 §8).
   Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
   `idle_cores= starting_cores= reserve_cores= need_cores= cores= source=` (cpu, a work, browser, test or CI VM only), `disk_free_mib= need_mib=` (disk), `need_mib= room_mib= room_now_mib= used_mib= promised_mib=
@@ -2298,7 +2311,7 @@ the relay's part defines.
    the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
    A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
    are let go: the Deliverer refuses it like every ending session, so no prompt is handed over after the decision; the hub
-   holds the task's new prompts back meanwhile (also after `AGENT_HUB_CAPACITY_MOVE` went off) and the next main session
+   holds the task's new prompts back meanwhile and the next main session
    takes them, after the cut turn it repeats, unless a person asked to stop the session (`session.control` `stop`): then its
    end creates no next session, so a prompt creates the next main session at once (03-api.md §4.6.3).
 
@@ -2768,9 +2781,9 @@ Deltas of different subscriptions are not merged.
   The first rounds after the
   update reach every pull request the device ever registered (the one-time catch-up).
   Target of
-  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-62](../KONZEPT.md#e-62), step P4): a runner
-  device of the platform hands the sealed pull-request link to the central executor, which reads the outcome with the
-  acting identity and reports it; the runner holds no identity for it.
+  [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 (rule [E-88](../KONZEPT.md#e-88)): a runner device of
+  the platform reads no outcome; the outcomes and obligations of merged pull requests come from the hub's own state,
+  and the central executor takes none of it either (ADR-538 §4b point 6).
   This item describes the state built today.
 
 ### 6.7 Release and cut: a task moves off a device short of room (ADR-631)
@@ -2778,8 +2791,8 @@ Deltas of different subscriptions are not merged.
 Until ADR-631 everything of a task stayed on the device of its main session except after a device failure (ADR-087).
 The hub now also moves a task off a device that works but is short of room while another device has room (03-api.md
 §4.6.2, §4.6.3, §4.6.5).
-Only while the hub sends `capacity_move` in the device state (it does so behind
-`AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged); before that the runner answers
+Only while the hub sends `capacity_move` in the device state (every hub of ADR-1284 does, the former hub switch
+`AGENT_HUB_CAPACITY_MOVE` is gone); to an older hub without it the runner answers
 nothing and sends nothing of this section - except that it answers the release request of a hub that sends
 `queue_move` (every hub from ADR-953 on: it asks only for the move of a task whose work VM start is stuck, decision
 4; nothing else of this section).
@@ -3758,6 +3771,8 @@ what the runner does: it carries the order out and reports facts.
   (`hub.session.wait_until`, `dfx_choice`, `wait_at`); the runner sends no `session_wait` for a model wait (the item
   stays for the wait on GitHub quota, cause `github_quota`, and for the continuation after a model error, cause
   `model_retry`, below).
+  The hub may also order a wait while the ordered access is usable: the urgency rule holds a main session on the organization's subscriptions while their free figure is below the threshold of the task's urgency (`cause.reason` `urgency_hold`, ADR-1148 §5; the switch `urgency_quota_pause` of `src/agent_hub/features.json`).
+  The runner carries out such an order like every wait and reads neither the reason, a threshold nor a figure: it suspends the session with `model_quota_exhausted`, holds its prompts, and continues an interrupted turn with the sentence of an available access once the order names the access without a wait.
 - **Running sessions** (reconcile step `model_fallback`, after `billing`, on every desired state and every 5 s; one
   run at a time per daemon – a run that starts while another is still working waits for it, so two runs never pause
   or resume the same session concurrently).
@@ -4838,7 +4853,8 @@ Pipeline for every `request_operation`:
    the migration check of a base that
    declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
-   `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it);
+   `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it; the
+   Ready rule of ADR-1298 reads the pull request, its comments and the trusted file with these and the read token);
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
@@ -4998,8 +5014,26 @@ Pipeline for every `request_operation`:
 - Type: `github.update_issue`
   - Steps: `PATCH /repos/{r}/issues/{n}` with the given fields only (`state_reason` with `state`; `labels` replaces all)
 - Type: `github.update_pull_request` (HOT-30)
-  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all) → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL call of the runner: REST cannot change the draft state;
-    `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close
+  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all)
+    → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
+    `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
+    `markPullRequestReadyForReview` only after the Ready rule passed once more right before it (`ready_rule.check`, ADR-1298: the trusted `.github/pr-guard.json`, then the A38 review comments of the head with `review_rule`; else `rights_denied` with `ready_rule=<code>` and the log line `runner.github ready_refused`) and under its permit (`ready_rule.permit`)
+- Type: Ready chokepoint of the GitHub client (ADR-1298, `ready_shapes`, `client.ReadyRefused`)
+  - Steps: before every write request, after the name rule: a GraphQL `query` that names `markPullRequestReadyForReview` (any case, any whitespace inside, aliased or beside other mutations), any write to the list of pull requests without `draft: true` and any other write to a path of pull requests with `draft` other than `true`
+    (a path of pull requests: one whose normalised reading of its percent escapes is as a whole `/repos/{o}/{r}/pulls[/{n}]` or `/repositories/{id}/pulls[/{n}]`, any case, with `/api/v3` or no prefix, `ready_shapes.pull_routes`; a path still escaped counts as a create)
+    are refused before they are sent, unless the permit of the Ready rule names exactly that pull request (its node id, `owner/name#n` of `/repos/{o}/{r}/pulls/{n}`),
+    and a REST create only under the CI controller's sealed release permit of exactly its repository, head and base, which `ready_shapes.release_permit` gives only for a release rule of the repository from its own branch (`ready_shapes.release_create`, 16-ci-runners.md section 18.2);
+    the query string of every write (of its path or URL and its `params`, every decoded reading, keys and values; `ready_shapes.query_refusal`, shared with `web.request`) refuses when it names either mutation, or `draft` other than `true` on a path of pull requests;
+    every GraphQL write whose query text contains `createPullRequest` or `revertPullRequest` anywhere (any case, also in a comment or a string) is refused and never permitted, draft or not: the platform opens pull requests over REST only;
+    a GraphQL mutation goes out only when every top-level field of every mutation of its document is on the allowlist of the mutations the runner sends (`ready_shapes.ALLOWED_MUTATIONS`: `convertPullRequestToDraft`, `markPullRequestReadyForReview` under the permit;
+    `ready_shapes.mutation_refusal`, read by `graphql_fields.mutation_fields`), judged only for a write to a GraphQL endpoint (`ready_shapes.graphql_path`: a last path segment `graphql` in any decoded reading, `/graphql` or `/api/graphql`, or a path still escaped)
+    and there for a query of `graphql_read` whose text contains the word `mutation`; a REST body that merely contains the word goes out; a document it cannot classify is refused;
+    an operation's refusal is `rights_denied` with `ready_rule=ready_not_permitted`;
+    `web.request` refuses the same shapes in its formal check on any host (`vaultuse.web.ready_refusal`),
+    and on a GitHub GraphQL endpoint (`ready_shapes.github_graphql`: `api.github.com` with `/graphql`, any host with `/api/graphql`, or a path still escaped) any mutation off the allowlist without the Ready mutation (`ready_shapes.web_mutation`), fail closed:
+    a body whose decoded texts or strict JSON do not read to the end (escapes left, a key twice, too deep, no JSON) is refused, and every query text of the parsed body is classified, whatever its raw text names;
+    on any GraphQL path of any host (`ready_shapes.graphql_path`) such a body is refused too, on any path a body nested too deep, and the three names are judged on the decoded strings and keys of a parsed body as well (`ready_shapes.web_body`);
+    on every other host and path (another service's GraphQL API, every REST write) only `createPullRequest`, `revertPullRequest` and `markPullRequestReadyForReview` in any text are refused
 - Type: `github.list_pull_requests`
   - Steps: `GET /repos/{r}/pulls?state&base&sort&direction&per_page&page` (one page; `next_page` from the `Link` header)
 - Type: `github.request_connection`
@@ -5541,6 +5575,53 @@ The device decides nothing (rule E-76); the hub decides every use.
   after every attempt that passed the access check - never the token or the account (nor the branch: the audit chain
   takes no free text, the commit names the build).
 
+### 12.5 Operations handed to the central executor (ADR-538 §4b, step P4)
+
+The runner's part of the operation protocol of ADR-538 §4b; the formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16a and §8.3.
+It applies to a platform device only (devices of an organization: ADR-538 §6, D-538-1).
+It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold for every session.
+
+- **Which session.**
+  The runner hands a session's credential operations over only while its guest reported a boot key (`runner.session.boot_key`) and runs the guest change `ADR-538-P4-transfer`, and only towards a hub with `limits.api` 6, which it then announces `central.handover` to.
+  Every other session keeps the pipeline of §12 unchanged.
+  No session is handed over before the archive channel to the central executor is built (D-538-6 of ADR-538 §9, decided as option (a); 03-api.md §4.16a).
+- **The executor of an operation.**
+  The runner chooses no executor (rule E-76): at an operation's request it asks the hub for the route (`POST /v1/device/central-checks/route`), which names one executor and its certification `seq`, or none.
+  It checks that executor's central certificate and device key at `seq` against its own verified platform log and hands that one key to the guest with a guest control route of the guest change; the guest seals the operation's item and archive to it.
+  A route naming none sends the operation down the pipeline of §12 without hand-over; a named executor that goes offline before its answer makes the pre-check `check_lost`, retryable, and a new attempt asks for a new route.
+- **The workspace.**
+  The runner takes no workspace export of a handed-over operation (step 3 of §12 takes one today for `github.commit` and `github.merge_base`).
+  The guest takes the one snapshot or export at the operation's request and hands the runner its metadata: the number of files and bytes, the workspace digest of `merge_prep.digest` (paths, blob SHAs and modes) and the outcome of the secret scan with the patterns of step 3.
+  The runner makes the checks of step 3 that need no credential on that metadata: the sizes, the secret patterns' outcome, and for `github.merge_base` the stored digest of `runner.workspace_state`, which it seals into the `gitstate` item.
+  The content goes up in the chunked form of 04-crypto.md §4.15f with the pre-check request: the snapshot of a `github.commit` (`commit_snapshot`) and the listing of a `github.merge_base` export (`workspace_listing`, paths, blob SHAs and modes without content).
+- **Pre-check.**
+  Step 3 of §12 keeps every check that needs no credential.
+  The checks that need one (the GitHub identity, the holds for a connection and for access, the facts of the registration) go to the central executor: the runner sends `POST /v1/device/central-checks` with the guest's `params` item and its own `gitstate` item, then reads the executor's answer (`kind` `check`) with `peek`, opens it with its device key and takes it.
+  For `github.commit` the answer names the local tree SHA, the tracked artefacts and `no_changes`, for `github.merge_base` `workspace_dirty` or the pass, as the runner's own pre-check named them.
+  It reads the answer when `central.transfers` of its desired state names it (the hint `reconcile` brings that at once); `peek` answers `pending` while the pre-check is open, which is no loss.
+  It holds, rejects or registers by that answer exactly as by its own checks today; a lost answer (`check_lost`, `params_lost`, named so by the hub) fails the pre-check retryable, since nothing ran.
+- **Registration.**
+  Step 5 of §12 with `handover: true`, the session's boot key and its signature `boot_sig` (04-crypto.md §4.15f, label `handover-boot`, signed with the device key), without content; the dedupe tag from the dedupe fields of the pre-check answer (for `github.commit` the local tree SHA, as today).
+- **Execution and result.**
+  The runner executes nothing of a handed-over operation.
+  For `github.checkout`, `github.merge_base` and `github.commit` the executor posts a git metadata answer and the result before the result event; for every other operation it posts no git metadata answer, and the runner expects none.
+  When `central.transfers` names its result, the runner of such an operation first takes the git metadata answer (`kind` `gitstate`, sealed to its device key, never part of the stored form, since `merge_prep.markers` holds file lines; above 256 KiB in the chunked form over the archive channel) and holds it unapplied.
+  Only then does it read the result (`kind` `result`) with `peek`, hand the sealed result to the guest, which opens it and answers the session, and take it.
+  Once the guest has opened the result and imported its archive, the runner writes the held values - `runner.merge_prep`, `runner.workspace_state`, the base commit and the modes of a checkout - into its store, as it stores a preparation today only after the import.
+  So a `gone` for the git metadata can come only while the result is still undelivered, and failing the operation `answer_lost` then stays consistent: the session never has a result whose git metadata the runner lacks.
+  It takes no value of the relay or the archive channel whose executor's signature (`central-answer-sig`, `archive-channel`, 04-crypto.md §4.15f) does not verify against the executor's device key in its verified platform log; such a value counts as lost.
+  A lost result (`result_lost` from the hub, also a seal the guest's current boot key cannot open) or a lost git metadata answer (`gitstate_lost`) is asked for again with `redeliver`, the session's current boot key and its `boot_sig`: the operation ran, so it is never failed as retryable, and the executor answers both again.
+  The runner applies no time of its own (rule E-76): it fails the operation `answer_lost` only when the hub's `peek` answers `gone`, and the message says that it ran and that its effect is checked before it is asked again.
+  When the git metadata answer or the result is `gone`, the runner drops the held values, hands no result to the guest, fails the operation `answer_lost` and also marks the repository's merge state in the session unknown, so a later `github.commit` with `merge: true` is refused until `github.merge_base` runs again; it never keeps a stale `runner.merge_prep` silently.
+- **Archives.**
+  The trees and bundles downwards and the commit snapshot and the workspace listing upwards take the chunked form of 04-crypto.md §4.15f; the runner carries the parts and opens none, over the archive channel to the central executor's TLS front (03-api.md §4.16a), signing each request with its device key.
+  The channel's address comes from the hub as routing metadata (`channel` in the answer of the route and in `central.transfers`); the runner checks every answer of the channel against the named executor's signature, so a wrong address gains nothing.
+  A result above 256 KiB that is no archive comes the same way (kind `result`, at most 64 MiB); the relay then holds only the seal to the boot key whose body names the chunked form (`{"result": {"large": …}, "type"}`) and the key item of its data key, both ciphertext.
+  The executor gives a result's parts only to the device that registered the operation or to the device that asked for its re-delivery; after a move of the session, the new device asks with `redeliver` first and then fetches the parts.
+- **Outcome reads and the branch keeper.**
+  They are coordination and run on the hub by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9; ADR-538 §4b points 6 and 7); this section gives the runner no part in them.
+  Until those packages are built, the runner reports outcomes and runs the keeper of §12.1 as today; who writes the keeper's merge commit is ADR-1316 D-4, and only if it is the central executor does the runner carry the keeper's sealed export and import over the archive channel.
+
 ## 13. Subagents (ADR-088, ADR-038)
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
@@ -5566,11 +5647,10 @@ The device decides nothing (rule E-76); the hub decides every use.
   preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
   (running with room, restarted, or new).
   That is the choice within its
-  parent's device; the device itself is the hub's (ADR-631 §7, only with `AGENT_HUB_CAPACITY_MOVE=1`): the parent's
-  device while it is not short and has room for the child, else a device with room, else the parent's device as
+  parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): the parent's
+  device while it has room for the child and is not strained, else the least strained device with room, else the parent's device as
   before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
-  the scheduler's candidates and so has no room, and with the switch off a child starts on its parent's device also
-  when it is closed; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
+  the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
   A child placed on another device is reached through the hub (a child on another
   device, below).
@@ -5679,8 +5759,7 @@ The device decides nothing (rule E-76); the hub decides every use.
   `get_subagent_result`.
 - Full session in every respect: own events, terminal, hooks, audit, metrics; visible in the web as a child (at any
   depth).
-- **A child on another device** (ADR-631 §7; the hub places one only while it runs with `AGENT_HUB_CAPACITY_MOVE`,
-  and lists it and takes its items whatever the switch): the hub may place the child on another device with room (the registration answers `child_elsewhere`).
+- **A child on another device** (ADR-631 §7; always since ADR-1284): the hub may place the child on another device with room (the registration answers `child_elsewhere`).
   The parent's device keeps
   it as `runner.remote_child`, not as a session row, so nothing of the above reaches it there
   (`subagents/remote.py`): the request succeeds with `{session_id}` once the hub lists the child started, and fails
@@ -5744,6 +5823,16 @@ The device decides nothing (rule E-76); the hub decides every use.
   All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
   starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
+- **A child refused for capacity** (the owner's order of 2026-12-15, `subagents/retries.py`, contracts/changes/SUBAGENT-RETRY.md): the runner announces `subagent.retry`.
+  A child a device fails `capacity_exhausted` before it ever started gets a next attempt from the hub on another device (`agent_hub.sessions.child_retry`), never on its parent's device, with the request as its first instruction.
+  The parent's device records the attempt `remote_children` lists with `retry_of` and `operation_id` as a remote child, and `get_subagent_result`, `subagent.instruct` and `subagent.stop` with the first child's ID act on the newest attempt.
+  The hub decides in the refusal's transaction whether an attempt follows - only while another active device of the workgroup announced `subagent.retry` - and lists its decision in `refused_children` (the refused child with `attempt_id`, or without one); the device keeps no clock of its own.
+  The hub lists the decision as long as the parent has not ended, also to a device that reads its state only much later; the device keeps it with the session once first seen (`runner.session.retry_decided`), so it still counts after a restart and after the parent's end.
+  A refused local child the hub has not listed yet is answered `requested` and its end is not pinged; listed with an attempt its own end is never pinged, listed without one its end counts as before and the answer says that no other device can take it.
+  The answer of a failed child and of a child that waits for capacity carries `reason` (`{code, detail?}`, e.g. `capacity_exhausted`, `disk`) and `cause` for a guest with the change `SUBAGENT-RETRY`; an older guest gets its answer as before.
+  The `cause` of a child whose attempt is listed says that the platform tries it again on another device; that of a child the hub has not decided about yet says only that the hub has not decided yet whether another device takes it.
+  The failure reason and the refused resource are kept with the session (`runner.session.failure_reason`, `failure_detail`).
+  As the attempt's device the runner takes an instruction that names the first child (`sessions[].retry_of`).
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
 

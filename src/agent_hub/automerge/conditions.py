@@ -51,8 +51,8 @@ the condition's reason.
 `CLASSES` - `markdown` or `tests`, which the device reports from the paths of the head of a link left `inherit` - and
 fails closed for `none`, a class the device did not report (None) and any other value. Every link a person did not set
 `off` is a candidate (owner decision of 2026-12-14, `agent_hub.automerge.store` "Candidate"), but only a head in a
-class may merge: `not_eligible` is missing while the head is in no class, right after `unread`, so a head that can
-never merge shows why at once (`class_reason`). The classes `feature_off` and
+class may merge: `not_eligible` is missing while the head is in no class, right after the reasons without facts, so a
+head that can never merge shows why at once (`class_reason`). The classes `feature_off` and
 `bugfix` of ADR-1276 are decided by the hub once it reads the facts itself (ADR-1316, P5); until then such a head is in
 no class and a person merges it.
 
@@ -72,6 +72,11 @@ from datetime import datetime, timedelta
 REASONS = (
     "workgroup_off",
     "no_merge_account",
+    "read_throttled",
+    "read_failed",
+    "not_tied",
+    "not_core",
+    "not_read_yet",
     "unread",
     "not_eligible",
     "closed",
@@ -95,7 +100,9 @@ REASONS = (
     "named_checks",
     "quiet_time",
 )
-"""The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons")."""
+"""The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons"). Without facts of the head
+the reason is one of `agent_hub.automerge.reads.READ_REASONS`, which name why (ADR-1316 P5); `unread`, the silent
+reason before them, is never decided any more and stays only on rows a previous hub wrote."""
 OUTCOMES = ("refused", "outdated", "stopped")
 """The reasons after an attempt (`refused`, `outdated`) and after three refusals of one head (`stopped`)."""
 CLASSES = ("markdown", "tests")
@@ -251,20 +258,22 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("named_checks", lambda facts, conditions, _now: bool(conditions.checks) and facts.named_checks != "success"),
     ("quiet_time", _quiet),
 )
-"""The conditions on the facts, in the order of `REASONS` after `unread` (module docstring): each
+"""The conditions on the facts, in the order of `REASONS` after the reasons without facts (module docstring): each
 predicate is true while its condition is missing."""
 
 
 def first_missing(
     facts: Facts | None, conditions: Conditions, now: datetime, *, enabled: bool, account: bool
 ) -> str | None:
-    """The first condition of `REASONS` that is not met, None when the hub may order the merge (module docstring)."""
+    """The first condition of `REASONS` that is not met, None when the hub may order the merge (module docstring).
+    Without facts it is `not_read_yet`: the decision names the precise reason from the hub's records of the link
+    (`agent_hub.automerge.reads`), which this pure function does not read."""
     if enabled is not True:
         return "workgroup_off"
     if account is not True:
         return "no_merge_account"
     if facts is None:
-        return "unread"
+        return "not_read_yet"
     return next((reason for reason, missing in CHECKS if missing(facts, conditions, now)), None)
 
 

@@ -54,6 +54,7 @@ OPERATION_ERROR_CODES = frozenset(
         "review_duplicate",
         "vm_size_invalid",
         "merge_release_base",
+        "runner_outdated",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -84,10 +85,26 @@ HUB_REASONS = {
 """The reason of a refusal the hub decided, which answers only its code (`hub_reason`)."""
 
 
-def hub_reason(op_type: str, state: str, code: str) -> str:
+OUTDATED_CODE = "runner_outdated"
+"""The hub's refusal of a registration that needs the runner of the hub's release (`agent_hub.compat`)."""
+
+
+def outdated_reason(op_type: str, needs: str | None) -> str:
+    """The sentence of the hub's `runner_outdated`: the registration field the hub needs (`needs`, the answer's
+    `runner_outdated.needs`), and that the device needs the runner of the hub's release."""
+    missing = f"the registration field {needs}" if needs else "what the hub needs to judge it"
+    return (
+        f"The hub refused this {op_type}: the runner of this device is older than the hub's release and does not"
+        f" send {missing} (runner_outdated); the device needs the runner of the hub's release, nothing was done."
+    )
+
+
+def hub_reason(op_type: str, state: str, code: str, needs: str | None = None) -> str:
     """The sentence of a refusal the hub decided and named only by its code: every refusal names its reason. A
     `params_invalid` of a type whose registration names facts is the hub's refusal of a registration without them
-    (ADR-983, ADR-1145)."""
+    (ADR-983, ADR-1145); `runner_outdated` names the field the hub needs (`needs`, `outdated_reason`)."""
+    if code == OUTDATED_CODE:
+        return outdated_reason(op_type, needs)
     if code == "params_invalid" and (op_type in LABEL_TYPES or op_type in REVIEW_TYPES):
         facts = "the label ci" if op_type in LABEL_TYPES else "the review comments"
         return (
@@ -105,6 +122,25 @@ def message_text(message: object) -> str | None:
     if isinstance(message, str) and 1 <= len(message) <= 1024 and message.isascii() and message.isprintable():
         return message
     return None
+
+
+MESSAGE_MAX = 1024
+"""The longest message of an operation error (`contracts/ops/objects.json#/$defs/error`)."""
+
+
+def conforming_message(message: object, code: str, *, refused: bool = True) -> str:
+    """The message of an error object as the contract allows it (printable ASCII, 1-1024 characters): every refusal
+    names its reason (the production incident of 2026-12-15: a refusal whose message was dropped answered a bare code).
+    A text message keeps its words - every character outside printable ASCII becomes `?`, and a text longer than
+    `MESSAGE_MAX` is cut with `...`; no message, or one with nothing left, names the code (`refused`: the operation was
+    refused before anything was done, else it failed)."""
+    if isinstance(message, str):
+        text = "".join(char if " " <= char <= "~" else "?" for char in message.strip())
+        if text:
+            return text if len(text) <= MESSAGE_MAX else text[: MESSAGE_MAX - 3] + "..."
+    if refused:
+        return f"The operation was refused with the code {code}; nothing was done."
+    return f"The operation failed with the code {code}."
 
 
 class CheckFailed(Exception):
@@ -128,11 +164,10 @@ class CheckFailed(Exception):
         self.next_step = next_step
 
     def error(self) -> dict[str, Any]:
-        """The operation error object (`ops/objects.json#/$defs/error`)."""
-        found: dict[str, Any] = {"code": known_code(self.code)}
-        message = message_text(self.message)
-        if message:
-            found["message"] = message
+        """The operation error object (`ops/objects.json#/$defs/error`), always with a message: the refusal's own
+        sentence made conforming, or one that names the code (`conforming_message`)."""
+        code = known_code(self.code)
+        found: dict[str, Any] = {"code": code, "message": conforming_message(self.message, code)}
         if self.pointers:
             found["pointers"] = self.pointers[:32]
         return found

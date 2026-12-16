@@ -688,7 +688,7 @@ def test_every_size_is_chosen_with_twice_its_cores_in_ram(cpus: int) -> None:
 
 
 def test_neither_a_request_nor_a_declaration_is_no_choice() -> None:
-    assert choose(None) is None  # the caller refuses `vm_size_invalid`: there is no default size
+    assert choose(None) is None  # nothing named: the caller takes the hub's default (1 core, E-84 point 2)
 
 
 def test_the_larger_of_request_and_declaration() -> None:

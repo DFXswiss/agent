@@ -126,6 +126,11 @@ AUTO_MERGE_STATES = (None, "waiting", "merging", "merged", "stopped")
 AUTO_MERGE_REASONS = (
     "workgroup_off",
     "no_merge_account",
+    "read_throttled",
+    "read_failed",
+    "not_tied",
+    "not_core",
+    "not_read_yet",
     "unread",
     "not_eligible",
     "closed",
@@ -154,8 +159,16 @@ AUTO_MERGE_REASONS = (
 )
 """The closed list of `enums/auto-merge-reasons.json` (ADR-695 section 10 point 7), in the order the hub checks them."""
 AUTO_MERGE_KEYS = frozenset({"setting", "conditions", "effective", "state", "reason", "refusals", "updated_at"})
+"""The keys of every `pr_link_auto_merge`; `detail` comes only with a reason without facts (contracts/changes/
+ADR-695.md, "Reasons without facts"), `class_reason` only with `not_eligible` (ADR-1276)."""
 AUTO_MERGE_CLASS_REASONS = ("unread", "no_class", "not_asked")
 """`auto_merge_class_reason` of contracts/api/objects.json (ADR-1276): why a head is in no class."""
+READ_DETAIL_KEYS = frozenset(
+    {"source", "code", "status", "message", "at", "remaining", "reset_at", "reconcile_seconds"}
+)
+"""The keys of `auto_merge_read_detail` (contracts/api/objects.json): what the hub knows about a reason without facts
+of the head (ADR-1316 P5)."""
+_READ_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 CONDITION_LIMITS = {"github_approvals": 10, "quiet_minutes": 1440}
 CHECKS_MAX = 20
 CHECK_NAME = re.compile(r"\S(?:.{0,198}\S)?")
@@ -276,17 +289,19 @@ def valid_conditions(value: object) -> bool:
 
 def valid_auto_merge(value: object) -> bool:
     """The link's `auto_merge` as the hub serves it (`pr_link_auto_merge` of contracts/api/objects.json): setting,
-    conditions, the hub's decision `effective`, `state`, `reason` of the closed list, `refusals` and `updated_at`;
-    optional `class_reason` of its closed list or null (ADR-1276, absent from a hub before it)."""
+    conditions, the hub's decision `effective`, `state`, `reason` of the closed list, its `detail` where the hub names
+    one (absent otherwise), `refusals` and `updated_at`; optional `class_reason` of its closed list or null (ADR-1276,
+    absent from a hub before it)."""
     return (
         isinstance(value, dict)
-        and AUTO_MERGE_KEYS <= set(value) <= AUTO_MERGE_KEYS | {"class_reason"}
+        and set(value) - {"detail", "class_reason"} == AUTO_MERGE_KEYS
         and value.get("class_reason") in (None, *AUTO_MERGE_CLASS_REASONS)
         and value["setting"] in AUTO_MERGE_SETTINGS
         and valid_conditions(value["conditions"])
         and isinstance(value["effective"], bool)
         and value["state"] in AUTO_MERGE_STATES
         and (value["reason"] is None or value["reason"] in AUTO_MERGE_REASONS)
+        and ("detail" not in value or (isinstance(value["detail"], dict) and set(value["detail"]) <= READ_DETAIL_KEYS))
         and isinstance(value["refusals"], int)
         and not isinstance(value["refusals"], bool)
         and value["refusals"] >= 0
@@ -294,10 +309,53 @@ def valid_auto_merge(value: object) -> bool:
     )
 
 
+def _read_time(value: object) -> str | None:
+    """A time of the hub's detail as a person reads it (`2026-12-15 19:13 UTC`), None for anything else."""
+    if not isinstance(value, str) or _READ_TIME.fullmatch(value) is None:
+        return None
+    return f"{value[:10]} {value[11:16]} UTC"
+
+
+def read_detail_text(detail: dict[str, Any]) -> str:
+    """The hub's detail of a reason without facts as one text (ADR-1316 P5): `until <reset>`, `within <n> s`, the
+    source of a failed read, and `GitHub: <code>, HTTP <status>, "<message>", <n> points left, at <time>` - each part
+    only when the hub names it, `no cause named` for the device's read without any; empty when it names none. The tool
+    shows what the hub answered and computes nothing."""
+    parts: list[str] = []
+    until = _read_time(detail.get("reset_at"))
+    if until is not None:
+        parts.append(f"until {until}")
+    seconds = detail.get("reconcile_seconds")
+    if isinstance(seconds, int) and not isinstance(seconds, bool):
+        parts.append(f"within {seconds} s")
+    if detail.get("source") in ("hub", "device"):
+        parts.append(f"the {detail['source']}'s read")
+    said: list[str] = []
+    if isinstance(detail.get("code"), str):
+        said.append(str(detail["code"]))
+    if isinstance(detail.get("status"), int) and not isinstance(detail.get("status"), bool):
+        said.append(f"HTTP {detail['status']}")
+    if isinstance(detail.get("message"), str):
+        said.append(f'"{detail["message"]}"')
+    remaining = detail.get("remaining")
+    if isinstance(remaining, int) and not isinstance(remaining, bool):
+        said.append(f"{remaining} points left")
+    at = _read_time(detail.get("at"))
+    if at is not None:
+        said.append(f"at {at}")
+    if said:
+        parts.append("GitHub: " + ", ".join(said))
+    elif detail.get("source") == "device":
+        parts.append("no cause named")  # a runner before ADR-1316 P5 reports no cause of its failed read
+    return ", ".join(parts)
+
+
 def auto_merge_line(value: dict[str, Any] | None) -> str | None:
-    """`Auto-merge: <state> - <reason>` of the hub's answer (the tool decides nothing, KONZEPT E-58), for
-    `not_eligible` with why the head is in no class (`not_eligible: <class_reason>`, ADR-1276): without a state the
-    setting and whether the hub has it in effect; null without an `auto_merge` (an older hub)."""
+    """`Auto-merge: <state> - <reason>` of the hub's answer (the tool decides nothing, KONZEPT E-58): without a state
+    the setting and whether the hub has it in effect; a reason without facts with the hub's detail (`read_detail_text`,
+    ADR-1316 P5), for example `Auto-merge: waiting - read_throttled until 2026-12-15 19:13 UTC, GitHub: rate_limited,
+    HTTP 403, "API rate limit exceeded for installation ID 1."`; `not_eligible` with why the head is in no class
+    (`not_eligible: <class_reason>`, ADR-1276); null without an `auto_merge` (an older hub)."""
     if value is None:
         return None
     if value["state"] is None:
@@ -309,6 +367,9 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
         text += f" - {value['reason']}"
         if value["reason"] == "not_eligible" and value.get("class_reason") is not None:
             text += f": {value['class_reason']}"
+    detail = read_detail_text(value["detail"]) if value.get("detail") else ""
+    if detail:
+        text += f" {detail}"
     if value["refusals"]:
         text += f" (refusals: {value['refusals']})"
     return text

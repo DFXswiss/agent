@@ -12,6 +12,7 @@ import {
   AUTO_MERGE_REASONS,
   AUTO_MERGE_SETTINGS,
   AUTO_MERGE_STATES,
+  READ_DETAIL_CODES,
 } from '../../src/core/pulls/autoMerge';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -185,11 +186,64 @@ describe('the auto-merge of a linked pull request', () => {
     expect(second).toHaveAttribute('data-class-reason', '');
   });
 
+  it('names why the hub has no facts of the head, with what it knows (ADR-1316 P5)', async () => {
+    const t = await taskWorld();
+    const throttled = await sealedRow(t, { task: TASK, ref: REF });
+    const unread = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
+    const tied = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Ops', number: 9 } });
+    const odd = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Web', number: 10 } });
+    const older = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Cli', number: 11 } });
+    const detail = {
+      source: 'hub',
+      code: 'rate_limited',
+      status: 403,
+      message: 'API rate limit exceeded for installation ID 1.',
+      remaining: 0,
+      reset_at: '2026-12-15T19:13:01.000Z',
+    };
+    await tab(t, [
+      { ...throttled, auto_merge: { ...MERGE, reason: 'read_throttled', detail } },
+      { ...unread, auto_merge: { ...MERGE, reason: 'not_read_yet', detail: { reconcile_seconds: 60 } } },
+      { ...tied, auto_merge: { ...MERGE, reason: 'not_tied', detail: {} } },
+      { ...odd, auto_merge: { ...MERGE, reason: 'read_failed', detail: { source: 'hub', code: 'new_code' } } },
+      { ...older, auto_merge: { ...MERGE, reason: 'read_failed', detail: { source: 'device' } } },
+    ]);
+    const [first, second, third, fourth, fifth] = screen.getAllByTestId('pulls.item');
+    expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent("held by GitHub's rate limit");
+    const text = within(first!).getByTestId('pulls.auto-merge.detail');
+    expect(text).toHaveTextContent(
+      /^until .+ · the hub's read · GitHub: rate limit reached, HTTP 403, "API rate limit.+", 0 points left$/,
+    );
+    // GitHub's code in words; the code itself only on demand (calm pages C8)
+    expect(text.textContent).not.toContain('rate_limited');
+    expect(text).toHaveAttribute('title', 'rate_limited');
+    expect(text).toHaveAttribute('data-code', 'rate_limited');
+    expect(within(second!).getByTestId('pulls.auto-merge.detail')).toHaveTextContent('read within 60 seconds');
+    expect(within(second!).getByTestId('pulls.auto-merge.detail')).not.toHaveAttribute('title');
+    // a detail that names nothing shows nothing beside the reason
+    expect(within(third!).getByTestId('pulls.auto-merge')).toHaveTextContent(
+      'the hub cannot tie this link to a pull request it reads',
+    );
+    expect(within(third!).queryByTestId('pulls.auto-merge.detail')).toBeNull();
+    // a code the catalog does not know is another error, never shown raw
+    const other = within(fourth!).getByTestId('pulls.auto-merge.detail');
+    expect(other).toHaveTextContent("the hub's read · GitHub: another error");
+    expect(other.textContent).not.toContain('new_code');
+    expect(other).toHaveAttribute('title', 'new_code');
+    // the device's read that a runner before ADR-1316 P5 reported without a cause says so
+    expect(within(fifth!).getByTestId('pulls.auto-merge.detail')).toHaveTextContent(
+      "the device's read · no cause named",
+    );
+  });
+
   it('has a text for every reason, state and setting in both languages', () => {
     const catalogs = [en, de] as Record<string, string>[];
     for (const catalog of catalogs) {
       for (const why of AUTO_MERGE_CLASS_REASONS) expect(catalog[`auto-merge.class-reason.${why}`], why).toBeTruthy();
       for (const reason of AUTO_MERGE_REASONS) expect(catalog[`auto-merge.reason.${reason}`], reason).toBeTruthy();
+      for (const code of [...READ_DETAIL_CODES, 'other']) {
+        expect(catalog[`auto-merge.detail.code.${code}`], code).toBeTruthy();
+      }
       for (const state of AUTO_MERGE_STATES) expect(catalog[`auto-merge.state.${state}`], state).toBeTruthy();
       for (const setting of AUTO_MERGE_SETTINGS) {
         expect(catalog[`auto-merge.setting.${setting}`], setting).toBeTruthy();

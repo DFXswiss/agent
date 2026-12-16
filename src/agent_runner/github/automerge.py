@@ -9,7 +9,8 @@ with no other identity.
 
 **Order** (`order_of`): the item's `auto_merge` as the contract gives it - `identity_id`, `protected_paths`,
 `release_bases`, `checks` and `attempt` (null or `{id, head_key, facts_key, merge_method}`; an attempt without a
-method of `ORDERED_METHODS` is out of form), and the flags `by_class` and `finished` (true or absent). An order that
+method of `ORDERED_METHODS` is out of form), and the flags `by_class`, `finished` and `read_errors` (true or absent;
+with `read_errors` a report without facts carries why the read failed, `read_error_of`, ADR-1316 P5). An order that
 misses a field or holds one out of form is no order: its facts are reported null (ADR-820 section 4,
 `decision_missing`), never filled with a default of the device's own, and its attempt is not carried out. An
 `identity_id` null, which the hub sends only for a link whose attempt's outcome it has not taken while the workgroup
@@ -156,10 +157,11 @@ well, with its code (`NOT_DISPATCHED`, `failure_code`), because the hub does not
 
 **Ready** (`ready`): the hub's answer may order a finished draft marked ready for review (`{head_key}`); the device
 marks it with the merge account (`READY_TYPE`, the GraphQL mutation of `pull_update.TO_READY`) only while the head is
-still the ordered one and the pull request still a draft, and never twice for one order. Its light checks are then
-started by a later `dispatch`, as for any pull request that is no draft. The hub's `readied` notice is handed only
-when the mutation went through; a failed call is told instead, with its code (`NOT_READY`): the pull request is still a
-draft and the hub does not order it again for that head.
+still the ordered one and the pull request still a draft, never twice for one order, and only after its own Ready rule
+passed for that head (`ready_rule`, ADR-1298; a refusal is told as `READY_REFUSED` with `ready_rule=<code>`). Its
+light checks are then started by a later `dispatch`, as for any pull request that is no draft. The hub's `readied`
+notice is handed only when the mutation went through; a failed call is told instead, with its code (`NOT_READY`):
+the pull request is still a draft and the hub does not order it again for that head.
 
 **Told** (`tell_text`): the answer's `tell` (merged, refused, stopped, readied, or the reason that holds a finished
 head) is
@@ -231,6 +233,7 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.pr_guard_config import load_pr_guard_config
 from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
+from agent_runner.crypto.encoding import format_time
 from agent_runner.github import (
     app,
     approval_gate,
@@ -243,6 +246,8 @@ from agent_runner.github import (
     ops,
     pull_text,
     pull_update,
+    quota,
+    ready_rule,
     review_rule,
 )
 from agent_runner.github.a38 import Transient
@@ -279,6 +284,9 @@ NOT_DISPATCHED = "dispatch_failed"
 NOT_READY = "not_ready"
 """The device's own notice of a `ready` whose call failed, with the failure's code: the pull request is still a draft
 (`ready`)."""
+READY_REFUSED = "ready_refused"
+"""The device's own notice of a `ready` its Ready rule refused (ADR-1298), with `ready_rule=<code>`: the pull request
+is still a draft (`ready`)."""
 READY_TYPE = "github.ci_ready"
 """The scope of the client that marks a draft ready for review (`app.WANTED`: `pull_requests` and `contents` write,
 `ready`)."""
@@ -360,6 +368,8 @@ class Order:
     """Neither the setting nor the mode wants the link: its head's class is reported (module docstring, "Classes")."""
     finished: bool = False
     """The hub decides the owner's rule of 2026-12-14: the facts of it are reported (module docstring, "Finished")."""
+    read_errors: bool = False
+    """The hub takes why the read of the facts failed (`read_error`, `read_error_of`; ADR-1316 P5)."""
 
 
 @dataclass(frozen=True)
@@ -442,8 +452,9 @@ def order_of(value: object) -> Order | None:
     checks = _names(value.get("checks"), 0, 20)
     if identity is not None and (not isinstance(identity, str) or not UUID_RE.fullmatch(identity)):
         return None
-    # the contract knows only `by_class: true` and `finished: true` (absent otherwise)
-    flags_out_of_form = any(name in value and value[name] is not True for name in ("by_class", "finished"))
+    # the contract knows only `by_class: true`, `finished: true` and `read_errors: true` (absent otherwise)
+    flags = ("by_class", "finished", "read_errors")
+    flags_out_of_form = any(name in value and value[name] is not True for name in flags)
     if attempt is ... or paths is None or bases is None or checks is None or flags_out_of_form:
         return None
     ordered = attempt_of(attempt)
@@ -454,7 +465,8 @@ def order_of(value: object) -> Order | None:
         pending = pending_of(value["pending_attempt"])
         if pending is None or ordered is not None:
             return None
-    return Order(identity, paths, frozenset(bases), checks, ordered, pending, "by_class" in value, "finished" in value)
+    by_class, finished, read_errors = (name in value for name in flags)
+    return Order(identity, paths, frozenset(bases), checks, ordered, pending, by_class, finished, read_errors)
 
 
 # -- the facts -------------------------------------------------------------------------------------------------------
@@ -1697,13 +1709,41 @@ async def merger_client(
             yield client, settings
 
 
-async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None:
-    """The facts of the link's head (`read_facts`) with the merge account, None when there are none (any failure: fail
-    closed)."""
+def read_error_of(error: BaseException, client: GitHubClient | None) -> dict[str, Any]:
+    """Why the read of the facts failed, as this device saw it (`auto_merge_read_error`, ADR-1316 P5): its GitHub
+    client's kind of the error as `code` (`not_connected` without the merge account's token, `other` for any other
+    failure), the HTTP status, and from the budget of the client's rate gate the points remaining and the time GitHub
+    resets them (`x-ratelimit-remaining`, `x-ratelimit-reset` of its last answer). The device reports its own state;
+    the hub names the reason."""
+    if isinstance(error, GitHubError):
+        code, status = error.kind, error.status
+    else:
+        code, status = ("not_connected" if isinstance(error, ops.NotConnected) else "other"), None
+    found: dict[str, Any] = {"code": code}
+    if status is not None and 100 <= status <= 599:
+        found["status"] = status
+    if client is None:
+        return found
+    now = client.wall()
+    # the resource whose rate gate is closed now (the one GitHub held), else `core`
+    held = next((name for name in quota.RESOURCES if client.gate.budget(name).blocked_until > now), "core")
+    budget = client.gate.budget(held)
+    if budget.remaining is not None and budget.remaining >= 0:
+        found["remaining"] = int(budget.remaining)
+    if budget.reset is not None and budget.reset > 0:
+        found["reset_at"] = format_time(datetime.fromtimestamp(budget.reset, UTC))
+    return found
+
+
+async def facts_read(env: SessionEnv, target: Target, order: Order) -> tuple[Read | None, dict[str, Any] | None]:
+    """The facts of the link's head (`read_facts`) with the merge account, or None and why the read failed
+    (`read_error_of`; any failure: fail closed)."""
+    opened: list[GitHubClient] = []
     try:
         gate = merge.gate_of(env.context, target.repo)
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
-            return await read_facts(
+            opened.append(client)
+            found = await read_facts(
                 client,
                 pool=env.context.pool,
                 settings=settings,
@@ -1712,9 +1752,15 @@ async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None
                 gate=gate,
                 names=merge_release.release_names(env.desired),
             )
-    except Exception as exc:  # no facts: the hub's reason is `unread`, nothing merges
+            return found, None
+    except Exception as exc:  # no facts: the hub names why from `read_error`, nothing merges
         env.log(f"runner.github auto_merge unread session_id={target.session_id} error={type(exc).__name__}")
-        return None
+        return None, read_error_of(exc, opened[0] if opened else None)
+
+
+async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None:
+    """The facts of the link's head (`facts_read`), None when there are none."""
+    return (await facts_read(env, target, order))[0]
 
 
 async def merge_call(
@@ -1953,6 +1999,7 @@ async def item(
     hub's `tell` means and the source of a red guard)."""
     order = order_of(raw)
     found = None
+    failed = None
     unsettled = None
     if order is not None:
         if order.pending is not None:
@@ -1960,12 +2007,15 @@ async def item(
         elif order.attempt is not None and await carry_out(env, target, order, order.attempt) == UNSETTLED:
             unsettled = order.attempt.id  # settled on a later round only (`outcome_of`)
         if order.pending is None and order.identity_id is not None:
-            found = await facts_of(env, target, order)
+            found, failed = await facts_read(env, target, order)
     if found is not None and heads is not None:
         source = found.facts.get("guard_source")
         heads[target.key] = (str(found.facts["head_key"]), found.head_sha, None if source is None else str(source))
     attempt = await outcome_of(env, target, order, unsettled=unsettled)
-    return {"facts": None if found is None else found.facts, "attempt": attempt}
+    reported: dict[str, Any] = {"facts": None if found is None else found.facts, "attempt": attempt}
+    if failed is not None and order is not None and order.read_errors:
+        reported["read_error"] = failed  # only to a hub that takes it (`Order.read_errors`, ADR-1316 P5)
+    return reported
 
 
 # -- the orders of the answer: the light checks and the notice to the task ---------------------------------------------
@@ -2018,10 +2068,13 @@ async def ready(
     """Mark the draft ready for review as the hub ordered in its answer (`ready {head_key}`, module docstring "Ready"):
     with the merge account, only while the pull request's head is the one of `head_key` and it is still a draft - the
     GraphQL mutation `markPullRequestReadyForReview` with its node id (`pull_update.TO_READY`; the REST API cannot
-    change it). True only when the mutation went through. False when the order is out of form, names no merge account,
-    the head moved, the pull request is no draft any more or any call failed (nothing is tried again: the hub orders
-    once per head); a failed call adds the notice `not_ready` with its code (`failure_code`) to `told`, because the
-    task would otherwise wait for a draft nobody marks ready."""
+    change it), and only under the permit of the device's own Ready rule (`ready_rule.check`, ADR-1298: Review 1 and a
+    clean Review 2 comment of exactly the head read here, never where the trusted `.github/pr-guard.json` gives Ready
+    to the A38 guard), since the GitHub client refuses the mutation without one. True only when the mutation went
+    through. False when the order is out of form, names no merge account, the head moved, the pull request is no draft
+    any more, the Ready rule refuses or any call failed (nothing is tried again: the hub orders once per head); a
+    refusal of the rule adds the notice `ready_refused` with `ready_rule=<code>`, a failed call the notice `not_ready`
+    with its code (`failure_code`) to `told`, because the task would otherwise wait for a draft nobody marks ready."""
     head_key = _field(wanted, "head_key")
     if order.identity_id is None or not isinstance(head_key, str) or not KEY_RE.fullmatch(head_key):
         return False
@@ -2034,8 +2087,16 @@ async def ready(
                 return False
             if pull.get("draft") is not True:
                 return False  # a person marked it ready meanwhile: nothing to do
-            node = ops.text(pull.get("node_id"), pull_update.NODE_ID_RE)
-            await client.graphql(pull_update.TO_READY, {"id": node})
+            try:
+                found = await ready_rule.check(client, target.repo, target.number, pull)
+            except ready_rule.Denied as denied:  # the device's own Ready rule (ADR-1298), whatever the hub decided
+                env.log(f"runner.github auto_merge ready_refused session_id={target.session_id} code={denied.code}")
+                if told is not None:
+                    code = f"{ready_rule.PREFIX}{denied.code}"
+                    told.append({"event": READY_REFUSED, "reason": None, "code": code, "head_key": head_key})
+                return False
+            with ready_rule.permit(found):
+                await client.graphql(pull_update.TO_READY, {"id": found.node_id})
     except Exception as exc:  # the order of one head only: the hub does not order it again for the same head
         env.log(f"runner.github auto_merge ready_failed session_id={target.session_id} error={type(exc).__name__}")
         if told is not None:
@@ -2098,6 +2159,13 @@ TELL_TEXTS: Mapping[str, str] = {
         " ready for review with the workgroup's merge account failed ({code}), so it is still a draft and the hub does"
         " not try again for this head. Ask an admin of the organization to grant the merge account `Pull requests:"
         " write` and `Contents: write`, or ask a person to mark it ready."
+    ),
+    READY_REFUSED: (
+        "The hub ordered pull request {repo}#{number} marked ready for review at head {head}, but the device's Ready"
+        " rule refused it ({code}, ADR-1298): the platform takes a pull request out of draft only with a valid Review 1"
+        " and a clean Review 2 comment of exactly its current head, and never where the A38 guard owns Ready. It is"
+        " still a draft and the hub does not try again for this head; post the missing review comment for this head or"
+        " push a new head."
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""
