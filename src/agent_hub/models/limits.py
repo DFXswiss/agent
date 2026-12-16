@@ -205,12 +205,17 @@ ENDED_BY_READING, ENDED_BY_SUCCESS = "reading", "success"
 RECORD_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 """An access key that is the ID of a subscription record."""
 
-PROGRAM_FAMILY = (
-    "(SELECT c.provider_family || ':' FROM hub.task_combination c WHERE c.task_id = s.task_id"
-    " AND c.provider_family IN (" + ", ".join(f"'{family}'" for family in sorted(PROGRAM_FAMILIES)) + "))"
+PROGRAM_JOIN = (
+    " LEFT JOIN hub.task_combination pc ON pc.task_id = s.task_id AND pc.provider_family IN ("
+    + ", ".join(f"'{family}'" for family in sorted(PROGRAM_FAMILIES))
+    + ")"
 )
-"""`<family>:` of the session `s` whose task is pinned to a family of a further program (`PROGRAM_FAMILIES`), else
-NULL: the part of the key of its own access that keeps it apart from the first program's (`own_key`)."""
+"""The pin of the session `s`'s task to a family of a further program (`PROGRAM_FAMILIES`), as `pc`: every statement
+that names `ACCESS_KEY` or `LIMIT_KEY` joins it once (the task's combination is its primary key, so the join adds no
+row), instead of a sub-select per row and per use of the family - one probe or one hashed join for many sessions."""
+PROGRAM_FAMILY = "(pc.provider_family || ':')"
+"""`<family>:` of the session `s` whose task is pinned to a family of a further program (`PROGRAM_JOIN`), else NULL:
+the part of the key of its own access that keeps it apart from the first program's (`own_key`)."""
 ACCESS_KEY = (
     "CASE WHEN {key} IS NOT NULL THEN {key}"
     " WHEN {order}.kind = 'subscription' AND {order}.source = 'own' THEN 'own:' || COALESCE("
@@ -219,8 +224,8 @@ ACCESS_KEY = (
     " WHEN {order}.kind = 'platform' AND d.kind <> 'platform' THEN 'dfxkey:' || s.device_id::text END"
 )
 """The access key of an access order (`{order}`: `hub.session_access` or `hub.access_decision`, `{key}` its key
-column) of the session `s` on the device `d`; the own subscription of a session pinned to a further program's family
-is `own:<family>:<owner>` (`own_key`)."""
+column) of the session `s` on the device `d`, with the task's pin `pc` joined (`PROGRAM_JOIN`); the own subscription
+of a session pinned to a further program's family is `own:<family>:<owner>` (`own_key`)."""
 
 
 def own_key(owner: UUID | str, family: str | None = None) -> str:
@@ -389,7 +394,9 @@ _ORDERED = (
     "SELECT CASE WHEN o.applied THEN "
     + ACCESS_KEY.format(key="o.chosen", order="o")
     + " END, o.decided_at FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
-    " JOIN hub.device d ON d.id = s.device_id WHERE o.session_id = %s AND o.seq = %s"
+    " JOIN hub.device d ON d.id = s.device_id"
+    + PROGRAM_JOIN
+    + " WHERE o.session_id = %s AND o.seq = %s"
 )
 
 
@@ -603,7 +610,8 @@ _PLACED = (
     "SELECT a.seq, s.org_id, s.device_id, "
     + ACCESS_KEY.format(key="a.key", order="a")
     + " FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id JOIN hub.device d ON d.id = s.device_id"
-    " WHERE a.session_id = %s AND a.applied"
+    + PROGRAM_JOIN
+    + " WHERE a.session_id = %s AND a.applied"
 )
 _OPEN_STREAK = (
     "SELECT 1 FROM hub.access_observation o WHERE o.access_key = %(key)s AND o.status = '429'"
@@ -768,7 +776,9 @@ def worked(connection: Connection, session: UUID, at: datetime, record: str | No
 
 _SESSIONS = (
     "SELECT a.session_id FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
-    " JOIN hub.device d ON d.id = s.device_id WHERE a.applied AND s.state NOT IN ('stopped', 'failed')"
+    " JOIN hub.device d ON d.id = s.device_id"
+    + PROGRAM_JOIN
+    + " WHERE a.applied AND s.state NOT IN ('stopped', 'failed')"
     " AND (NOT %(waiting)s OR a.wait IS NOT NULL) AND "
     + ACCESS_KEY.format(key="a.key", order="a")
     + " = ANY(%(keys)s) ORDER BY a.session_id"
@@ -789,7 +799,8 @@ _REFUSED_ORDER = (
     "SELECT "
     + LIMIT_KEY.format(key="o.chosen", order="o")
     + " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id JOIN hub.device d ON d.id = s.device_id"
-    " WHERE o.session_id = %s AND o.seq = %s"
+    + PROGRAM_JOIN
+    + " WHERE o.session_id = %s AND o.seq = %s"
 )
 _REFUSED = (
     "INSERT INTO hub.access_limit (id, access_key, kind, reason, identity, at, until, org_id, session_id, device_id,"
@@ -860,13 +871,17 @@ def sessions_on(connection: Connection, keys: Iterable[str], *, waiting: bool = 
 
 _UNDECIDED = (
     "SELECT a.session_id FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
-    " JOIN hub.device d ON d.id = s.device_id WHERE a.applied AND s.state NOT IN ('stopped', 'failed')"
+    " JOIN hub.device d ON d.id = s.device_id"
+    + PROGRAM_JOIN
+    + " WHERE a.applied AND s.state NOT IN ('stopped', 'failed')"
     " AND EXISTS (SELECT 1 FROM hub.access_limit l WHERE l.access_key = "
     + LIMIT_KEY.format(key="a.key", order="a")
-    + " AND l.kind <> 'deferred' AND (l.kind <> 'runner_refused' OR l.device_id = s.device_id)"
-    " AND l.created_at >= a.decided_at AND l.ended_at IS NULL AND l.at <= %(now)s"
+    + " AND l.ended_at IS NULL AND l.kind <> 'deferred' AND (l.kind <> 'runner_refused' OR l.device_id = s.device_id)"
+    " AND l.created_at >= a.decided_at AND l.at <= %(now)s"
     " AND (l.until IS NULL OR l.until > %(now)s)) ORDER BY a.session_id"
 )
+"""Each live session probes only the limits that can still hold (`ended_at IS NULL`, no deferral): the partial index
+`access_limit_open` (hub migration `20261215134311_session_live`) holds exactly those, not every limit ever kept."""
 
 
 def undecided(connection: Connection, now: datetime) -> list[UUID]:

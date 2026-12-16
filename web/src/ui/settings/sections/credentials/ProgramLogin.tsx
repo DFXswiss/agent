@@ -80,7 +80,7 @@ function ProgramLoginRequest({
       {progress.step === 'failed' && (
         <>
           <p role="alert" data-testid={`${TEST_ID}.failed`} data-code={progress.code}>
-            {t('credentials.program-login.failed', { reason: reason(progress.code) })}
+            {t('credentials.claude.failed', { reason: reason(progress.code) })}
           </p>
           <button type="button" className={BUTTON} onClick={onRetry} data-testid={`${TEST_ID}.retry`}>
             {t('credentials.retry')}
@@ -132,7 +132,7 @@ export function ProgramLogin({ stored, onDone }: { readonly stored: boolean; rea
       {phase.kind === 'error' && (
         <>
           <p role="alert" data-testid={`${TEST_ID}.failed`} data-code={phase.code}>
-            {t('credentials.program-login.failed', { reason: reason(phase.code) })}
+            {t('credentials.claude.failed', { reason: reason(phase.code) })}
           </p>
           <button type="button" className={BUTTON} onClick={retry} data-testid={`${TEST_ID}.retry`}>
             {t('credentials.retry')}

@@ -3283,6 +3283,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("milestone_item", '(milestone_id, "position") WHERE (ended_at IS NULL)'),
         # rule E-87, migration 20261215134311_session_live: the reads of the live sessions' access orders
         ("session", "(id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))"),
+        # and the limits that can still hold, which `_UNDECIDED` probes for each live session
+        ("access_limit", "(access_key) WHERE ((ended_at IS NULL) AND (kind <> 'deferred'::text))"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:

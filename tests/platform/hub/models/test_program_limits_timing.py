@@ -1,16 +1,28 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the statements whose access key names the family of a task
-pinned to the second agent program (`limits.ACCESS_KEY`, `limits.LIMIT_KEY`: a sub-select on `hub.task_combination`),
+pinned to the second agent program (`limits.ACCESS_KEY`, `limits.LIMIT_KEY`: the task's `hub.task_combination` joined),
 the grace read of a family's own record (`limits._RENEWED`) and the limit reads of the second program's own step
 (`access.program_step`) answer within 100 ms each at a volume like production's - many sessions of many owners, most
 of them ended, a long log of decisions and limits, and many stored records - and so do a whole decision of a pinned
 session, the device's outbox (`POST /v1/device/outbox`) with an observation, a success and a runner's refusal of that
 session, the decision after a stored record of the second program (`occasions.credential_stored`) and a reading of
 the owners' own subscriptions under the family's key (`occasions.unserved`). The reads of the live sessions' orders
-start from the partial index `session_live` and never scan `hub.session`."""
+start from the partial index `session_live` and never scan `hub.session`.
+
+The volume (`volume`, shared with `tests/platform/hub/credentials/test_program_login_timing.py`) is an estimate of
+production's: no production row was read.
+
+The "before" figures of ADR-1191 section 6 are taken by these same tests on the base branch's source: a worktree of
+the base with this file, `test_program_limits.py`, `credentials/test_device.py` and
+`credentials/test_program_login_timing.py` copied in, run with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`). Before and after
+are so measured the same way - the same volume, `TRIES`, client and bound (CONTRIBUTING.md, "Every page within
+100 ms": "measured the same way"). Only what the base cannot do changes: its own keys name no family (`_own`), the
+plans of the live sessions' reads are printed instead of asserted (the base has no `session_live`), and the cases of
+this change's own calls are left out (`AFTER_ONLY`, `if not BEFORE`). CI never sets the variable."""
 
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
@@ -20,12 +32,25 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
-from tests.platform.hub.models.test_program_limits import FAMILY, _now, _observe, _pinned, _record, _refuse, _wait
+from tests.platform.hub.models.test_program_limits import (
+    FAMILY,
+    _claude,
+    _now,
+    _observe,
+    _pinned,
+    _record,
+    _refuse,
+    _wait,
+)
 
+BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
+"""The run on the base branch's source (module docstring); never set in CI."""
+AFTER_ONLY = pytest.mark.skipif(BEFORE, reason="a call of this change has no figure on the base branch")
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
@@ -42,6 +67,13 @@ LIMITS = 500_000
 """Limits ever kept (`hub.access_limit`), most of them ended; 500 of them of the writer's second program."""
 CREDENTIALS = 100_000
 """Stored records (`hub.credential`) of other owners."""
+OBSERVATIONS = 2_000_000
+"""What the runners observed of the accesses (`hub.access_observation`, never deleted, E-66): streaks of `429`, their
+successes and the providers' refusals of the sessions of many owners; 2 000 more under the writer's keys."""
+VOLUME_TABLES = (
+    "hub.task, hub.task_combination, hub.session, hub.session_access, hub.access_decision, hub.access_limit,"
+    " hub.access_observation, hub.device"
+)
 
 _COLUMNS = (
     "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = %s"
@@ -116,6 +148,35 @@ SELECT gen_random_uuid(), k.key, 'exhausted', %(now)s - i * interval '1 hour', %
   %(device)s, %(now)s - i * interval '1 hour'
 FROM generate_series(1, 250) i, unnest(%(keys)s::text[]) k(key)
 """
+_OBSERVATIONS = """
+INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, model, effect, at,
+  received_at)
+SELECT gen_random_uuid(), md5('session' || (1 + i %% %(sessions)s))::uuid, 1, %(org)s, %(device)s, k.key, k.status,
+  NULL, CASE k.status WHEN '429' THEN 'counted' WHEN 'success' THEN 'success' WHEN '401' THEN 'blocked'
+    ELSE 'none' END,
+  %(now)s - i * interval '1 second', %(now)s - i * interval '1 second'
+FROM generate_series(1, %(count)s) i
+CROSS JOIN LATERAL (SELECT md5('owner' || i %% %(owners)s)::uuid::text AS owner) o
+CROSS JOIN LATERAL (SELECT
+  CASE i %% 4 WHEN 0 THEN 'own:' || o.owner WHEN 1 THEN 'own:openai:' || o.owner WHEN 2 THEN gen_random_uuid()::text
+    ELSE 'operator:max-' || (i %% 50)::text END AS key,
+  (ARRAY['429', '429', '429', 'success', '401', '402'])[1 + (i / 4) %% 6] AS status) k
+"""
+"""Observations of other owners' accesses: own subscriptions of either program, further subscriptions and token
+files, mostly `429` answers with their successes."""
+_OBSERVED = """
+INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, model, effect, at,
+  received_at)
+SELECT gen_random_uuid(), %(session)s, 1, %(org)s, %(device)s, k.key,
+  CASE WHEN i %% 5 = 1 THEN 'success' ELSE '429' END, NULL, CASE WHEN i %% 5 = 1 THEN 'success' ELSE 'counted' END,
+  %(now)s - i * interval '1 minute', %(now)s - i * interval '1 minute'
+FROM generate_series(1, 1000) i, unnest(%(keys)s::text[]) k(key)
+"""
+"""The history under the writer's keys: streaks of `429`, the newest ended by a success a minute ago."""
+_PIN = (
+    "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+    " SELECT task_id, 'codex-app-server', %s, %s, %s FROM hub.session WHERE id = %s"
+)
 _RECORD = {
     "id": "gen_random_uuid()",
     "owner_id": "gen_random_uuid()",
@@ -143,25 +204,62 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-def _estate(keys: Keys, owner: psycopg.Connection[Any], session: str) -> None:
-    """The volume around the writer's pinned session `session` (its task is the template of the other tasks)."""
-    now = _now(keys)
-    [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
-    writer = keys.bill.scene.writer.id
-    [(record,)] = keys.rows("SELECT id FROM hub.credential WHERE owner_id = %s LIMIT 1", writer)
-    values: dict[str, Any] = {
-        "task": task,
-        "session": session,
-        "org": keys.org,
-        "device": keys.device.id,
-        "now": now,
-        "owners": OWNERS,
-        "live": LIVE,
-        "sessions": SESSIONS,
-        "tasks": PINNED - 1,
-        "keys": [limits.own_key(writer, FAMILY), limits.own_api_key(writer, FAMILY)],
-    }
-    with keys.hub.pool.connection() as connection, connection.transaction():
+def _own(writer: str) -> tuple[str, str]:
+    """The keys the writer's pinned session runs under: the family's own keys, or on the base branch (`BEFORE`), whose
+    own keys name no family, the first program's."""
+    if BEFORE:
+        return limits.own_key(writer), limits.own_api_key(writer)
+    return limits.own_key(writer, FAMILY), limits.own_api_key(writer, FAMILY)
+
+
+def place(hub: Any, scene: Any, pinned: str | None) -> str:
+    """A live session of the scene's writer on the scene's device, placed now on an order its runner carries out (the
+    device announces `model.access_order` and `task.model`, as a runner of this release does); with `pinned` (an access
+    kind) its task is pinned to the second program's family first. Shared with the route timing tests."""
+    _task, session = scene.start_session()
+    now = hub.clock()
+    with hub.pool.connection() as connection, connection.transaction():
+        for feature in (MODEL_ACCESS_ORDER, TASK_MODEL):
+            connection.execute(
+                "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s AND NOT %s = ANY(features)",
+                (feature, scene.device.id, feature),
+            )
+        if pinned is not None:
+            connection.execute(_PIN, (FAMILY, pinned, now, session))
+    with hub.pool.connection() as connection, connection.transaction():
+        order = access.decide(
+            connection,
+            session,
+            now,
+            catalog=hub.config.model_catalog,
+            root_key=hub.config.platform_root_key,
+            trigger=access.START,
+        )
+    assert order is not None and order.kind is not None, order
+    return str(session)
+
+
+def volume(hub: Any, owner: psycopg.Connection[Any], session: str, keys: list[str]) -> None:
+    """The volume around the live session `session` of the scene's writer, whose task is pinned (the template of the
+    other tasks): sessions of many owners, most of them ended, with their orders, a long log of decisions, limits and
+    observations, and the history under the writer's `keys`; then what autovacuum does after a load (`ANALYZE`, which
+    needs the owner of the tables). Shared with the route timing tests."""
+    with hub.pool.connection() as connection, connection.transaction():
+        [(task, org, device)] = connection.execute(
+            "SELECT task_id, org_id, device_id FROM hub.session WHERE id = %s", (session,)
+        ).fetchall()
+        values: dict[str, Any] = {
+            "task": task,
+            "session": session,
+            "org": org,
+            "device": device,
+            "now": hub.clock(),
+            "owners": OWNERS,
+            "live": LIVE,
+            "sessions": SESSIONS,
+            "tasks": PINNED - 1,
+            "keys": keys,
+        }
         clone(connection, "task", task, PINNED - 1, _TASK)
         connection.execute(_COMBINATIONS, values)
         clone(connection, "session", session, SESSIONS, _SESSION, **values)
@@ -169,12 +267,20 @@ def _estate(keys: Keys, owner: psycopg.Connection[Any], session: str) -> None:
         connection.execute(_LOG, {**values, "count": DECISIONS})
         connection.execute(_LIMITS, {**values, "count": LIMITS})
         connection.execute(_HISTORY, values)
+        connection.execute(_OBSERVATIONS, {**values, "count": OBSERVATIONS})
+        connection.execute(_OBSERVED, values)
+    owner.execute(f"ANALYZE {VOLUME_TABLES}")
+
+
+def _estate(keys: Keys, owner: psycopg.Connection[Any], session: str) -> None:
+    """The volume around the writer's pinned session `session` (`volume`) and the stored records of other owners."""
+    writer = keys.bill.scene.writer.id
+    # the history under the writer's keys of both programs: the same on the base, whose own keys name no family
+    volume(keys.hub, owner, session, sorted({*_own(writer), limits.own_key(writer), limits.own_api_key(writer)}))
+    [(record,)] = keys.rows("SELECT id FROM hub.credential WHERE owner_id = %s LIMIT 1", writer)
+    with keys.hub.pool.connection() as connection, connection.transaction():
         clone(connection, "credential", record, CREDENTIALS, _RECORD)
-    # what autovacuum does after a load (`ANALYZE` needs the owner of the tables)
-    owner.execute(
-        "ANALYZE hub.task, hub.task_combination, hub.session, hub.session_access, hub.access_decision,"
-        " hub.access_limit, hub.credential, hub.device"
-    )
+    owner.execute("ANALYZE hub.credential")
 
 
 def _slowest(call: Callable[[], object]) -> float:
@@ -245,62 +351,35 @@ def _block(keys: Keys, key: str, session: str, now: datetime) -> None:
     )
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_the_second_programs_limit_statements_answer_within_100_ms_at_production_volume(
-    keys: Keys, owner: psycopg.Connection[Any]
-) -> None:
-    _record(keys, "subscription")
-    codex = _pinned(keys, "subscription")
-    _estate(keys, owner, codex)
-    writer = keys.bill.scene.writer.id
-    own, api = limits.own_key(writer, FAMILY), limits.own_api_key(writer, FAMILY)
-    session = UUID(codex)
-    now = _now(keys)
-    with keys.hub.pool.connection() as connection:
-        facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
-        assert facts is not None
-        ordered = limits.ordered(connection, session, 1)
-        assert ordered is not None
-        assert ordered[0] == own
-        assert connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone() == (own,)
-        assert limits.sessions_on(connection, [own]) == [session]
-        # the reads of the live sessions' orders start from the live sessions: their plans read hub.session through
-        # the index session_live (migration 20261215134311_session_live) and never scan the table
-        for statement, params in (
-            (limits._SESSIONS, {"keys": [own], "waiting": False}),
-            (limits._UNDECIDED, {"now": now}),
-        ):
-            nodes = _plan(connection, statement, params)
-            scans = [node for node in nodes if node["Node Type"] == "Seq Scan" and _on_session(node)]
-            assert scans == [], nodes
-            assert any(node.get("Index Name") == "session_live" for node in nodes), nodes
-        figures = {
-            "_ORDERED (limits.ordered)": _slowest(lambda: limits.ordered(connection, session, 1)),
-            "_PLACED": _slowest(lambda: connection.execute(limits._PLACED, (session,)).fetchone()),
-            "_REFUSED_ORDER": _slowest(lambda: connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone()),
-            "_SESSIONS (limits.sessions_on)": _slowest(lambda: limits.sessions_on(connection, [own, api])),
-            "_SESSIONS waiting": _slowest(lambda: limits.sessions_on(connection, [own], waiting=True)),
-            "_UNDECIDED (limits.undecided)": _slowest(lambda: limits.undecided(connection, now)),
-            "_RENEWED (limits._renewed_since)": _slowest(
-                lambda: limits._renewed_since(connection, own, now - timedelta(hours=1))
-            ),
-            "limits.refused": _slowest(lambda: limits.refused(connection, own, UUID(keys.device.id), now)),
-            "limits.active": _slowest(lambda: limits.active(connection, [own], now)),
-            "access.program_step": _slowest(lambda: access.program_step(connection, facts)),
-        }
-    figures["access.decide (pinned session)"] = _slowest(lambda: _decide(keys, codex, now, again=True))
-    # the device's outbox (`POST /v1/device/outbox`, an open call of ADR-1191 section 5) with the items whose handlers
-    # read the orders and limits this change touches (`agent_hub.models.outbox`: `limits.ordered`, `observe`,
-    # `success`, `refuse`), each through the hub's application from the request to the last byte, past the grace of
-    # the session's order
-    _wait(keys, 120)
-    keys.bill.meter.subscribe(keys.bill.scene.writer)
-    figures["POST /v1/device/outbox (access_observation)"] = _slowest(lambda: _ok(_observe(keys, codex, "429")))
-    figures["POST /v1/device/outbox (usage success)"] = _slowest(
-        lambda: _ok(keys.bill.meter.usage(codex, keys.device, output_tokens=7))
+def _orders(keys: Keys, session: str) -> int:
+    """The orders the hub made for the session (a decision that gives the same order records none)."""
+    [(count,)] = keys.rows("SELECT count(*) FROM hub.access_decision WHERE session_id = %s", session)
+    return int(count)
+
+
+def _outbox(keys: Keys, session: str, label: str) -> dict[str, float]:
+    """`POST /v1/device/outbox` with an observation (`429`), a success and a runner's refusal of `session`, each kind
+    `TRIES` times through the hub's application; it prints how many orders of the session each kind changed. A changed
+    order is the decision reacting to the fact (written, announced and audited after the push); on the base the
+    pinned session's own step did not read its limits, so its order never changed there."""
+    figures: dict[str, float] = {}
+    pushes: tuple[tuple[str, Callable[[], object]], ...] = (
+        ("access_observation", lambda: _ok(_observe(keys, session, "429"))),
+        ("usage success", lambda: _ok(keys.bill.meter.usage(session, keys.device, output_tokens=7))),
+        ("access_refused", lambda: _ok(_refuse(keys, session))),
     )
-    figures["POST /v1/device/outbox (access_refused)"] = _slowest(lambda: _ok(_refuse(keys, codex)))
+    for name, push in pushes:
+        made = _orders(keys, session)
+        figures[f"POST /v1/device/outbox ({name}, {label})"] = _slowest(push)
+        print(f"\nORDERS {label}, {name}: {_orders(keys, session) - made} changed")
+    return figures
+
+
+def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, float]:
+    """The figures of this change's own calls: the decision after a stored record of the second program and a reading
+    under the family's keys."""
+    writer = keys.bill.scene.writer.id
+    figures: dict[str, float] = {}
     # the routes that store the second program's own subscription (`PUT /v1/me/credentials/{kind}`,
     # `PUT /v1/device/credentials/{owner}/{kind}`) decide again after their commit (`occasions.credential_stored`),
     # which ends the blocks of the family's key (`limits.renewed`): each call finds one to end
@@ -322,6 +401,69 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
         figures["occasions.unserved (own:<family>:<owner>)"] = _slowest(
             lambda: occasions.unserved(connection, read, keys.hub.config)
         )
+    return figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_second_programs_limit_statements_answer_within_100_ms_at_production_volume(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    _estate(keys, owner, codex)
+    writer = keys.bill.scene.writer.id
+    own, api = _own(writer)
+    session = UUID(codex)
+    now = _now(keys)
+    with keys.hub.pool.connection() as connection:
+        facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
+        assert facts is not None
+        ordered = limits.ordered(connection, session, 1)
+        assert ordered is not None
+        assert ordered[0] == own
+        assert connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone() == (own,)
+        assert limits.sessions_on(connection, [own]) == [session]
+        # the reads of the live sessions' orders start from the live sessions: their plans read hub.session through
+        # the index session_live (migration 20261215134311_session_live) and never scan the table
+        for statement, params in (
+            (limits._SESSIONS, {"keys": [own], "waiting": False}),
+            (limits._UNDECIDED, {"now": now}),
+        ):
+            nodes = _plan(connection, statement, params)
+            scans = [node for node in nodes if node["Node Type"] == "Seq Scan" and _on_session(node)]
+            if BEFORE:  # the base has no session_live: its plan is shown, not judged
+                print(f"\nPLAN on the base, {len(scans)} Seq Scan node(s) on hub.session:\n{json.dumps(nodes)}")
+                continue
+            assert scans == [], nodes
+            assert any(node.get("Index Name") == "session_live" for node in nodes), nodes
+        figures = {
+            "_ORDERED (limits.ordered)": _slowest(lambda: limits.ordered(connection, session, 1)),
+            "_PLACED": _slowest(lambda: connection.execute(limits._PLACED, (session,)).fetchone()),
+            "_REFUSED_ORDER": _slowest(lambda: connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone()),
+            "_SESSIONS (limits.sessions_on)": _slowest(lambda: limits.sessions_on(connection, [own, api])),
+            "_SESSIONS waiting": _slowest(lambda: limits.sessions_on(connection, [own], waiting=True)),
+            "_UNDECIDED (limits.undecided)": _slowest(lambda: limits.undecided(connection, now)),
+            "_RENEWED (limits._renewed_since)": _slowest(
+                lambda: limits._renewed_since(connection, own, now - timedelta(hours=1))
+            ),
+            "limits.refused": _slowest(lambda: limits.refused(connection, own, UUID(keys.device.id), now)),
+            "limits.active": _slowest(lambda: limits.active(connection, [own], now)),
+            "access.program_step": _slowest(lambda: access.program_step(connection, facts)),
+        }
+    figures["access.decide (pinned session)"] = _slowest(lambda: _decide(keys, codex, now, again=True))
+    # the device's outbox (`POST /v1/device/outbox`, an open call of ADR-1191 section 5) with the items whose handlers
+    # read the orders and limits this change touches (`agent_hub.models.outbox`: `limits.ordered`, `observe`,
+    # `success`, `refuse`), each through the hub's application from the request to the last byte, past the grace of
+    # the session's order - for the pinned session, and for a session of the first program, whose limits the base
+    # judged the same way already: the like-for-like figure of the same work on both sources
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    first = _claude(keys)
+    _wait(keys, 120)
+    figures.update(_outbox(keys, codex, "pinned session"))
+    figures.update(_outbox(keys, first, "first program's session"))
+    if not BEFORE:  # the cases of this change's own calls (module docstring)
+        figures.update(_after_only(keys, codex, own, now))
     # one line per timed call, each at the start of a line (pytest's progress may stand before the first print)
     print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures
