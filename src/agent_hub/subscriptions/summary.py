@@ -82,8 +82,10 @@ subscription of a member counts: it serves only its owner's sessions. No other m
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import re
+import threading
 from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -277,9 +279,19 @@ class Row:
     the caller."""
 
 
+@lru_cache(maxsize=4096)
+def _kind(name: str) -> tuple[tuple[int, str], bool, bool, bool, bool]:
+    """What a window's name says, remembered per name (a course of 200 subscriptions over 90 days asks it about 1.4
+    million times for a handful of names): its place in `ordered`, whether it `counts`, whether it is a week
+    (`_is_week`), whether it has a form the page shows (`WINDOW_RE`) and whether it is a week of Fable (`is_fable`)."""
+    order = (0 if name == "five_hour" else 1 if name == "seven_day" else 2, name)
+    fable = is_fable(name)
+    valid = WINDOW_RE.fullmatch(name) is not None
+    return order, name in WHOLE or fable, name == "seven_day" or fable, valid, fable
+
+
 def _order(window: Window) -> tuple[int, str]:
-    name = window.window
-    return (0 if name == "five_hour" else 1 if name == "seven_day" else 2, name)
+    return _kind(window.window)[0]
 
 
 def ordered(windows: Iterable[Window]) -> list[Window]:
@@ -289,12 +301,18 @@ def ordered(windows: Iterable[Window]) -> list[Window]:
 
 def _windows(items: list[dict[str, Any]]) -> list[Window]:
     """The windows of a reading, ordered; one of another form (not `five_hour`, `seven_day`, `weekly:<model>`) is left
-    out, as the page leaves it out."""
-    return ordered(
-        Window(item["window"], float(item["used_percent"]), ms(item["resets_at"]))
-        for item in items
-        if WINDOW_RE.fullmatch(item["window"])
-    )
+    out, as the page leaves it out. The sort, which is stable, runs only for windows out of order (`ordered`) and gives
+    the same list as one over all of them."""
+    found = []
+    last: tuple[int, str] | None = None
+    in_order = True
+    for item in items:
+        kind = _kind(item["window"])
+        if kind[3]:
+            found.append(Window(item["window"], float(item["used_percent"]), ms(item["resets_at"])))
+            in_order = in_order and (last is None or last <= kind[0])
+            last = kind[0]
+    return found if in_order else ordered(found)
 
 
 def reading_of(value: dict[str, Any] | None) -> Reading | None:
@@ -403,18 +421,24 @@ def for_fable(rows: Sequence[Row], fable: bool) -> list[Row]:
 def counts(window: str) -> bool:
     """A window that makes the figure of a subscription: the 5 hours, the week, a token file's fullest window and -
     in the rows `for_fable` gives with the switch on - the week of Fable."""
-    return window in WHOLE or is_fable(window)
+    return _kind(window)[1]
 
 
 def counted_windows(windows: Iterable[Window]) -> list[Window]:
-    """The windows that count, once each, ordered."""
+    """The windows that count, once each, ordered. A reading's windows are ordered already (`_windows`): the sort, which
+    is stable, runs only for windows out of order and gives the same list."""
     seen: set[str] = set()
     found = []
+    last: tuple[int, str] | None = None
+    in_order = True
     for window in windows:
-        if counts(window.window) and window.window not in seen:
+        kind = _kind(window.window)
+        if kind[1] and window.window not in seen:
             seen.add(window.window)
             found.append(window)
-    return ordered(found)
+            in_order = in_order and (last is None or last <= kind[0])
+            last = kind[0]
+    return found if in_order else ordered(found)
 
 
 def free_percent(used: float, resets: int | None, now: int) -> float:
@@ -431,7 +455,7 @@ class Factor:
 
 
 def _is_week(window: str) -> bool:
-    return window == "seven_day" or is_fable(window)
+    return _kind(window)[2]
 
 
 def factors(windows: Iterable[Window], now: int) -> list[Factor]:
@@ -554,20 +578,34 @@ def part_free(row: Row, now: int) -> float | None:
 def variant_free(row: Row, now: int, fable: bool) -> float | None:
     """`part_free` of the row as `for_fable` shows it with the switch "Fable" off or on, without copying the row and its
     reading (the course asks for both figures of every row at every stretch of its sample)."""
-    if unverifiable(row) or row.reading is None or row.reading.unreadable:
-        return None
     usage = row.fable_usage if fable else row.usage
+    return _free(row, row.reading, usage, fable_windows=row.fable_windows, now=now, fable=fable)
+
+
+def _free(
+    row: Row,
+    reading: Reading | None,
+    usage: Usage | None,
+    *,
+    fable_windows: tuple[Window, ...] | None,
+    now: int,
+    fable: bool,
+) -> float | None:
+    """`variant_free` of `row` with the reading, the state of the variant and the windows for Fable given apart, so a
+    record's sample needs no copy of the row (`_Figures.at`)."""
+    if unverifiable(row) or reading is None or reading.unreadable:
+        return None
     state = None if usage is None else usage.state
     if state == "exhausted":
         return 0.0
     if state is None:
         return None
     if not fable:
-        windows: Iterable[Window] = (window for window in row.reading.windows if not is_fable(window.window))
-    elif row.fable_windows is not None:
-        windows = row.fable_windows
+        windows: Iterable[Window] = (window for window in reading.windows if not _kind(window.window)[4])
+    elif fable_windows is not None:
+        windows = fable_windows
     else:
-        windows = row.reading.windows  # `window_product` counts only the windows `for_fable` keeps (`counts`)
+        windows = reading.windows  # `window_product` counts only the windows `for_fable` keeps (`counts`)
     product = window_product(windows, now)
     if product is None:
         return None
@@ -1039,9 +1077,18 @@ class _Figures:
         kept = self.kept.get((index, fable))
         if kept is not None and kept[0] == id(sample) and kept[1] == passed:
             return kept[2]
-        # the row as the sample measured it is the same for both variants of the switch "Fable": built once, both
-        # figures kept (the course asks for both at every step), or only the one the answer computes (`variants`)
-        made = measured(self.rows[index], sample, at)
+        # both variants of the switch "Fable" at once (the course asks for both at every step), or only the one the
+        # answer computes (`variants`)
+        row = self.rows[index]
+        if isinstance(sample, RecordSample):
+            # a record's sample as `measured` gives it - its reading, its states at `at`, no windows for Fable -
+            # without a copy of the row: a course of 200 subscriptions over 90 days measures 72 200 of them
+            for variant in self.variants:
+                usage = state_at(sample.fable_usage if variant else sample.usage, at)
+                free = _free(row, sample.reading, usage, fable_windows=None, now=at, fable=variant)
+                self.kept[(index, variant)] = (id(sample), passed, free)
+            return self.kept[(index, fable)][2]
+        made = measured(row, sample, at)
         for variant in self.variants:
             self.kept[(index, variant)] = (id(sample), passed, variant_free(made, at, variant))
         return self.kept[(index, fable)][2]
@@ -1477,8 +1524,45 @@ def org_figure(rows: Sequence[Row], now: datetime, *, fable: bool) -> OrgFigure 
     return OrgFigure(headline["free_percent"], parse_time(headline["measured_at"]), headline["accounts"])
 
 
+class _CollectorPause:
+    """The cyclic garbage collector paused while at least one summary is computed (`compute`), and on again after the
+    last one only if it was on before the first (another pause of the process is kept). A summary of 200 subscriptions
+    over 90 days builds about a million small objects that form no cycle - samples, readings, windows, figures -, and
+    each collection the allocations trigger walks the objects of the process: about half of the summary's time in a
+    test process, more in one that holds more (run 49664884862 measured above 2.5 s for 0.45 s of computing). The
+    objects are freed by their reference counts as before; only the search for cycles waits until the summary ends.
+    `compute` runs in a thread of its own (`routes.py`), so the count is kept under a lock."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.depth = 0
+        self.restore = False
+
+    def __enter__(self) -> None:
+        with self.lock:
+            if self.depth == 0:
+                self.restore = gc.isenabled()
+                gc.disable()
+            self.depth += 1
+
+    def __exit__(self, *_: object) -> None:
+        with self.lock:
+            self.depth -= 1
+            if self.depth == 0 and self.restore:
+                gc.enable()
+
+
+_PAUSE = _CollectorPause()
+
+
 def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
-    """`GET /v1/me/subscriptions/summary` from what `read` read (module docstring)."""
+    """`GET /v1/me/subscriptions/summary` from what `read` read (module docstring), with the collector of cycles paused
+    (`_CollectorPause`)."""
+    with _PAUSE:
+        return _compute(inputs, query, now)
+
+
+def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     rows, at = inputs.rows, ms_of(now)
     charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
     course = None if query.span is None else course_of(inputs, query.span)
