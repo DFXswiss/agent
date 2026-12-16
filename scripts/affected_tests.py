@@ -118,7 +118,9 @@ may hold: its tests marked `timing`, one at a time (`-n 0`), under `coverage run
 holds the seconds of a serial run on a 4-CPU machine times 1.9, the ratio of the runner's seconds to that machine's in
 the parts of run 49736944530 that named theirs (develop f2d1c1e4: 2136 s in 43 files, the longest file 159 s). A part
 of 180 seconds plus the longest setup seen for the same steps (144 s) stays below 6 minutes (`TIMING_PART_MINUTES`),
-three minutes short of the job's limit of 9: today's table takes thirteen parts of 165 to 167 s. In run 49664884862
+three minutes short of the job's limit of 9: today's table takes fifteen parts, fourteen of 164 to 167 s and one that
+holds `hub/credentials/test_program_login_timing.py` alone (409 s measured on 16 December: above this limit, and with
+the setup above the job's 9 minutes). In run 49664884862
 three parts dealt by the shard table (seconds of whole files, not of their timing tests) each collected a third of the
 suite and two ran out of their 9 minutes before their last test; in run 49736944530 two of seven parts dealt by a table
 measured without that ratio, and lacking ten new files, ran out of theirs."""
