@@ -2703,7 +2703,8 @@ blocks (§12.3c).
   `PUT …/fields` with `issue_type` (and `type_id` for an own type).
   `400` reads "its topic does not offer …", `409 hierarchy` "… would break the hierarchy of its parent and children".
 - **Parent** (`task.parent`): the parent as the shared part that names a task, a link; "An epic has no parent."; a
-  parent the store does not hold is read once (`pullTaskRows`).
+  parent the store does not hold is read with `GET /v1/tasks/{task}` (`loadTask`), and a failed read is said with
+  "Read the parent again".
   "Change the parent" opens the picker: the hub's tasks
   one level above (an epic above a standard task, a standard task above a sub-task, built-in and own types of that
   level) in the task's workgroup other than the task itself - the task list with the hub part of a query, 50 a page, at
