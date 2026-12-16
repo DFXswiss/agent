@@ -259,6 +259,53 @@ def test_a_slow_hint_handler_never_holds_the_reading(
     run(body)
 
 
+SLOW_PULL = """
+from agent_runner.sync.extensions import ConnectHook
+
+async def pull(context):
+    context.order.append("pull started")
+    await context.gate.wait()
+    context.order.append("pull done")
+
+HOOKS = [ConnectHook("pull", "probe-slow-pull", pull)]
+"""
+
+
+def test_the_socket_is_read_while_the_connect_hooks_run(
+    harness: Harness, area_package: Callable[[dict[str, str]], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-16: a new device's connect hook `inbox.pull` ran for many minutes and the socket was read only after the
+    connect hooks; the hints the hub sent meanwhile filled the client's queue (`max_queue`), the client stopped reading
+    the connection, the pong to its keepalive ping stayed unread and the keepalive ended the connection about every
+    50 s (20 s + 20 s + the close). The socket is read while the hooks run: the connection stays up over many keepalive
+    periods, and the hints are dispatched in order once the hooks are done."""
+    package = area_package({"probe/connect.py": SLOW_PULL, "probe/hints.py": PROBE_HINTS})
+    monkeypatch.setattr(ws_module, "PING_INTERVAL_S", 0.2)
+    monkeypatch.setattr(ws_module, "PING_TIMEOUT_S", 0.2)
+
+    async def body() -> None:
+        async with harness.env(package=package) as env:
+            context: Any = env.context
+            context.order, context.hub, context.gate = [], env.hub, asyncio.Event()
+            task = asyncio.ensure_future(env.sync.ws.run(context.stopping))
+            await until(lambda: "pull started" in context.order)
+            for seq in range(1, 65):  # far beyond the client's queue of 16 frames
+                env.hub.to_send.put_nowait('{"type":"events","scope_id":"' + SCOPE + f'","scope_seq":{seq}}}')
+            await until(env.hub.to_send.empty)
+            await asyncio.sleep(2.0)  # ten keepalive periods while the hook runs
+            assert "ws_failed" not in env.log()
+            assert env.hub.connections == 1
+            assert context.order == ["pull started"]  # no hint overtakes the connect hooks
+            context.gate.set()
+            await until(lambda: ("events", 64) in context.order)
+            assert context.order == ["pull started", "pull done", *[("events", seq) for seq in range(1, 65)]]
+            assert env.hub.connections == 1
+            context.stopping.set()
+            await asyncio.wait_for(task, 10)
+
+    run(body)
+
+
 def test_codex_feature_tracks_the_attested_current_ready_golden_on_reconnect(harness: Harness, tmp_path: Path) -> None:
     async def body() -> None:
         async with harness.env() as env:

@@ -42,6 +42,14 @@ section 1); they are few, and `first_older_seq` finds the first of them. The fir
 found by `agent_hub.events.read.first_seq`, so the first page after a skipped range costs one index probe per epoch
 however many events of older epochs the scope holds, and the runner's cursor moves past them with that page.
 
+Reads of a runner that begins a scope at its present position (ADR-538 section 6a): `heads=true` adds `heads`, the
+present `scope_seq` of every requested scope (`hub.scope_head`, 0 without events), read in the same snapshot as the
+page, so the events up to it and the head agree; `task` and `ref` narrow each scope to the events of one task (index
+`event_task (task_id, scope_seq)`) or with one `ref` (with one kind, `event_kind_ref (kind, ref)`), so the runner fetches
+exactly the events a session start or a read names (a routed prompt, the `operation.params` of a child, the
+`operation.result` of an operation, the chat of one task) without walking the scope. None of the three changes what an
+event is returned for: the epochs, the kinds of the scope and the byte bound apply as above.
+
 `pull_page` also names the scopes of the request that are drained: no matching event is left after the returned ones.
 A scope that left events behind is not drained. A scope after the one that ended the page is probed for one event: it
 is drained when it has none left, and the first one that has an event ends the probing, so it and every scope after it
@@ -65,7 +73,7 @@ import psycopg
 from agent_hub.device.access import DeviceView, OrgView
 from agent_hub.errors import HubError
 from agent_hub.events import watched
-from agent_hub.events.read import PAGE_BYTES, EventPage, first_older_seq, first_seq, read_events
+from agent_hub.events.read import PAGE_BYTES, EventPage, first_older_seq, first_seq, head, read_events
 from agent_hub.events.store import served
 from agent_hub.log.events import KIND_RULES
 from agent_hub.log.state import ORG
@@ -190,9 +198,11 @@ def _read(
     limit: int,
     kinds: list[str],
     max_bytes: int,
+    task: UUID | None = None,
+    ref: str | None = None,
 ) -> EventPage:
     """The events of one scope for the device: from the first event of a held epoch on, and the org scope's
-    `ANY_EPOCH_KINDS` of every epoch (module docstring)."""
+    `ANY_EPOCH_KINDS` of every epoch (module docstring); only those of `task` or with `ref` when given."""
     after, min_epoch = cursor.after, held_epoch(connection, view, cursor.scope_id)
     any_epoch = sorted(ANY_EPOCH_KINDS.intersection(kinds)) if scope == ORG else []
     if min_epoch > 1:
@@ -214,6 +224,8 @@ def _read(
         max_bytes=max_bytes,
         min_epoch=min_epoch,
         any_epoch_kinds=any_epoch,
+        task=task,
+        ref=ref,
     )
 
 
@@ -232,6 +244,9 @@ def pull_page(
     *,
     kinds: Collection[str] | None = None,
     limit: int = PAGE_DEFAULT,
+    task: UUID | None = None,
+    ref: str | None = None,
+    heads: bool = False,
 ) -> PullPage:
     """The pull answer and the drained scopes (module docstring)."""
     check_kinds(kinds)
@@ -239,7 +254,8 @@ def pull_page(
     drained: list[str] = []
     more = False
     size = 0
-    for cursor, scope in scope_cursors(view, cursors):
+    scoped = scope_cursors(view, cursors)
+    for cursor, scope in scoped:
         selected = allowed_kinds(scope, kinds)
         if not selected:
             drained.append(str(cursor.scope_id))
@@ -254,6 +270,8 @@ def pull_page(
             limit=max(remaining, 1),
             kinds=selected,
             max_bytes=max(PAGE_BYTES - size, 0),
+            task=task,
+            ref=ref,
         )
         if remaining == 0:
             if page.events:
@@ -266,7 +284,10 @@ def pull_page(
         if page.next_after is None:
             drained.append(str(cursor.scope_id))
         more = more or page.next_after is not None
-    return PullPage({"events": events, "more": more}, tuple(drained))
+    answer: dict[str, Any] = {"events": events, "more": more}
+    if heads:
+        answer["heads"] = {str(cursor.scope_id): head(connection, cursor.scope_id) for cursor, _scope in scoped}
+    return PullPage(answer, tuple(drained))
 
 
 def record_drained(connection: Connection, device_id: UUID | str, drained: Sequence[str]) -> None:

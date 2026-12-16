@@ -1042,6 +1042,48 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
   controller (named in the controller's own configuration, not in a runner setting): the strip procedure checks those
   by hand.
 
+### 6a. A runner begins its scopes at the present position (added 2026-12-16, pull request #1392)
+
+A runner device is hardware: the hub holds the events, and a device keeps only what its work needs. Nothing has to be
+synced onto a device before it takes work. Production 2026-12-16: a new platform device joined ten organizations and
+began reading a workgroup scope of about 11.8 million events from position 0, at about 250 events per second; the hub
+placed sessions on it at once, their prompts lay far beyond the device's cursor (`runner.prompts route_waiting`), and
+three sessions waited in `prompt_delivering` until the device was stopped. The rule:
+
+1. **A workgroup scope a device gets for the first time** (no cursor) begins at its present position
+   (`agent_runner.inbox.pull`, `_begin`): the device asks for the events of the state kinds
+   (`BEGIN_KINDS`: `settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) together with the scope's
+   present position (`GET /v1/device/pull?heads=true`, both read in one snapshot), hands them to their consumers
+   through the unchanged checks (E1-E5, L10, the keys), and sets its cursor to the position, kept in
+   `runner.inbox_start`. Those kinds are the latest state per object - a workgroup's settings, which may restrict
+   rights; a task's title and agent name; the live whiteboard entries -, never the event stream of the scope. A begin
+   that fails moves nothing and is tried again; the device then has no cursor for the scope and takes none of its
+   events. An older hub that names no positions leaves the full pull of before.
+2. **The org scope** holds only state (profiles, the org whiteboard, the skill sources of every epoch, ADR-433
+   section 1) and is pulled from its start as before.
+3. **What lies below the position is fetched only as something names it** (`Inbox.fetch`, the same checks and
+   consumers, the cursor untouched): a prompt the hub routes to a session (`prompts.deliver`, exactly that event by its
+   `scope_seq`), the `operation.params` of a child placed on the device (`subagents.remote`, by the operation as
+   `ref`), the `operation.result` of an original operation or of an operation the hub attests for a task that moved
+   devices (`operations.results`, by `ref`), and the chat of a task for `get_task_messages` (`queries.refetch`, with
+   the hub's `task` filter, only into memory). A fetch that fails is said in the log and never stands for "nothing
+   there": a prompt is not refused, a child's request waits within its bounds, a read answers `unavailable`, a commit
+   is not attributed (fail closed).
+4. **Devices already in operation keep their cursors**: a scope with a cursor is never begun again. Nothing of this
+   rule changes the signature and log checks.
+
+The consumers and what each needs at a session start:
+
+| Consumer | Kinds | Needs | Gets it from |
+|---|---|---|---|
+| `operations.settings` | `settings.workgroup` | the latest valid settings of the workgroup | the begin (state kind) |
+| `skills.settings` | `settings.skills` | the latest skill source of the org and each workgroup | the org scope, pulled from its start |
+| `sessions.profiles` | `org.profile`, `wg.profile`, `member.profile`, `task.meta`, `task.agent_name` | the names of the harness context | the org scope; the begin for `task.meta` and `task.agent_name` |
+| `queries.read` | `prompt`, `session.output`, the whiteboard kinds, `device.profile` | the whiteboards' live entries; a task's chat on demand | the begin (whiteboards), the org scope (`device.profile`), the hub per task (`queries.refetch`) |
+| `prompts.events` | `prompt` | the prompt routed to the session | exactly that event (`prompts.deliver`) |
+| `operations.results` | `operation.result` | the result of an original or an attested operation | by its operation (`operations.results.fetch_named`) |
+| `subagents.remote` | `operation.params`, `session.output`, `session.status` | the request and instructions of a child placed here; the outputs of a remote child | by its operation; outputs and marks come after the child was placed, through the pull |
+
 ### 7. Rollout – the central path first, the runner devices last
 
 Running tasks keep their model access at every step: each step adds the central path next to the old one, and the old

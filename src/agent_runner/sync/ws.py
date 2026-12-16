@@ -432,6 +432,12 @@ class _NoRedirect(_ws_connect):
         return exc
 
 
+PING_INTERVAL_S = 20.0
+PING_TIMEOUT_S = 20.0
+"""The keepalive of the hub socket (the defaults of `websockets`): a ping every 20 s, the connection ends when its pong
+has not been read 20 s later. The pong is read only while the socket is read (`WsClient._receive`)."""
+
+
 def websocket_connect(url: str, headers: Mapping[str, str]) -> AbstractAsyncContextManager[Socket]:
     """Open the hub socket: no redirects, no proxy, no compression, frames of at most 64 KiB."""
     return _NoRedirect(
@@ -441,6 +447,8 @@ def websocket_connect(url: str, headers: Mapping[str, str]) -> AbstractAsyncCont
         max_size=MAX_FRAME_BYTES,
         compression=None,
         proxy=None,
+        ping_interval=PING_INTERVAL_S,
+        ping_timeout=PING_TIMEOUT_S,
     )
 
 

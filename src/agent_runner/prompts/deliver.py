@@ -6,8 +6,11 @@
 - **Routing** (`apply_desired`, `hinted`, `route_one`): the hub names the session of each prompt in `pending_prompts`
   of `GET /v1/device/state` (reconcile step 60) and in the `prompt` hint. Each routing is checked against the stored,
   verified prompt event (`verify.check_route`) and recorded as a `prompt_delivery` row (`queue.route`). A prompt the
-  device has not pulled yet triggers one inbox pull; when the scope's cursor passed its `scope_seq` and it is still
-  missing, the inbox refused it, and so is the routing (`prompt_unverified`). The hub's `delivered_prompt_event_ids`
+  device has not pulled yet triggers one inbox pull; a prompt at or below the position this device began its scope at
+  (ADR-538 section 6a: it loaded no history) is then fetched as exactly that event (`inbox.pull.Inbox.fetch`, the
+  inbox's checks and consumer); when the scope's cursor passed its `scope_seq` and it is still missing, the inbox
+  refused it, and so is the routing (`prompt_unverified`). A fetch that fails (the hub, a check that waits) refuses
+  nothing: it is said (`route_fetch_failed`) and the routing comes again. The hub's `delivered_prompt_event_ids`
   are adopted first (`queue.adopt_delivered`): after a store wipe they are never delivered again. A routing that
   cannot take effect yet is never silent (a session waiting in `prompt_delivering` for it must have a reason in the
   log): `route_elsewhere` (the row stays with another session - `holder`, `holder_state`, `row_state`) and
@@ -116,7 +119,7 @@ from agent_guest.sandbox import unit
 from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.inbox.pull import load_cursors
+from agent_runner.inbox.pull import FetchFailed, inbox_for, load_cursors
 from agent_runner.orchestrator import moves
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs import audit
@@ -410,13 +413,35 @@ class Deliverer:
         with contextlib.suppress(Exception):
             await asyncio.wait_for(self.env.refresh_profiles(), REFRESH_TIMEOUT_S)
 
-    async def _unverified(self, missing: list[Routing]) -> None:
+    async def _fetch(self, missing: list[Routing]) -> set[str]:
+        """Fetch each missing prompt at or below the position its scope was begun at as exactly that event (module
+        docstring); the event IDs whose fetch failed, each said (`route_fetch_failed`)."""
+        inbox = inbox_for(self.env.context) if self.env.context is not None else None
+        failed: set[str] = set()
+        if inbox is None:
+            return failed
+        for routing in missing:
+            try:
+                await inbox.fetch(
+                    routing.scope_id, ("prompt",), after=routing.scope_seq - 1, upto=routing.scope_seq, limit=1
+                )
+            except FetchFailed as exc:
+                failed.add(routing.event_id)
+                self.line(
+                    f"route_fetch_failed session_id={routing.session_id} event_id={routing.event_id}"
+                    f" scope={routing.scope_id} seq={routing.scope_seq} error={exc}"
+                )
+        return failed
+
+    async def _unverified(self, missing: list[Routing], failed: set[str] | frozenset[str] = frozenset()) -> None:
         """Routings of events the inbox passed without storing (refused or unreadable): refused, audited. One the inbox
-        has not reached yet (its scope waits, for example for a key: `runner.inbox key_waiting`) is said once and
-        routed again with the next reconcile."""
+        has not reached yet (its scope waits, for example for a key: `runner.inbox key_waiting`), or whose fetch failed
+        (`failed`, said by `_fetch`), is routed again with the next reconcile."""
         async with self.env.transaction() as conn:
             cursors = await load_cursors(conn, sorted({routing.scope_id for routing in missing}))
             for routing in missing:
+                if routing.event_id in failed:
+                    continue
                 if cursors[routing.scope_id] >= routing.scope_seq:
                     await self.reject(conn, UNVERIFIED, routing.event_id, routing.session_id)
                 elif self._note("missing", routing):
@@ -430,8 +455,12 @@ class Deliverer:
         if missing:
             await self.refresh()
             missing = await self._route_all(missing, via_agent)
+        failed: set[str] = set()
         if missing:
-            await self._unverified(missing)
+            failed = await self._fetch(missing)
+            missing = await self._route_all(missing, via_agent)
+        if missing:
+            await self._unverified(missing, failed)
 
     async def apply_desired(self, desired: Mapping[str, Any]) -> None:
         """Reconcile step 60: the delivered list, then the routings of `pending_prompts` (with `via_agent`), then the
