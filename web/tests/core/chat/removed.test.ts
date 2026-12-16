@@ -1,6 +1,7 @@
 // The placeholders of removed events (the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents): the answer of
-// `GET /v1/scopes/{scope}/removed-events` is parsed strictly, read once per opened chat into the slice `removed`
-// (a failure leaves the chat as before), and each placeholder stands in the timeline where its event stood – also in
+// `GET /v1/scopes/{scope}/removed-events` is parsed strictly, read into the slice `removed` when a chat opens and
+// again with every refresh (a failed read drops the task's placeholders, so the chat shows its events without them),
+// and each placeholder stands in the timeline where its event stood – also in
 // its session's chat, never in another's – as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“.
 import { describe, expect, it, vi } from 'vitest';
 import { chatList, openChat } from '../../../src/core/chat/actions';

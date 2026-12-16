@@ -2730,6 +2730,7 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
     behind "Show changes" (monospace, no syntax highlighting dependency, rendered only while expanded and at most
     20 000 characters at a time, "Show more"); whether such old data is removed is the owner's separate decision
     (E-66).
+    By the owner's decision of 2026-12-15 the class `event-contents-2026-12` removes, by hand, the `session.file` events stored before 2026-12-14 above 8192 sealed bytes, and the chat shows the placeholder „Eintrag entfernt (Aufräumen 2026-12)“ where each stood ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents).
     Two or more
     consecutive `session.file` items of one session are one row "N files changed" with the time span (HOT-05); it
     expands to the list of files, 50 at a time ("Show more files", at most 200 rendered; beyond that the first files
