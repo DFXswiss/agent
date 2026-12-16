@@ -105,7 +105,7 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
 4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), always last: `append_audit` takes it for every audit row.
 
 A path takes 1, 2, 2b and 2c first in its transaction, before anything of 3 and 4 (a sprint act's own rows - the
-sprint, the tasks it moves, parents before their sub-tasks - are rows of 3): the fields route (`lock_fields`, before
+sprint, then the tasks it moves, in the order of their IDs - are rows of 3): the fields route (`lock_fields`, before
 the task's row), the create of a task with a topic (`lock_create`, before `append_events`), a start of keys
 (`lock_keys`, before its reads and its audit row) and a move of many tasks (`agent_hub.boards.ranks.move_many`, before
 the rows it moves). The triggers `task_tree` and `task_key_assign` take 1 and 2 as well, for every writer; for a path

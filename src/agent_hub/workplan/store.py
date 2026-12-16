@@ -33,8 +33,9 @@ archived, a closed sprint stays.
   ADR-906 section 12, invariant 2 decides: the refusal tells that the sprint is full). `LIVE_SPRINTS` planned and
   active sprints per board, `STORED_SPRINTS` sprints per board in all (`413 quota_exceeded`, scope `board`).
 - **Locks**: every write takes the organization's lock of its sprints first (`agent_hub.workplan.locks`, place 2c of
-  `agent_hub.workitems.store.LOCK_ORDER`), then the rows of the sprint, then the rows of the tasks it moves (in the
-  order of their IDs, parents before their sub-tasks), and the audit lock last.
+  `agent_hub.workitems.store.LOCK_ORDER`), then the rows of the sprint, then the rows of the tasks it moves (all of
+  them in one statement, in the order of their IDs, `_members`; the writes then move the parents before their
+  sub-tasks, on rows already held), and the audit lock last.
 
 Every stored change is an audit row (invariant 5): `sprint.put`, `sprint.start`, `sprint.complete`, `sprint.archive`
 and `sprint.unarchive` of the organization for the sprint, and one `task.fields {sprint_id, cause}` per task whose

@@ -252,6 +252,70 @@ def test_every_path_takes_the_locks_in_the_one_order(desk: Desk, monkeypatch: py
     assert "keys" not in order
 
 
+def test_a_planning_write_and_a_sprint_act_take_the_lock_of_the_sprints_in_its_place(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Place 2c (`SPRINT_LOCK`, ADR-906 section 4, WM-07): a fields request that names `sprint_id` or `parent_id` takes
+    the organization's lock of its sprints after the tree lock and before the task's row; an act on a sprint takes it
+    before its audit rows; a write of another field takes it not."""
+    from agent_hub.workplan import store as sprints  # noqa: PLC0415 - the sprints' area, only for this case
+    from tests.platform.hub.sprints.support import act, in_topic, scrum, sprint_of  # noqa: PLC0415 - as above
+
+    board, subject = scrum(desk)
+    sprint = sprint_of(desk, board)
+    (task,) = in_topic(desk, subject, 1)
+    order = _recorded(monkeypatch)
+    for module in (store, sprints):
+        original = module.lock_sprints
+
+        def recorded(*args: Any, _original: Any = original, **kwargs: Any) -> Any:
+            order.append("sprint")
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(module, "lock_sprints", recorded)
+    spy_audit = sprints._audit
+
+    def audited(*args: Any, **kwargs: Any) -> Any:
+        order.append("audit")
+        return spy_audit(*args, **kwargs)
+
+    monkeypatch.setattr(sprints, "_audit", audited)
+    assert fields(desk, task, {"sprint_id": sprint}).status_code == 200
+    assert order.index("sprint") < order.index("row") < order.index("audit")
+    assert "tree" not in order or order.index("tree") < order.index("sprint")
+    order.clear()
+    assert fields(desk, task, {"urgency": "high"}).status_code == 200
+    assert "sprint" not in order
+    order.clear()
+    assert act(desk, sprint, "archive").status_code == 200
+    assert order.index("sprint") < order.index("audit")
+
+
+def test_a_planning_write_and_a_completion_never_deadlock(desk: Desk) -> None:
+    """A third connection holds the row of a task in the active sprint; thread A plans another task into the sprint (it
+    takes the lock of the sprints, then waits for nothing but commits), thread B completes the sprint (it takes the lock
+    of the sprints and waits for the held row); A waits for B's lock, not the other way round. Without place 2c a
+    completion that held task rows while a planning request held the sprint's count would wait in a circle."""
+    from tests.platform.hub.sprints.support import act, active, in_topic, planned, scrum  # noqa: PLC0415 - this case
+
+    board, subject = scrum(desk)
+    sprint = active(desk, board)
+    held, later = in_topic(desk, subject, 2)
+    planned(desk, held, sprint)
+    with _held(desk, "SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", held):
+        complete = _Run(lambda: act(desk, sprint, "complete"))
+        _until_waiting(desk, 1)
+        plan = _Run(lambda: fields(desk, later, {"sprint_id": sprint}))
+        _until_waiting(desk, 2)
+        time.sleep(0.2)
+    completed, planned_answer = complete.done(), plan.done()
+    assert isinstance(completed, httpx.Response), completed
+    assert completed.status_code == 200, completed.text
+    # the planning request read the sprint after the completion committed: it takes tasks no more
+    assert isinstance(planned_answer, httpx.Response), planned_answer
+    assert refusal(planned_answer) == (400, "request_invalid", {"pointers": ["/sprint_id"]})
+
+
 def test_a_deadlock_of_a_start_or_a_create_beside_the_previous_code_is_a_conflict(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
