@@ -532,6 +532,15 @@ _UNREAD = (
     f" WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch AND r.tag = l.tag) AND NOT {_KNOWN}"
 )
 """A merged link `hub.pr_link l` of a session that waits for its review facts (`waits_for_facts`)."""
+HUB_OUTCOME = (
+    "l.session_id IS NOT NULL AND EXISTS (SELECT 1 FROM hub.pr_involvement r WHERE r.wg_id = l.wg_id"
+    " AND r.epoch = l.epoch AND r.tag = l.tag AND r.session_id = l.session_id AND r.role = 'resolved_conflicts')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pr_involvement r WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch"
+    " AND r.tag = l.tag AND r.session_id = l.session_id AND r.role IN ('created', 'adopted'))"
+)
+"""A link `hub.pr_link l` no device reports, whose outcome the hub settles from the conflict watch at its own time of
+the read (`agent_hub.contexts.watch.HUB_OUTCOME`, which names this one): its `outcome_at` never becomes GitHub's, so
+it is no fix of an obligation (`_FIX`)."""
 _WAITING = f"SELECT DISTINCT l.task_id FROM hub.pr_link l WHERE l.task_id = ANY(%s) AND {_UNREAD}"
 
 
@@ -673,13 +682,13 @@ def observe_core(connection: Connection, pull: Pull, now: datetime) -> Obligatio
 _FIX = (
     "SELECT l.epoch, l.tag FROM hub.pr_link l WHERE l.task_id = %s AND l.session_id IS NOT NULL"
     " AND l.outcome = 'merged' AND l.outcome_at > %s AND NOT (l.wg_id = %s AND l.epoch = %s AND l.tag = %s)"
-    f" AND NOT ({_UNREAD}) ORDER BY l.outcome_at, l.epoch, l.tag LIMIT 1"
+    f" AND NOT ({_UNREAD}) AND NOT ({HUB_OUTCOME}) ORDER BY l.outcome_at, l.epoch, l.tag LIMIT 1"
 )
 """A fix pull request of an obligation: another link of the same task whose merge (`outcome_at`) came after the Review 2
-defect was first seen (`Obligation.defect_at`; module docstring, "State"), whenever it was opened. A merged link that
-waits for its review facts (`_UNREAD`) is none yet: the hub may have booked it from the conflict watch, at its own time
-of the read, which says nothing of when GitHub merged it (`agent_hub.tasks.completion.settle_watched`); its device's
-report brings GitHub's time with the facts."""
+defect was first seen (`Obligation.defect_at`; module docstring, "State"), whenever it was opened. A merged link whose
+time may be the hub's time of a read of the conflict watch, which says nothing of when GitHub merged it
+(`agent_hub.tasks.completion.settle_watched`), is none: one that waits for its review facts (`_UNREAD`; its device's
+report brings GitHub's time with the facts) and one no device reports (`HUB_OUTCOME`)."""
 _CORE_FIX = (
     "SELECT p.number FROM hub.core_pull p JOIN hub.core_pull o ON o.repo_id = p.repo_id AND o.number = %s"
     " WHERE p.repo_id = %s AND p.number <> o.number AND p.state = 'merged' AND p.base = o.base AND p.merged_at > %s"

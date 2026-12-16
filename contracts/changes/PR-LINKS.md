@@ -13,6 +13,7 @@ view read every link of a workgroup to filter out the links of each task.
   - `outcome`: `merged` or `closed` as the device that registered the link reported it (`POST /v1/device/pr-outcomes`);
     null while the pull request is open or nothing was reported, and for a person's link (no device reports it);
   - `outcome_at`: GitHub's time of the outcome; null exactly when `outcome` is null.
+  - A merge the hub booked from the conflict watch before the device reported it (ADR-608, HOT-53) carries the hub's time of the read as `outcome_at` until the device's report brings GitHub's time.
     The same two fields are in every other form of a link: `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`,
     `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`, the `link` of `POST /v1/workgroups/{wg}/pr-links` and of
     `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`.
