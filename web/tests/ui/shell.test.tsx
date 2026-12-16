@@ -277,6 +277,18 @@ describe('layout', () => {
         ) as TaskRow,
       ]),
     );
+    // every showing and its end, whoever shows (the shell or the page)
+    const original = harness.app.show.bind(harness.app);
+    const showings: { org: string; ended: boolean }[] = [];
+    vi.spyOn(harness.app, 'show').mockImplementation((shownOrg: string) => {
+      const entry = { org: shownOrg, ended: false };
+      showings.push(entry);
+      const end = original(shownOrg);
+      return () => {
+        entry.ended = true;
+        end();
+      };
+    });
     await act(async () => harness.router.navigate(`/o/${org}/t/${task}?tab=chat#end`));
     await waitFor(() => expect(harness.router.state.location.pathname).toBe('/orchestrator'));
     expect(harness.router.state.location.search).toBe('?tab=chat');
@@ -289,6 +301,13 @@ describe('layout', () => {
     const streams = harness.live.mock.calls.map(([wiring]) => (wiring as { org: string }).org);
     expect(streams).toEqual([org, other, org]);
     expect(harness.app.shownOrg).toBe(org);
+    // the shell's own showing did not end on the way: the hand-over never waits for the page's lazily loaded code
+    expect(showings[0]).toEqual({ org, ended: false });
+    // leaving the page ends every showing, and the selected org's channel runs again
+    await act(async () => harness.router.navigate('/settings'));
+    await waitFor(() => expect(harness.app.shownOrg).toBeNull());
+    expect(showings.every((entry) => entry.ended)).toBe(true);
+    await waitFor(() => expect(harness.live.mock.calls.at(-1)![0]).toMatchObject({ org: other }));
   });
 
   it('makes the private org active for its other tasks and for a task that cannot be read', async () => {

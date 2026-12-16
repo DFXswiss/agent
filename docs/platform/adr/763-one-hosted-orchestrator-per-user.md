@@ -99,7 +99,7 @@ The owner's words: "wenn ich zum orchestrator wechsle, auf agent.dfx.swiss dann 
 - The parts of the task page (the authors of the chat, its attachments, the links of a browser session, the key links of its texts) work in the task's org (`ui/task-org.ts`), not in the selected one and not in an org of the address.
 - An old link `/o/<private org>/t/<task>` to the orchestrator's task, known by its built-in profile `orchestrator`, is redirected to `/orchestrator` with its search and fragment and never makes the private org active.
 - While the row of a task of the private org is still loading, the shell runs that org's channel without making it active, so leaving the page for such a task never starts the selected org's stream in between.
-- The redirect of an old link hands that showing to the orchestrator page (`HostedState`), which keeps it from its first render on, so the way to the page starts no stream of the selected org either.
+- The redirect of an old link names that org in its navigation state (`HostedState`): the shell keeps showing it while `/orchestrator` names it, and the page shows it too once its code is loaded, so the way to the page starts no stream of the selected org either.
 - A link of the page to another task, or to another page of an organization (a session, the full list of pull requests), is an explicit click into that organization: it opens at its normal address and makes that organization the selected one, since a page of an organization works with that organization's rights, keys and live channel.
 
 ### 4. Users who already have several (the owner decides; none on production, §2a)
