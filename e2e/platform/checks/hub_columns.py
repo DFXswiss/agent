@@ -234,7 +234,7 @@ notification: notifications | id:uuid recipient_id:uuid kind:code org_id:uuid wg
 operation: operations | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid device_id:uuid actor_id:uuid
   type:code state:code error_code:code retryable:flag dedupe_epoch:number dedupe_tag:code duplicate_of:uuid
   attempt:number params_event_id:uuid result_event_id:uuid created_at:time decided_at:time started_at:time
-  finished_at:time github_identity:uuid triggered_by:uuid executor_id:uuid
+  finished_at:time github_identity:uuid triggered_by:uuid executor_id:uuid boot_key:bytes boot_sig:bytes
 operation_transition: operations | operation_id:uuid seq:number state:code error_code:code at:time by_id:uuid
 org: logs | id:uuid@ids private:flag platform_access:flag default_wg:uuid created_by:uuid created_at:time
   log_head_seq:number log_head_hash:code rotation_pending:json platform_access_grant:flag

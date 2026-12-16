@@ -1,5 +1,7 @@
-"""E-87 / ADR-1191 for the six routes of the operation protocol (ADR-538 section 4b; `agent_hub.central.transfers`):
-every single request holds the bound of 100 ms at a volume like production's.
+"""E-87 / ADR-1191 for the six routes of the operation protocol (ADR-538 section 4b; `agent_hub.central.transfers`) and
+the registration of a hand-over (`POST /v1/device/operations` with `handover`, which reads the operation's newest route
+and the executors that may take it, `agent_hub.central.store.route_operation`): every single request holds the bound
+of 100 ms at a volume like production's.
 
 The scene is the real one of `test_central_transfers.Scene`: certified platform devices, a root-signed central
 certificate and a live executor, so the route and the registration run `store.candidates` and `store.route_operation`
@@ -54,7 +56,8 @@ MEMBERSHIP_ENTRIES = 100_000
 ORGS = 1_000
 RUNS = 100
 BOUND_S = 0.100
-PATHS = frozenset({ROUTE, CHECKS, ANSWER, PEEK, TAKE, REDELIVER})
+REGISTER = "/v1/device/operations"
+PATHS = frozenset({ROUTE, CHECKS, ANSWER, PEEK, TAKE, REDELIVER, REGISTER})
 V7 = (
     "(substr(md5(random()::text), 1, 12) || '7' || substr(md5(random()::text), 1, 3) || '8'"
     " || substr(md5(random()::text), 1, 15))::uuid"
@@ -198,7 +201,8 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
         assert scene.answer(operation, "check", **scene.sealed()).status_code == 200
         scene.peek(scene.device, operation, "check")
         scene.take(scene.device, operation, "check")
-        assert scene.register(session, operation)["executor_id"] == scene.executor.id
+        assert scene.register(session, operation)["executor_id"] == scene.executor.id  # the hand-over
+        assert scene.register(session, new_id())["error_code"] == store.LOST  # a hand-over without a route
         assert scene.answer(operation, "result", **scene.sealed()).status_code == 200
         scene.peek(scene.device, operation, "result")
         scene.take(scene.device, operation, "result")

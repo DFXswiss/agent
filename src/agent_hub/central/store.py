@@ -42,23 +42,33 @@ The flag of the desired state (`agent_hub.central.device_state`) names the funct
 an organization are the recorded exception of ADR-538 section 6 until open decision D-538-1: for them no function is
 central and nothing is routed. Without a valid central executor that announced a feature nothing changes for anybody.
 
-**Routing of an operation** (`route_operation`, called by the registration for an accepted operation): a type that
-needs a credential (`github.*`, `mail.find`, `dfx.debug`, ADR-538 section 4; `web.request`, ADR-904 stage S1b;
-`mail.draft`, `mail.send`, `mail.label`, ADR-904 stage S2a; `telegram.find`, `telegram.send`, ADR-904 stage S2b) of a
-session on a platform device whose runner announced `central.handover` (it hands such operations over instead of
-executing them) goes to the online valid central executor with the smallest ID that announced `central.operations` and
-serves the session's workgroup (an active member of the organization assigned to the workgroup - it reads the
-parameters with the workgroup key, which it holds as every platform device that joined the organization, ADR-471)
-and whose runner meets the minimum runner version (KONZEPT E-89, `agent_hub.device.runner_version`).
-Without one the session's device executes it as before; an older runner never announces `central.handover`, so its
-operations stay with it. For `web.request`, `telegram.find` and `telegram.send` the hub then refuses that device the
-vault item (`vault.store.session`, rule E-62), so the operation fails with the reason and nothing is read or sent;
-the same holds for the mailbox of a writing mail operation (`mailboxes.store.use`).
+**The executors of an operation** (`candidates`, the rule of P1): for a type that needs a credential (`github.*`,
+`mail.find`, `dfx.debug`, ADR-538 section 4; `web.request`, ADR-904 stage S1b; `mail.draft`, `mail.send`,
+`mail.label`, ADR-904 stage S2a; `telegram.find`, `telegram.send`, ADR-904 stage S2b) of a session on a platform device
+whose runner announced `central.handover` (it hands such operations over instead of executing them), the online valid
+central executors that announced `central.operations` and serve the session's workgroup (an active member of the
+organization assigned to the workgroup - it reads the parameters with the workgroup key, which it holds as every
+platform device that joined the organization, ADR-471) and whose runner meets the minimum runner version (KONZEPT
+E-89, `agent_hub.device.runner_version`), by ID. The route of a pre-check names the first of them
+(`agent_hub.central.transfers.route`, `POST /v1/device/central-checks/route`).
+
+**Routing of an operation** (`route_operation`, called by the registration for an accepted operation, ADR-538 section
+4b point 1, `limits.api` 6): only a registration that names a hand-over (`handover: true` with `boot_key` and
+`boot_sig`, `Handover`) goes to a central executor, and only from a device whose runner announced `central.handover`,
+to the executor the operation's newest route names for that device while that executor still serves the session under
+the same certification (`agent_hub.central.transfers.named`) - the executor that answered the pre-check, so the
+registration and the route never disagree. Otherwise such a registration is `rejected` with `LOST` (`HandoverLost`):
+nothing ran, and a new attempt starts with a new route. A registration without a hand-over stays with the session's
+device, also from a runner that announced `central.handover`; an older runner never sends one. For `web.request`,
+`telegram.find` and `telegram.send` of a session on a platform device the hub refuses the session's device the vault
+item (`vault.store.session`, rule E-62), so such an operation that device executes itself fails with the reason and
+nothing is read or sent; the same holds for the mailbox of a writing mail operation (`mailboxes.store.use`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -95,6 +105,10 @@ FEATURES = {
 HANDOVER = "central.handover"
 """Announced by a runner that hands the credential operations of its sessions to the central executor the
 registration names (`executor_id`) instead of executing them (ADR-538 step P4)."""
+LOST = "params_lost"
+"""The code of a registration whose hand-over the hub cannot route (`route_operation`): the executor that kept the
+parameters of the pre-check no longer serves the session, so nothing ran and a new attempt starts with a new route
+(ADR-538 section 4b point 2)."""
 CREDENTIAL_TYPES = frozenset(
     {"mail.find", "mail.draft", "mail.send", "mail.label", "dfx.debug", "web.request", "telegram.find", "telegram.send"}
 )
@@ -310,26 +324,52 @@ def valid_certificates(connection: Connection, root_key: bytes) -> list[dict[str
 # -- routing of operations ------------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Handover:
+    """The hand-over a registration names (`handover: true`, ADR-538 section 4b point 1): its operation and session,
+    whose newest route of the pre-check names the executor."""
+
+    operation: UUID
+    session: UUID
+
+
+class HandoverLost(Exception):
+    """The registration's hand-over cannot be routed: it is `rejected` with `LOST` (module docstring)."""
+
+
 def route_operation(
     connection: Connection,
     *,
     device: UUID,
     wg_id: UUID,
     operation_type: str,
+    handover: Handover | None,
     root_key: bytes,
     now: datetime,
     online_seconds: int,
 ) -> UUID | None:
     """The central executor an accepted operation of a session on `device` goes to, None when the session's device
-    executes it (module docstring)."""
-    if not needs_credential(operation_type) or not is_platform_device(connection, device):
+    executes it: only a registration with a hand-over, from a device that announced `central.handover`, to the
+    executor its newest route names for `device` while that executor still serves the session; `HandoverLost` for a
+    hand-over the hub cannot route (module docstring, "Routing of an operation")."""
+    if handover is None:
         return None
     if not _announced(connection, [device], HANDOVER):
-        return None
-    found = candidates(
-        connection, device=device, wg_id=wg_id, root_key=root_key, now=now, online_seconds=online_seconds
+        raise HandoverLost
+    from agent_hub.central import transfers  # noqa: PLC0415 - the operation protocol imports this module
+
+    found = transfers.named(
+        connection,
+        device,
+        operation=handover.operation,
+        session=handover.session,
+        operation_type=operation_type,
+        wg_id=wg_id,
+        presence=transfers.Presence(root_key=root_key, now=now, online_seconds=online_seconds),
     )
-    return found[0] if found else None
+    if found is None:
+        raise HandoverLost
+    return found
 
 
 def candidates(
@@ -337,9 +377,9 @@ def candidates(
 ) -> list[UUID]:
     """The central executors that may take an operation of a session of `wg_id` on `device`, by ID (module docstring,
     "Routing of an operation"): online valid central executors that announced `central.operations`, other than
-    `device`, that serve the workgroup and meet the minimum runner version. The routing of a registration takes the
-    first (`route_operation`), and so does the route of a pre-check (`agent_hub.central.transfers.route`), which also
-    keeps a route it named while its executor is still among them."""
+    `device`, that serve the workgroup and meet the minimum runner version. The route of a pre-check takes the first
+    (`agent_hub.central.transfers.route`) and keeps a route it named while its executor is still among them; the
+    routing of a registration takes the executor of that route while it is (`route_operation`)."""
     serving_now = [found for found in serving(connection, root_key, OPERATIONS) if found != device]
     present = online(connection, serving_now, now=now, online_seconds=online_seconds)
     if not present:

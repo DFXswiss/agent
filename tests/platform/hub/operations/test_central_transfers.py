@@ -6,7 +6,8 @@ The scene is real, as `tests/platform/hub/central/test_central.py` builds it: th
 device that joined the scene's organization and workgroup through the membership log and announced `central.handover`;
 the central executor is another such device with a root-signed central certificate, the feature `central.operations`
 and a live connection. Nothing of the routing is replaced: an executor is lost by going offline or by its
-decertification, and the registration routes through `agent_hub.central.store.route_operation` itself.
+decertification, and the registration routes through `agent_hub.central.store.route_operation` itself, with the
+hand-over of the session's device (`handover`, the boot key and its `handover-boot` signature, `Scene.handover`).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.device.features import record_features
 from agent_hub.errors import HubError
 from agent_hub.stream.publish import MemoryPublisher
+from agent_runner.central.handover import sign_boot
 from tests.platform.hub.conftest import root_private_key
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -120,9 +122,21 @@ class Scene:
         statuses = self.ops.outbox.statuses(outbox_item(seq, "operation_transition", body), device=self.device)
         assert [status for _seq, status, _error in statuses] == ["ok"], statuses
 
-    def register(self, session: str, operation: str, op_type: str = "github.commit") -> Json:
+    def handover(self, session: str, operation: str, device: Actor | None = None) -> Json:
+        """The hand-over of a registration (ADR-538 section 4b point 1): a fresh boot key and the signature of the
+        session's device over it (`agent_runner.central.handover.sign_boot`, label `handover-boot`)."""
+        boot_key = b64u(32)
+        signer = (device or self.device).identity.sig
+        boot_sig = sign_boot(signer, boot_key=boot_key, operation_id=operation, session_id=session)
+        return {"handover": True, "boot_key": boot_key, "boot_sig": boot_sig}
+
+    def registration(self, session: str, operation: str, op_type: str = "github.commit", *, handed: bool = True) -> Json:
+        """The body of the registration of the session's device, with the hand-over unless `handed` is False."""
         body = self.ops.request(session, op_type, operation=operation, dedupe=f"handed-{operation}", device=self.device)
-        response = self.ops.register(body, self.device)
+        return {**body, **(self.handover(session, operation) if handed else {})}
+
+    def register(self, session: str, operation: str, op_type: str = "github.commit", *, handed: bool = True) -> Json:
+        response = self.ops.register(self.registration(session, operation, op_type, handed=handed), self.device)
         assert response.status_code == 200, response.text
         return dict(response.json())
 
@@ -592,10 +606,10 @@ def test_a_lost_executor_loses_an_open_result(scene: Scene) -> None:
 
 def test_an_operation_that_was_not_handed_over_has_no_transfers(scene: Scene, ops: Ops) -> None:
     session = scene.session()
-    # routed at its registration (`store.route_operation`), but without a route of the protocol
-    body = ops.request(session, "github.commit", dedupe="not-handed", device=scene.device)
-    assert ops.register(body, scene.device).json()["executor_id"] == scene.executor.id
-    operation = body["operation_id"]
+    # a route of the protocol, but a registration without the hand-over: the session's device executes it
+    operation = new_id()
+    scene.route(operation, session)
+    assert "executor_id" not in scene.register(session, operation, handed=False)
     assert scene.answer(operation, "result", **scene.sealed()).status_code == 404
     assert scene.post(scene.device, PEEK, {"operation_id": operation, "kind": "result"}).status_code == 404
     assert scene.redeliver(scene.device, operation).status_code == 404

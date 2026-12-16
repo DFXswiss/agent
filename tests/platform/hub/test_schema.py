@@ -948,6 +948,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("handed_object", U),
         ("handed_mib", INT),
         ("executor_id", U),  # ADR-538 step P1, migration 20261210111730_central_executor
+        ("boot_key", B),  # ADR-538 section 4b point 1, migration 20261216063512_operation_handover
+        ("boot_sig", B),
     ],
     # ADR-631 section 8, migration 0105_handed_runs: CI checks handed to a device with room
     "ci_handover": [
