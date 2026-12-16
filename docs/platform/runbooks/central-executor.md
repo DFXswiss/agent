@@ -37,7 +37,11 @@ announced a central function.
   ([runner-installation.md §1](runner-installation.md#1-prerequisites)): macOS, Lima, the work image for the login VMs,
   Claude Code at the golden's pin and the `login` extra with Chromium - on this host these are **not** a legacy path:
   the login programs belong to the central executor (ADR-538 §2).
-  This runbook does not state that the hub host meets them; which operating system the hub host runs is open for the owner.
+  This runbook does not state that the hub host meets them.
+  The hub host is a Lima VM (`vmType: vz`, aarch64, a Linux guest from Lima's `docker-rootful` template with Docker rootful, 8 CPU, 16 GiB) on a Mac Studio M3 Ultra running macOS, with Lima 2.3.0 on the Mac that runs it (the operator's infrastructure records).
+  The operator measures the exact releases with `cat /etc/os-release` inside the hub host and `sw_vers` on the Mac that runs it.
+  The login VMs (ADR-100) this runbook expects on the hub host need nested virtualization, because the hub host is itself a vz VM: Apple's Virtualization framework and Lima support it only on M3 or later with macOS 15 or later, with the hub host's VM started with `nestedVirtualization: true` and QEMU in the guest using `-cpu host`.
+  The operator checks whether that holds; otherwise the login VMs run on the Mac that runs the hub host.
   The host is the hub host: whoever controls it reaches every credential of the platform and the hub as well (ADR-538 §8, "Compromised central executor" and "Compromised hub host").
   The central executor runs there as a process of its own under an account of its own, shares no key with the hub, and its keys never enter the hub's process (ADR-538 §1).
 - The platform root key is at hand for two steps: the certification and the central certificate

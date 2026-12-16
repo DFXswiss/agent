@@ -100,8 +100,9 @@ ADR-538 moves `dfx.debug` to the central executor (P4), which runs on the hub ho
 ### 4. What the owner does by hand
 
 1. Check the central executor's host, the hub host since 2026-12-16 (D-538-2): it must be always on, with a free USB port and an OpenSSH of 10.1 or newer.
-   This decision does not state which operating system the hub host runs; that is open for the owner.
-   The commands of steps 5 to 8 are an example for a Linux host on x86_64 (the path of `libykcs11` and the packages differ on another system).
+   The hub host is a Lima VM (`vmType: vz`, aarch64, a Linux guest from Lima's `docker-rootful` template with Docker rootful, 8 CPU, 16 GiB) on a Mac Studio M3 Ultra running macOS, with Lima 2.3.0 on the Mac that runs it (the operator's infrastructure records).
+   The operator measures the exact releases with `cat /etc/os-release` inside the hub host and `sw_vers` on that Mac ([central-executor.md](../runbooks/central-executor.md)).
+   The commands of steps 5 to 8 are an example for a Linux host on x86_64 (the path of `libykcs11` and the packages differ on another system, also on the aarch64 guest of the hub host).
 2. Buy two YubiKey 5 series keys with firmware 5.7.0 or newer (`ykman info` shows the firmware), one for the host and one as the offline spare.
 3. On an offline machine, for each key, set a random PIN, PUK and management key (`ykman piv access change-pin`, `change-puk`, `change-management-key --generate --protect`).
    Then generate the slot 9a key on the key with `ykman piv keys generate --algorithm ED25519 --pin-policy ONCE --touch-policy NEVER 9a 9a.pub.pem` and give it a certificate with `ykman piv certificates generate --subject "CN=DFX agent platform dfx.debug" 9a 9a.pub.pem`.
