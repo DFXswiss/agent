@@ -15,6 +15,14 @@ from agent_hub.db.migration_files import MigrationFile
 from tests.platform.hub.conftest import HubDatabase
 
 QUANTIFIED = ("20261214092727_device_vm_class", "20261214122510_unheld_cost_hour")
+OTHER_BRACES = {
+    # a route named in a comment (#1148, #1303), and a quantifier the old way read as a positional placeholder (#1321)
+    "20261215092422_urgency_figure": "`GET /v1/tasks/{task}`",
+    "20261215135002_event_contents_cleanup": "`GET /v1/scopes/{scope_id}/removed-events`",
+    "20261215193222_minted_handover": "'^[0-9a-f]{64}$'",
+}
+"""Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
+REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)
 
 
 def _file(text: str) -> MigrationFile:
@@ -29,6 +37,10 @@ def test_every_migration_composes_and_keeps_the_quantifier(hub_db: HubDatabase) 
             assert "{0,15}" in text, stem
             assert "{writer}" not in text, stem
             assert "{database}" not in text, stem
+        for stem, kept in OTHER_BRACES.items():
+            text = compose(migrations[stem], hub_db.name, hub_db.writer_role).as_string(owner)
+            assert kept in text, stem
+            assert "{writer}" not in text, stem
 
 
 def test_the_text_is_the_same_as_before_for_every_text_the_old_way_accepted(hub_db: HubDatabase) -> None:
@@ -40,7 +52,7 @@ def test_the_text_is_the_same_as_before_for_every_text_the_old_way_accepted(hub_
                     database=sql.Identifier(hub_db.name), writer=sql.Identifier(hub_db.writer_role)
                 )
             except (KeyError, ValueError, IndexError):
-                assert item.stem in QUANTIFIED
+                assert item.stem in REFUSED_THE_OLD_WAY
                 continue
             accepted += 1
             assert compose(item, hub_db.name, hub_db.writer_role).as_string(owner) == before.as_string(owner), item.stem
