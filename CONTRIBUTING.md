@@ -333,6 +333,8 @@ Owner rule of 2026-12-14 ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-11
   Being listed there is no exemption.
 - A call over the bound is a bug, fixed in a pull request of its own with the figures before and after, never behind a feature switch.
 - Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
+- The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and the pull request that repairs it (ADR-1191 section 7).
+  `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry there.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
