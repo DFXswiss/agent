@@ -1545,7 +1545,7 @@ def read(
         return Inputs(rows)
     span = query.span
     files = [history.operator_rows(connection, org, span) for org in orgs]
-    records = history.own_rows(connection, user, span)
+    records = history.own_rows(connection, user, span, families=programs)
     if usable:
         records += history.shared_rows(connection, [shared.id for shared in usable], span)
     return Inputs(rows, records, files)

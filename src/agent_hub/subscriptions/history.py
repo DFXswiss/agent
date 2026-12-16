@@ -22,7 +22,8 @@ sample stored before holds `usable` there. Its figure is 0 % free under both sta
   own subscription login of that family (the second agent program, kept in `subscription_quota`): its reading and
   its states by the rule of a further subscription with the limit of the family's own key (`own:<family>:<owner>`),
   under that record's ID - never mixed into a sample of the first program's records. The summary reads it as the
-  course of that row (`own_rows`, `RECORD_BEFORE` with `SAMPLED_KINDS`).
+  course of that row (`own_rows` with `families`, `OWN_BEFORE_FAMILIES`: the first program's records from the
+  partial index `credential_owner_subscription`, the families' logins from `credential_owner_primary`).
 - `record_operator(connection, device, snapshot, at)`: after an `operator_quota` item whose snapshot the hub keeps
   (`agent_hub.models.outbox`; an older snapshot changes no sample) the sample of every token file of the snapshot: its
   snapshot entry with its windows, at its `fetched_at` (the snapshot's `at` for a file never read).
@@ -142,18 +143,30 @@ PRUNE_OPERATOR = (
 )
 """The same per device and token file: the newest stays while the device's current snapshot lists the file."""
 RECORD_BEFORE = (
-    "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM hub.credential c CROSS JOIN LATERAL ("
+    "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM ({records}) c CROSS JOIN LATERAL ("
     "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = c.id"
-    " AND s.bucket <= %(since)s AND s.at < %(since)s ORDER BY s.bucket DESC LIMIT 1) b"
-    " WHERE {which} AND c.kind = ANY(%(kinds)s) ORDER BY c.id"
+    " AND s.bucket <= %(since)s AND s.at < %(since)s ORDER BY s.bucket DESC LIMIT 1) b ORDER BY c.id"
 )
-"""Per record (`which`, as `RECORD_SAMPLES`) of a kind with samples (`SAMPLED_KINDS`) its newest sample before the span
-(through the primary key, one row each)."""
-SAMPLED_KINDS = [SUBSCRIPTION, *FAMILY_KINDS.values()]
-"""The kinds of the records whose readings have samples: the first program's subscriptions and the owner's own
-subscription login of each further program's family (`record_family_reading`)."""
-OWN_BEFORE = RECORD_BEFORE.replace("{which}", "c.owner_id = %(user)s")
-SHARED_BEFORE = RECORD_BEFORE.replace("{which}", "c.id = ANY(%(ids)s::uuid[])")
+"""Per record of `records` its newest sample before the span (through the primary key, one row each)."""
+FIRST_RECORDS = "SELECT r.id FROM hub.credential r WHERE {which} AND r.kind = 'claude_subscription'"
+"""The first program's subscription records (`which`, as `RECORD_SAMPLES`): with the literal kind, so the owner's
+records come from the partial index `credential_owner_subscription`."""
+FAMILY_LOGINS = (
+    "SELECT r.id FROM hub.credential r WHERE r.owner_id = %(user)s AND r.kind = ANY(%(kinds)s) AND r.is_primary"
+)
+"""The owner's own subscription logins of the further programs' families (`FAMILY_KIND_LIST`): one per kind, from the
+partial index `credential_owner_primary`, as `agent_hub.subscriptions.store.FAMILY_RECORDS` reads them."""
+FAMILY_KIND_LIST = list(FAMILY_KINDS.values())
+"""The kinds of the owner's own subscription logins of the further programs' families, whose readings have samples
+beside the first program's (`record_family_reading`)."""
+OWN_BEFORE = RECORD_BEFORE.replace("{records}", FIRST_RECORDS.replace("{which}", "r.owner_id = %(user)s"))
+"""The owner's first program's records only: the course while the switch `multi_agent` is off."""
+OWN_BEFORE_FAMILIES = RECORD_BEFORE.replace(
+    "{records}", FIRST_RECORDS.replace("{which}", "r.owner_id = %(user)s") + f" UNION ALL {FAMILY_LOGINS}"
+)
+"""The same with the owner's own subscription logins of the further programs' families: each branch on its own partial
+index, never a read of the whole table."""
+SHARED_BEFORE = RECORD_BEFORE.replace("{records}", FIRST_RECORDS.replace("{which}", "r.id = ANY(%(ids)s::uuid[])"))
 OPERATOR_BEFORE = (
     f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
     " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
@@ -301,17 +314,20 @@ def _params(query: Query, **more: Any) -> dict[str, Any]:
         "until": query.until,
         "step": query.step,
         "sample": SAMPLE_SECONDS,
-        "kinds": SAMPLED_KINDS,
+        "kinds": FAMILY_KIND_LIST,
         **more,
     }
 
 
-def own_rows(connection: Connection, user: UUID, query: Query) -> list[tuple[Any, ...]]:
+def own_rows(connection: Connection, user: UUID, query: Query, *, families: bool = False) -> list[tuple[Any, ...]]:
     """The rows of the caller's own samples in the span as the database gives them (`(record, at, reading, state,
     fable_state)`, the samples before the span first, then oldest first): the read alone, so a transaction holds no
-    work of turning them into anything (`agent_hub.subscriptions.summary.read`)."""
+    work of turning them into anything (`agent_hub.subscriptions.summary.read`). The samples before the span are those
+    of the first program's records and, with `families` (the switch `multi_agent` on), of the owner's own subscription
+    logins of the further programs' families too (`OWN_BEFORE_FAMILIES`); off, that branch is not read."""
     params = _params(query, user=user)
-    return [row for statement in (OWN_BEFORE, OWN_SAMPLES) for row in connection.execute(statement, params)]
+    before = OWN_BEFORE_FAMILIES if families else OWN_BEFORE
+    return [row for statement in (before, OWN_SAMPLES) for row in connection.execute(statement, params)]
 
 
 def shared_rows(connection: Connection, ids: list[UUID], query: Query) -> list[tuple[Any, ...]]:

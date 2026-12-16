@@ -25,6 +25,7 @@ directly, so the volume is the same on every source; the statements of this chan
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
@@ -47,6 +48,7 @@ from tests.platform.hub.models.test_program_limits_timing import (
     _RECORD,
     BEFORE,
     BOUND,
+    _plan,
     _slowest,
     clone,
     volume,
@@ -184,15 +186,42 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
         f"GET {ATTENTION}": _slowest(lambda: _get(writer, ATTENTION)),
     }
     span = history.checked(course["since"], course["until"], course["step"], keys.hub.clock())
+    user = UUID(writer.id)
     with keys.hub.pool.connection() as connection:
-        assert history.own_rows(connection, UUID(writer.id), span)
-        figures["history.own_rows (24 h span)"] = _slowest(lambda: history.own_rows(connection, UUID(writer.id), span))
+        # the samples before the span: read through the partial indexes of hub.credential, never the whole table
+        params = {**history._params(span), "user": user}
+        statements = {"OWN_BEFORE": history.OWN_BEFORE}
+        if not BEFORE:
+            statements["OWN_BEFORE_FAMILIES"] = history.OWN_BEFORE_FAMILIES
+        for name, statement in statements.items():
+            nodes = _plan(connection, statement, params)
+            print(f"\nPLAN {name}: {json.dumps(_brief(nodes))}")
+            assert [node for node in nodes if _scans_credential(node)] == [], nodes
+        assert history.own_rows(connection, user, span)
+        figures["history.own_rows (24 h span)"] = _slowest(lambda: history.own_rows(connection, user, span))
+        if not BEFORE:
+            figures["history.own_rows (24 h span, with the families)"] = _slowest(
+                lambda: history.own_rows(connection, user, span, families=True)
+            )
     figures.update(_pushes(keys))
     if not BEFORE:  # this change's own statements (module docstring)
         figures.update(_after_only(keys))
     # one line per timed call, each at the start of a line (pytest's progress may stand before the first print)
     print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+def _scans_credential(node: dict[str, Any]) -> bool:
+    """A node that reads the whole table hub.credential."""
+    return node["Node Type"] == "Seq Scan" and node.get("Relation Name") == "credential" and node.get("Schema") == "hub"
+
+
+def _brief(nodes: list[dict[str, Any]]) -> list[str]:
+    """The nodes of a plan as `<type> <relation> <index>`, for the record of the run."""
+    return [
+        " ".join(str(part) for part in (node["Node Type"], node.get("Relation Name"), node.get("Index Name")) if part)
+        for node in nodes
+    ]
 
 
 def _samples(keys: Keys) -> int:
