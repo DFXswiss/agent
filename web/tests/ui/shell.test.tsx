@@ -303,6 +303,13 @@ describe('layout', () => {
     expect(harness.app.shownOrg).toBe(org);
     // the shell's own showing did not end on the way: the hand-over never waits for the page's lazily loaded code
     expect(showings[0]).toEqual({ org, ended: false });
+    // a navigation inside the page without the navigation state (a tab) ends the shell's showing, not the page's: the
+    // private org's channel keeps running and no stream of the selected org starts
+    await act(async () => harness.router.navigate('/orchestrator?tab=terminal', { replace: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(showings[0]!.ended).toBe(true);
+    expect(harness.app.shownOrg).toBe(org);
+    expect(harness.live.mock.calls.map(([wiring]) => (wiring as { org: string }).org)).toEqual([org, other, org]);
     // leaving the page ends every showing, and the selected org's channel runs again
     await act(async () => harness.router.navigate('/settings'));
     await waitFor(() => expect(harness.app.shownOrg).toBeNull());

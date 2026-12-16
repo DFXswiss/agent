@@ -693,6 +693,39 @@ describe('AppSession', () => {
     expect(store.getState().session.liveOrg).toBeNull();
   });
 
+  it('ends only its own showing: two showings of the same org keep its channel until the last one ends', async () => {
+    const order: string[] = [];
+    const live = vi.fn(async (wiring: LiveWiring) => {
+      order.push(`start ${wiring.org}`);
+      return { channel: {} as never, stop: () => void order.push(`stop ${wiring.org}`) };
+    });
+    const context = await setup({ live });
+    const { app } = context;
+    const { prepared } = await onboarded(context);
+    app.activate(prepared.org);
+    await vi.waitFor(() => expect(order).toEqual([`start ${prepared.org}`]));
+    // the shell and the orchestrator page show the private org at once
+    const shell = app.show('private');
+    const page = app.show('private');
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start private'));
+    // the shell's showing ends (a navigation inside the page): the page's showing keeps the channel
+    shell();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(app.shownOrg).toBe('private');
+    expect(order).toEqual([`start ${prepared.org}`, `stop ${prepared.org}`, 'start private']);
+    // a showing of another org that ends returns to the one still shown
+    const other = app.show('other');
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start other'));
+    other();
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start private'));
+    expect(app.shownOrg).toBe('private');
+    // the last showing ends: the active org's channel runs again
+    page();
+    await vi.waitFor(() => expect(order.at(-1)).toBe(`start ${prepared.org}`));
+    expect(app.shownOrg).toBeNull();
+    await app.signOut();
+  });
+
   it("hands the browser profile's sharing to the live channel", async () => {
     const share = { locks: {} as never, channel: () => ({}) as never, lifecycle: null };
     const live = vi.fn(async (_wiring: LiveWiring) => ({ channel: {} as never, stop: () => undefined }));
