@@ -906,7 +906,7 @@ routes, commands and options, tests.
   and every moved task costs a row update with its six history triggers, an audit row (invariant 5) and a frame -
   about 0.5 ms each at a volume like production's: 1,000 tasks took 1,755.8 ms (687.3 ms with one audit append for
   all), above rule E-87's 100 ms; at 100 tasks the median stayed near 60 ms, but a parent with 99 sub-tasks and a
-  board's change to Kanban had requests over 100 ms (hub-call-inventory M8).
+  board's change to Kanban had requests over 100 ms (hub-call-inventory M15).
   For the same reason a board changes its mode to `kanban` or is archived only while its planned sprints hold at most
   50 tasks together (`409 conflict`, `sprint_tasks`: archive some of them first, each an act of its own) - a refusal
   the decision above does not name, which says only that a board does so without an active sprint.
@@ -930,8 +930,8 @@ routes, commands and options, tests.
   The trigger `task_tree_sprint` holds these rules for every writer, the previous hub code included (invariant 6), and
   refuses only a task entering a closed or archived sprint (`task_sprint_closed`), which no writer of this release or
   of the previous one sends; the capacity is the routes' check, never the trigger's.
-- **A reopened task leaves a closed sprint.** The decision above says that completing a sprint leaves no open task in
-  it and that a task's earlier sprints are its history, so a closed sprint holds only completed tasks: a task of a
+- **A reopened task leaves a closed sprint.**
+  The decision above says that completing a sprint leaves no open task in it and that a task's earlier sprints are its history, so a closed sprint holds only completed tasks: a task of a
   closed sprint whose category leaves `completed` - by its status or workflow status in the fields route, by a prompt
   that reopens it, by the previous hub code or any other write - leaves the sprint in the same write, for the backlog;
   a sub-task for the sprint its parent is in while that takes tasks, else the backlog too (the trigger
@@ -2887,7 +2887,7 @@ Each has a recommendation; the packages build by it until the owner decides othe
   (a) 50 tasks per sprint, and a board's change refused while its planned sprints hold more than 50 together
   (`sprint_tasks`), so every act moves at most 50 tasks in one request.
   At 100 (WM-07's first value) the median stayed near 60 ms, but a parent with 99 sub-tasks and a board's change to
-  Kanban had requests over 100 ms (3 and 1 of 1,000, hub-call-inventory M8), so 100 does not hold the rule.
+  Kanban had requests over 100 ms (3 and 1 of 1,000, hub-call-inventory M15), so 100 does not hold the rule.
   (b) A higher capacity with the completion and the moves as jobs: the act closes the sprint and a job moves its tasks
   in batches, so the sprint's open tasks stand in a closed sprint until the job ran, a board's change waits for it,
   and a parent's sub-tasks follow it later.

@@ -914,7 +914,8 @@ whose topic is not the topic of its sprint's board leaves the sprint; and no tas
 The trigger `task_reopen_sprint` (AFTER UPDATE, WHEN the row's status leaves `completed` and it has a sprint; ENABLE
 ALWAYS) takes a task out of a closed sprint once it is reopened, for every writer, so a closed sprint holds only
 completed tasks: it sets the sprint to NULL, and `task_tree_sprint` gives a sub-task its parent's sprint while that
-takes tasks. It runs after the row is written because the triggers `task_status` and `task_workflow_status` decide the
+takes tasks.
+It runs after the row is written because the triggers `task_status` and `task_workflow_status` decide the
 category whatever the write names.
 The capacity of a sprint (50 tasks) is the routes' check under the organization's lock of its sprints, not the
 trigger's, so a write of the previous hub code is never refused (ADR-906 §12 invariant 6).

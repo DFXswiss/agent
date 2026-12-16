@@ -78,7 +78,7 @@ CAPACITY = 50
 """The most tasks one sprint holds (`413 quota_exceeded`, scope `sprint`), sub-tasks counted, and the most tasks one
 act on sprints moves (`settle_board`): every moved task costs a row update with its six history triggers, an audit row
 and a frame, about 0.5 ms at a volume like production's, so an act that moves `CAPACITY` tasks answers within 100 ms
-with room for the slowest requests (rule E-87, ADR-1191; the figures are in `docs/platform/hub-call-inventory.md`, M8:
+with room for the slowest requests (rule E-87, ADR-1191; the figures are in `docs/platform/hub-call-inventory.md`, M15:
 at 100 a parent with 99 sub-tasks and a board's change to Kanban had requests over 100 ms)."""
 LIVE_SPRINTS = 20
 """The most planned and active sprints of one board that are not archived."""
