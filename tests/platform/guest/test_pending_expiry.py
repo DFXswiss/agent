@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from agent_guest import control as control_module
+from agent_guest.apisock import ApiClient
 from agent_guest.config import GuestConfig
 from agent_guest.control import ControlContext, ControlService
 from agent_guest.journal import PENDING_SECONDS
@@ -47,6 +48,61 @@ def test_unanswered_calls_expire_and_answered_ones_are_removed(
     clock.advance(PENDING_SECONDS)
     assert context.journal.prune_pending() == [young]
     assert rows(context) == []
+
+
+OPERATION = {
+    "operation_id": "01a1ee56-5e00-7004-8f1b-340691d99f04",
+    "type": "github.comment",
+    "params": {"body": "hi"},
+    "requested_at": "2026-11-21T10:00:00.000Z",
+}
+CALLS = {
+    "query": {"tool": "list_tasks", "arguments": {}},
+    "workvm": {"tool": "workvm_status", "arguments": {}},
+}
+
+
+@pytest.mark.parametrize("kind", sorted(CALLS))
+def test_an_unanswered_call_ends_with_a_named_error_within_its_own_wait(
+    api_client: ApiClient, context: ControlContext, session: Session, kind: str
+) -> None:
+    """2026-12-16 (bursts of `guest.error pending_expired` an hour after the calls): a read or work VM call that no
+    answer reached within its tool's only wait (`final`) ends at that time limit with `guest.error pending_unanswered`
+    and leaves no row behind; the runner's late answer is refused `not_found`. Red before: the row stayed `waiting`
+    and ended only `PENDING_SECONDS` later as `pending_expired`."""
+    pending_id = api_client.pending_create(SESSION_ID, kind, CALLS[kind])
+    started = time.monotonic()
+    assert api_client.pending_wait(pending_id, SESSION_ID, 0.2, final=True) is None
+    assert 0.2 <= time.monotonic() - started < 5
+    assert rows(context) == []
+    assert errors(context) == [(SESSION_ID, {"code": "pending_unanswered"})]
+    with pytest.raises(StateError, match="not_found"):  # the runner's late answer: refused, logged as late
+        context.pending.answer(pending_id, {"status": "ok", "result": {}})
+    assert context.journal.prune_pending() == []  # nothing left to expire an hour later
+
+
+def test_a_wait_that_is_not_the_last_leaves_the_call_waiting(
+    api_client: ApiClient, context: ControlContext, session: Session
+) -> None:
+    """A wait without `final` (a step of `request_operation`'s longer wait, a monitor's step) leaves the call as it
+    was; and `final` never ends an operation request, whose answer may come after the tool's wait."""
+    query_id = api_client.pending_create(SESSION_ID, "query", CALLS["query"])
+    assert api_client.pending_wait(query_id, SESSION_ID, 0.05) is None
+    operation_id = context.pending.create(SESSION_ID, "operation", OPERATION)
+    assert context.pending.wait(operation_id, 0.05, SESSION_ID, final=True) is None
+    assert sorted(rows(context)) == sorted([(query_id, "waiting"), (operation_id, "waiting")])
+    assert errors(context) == []
+
+
+def test_an_answer_that_arrives_at_the_end_of_the_wait_is_returned_not_ended(
+    context: ControlContext, session: Session
+) -> None:
+    """The end of a final wait reads the row again in its own transaction: an answer stored meanwhile is returned."""
+    pending_id = query(context)
+    answer = {"status": "ok", "result": {"tasks": []}}
+    context.pending.answer(pending_id, answer)
+    assert context.pending.unanswered(pending_id, SESSION_ID) == answer
+    assert errors(context) == []
 
 
 def test_the_control_process_expires_at_start_and_in_its_prune_loop(

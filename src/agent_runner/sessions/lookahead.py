@@ -42,6 +42,9 @@ from agent_runner.sessions import records, sealed
 from agent_runner.sessions.readwatch import watch_for
 
 FAST_KINDS = frozenset({"operation.request", "platform.query", "workvm.call", "hub.relay"})
+ELSEWHERE_KINDS = frozenset({"workvm.call"})
+"""Kinds whose handler answers the call of a session of this runner that runs on another VM with a named error
+(`workvm.journal.ELSEWHERE`): the lane hands them over too, so that answer does not wait for the loop."""
 BARRIER_KINDS = frozenset({"session.state"})
 PAGE_RECORDS = 200
 DISPATCH_MAX_S = 5.0
@@ -130,9 +133,13 @@ class Lookahead:
         try:
             async with asyncio.timeout(DISPATCH_MAX_S), env.read_transaction() as conn:
                 session = await records.get(conn, sid)
-                if session is None or session.vm_id != journal.vm.id:
+                if session is None:
                     return  # the loop logs it
-                watch_for(env).picked(env, session, kind=record.kind, ts=record.ts)
+                if session.vm_id != journal.vm.id:
+                    if record.kind not in ELSEWHERE_KINDS:
+                        return  # the loop logs it
+                else:
+                    watch_for(env).picked(env, session, kind=record.kind, ts=record.ts)
                 await handler(journal, conn, await sealed.opened(conn, record, session))
         except (ValueError, CryptoError):
             self.taken.discard(record.seq)  # the loop skips it with its fact line

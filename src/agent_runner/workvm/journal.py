@@ -4,7 +4,9 @@ section 3; contracts/changes/KOR-29.md).
 The guest journals every call of a work VM tool and of a platform browser tool (`browser_*`, section 13.4) as
 `workvm.call {pending_id, tool, arguments}` and waits for the answer. The handler runs inside the journal page's
 transaction: it resolves the session from the journal of the workgroup VM that carried the record (`journal.session`: a
-session of another VM is ignored, so a guest can only drive the work VM of its own sessions), checks the body against
+session of another VM drives nothing, so a guest can only drive the work VM of its own sessions; its call is answered
+at once with the tool error `unavailable`, `ELSEWHERE`, and the fact line `runner.workvm call_elsewhere` - before, it
+got no answer and its guest's call ended only at its own time limit), checks the body against
 the closed argument rules of the contracts (the guest has already validated them; the runner does not trust it) and
 answers the call in the background with the result of `WorkVms.call` (`Browsers.call` for a browser tool), or with a
 tool error. A pending call is taken once even when its page is read again. Nothing of the call is recorded as a read:
@@ -92,6 +94,11 @@ SLOW = (
 """The tool error `timeout` of a call that has not ended when its guest stops waiting (module docstring)."""
 REFUSED = "The answer of the work VM call could not be delivered to this session. Try again."
 """The tool error `unavailable` that replaces an answer the guest refused (`400 request_invalid`)."""
+ELSEWHERE = (
+    "The platform does not run this session on this VM right now, so the work VM call was not started. Try again in a"
+    " minute."
+)
+"""The tool error `unavailable` of a call whose session does not run on the VM that journaled it (module docstring)."""
 GONE = frozenset({"not_found"})
 """Guest codes of a pending call it no longer knows: it expired, the guest gave up on it (a late answer)."""
 DONE = frozenset({"state_conflict"})
@@ -417,6 +424,23 @@ class Calls:
         task.add_done_callback(self.tasks.discard)
         return task
 
+    def elsewhere(self, env: Any, vm: VmRow, *, pending_id: str, tool: str) -> asyncio.Task[None] | None:
+        """Answer a call of a session that does not run on `vm` with the tool error `unavailable` (`ELSEWHERE`) in the
+        background, once; nothing of the call runs (module docstring)."""
+        if pending_id in self.answered:
+            return None
+        self.answered[pending_id] = None
+        while len(self.answered) > PENDING_MEMORY:
+            del self.answered[next(iter(self.answered))]
+        env.log(f"runner.workvm call_elsewhere vm_id={vm.id} pending_id={pending_id} tool={tool}")
+        answer = _error("unavailable", ELSEWHERE)
+        task = asyncio.ensure_future(
+            self._deliver(env, vm, pending_id, tool=tool, answer=answer, begun=time.monotonic())
+        )
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return task
+
     async def _answer(
         self,
         env: Any,
@@ -586,6 +610,13 @@ def calls_for(context: Any) -> Calls:
 async def workvm_call(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
     session = await journal.session(conn, record)
     if session is None:
+        # a session of another VM (moved) or none of this runner: nothing runs, but the guest's call is answered with
+        # a named error at once instead of waiting until its tool gives up (`ELSEWHERE`)
+        try:
+            pending_id, tool, _ = parse(record.body)
+        except JournalRecordInvalid:
+            return
+        calls_for(journal.env.context).elsewhere(journal.env, journal.vm, pending_id=pending_id, tool=tool)
         return
     pending_id, tool, arguments = parse(record.body)
     refused = await profile_check.tool(conn, session, tool, machine(tool, arguments))

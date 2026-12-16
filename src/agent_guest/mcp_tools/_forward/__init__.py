@@ -11,7 +11,8 @@ A sub-package, so the tool registry (``registry.modules`` lists plain modules on
 * ``NoAnswer`` - the ``timeout`` tool error of a read the runner did not answer in time
 * ``checked_read(call, wait, **identity)`` - a read whose result must name the object asked for (``get_task``)
 * ``forward(call, kind, body) -> pending_id`` - create the pending call (journal record) without waiting
-* ``ask(call, kind, body, wait)`` - create the pending call and wait for the answer (``None``: none in time)
+* ``ask(call, kind, body, wait)`` - create the pending call and wait for the answer (``None``: none in time; the
+  call then ends at once with ``guest.error pending_unanswered``, not an hour later as ``pending_expired``)
 * ``outcome(call, answer, **identity)`` - the checked result of an answer: an error answer is passed on, a result
   that does not match ``mcp/tools/<tool>.output.json`` or names another object than asked for is ``unavailable``
 * ``workvm_tool(name, description)`` - a work VM tool (13-work-vm.md §3, KOR-29): the call becomes the pending kind
@@ -90,13 +91,15 @@ def forward(call: ToolCall, kind: str, body: dict[str, Any]) -> str:
 
 
 def ask(call: ToolCall, kind: str, body: dict[str, Any], wait: float) -> dict[str, Any] | None:
-    return wait_answer(call, forward(call, kind, body), wait)
+    """Its one wait is the last: a call unanswered then ends at once (`final`, `guest.error pending_unanswered`)."""
+    return wait_answer(call, forward(call, kind, body), wait, final=True)
 
 
-def wait_answer(call: ToolCall, pending_id: str, seconds: float) -> dict[str, Any] | None:
-    """The runner's answer to a pending call within `seconds` (at most the control socket's 33 s), else None."""
+def wait_answer(call: ToolCall, pending_id: str, seconds: float, final: bool = False) -> dict[str, Any] | None:
+    """The runner's answer to a pending call within `seconds` (at most the control socket's 33 s), else None; `final`
+    ends a read or work VM call still unanswered then (`agent_guest.state.Pending.unanswered`)."""
     try:
-        return call.control.pending_wait(pending_id, call.session_id, seconds)
+        return call.control.pending_wait(pending_id, call.session_id, seconds, final=final)
     except ApiSockError:
         raise _unreachable() from None
 

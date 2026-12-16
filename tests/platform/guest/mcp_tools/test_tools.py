@@ -447,14 +447,18 @@ class RecordingControl:
 
     def __init__(self) -> None:
         self.waits: list[float] = []
+        self.finals: list[bool] = []
         self.created: list[tuple[str, str, dict[str, Any]]] = []
 
     def pending_create(self, session_id: str, kind: str, body: dict[str, Any]) -> str:
         self.created.append((session_id, kind, body))
         return CHILD_ID
 
-    def pending_wait(self, pending_id: str, session_id: str, timeout: float) -> dict[str, Any] | None:
+    def pending_wait(
+        self, pending_id: str, session_id: str, timeout: float, final: bool = False
+    ) -> dict[str, Any] | None:
         self.waits.append(timeout)
+        self.finals.append(final)
         return None
 
 
@@ -826,7 +830,9 @@ class DeadControl:
 
 
 class DeadWait(RecordingControl):
-    def pending_wait(self, pending_id: str, session_id: str, timeout: float) -> dict[str, Any] | None:
+    def pending_wait(
+        self, pending_id: str, session_id: str, timeout: float, final: bool = False
+    ) -> dict[str, Any] | None:
         raise ApiSockError("unavailable")
 
 

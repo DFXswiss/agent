@@ -975,6 +975,29 @@ def test_handler_ignores_a_session_of_another_vm(monkeypatch: pytest.MonkeyPatch
     assert not hasattr(env.context, journal.ATTRIBUTE)
 
 
+def test_handler_answers_the_call_of_a_session_of_another_vm_with_a_named_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2026-12-16 (bursts of `guest.error pending_expired`): the valid call of a session that does not run on the VM
+    that journaled it is answered at once, once, with `unavailable` (`ELSEWHERE`); nothing of it runs. Red before: no
+    answer at all - the guest's call ended only at its own time limit and its pending row an hour later."""
+    workvms = FakeWorkVms()
+    monkeypatch.setattr(journal, "workvms_for", lambda context: workvms)
+    env = FakeEnv()
+    target = FakeJournal(env, None)
+    entry = record(body("workvm_status", {}))
+
+    async def run() -> None:
+        await journal.workvm_call(target, cast(Any, None), entry)
+        await journal.workvm_call(target, cast(Any, None), entry)  # the loop after the lane: answered once
+        await settle(journal.calls_for(env.context))
+
+    asyncio.run(run())
+    assert workvms.calls == []
+    assert env.answers == [(PENDING, {"status": "error", "error": {"error": "unavailable", "message": journal.ELSEWHERE}})]
+    assert [line.split()[1] for line in env.lines] == ["call_elsewhere"]
+
+
 def test_handler_refuses_an_invalid_body(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(journal, "workvms_for", lambda context: None)
     target = FakeJournal(FakeEnv(), session())
