@@ -232,3 +232,23 @@ Plan a second executor before the first one is the only way.
 - A client may still address a login or a check to a runner device it names itself; the hub only prefers the central
   executor.
   The old path ends with the strip.
+
+## 10. Image builds: the loop at the hub (P4, Q3, part B)
+
+The hub runs the loop of the build rules ([ADR-538 section 4c](../adr/538-a-runner-is-only-hardware.md) points 2 and 3, job `centralbuilds.loop`, `agent_hub.centralbuilds`).
+It reads the head of each rule's branch with its read-only App, keeps every state of a build in `hub.central_build` and orders the central executor's steps and the runner device's build.
+Release order: the hub first, then the runner devices, then the central executor.
+
+Built so far: the hub's loop, its states, the placement, the desired-state fields and the reports.
+Not built yet, part B continues: the executor's steps and its setting of the builds (`central.builds`), the device's build job (`ci.central_build`) and the archive channel kinds `ci_head` and `ci_image`.
+The archive channel and the report `central_channel` come with pull request #1384; until it is merged the hub orders no build, whatever the rules say.
+
+Checks after the hub release, each read-only:
+
+1. The job runs: the hub's log shows no error of `centralbuilds.loop`, and while no rule is in force it reads nothing.
+2. A rule's branch is read: `SELECT head, code, message, at FROM hub.central_build_read WHERE rule_id = '<rule id>' ORDER BY id DESC LIMIT 1` shows the branch's head, or GitHub's code and message (`not_configured` without the hub's read App, `not_found` for a branch the App cannot see or that does not exist).
+3. A build's states: `SELECT state, reason, executor_id, device_id, placements, retries, at FROM hub.central_build WHERE rule_id = '<rule id>' ORDER BY n DESC LIMIT 10`, and the audit rows `central_build.state` with the build's ID.
+4. A build that waits names why by its newest row: `waiting` (no executor that announced `central.builds`, reported its channel and holds the rule's `registry_token` and `github_app` records), `placing` (no runner device of the platform with `ci.central_build` and room for the rule's cores), `error` with `unreachable`, `lost` or `executor_lost`.
+
+Way back of the hub part: a hub release without it; the tables stay and nothing reads them, and the hub orders no build any more.
+No device changes by it, and the channel tags stay on the last image pushed.

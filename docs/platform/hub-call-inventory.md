@@ -23,10 +23,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
+- Routes: 521 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
 - Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
 - Partly measured: 5 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 377 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -421,6 +421,8 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/device-requests/{id}` | browser | plain | not measured |
 | GET | `/v1/device/attachments/{object}/chunks/{index}` | device | plain | open, section 5 |
 | POST | `/v1/device/auto-merge-attempts` | device | plain | not measured |
+| POST | `/v1/device/central-builds/reports` | device | plain | not measured |
+| POST | `/v1/device/central-builds/steps` | device | plain | not measured |
 | POST | `/v1/device/central-checks` | device | plain | not measured |
 | POST | `/v1/device/central-checks/route` | device | plain | not measured |
 | GET | `/v1/device/central-secrets` | device | plain | not measured |

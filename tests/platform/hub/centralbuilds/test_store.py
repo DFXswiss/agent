@@ -1,0 +1,344 @@
+"""U-HUB-centralbuilds (ADR-538 section 4c points 2 and 3): the build loop at the hub with a real PostgreSQL
+(`agent_hub.centralbuilds.store`) - the rules come through the seam of #1397 and the executor's archive channel through
+the seam of #1384 (`agent_hub.centralbuilds.seams`), which the tests drive directly.
+
+The kinds `registry_token` and `github_app` of `hub.central_secret` come with #1397's migration; until it is merged a
+test that needs such a record widens the kind CHECK inside its own transaction, which it rolls back."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.centralbuilds import loop, seams, store
+from agent_hub.errors import HubError
+from agent_hub.scheduler import load
+from agent_hub.scheduler.core import Candidate, Capacity, Load
+from tests.platform.hub.central.test_central import certificate, features, post, root_public
+from tests.platform.hub.central.test_renewals import online
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.orgs.support import Actor
+
+RULE_ID = "01a27e33-0000-7000-8000-0000000000e1"
+TASK_ID = "01a27e33-0000-7000-8000-0000000000e2"
+WG_ID = "01a27e33-0000-7000-8000-0000000000e3"
+HEAD, NEWER = "a" * 40, "b" * 40
+CHANNEL = "https://executor.test:8443"
+RULE = {
+    "task": TASK_ID,
+    "repo": "example-org/api",
+    "branch": "develop",
+    "app": "example-builds",
+    "registry": "registry-1.docker.io",
+    "image": "example-org/api",
+    "tag": "beta",
+    "cpus": 4,
+    "timeout_seconds": 3600,
+    "max_bytes": 8 * 1024**3,
+}
+ONLINE_SECONDS = 90
+
+
+def item(version: int = 1, *, removed: bool = False, rule_id: str = RULE_ID, label: str = "api-beta") -> dict[str, Any]:
+    return {
+        "created_at": "2026-12-16T10:00:00.000Z",
+        "id": rule_id,
+        "label": label,
+        "removed": removed,
+        "rule": None if removed else RULE,
+        "version": version,
+        "sig": "s" * 86,
+    }
+
+
+@pytest.fixture
+def executor(desk: Desk) -> Actor:
+    found: Actor = desk.fleet.platform_device()[0]
+    post(desk, certificate(desk, found))
+    features(desk, found, store.FEATURE)
+    online(desk, found)
+    return found
+
+
+@pytest.fixture
+def runner(desk: Desk) -> Actor:
+    found: Actor = desk.fleet.platform_device()[0]
+    features(desk, found, store.DEVICE_FEATURE)
+    online(desk, found)
+    return found
+
+
+@pytest.fixture
+def wired(monkeypatch: pytest.MonkeyPatch, executor: Actor) -> list[dict[str, Any]]:
+    """The two seams wired: the rules a test puts in the list, and the executor's channel."""
+    rules: list[dict[str, Any]] = [item()]
+    monkeypatch.setattr(seams, "rules", lambda connection: list(rules))
+    monkeypatch.setattr(seams, "channel", lambda connection, device: CHANNEL if str(device) == executor.id else None)
+    return rules
+
+
+@pytest.fixture
+def records(migrated_db: HubDatabase) -> Any:
+    """`records(executor, *kinds)`: a transaction of the database's superuser in which the executor holds the records
+    `kinds` (rolled back at its end, module docstring)."""
+    return lambda executor, *kinds: _records(migrated_db, executor, *kinds)
+
+
+@contextmanager
+def _records(database: HubDatabase, executor: Actor, *kinds: tuple[str, str]) -> Iterator[psycopg.Connection[Any]]:
+    with database.admin(autocommit=False) as connection:
+        connection.execute("ALTER TABLE hub.central_secret DROP CONSTRAINT central_secret_kind_check")
+        for number, (kind, name) in enumerate(kinds):
+            connection.execute(
+                "INSERT INTO hub.central_secret"
+                " (id, version, device_id, kind, name, created_at, sealed, sig, stored_at)"
+                " VALUES (%s, 1, %s, %s, %s, now(), %s, %s, now())",
+                (f"01a27e33-0000-7000-8000-00000000c{number:03d}", executor.id, kind, name, b"x" * 64, b"s" * 64),
+            )
+        try:
+            yield connection
+        finally:
+            connection.rollback()
+
+
+BOTH = (("registry_token", "registry-1.docker.io"), ("github_app", "example-builds"))
+
+
+def _decide(desk: Desk, connection: psycopg.Connection[Any], heads: dict[str, store.Read]) -> store.Changes:
+    return store.decide(connection, root_public(), heads, desk.hub.clock(), ONLINE_SECONDS)
+
+
+def _rows(connection: psycopg.Connection[Any]) -> list[tuple[str, str | None, int]]:
+    found = connection.execute("SELECT state, reason, seq FROM hub.central_build ORDER BY n").fetchall()
+    return [(row[0], row[1], row[2]) for row in found]
+
+
+def test_no_rule_reads_and_orders_nothing(desk: Desk, executor: Actor) -> None:
+    """Before #1397 and #1384 the seams give no rule and no channel: nothing is read, nothing ordered."""
+    with desk.hub.pool.connection() as connection:
+        assert store.to_read(connection) == []
+        assert store.serving(connection, root_public(), desk.hub.clock(), ONLINE_SECONDS) == []
+        assert seams.item(connection, RULE_ID, 1) is None
+        assert seams.channel(connection, UUID(executor.id)) is None
+        assert store.executor_orders(connection, UUID(executor.id)) == []
+
+
+def test_a_head_is_judged_by_the_executor_that_holds_the_records(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    with records(executor, *BOTH) as connection:
+        changes = _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        assert _rows(connection) == [("waiting", None, 1), ("judge", None, 2)]
+        assert changes.rows == 2
+        assert changes.told == {executor.id}
+        [order] = store.executor_orders(connection, UUID(executor.id))
+        assert (order["head"], order["step"], order["attempt"], order["rule"]["label"]) == (
+            HEAD,
+            "judge",
+            0,
+            "api-beta",
+        )
+        # the same head again changes nothing; the read is recorded once
+        assert _decide(desk, connection, {RULE_ID: store.Read(HEAD)}).rows == 0
+        reads = connection.execute("SELECT head, code FROM hub.central_build_read").fetchall()
+        assert [tuple(row) for row in reads] == [(HEAD, None)]
+
+
+def test_without_both_records_no_executor_takes_the_build(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    with records(executor, BOTH[0]) as connection:
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        assert _rows(connection) == [("waiting", None, 1)]
+        assert not store.holds(connection, UUID(executor.id), "registry-1.docker.io", "example-builds")
+
+
+def test_a_failed_read_is_shown_once_until_it_changes(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    with records(executor, *BOTH) as connection:
+        for _ in range(2):
+            _decide(desk, connection, {RULE_ID: store.Read(None, store.NOT_FOUND, "Branch not found")})
+        _decide(desk, connection, {})  # a rule the pass did not read
+        reads = connection.execute("SELECT head, code, message FROM hub.central_build_read").fetchall()
+        assert [tuple(row) for row in reads] == [(None, "not_found", "Branch not found")]
+        assert _rows(connection) == []
+
+
+def test_the_steps_the_placement_and_the_reports(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    room = Capacity(vm_memory_budget_mib=16384, vm_memory_used_mib=0, vm_slots_total=4, vm_slots_free=2)
+    found = [
+        Candidate(device_id=runner.id, online=True, capacity=room),
+        Candidate(device_id=executor.id, online=True, capacity=room),  # no ci.central_build: never placed on
+        Candidate(device_id=runner.id, online=True, capacity=replace(room, vm_memory_budget_mib=4096)),  # no room
+    ]
+    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
+    with records(executor, *BOTH) as connection:
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'idle', now(), now(), now())",
+            (TASK_ID, WG_ID, WG_ID, WG_ID),
+        )
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        [build] = [order["build_id"] for order in store.executor_orders(connection, UUID(executor.id))]
+        now, me = desk.hub.clock(), UUID(executor.id)
+        with pytest.raises(HubError):
+            store.step_report(connection, UUID(runner.id), build, step="judge", outcome="build", reason=None, now=now)
+        assert store.step_report(connection, me, build, step="fetch", outcome="fetched", reason=None, now=now) == {
+            "state": "judge"
+        }
+        assert store.step_report(connection, me, build, step="judge", outcome="build", reason=None, now=now) == {
+            "state": "fetch"
+        }
+        store.step_report(connection, me, build, step="fetch", outcome="fetched", reason=None, now=now)
+        _decide(desk, connection, {})
+        [order] = store.device_orders(connection, UUID(runner.id))
+        assert order == {
+            "build_id": build,
+            "executor": executor.id,
+            "channel": CHANNEL,
+            "task_id": TASK_ID,
+            "cpus": 4,
+            "timeout_seconds": 3600,
+            "max_bytes": 8 * 1024**3,
+            "head": HEAD,
+            "placement": 1,
+            "state": "building",
+        }
+        assert store.device_orders(connection, UUID(executor.id)) == []
+        with pytest.raises(HubError):
+            store.device_report(connection, UUID(executor.id), build, {"outcome": "started"}, now)
+        assert store.device_report(connection, UUID(runner.id), build, {"outcome": "started"}, now) == {
+            "state": "building"
+        }
+        built = {"outcome": "built", "size": 9, "sha256": "c" * 64}
+        assert store.device_report(connection, UUID(runner.id), build, built, now) == {"state": "upload"}
+        [order] = store.executor_orders(connection, me)
+        assert (order["step"], order["device"], order["size"], order["sha256"]) == ("publish", runner.id, 9, "c" * 64)
+        store.step_report(connection, me, build, step="publish", outcome="received", reason=None, now=now)
+        assert store.device_orders(connection, UUID(runner.id)) == []
+        store.step_report(connection, me, build, step="publish", outcome="published", reason=None, now=now)
+        assert _rows(connection)[-1] == ("published", None, 8)
+        ended = connection.execute(
+            "SELECT detail FROM hub.audit WHERE action = 'central_build.state' ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+        assert ended is not None
+        assert ended[0] == {"build_id": build, "label": "api-beta", "state": "published", "reason": None}
+
+
+def test_no_device_with_room_keeps_the_build_placing(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: [])
+    with records(executor, *BOTH) as connection:
+        view = store.RuleView(item())
+        assert store.device_for(connection, view, desk.hub.clock(), ONLINE_SECONDS) is None  # no task
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'idle', now(), now(), now())",
+            (TASK_ID, WG_ID, WG_ID, WG_ID),
+        )
+        assert store.device_for(connection, view, desk.hub.clock(), ONLINE_SECONDS) is None
+
+
+def test_the_device_with_the_lowest_load_is_chosen(
+    desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    second: Actor = desk.fleet.platform_device()[0]
+    features(desk, second, store.DEVICE_FEATURE)
+    room = Capacity(vm_memory_budget_mib=16384, vm_slots_free=1)
+    busy = Load(score=80, measured_at=desk.hub.clock())
+    idle = Load(score=10, measured_at=desk.hub.clock())
+    found = [
+        Candidate(device_id=runner.id, online=True, capacity=room, load=busy),
+        Candidate(device_id=second.id, online=True, capacity=room, load=idle),
+        Candidate(device_id=second.id, online=False, capacity=room),
+        Candidate(device_id=second.id, online=True, capacity=room, below_minimum=True),
+        Candidate(device_id=second.id, online=True, capacity=room, unpaid=True),
+        Candidate(device_id=second.id, online=True, capacity=room, refused=True),
+        Candidate(device_id=second.id, online=True, capacity=replace(room, vm_slots_free=0)),
+    ]
+    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
+    with desk.hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'idle', now(), now(), now())",
+            (TASK_ID, WG_ID, WG_ID, WG_ID),
+        )
+        assert store.device_for(connection, store.RuleView(item()), desk.hub.clock(), ONLINE_SECONDS) == second.id
+        connection.rollback()
+
+
+def test_losses_and_the_removal_of_a_rule(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds: runner.id)
+    with records(executor, *BOTH) as connection:
+        now, me = desk.hub.clock(), UUID(executor.id)
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        [build] = [order["build_id"] for order in store.executor_orders(connection, me)]
+        store.step_report(connection, me, build, step="judge", outcome="build", reason=None, now=now)
+        store.step_report(connection, me, build, step="fetch", outcome="fetched", reason=None, now=now)
+        _decide(desk, connection, {})
+        assert _rows(connection)[-1][0] == "building"
+        # the device goes offline: lost, placed again
+        connection.execute("UPDATE hub.device_presence SET disconnected_at = now() WHERE device_id = %s", (runner.id,))
+        _decide(desk, connection, {})
+        assert [row[:2] for row in _rows(connection)[-2:]] == [("placing", "lost"), ("building", None)]
+        # the executor goes offline: the build ends executor_lost, the next poll judges the same head again
+        connection.execute(
+            "UPDATE hub.device_presence SET last_heartbeat_at = %s WHERE device_id = %s",
+            (now - timedelta(seconds=ONLINE_SECONDS + 1), executor.id),
+        )
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        assert [row[:2] for row in _rows(connection)[-2:]] == [("error", "executor_lost"), ("waiting", None)]
+        # the rule is removed: the waiting build ends, no head is read any more
+        wired[:] = [item(2, removed=True)]
+        assert store.to_read(connection) == []
+        _decide(desk, connection, {RULE_ID: store.Read(NEWER)})
+        assert _rows(connection)[-1][:2] == ("superseded", "rule_removed")
+
+
+def test_a_build_of_a_replaced_version_is_ordered_through_the_seam(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with records(executor, *BOTH) as connection:
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        wired[:] = [item(2)]
+        assert store.executor_orders(connection, UUID(executor.id)) == []  # the seam has no older version yet
+        monkeypatch.setattr(seams, "item", lambda connection, rule_id, version: item(version))
+        [order] = store.executor_orders(connection, UUID(executor.id))
+        assert order["rule"]["version"] == 1
+
+
+def test_the_build_loop_keeps_one_commit_of_one_image_once(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    other = "01a27e33-0000-7000-8000-0000000000e9"
+    wired.append(item(rule_id=other, label="api-stg"))
+    with records(executor, *BOTH) as connection:
+        _decide(desk, connection, {RULE_ID: store.Read(HEAD), other: store.Read(HEAD)})
+        states = sorted(build.state for build in store.newest(connection, [RULE_ID, other]).values())
+        assert states == [loop.JUDGE, loop.WAITING]

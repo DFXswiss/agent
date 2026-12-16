@@ -1342,6 +1342,13 @@ the column, so the migration writes no history row) keep every overwritten value
 - Table: `central_secret`
   - Columns: PK (`id`, `version`, `device_id`), `kind` (`platform_model_key`, `platform_management_key`, `operator_subscription`), `name`, `created_at`, `sealed` bytea, `sig` bytea (64 bytes), `stored_at`; writer grants SELECT, INSERT (hub migration `20261212130514_central_secrets`)
   - Notes: the operator's secrets sealed to the central executors (ADR-538 §5; 04-crypto.md §4.15e): one row per version and recipient, ciphertext only, signed by the root; appended, never changed or deleted (E-66); the newest version of a secret counts (`agent_hub.central.secrets`)
+- Table: `central_build`
+  - Columns: PK (`id`, `seq`), `rule_id`, `version`, `label`, `image`, `head` (40 hex), `state` (`waiting`, `judge`, `fetch`, `placing`, `building`, `upload`, `publish`, `superseded`, `published`, `retagged`, `unchanged`, `failed`, `error`), `reason` NULL, `executor_id` NULL, `device_id` NULL, `placements` (0-4), `retries` (0-5), `size` NULL, `sha256` NULL, `at`, `n` bigserial UNIQUE;
+    index `central_build_rule` (`rule_id`, `n` DESC); writer grants SELECT, INSERT (hub migration `20261216134418_central_builds`)
+  - Notes: the central image builds of the build rules (ADR-538 §4c points 2 and 3): one row per state of a build (one head of one rule), appended, never changed or deleted (E-66); the newest row of a rule is the state of its newest build (`agent_hub.centralbuilds.store.NEWEST`); every row writes the audit row `central_build.state`
+- Table: `central_build_read`
+  - Columns: PK `id` bigserial, `rule_id`, `head` NULL, `code` NULL, `message` NULL (at most 200 characters), `at`; exactly one of `head` and `code`; index `central_build_read_rule` (`rule_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216134418_central_builds`)
+  - Notes: what the hub's read of a rule's branch gave when it differs from the newest row of the rule - the head, or GitHub's code and message (`not_found` for a branch that does not exist, `not_configured` without the hub's read App) - so a rule is shown with GitHub's error once until it changes (ADR-538 §4c point 2, ADR-1316 §4)
 - Table: `relay_key`
   - Columns: PK `id` bigserial, `session_id` → `session`, `device_id`, `boot_key` bytea (32 bytes), `reported_at`; writer grants SELECT, INSERT (hub migration `20261212130513_relay_grants`)
   - Notes: the public boot keys runners reported for their sessions (outbox item `relay_key`, ADR-538 §3a): appended, never changed or deleted (E-66); the newest row of a session counts (`agent_hub.central.relay`)

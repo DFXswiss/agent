@@ -1,0 +1,17 @@
+# ADR-538 P4 (Q3) part B: the central image builds
+
+ADR-538 section 4c points 2 and 3 (pull request #1419, after #1397 and #1384).
+
+## Added
+
+- `POST /v1/device/central-builds/steps` (device:session): `{build_id, step, outcome, reason?}` -> `{state}`, the central executor's report of a step of an image build (`device-central-builds-steps-post.request.json`).
+- `POST /v1/device/central-builds/reports` (device:session): `{build_id, outcome, reason?, size?, sha256?}` -> `{state}`, the runner device's report of a build placed on it (`device-central-builds-reports-post.request.json`).
+- Both answer `device-central-builds-post.response.json`: the build's state after the report.
+- `GET /v1/device/state`: `central.builds` for a central executor that announced `central.builds`, and `central_builds` for a platform device that announced `ci.central_build`; an older runner ignores both.
+- The audit action `central_build.state` (`contracts/audit/central_build.state.json`): every state the hub appends to a build.
+- The hub tables `central_build` and `central_build_read` (migration `20261216134418_central_builds`), appended only.
+
+## Compatibility
+
+- Additive: no field or route changes its meaning, and a runner that announces neither feature sees nothing new.
+- The hub orders no build while no rule is in force (#1397) and no central executor reported its archive channel (#1384).

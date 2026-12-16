@@ -36,7 +36,9 @@ sent to every active device (`api` 2 since step P2: the function `measurement` a
   decertified or whose signature fails, instead of refusing it (the sender may be certified again, ADR-471); it
   refuses only at this head (`agent_runner.central.renewals.behind`);
 - `relay` - for a central executor that announced `central.relay`: the sessions whose grants it issues and serves
-  (`agent_hub.central.relay.listed`, ADR-538 section 3a); absent for every other device.
+  (`agent_hub.central.relay.listed`, ADR-538 section 3a); absent for every other device;
+- `builds` - for a central executor that announced `central.builds`: its running image builds with the step each
+  orders (`agent_hub.centralbuilds.store.executor_orders`, ADR-538 section 4c point 2); absent for every other device.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from datetime import timedelta
 from typing import Any
 
 from agent_hub.central import minted, relay, renewals, store
+from agent_hub.centralbuilds import store as builds
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.platform import log as platform_log
@@ -131,6 +134,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
     if executor and relay.serves(request.connection, request.device_id, root, online):
         section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root, online)}
+    if executor and store._announced(request.connection, [request.device_id], builds.FEATURE):
+        section["builds"] = builds.executor_orders(request.connection, request.device_id)
     return {"central": section}
 
 

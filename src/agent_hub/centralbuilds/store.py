@@ -1,0 +1,434 @@
+"""The build loop at the hub (ADR-538 section 4c points 2 and 3, rule E-88; the states: `agent_hub.centralbuilds.loop`).
+
+The hub keeps every state of a build as one row of `hub.central_build` (appended, never changed or deleted, E-66) and
+decides each next row in one transaction (`decide`, the job `centralbuilds.loop`, `agent_hub.centralbuilds.jobs`):
+
+1. **Losses.** A running build whose executor no longer serves - not online (`agent_hub.central.store.online`, with
+   the minimum runner version), no valid central executor, no longer announcing `central.builds` or without an archive
+   channel - ends `error` with `executor_lost`; a build whose device is not online while it builds or uploads is `lost`
+   and placed again, at most four times per head.
+2. **Heads.** For every rule in force the job read the head of the rule's branch with the hub's read-only App
+   (ADR-1137); what the read gave is recorded in `hub.central_build_read` when it differs from the newest record (a
+   failed read with GitHub's code and message, a branch that does not exist as `not_found`), so the rule is shown with
+   GitHub's error once until it changes. A head becomes a build by the rules of `loop.on_head`.
+3. **Steps.** A waiting build goes to `judge` with the online valid central executor with the smallest device ID that
+   announced `central.builds`, reported its archive channel (`seams.channel`) and holds a `registry_token` record named
+   by the rule's `registry` and a `github_app` record named by its `app` (the newest version of each, sealed to it;
+   metadata only, the hub opens nothing), unless another rule's build of the same image runs on the same head.
+4. **Placement.** A build `placing` goes to the platform runner device with the lowest load that the scheduler offers
+   the workgroup of the rule's fixed task (`agent_hub.scheduler.load.candidates`: active, online, not closed for new
+   work, no central executor, the organization's credit not used up), that announced `ci.central_build`, meets the
+   minimum runner version and has room for the rule's cores (a free VM slot and 2 GiB of the VM memory budget per
+   core). Without one the build waits `placing`.
+
+A waiting or placing build of a rule that was removed ends `superseded` with the reason `rule_removed`; a build that
+runs at the executor or the device runs on, and the executor refuses an order of a removed rule (`rule_stale`).
+
+**Orders.** The executor reads its running builds in `central.builds` of its desired state (`executor_orders`): the
+build, the rule's item of the build's version as the root signed it, the head, the state and the step it orders with
+the attempt (the retries so far), and while a device works on it the device and the placement. The device reads its
+builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task,
+the cores, the time limit, the size limit, the head and the placement - no repository, branch, image or tag.
+
+**Reports** (`step_report`, `device_report`): only from the build's executor (a step) or the build's device; a report
+that does not fit the build's state changes nothing. Every row the hub appends writes the audit row
+`central_build.state` with its state and reason (ADR-063: every successful write leaves its own audit row).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit import recorder
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.central import store as central
+from agent_hub.centralbuilds import loop, seams
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+
+Connection = psycopg.Connection[Any]
+FEATURE = "central.builds"
+"""Announced by a central executor whose setting of the builds is set and whose archive channel is set up."""
+DEVICE_FEATURE = "ci.central_build"
+"""Announced by a runner device that carries out the builds of `central_builds`."""
+MIB_PER_CORE = 2048
+RULE_REMOVED = "rule_removed"
+AUDIT = "central_build.state"
+NOT_FOUND = "not_found"
+COLUMNS = (
+    "id, rule_id, version, label, image, head, state, reason, executor_id, device_id, placements, retries, size, sha256"
+)
+NEWEST = (
+    f"SELECT b.* FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT {COLUMNS} FROM hub.central_build"
+    " WHERE rule_id = r.id ORDER BY n DESC LIMIT 1) AS b"
+)
+"""The newest row of every rule's builds: one build of a rule does not end before the next starts, so it is the state
+of the rule's newest build (`loop.on_head`)."""
+BUILD = f"SELECT {COLUMNS} FROM hub.central_build WHERE id = %s ORDER BY seq DESC LIMIT 1"
+INSERT = (
+    f"INSERT INTO hub.central_build ({COLUMNS}, seq, at)"
+    " SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+    " coalesce(max(seq), 0) + 1, %s FROM hub.central_build WHERE id = %s"
+)
+LAST_READ = "SELECT head, code, message FROM hub.central_build_read WHERE rule_id = %s ORDER BY id DESC LIMIT 1"
+READ_INSERT = "INSERT INTO hub.central_build_read (rule_id, head, code, message, at) VALUES (%s, %s, %s, %s, %s)"
+HOLDS = (
+    "SELECT DISTINCT s.kind, s.name FROM hub.central_secret s"
+    " JOIN (SELECT id, max(version) AS version FROM hub.central_secret GROUP BY id) n"
+    " ON n.id = s.id AND n.version = s.version"
+    " WHERE s.device_id = %s"
+    " AND ((s.kind = 'registry_token' AND s.name = %s) OR (s.kind = 'github_app' AND s.name = %s))"
+)
+TASK_WG = "SELECT wg_id FROM hub.task WHERE id = %s"
+ANNOUNCED = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform' AND %s = ANY(features)"
+
+
+@dataclass(frozen=True)
+class RuleView:
+    """A build rule as the loop reads it from its signed item (`seams.rules`)."""
+
+    item: Mapping[str, Any]
+
+    @property
+    def id(self) -> str:
+        return str(self.item["id"])
+
+    @property
+    def version(self) -> int:
+        return int(self.item["version"])
+
+    @property
+    def label(self) -> str:
+        return str(self.item["label"])
+
+    @property
+    def removed(self) -> bool:
+        return bool(self.item["removed"])
+
+    def field(self, name: str) -> Any:
+        return cast(Mapping[str, Any], self.item["rule"])[name]
+
+    def loop_rule(self) -> loop.Rule:
+        return loop.Rule(self.id, self.version, self.label, str(self.field("image")))
+
+
+@dataclass(frozen=True)
+class Read:
+    """What the read of a rule's branch gave: its head, or GitHub's code and message."""
+
+    head: str | None
+    code: str | None = None
+    message: str | None = None
+
+
+def _build(row: tuple[Any, ...]) -> loop.Build:
+    return loop.Build(
+        id=str(row[0]),
+        rule_id=str(row[1]),
+        version=int(row[2]),
+        label=str(row[3]),
+        image=str(row[4]),
+        head=str(row[5]),
+        state=str(row[6]),
+        reason=row[7],
+        executor=None if row[8] is None else str(row[8]),
+        device=None if row[9] is None else str(row[9]),
+        placements=int(row[10]),
+        retries=int(row[11]),
+        size=None if row[12] is None else int(row[12]),
+        sha256=row[13],
+    )
+
+
+def newest(connection: Connection, rule_ids: Iterable[str]) -> dict[str, loop.Build]:
+    """The newest row of each rule's builds, by rule ID (`NEWEST`)."""
+    rows = connection.execute(NEWEST, (sorted(set(rule_ids)),)).fetchall()
+    return {str(row[1]): _build(row) for row in rows}
+
+
+def build_of(connection: Connection, build_id: str) -> loop.Build | None:
+    row = connection.execute(BUILD, (build_id,)).fetchone()
+    return None if row is None else _build(row)
+
+
+def append(connection: Connection, build: loop.Build, now: datetime, reporter: UUID | None = None) -> None:
+    """One new row of the build (its next `seq`) and its audit row `central_build.state` (module docstring): of the
+    hub for a row the loop decided, of the reporting device for a row its report made."""
+    values = (
+        build.id,
+        build.rule_id,
+        build.version,
+        build.label,
+        build.image,
+        build.head,
+        build.state,
+        build.reason,
+        build.executor,
+        build.device,
+        build.placements,
+        build.retries,
+        build.size,
+        build.sha256,
+    )
+    connection.execute(INSERT, (*values, now, build.id))
+    detail: dict[str, str | int | bool | None] = {
+        "build_id": build.id,
+        "label": build.label,
+        "state": build.state,
+        "reason": build.reason,
+    }
+    kind = "hub" if reporter is None else "device"
+    row = AuditRow(at=now, actor_kind=kind, action=AUDIT, result="ok", device_id=reporter, detail=detail)
+    append_audit(connection, row)
+
+
+def views(connection: Connection) -> dict[str, RuleView]:
+    """Every rule by ID (`seams.rules`, removed ones included)."""
+    return {view.id: view for view in (RuleView(item) for item in seams.rules(connection))}
+
+
+def to_read(connection: Connection) -> list[RuleView]:
+    """The rules in force, whose branch head the job reads."""
+    return [view for view in views(connection).values() if not view.removed]
+
+
+def record_read(connection: Connection, rule_id: str, found: Read, now: datetime) -> bool:
+    """Keep what the read gave when it differs from the newest record of the rule (module docstring)."""
+    last = connection.execute(LAST_READ, (rule_id,)).fetchone()
+    value = (found.head, found.code, found.message)
+    if last is not None and tuple(last) == value:
+        return False
+    connection.execute(READ_INSERT, (rule_id, *value, now))
+    return True
+
+
+def serving(connection: Connection, root_key: bytes, now: datetime, online_seconds: int) -> list[UUID]:
+    """The executors that serve the builds now, by ID (module docstring, point 1)."""
+    valid = central._announced(connection, central.executors(connection, root_key), FEATURE)
+    found = central.online(connection, valid, now=now, online_seconds=online_seconds)
+    return [executor for executor in found if seams.channel(connection, executor) is not None]
+
+
+def holds(connection: Connection, executor: UUID, registry: str, app: str) -> bool:
+    """The executor holds the newest version of the rule's two records (metadata only)."""
+    rows = connection.execute(HOLDS, (executor, registry, app)).fetchall()
+    return {row[0] for row in rows} == {"registry_token", "github_app"}
+
+
+def executor_for(connection: Connection, rule: RuleView, executors: list[UUID]) -> str | None:
+    """The executor of a waiting build (module docstring, point 3)."""
+    registry, app = str(rule.field("registry")), str(rule.field("app"))
+    found = next((executor for executor in sorted(executors) if holds(connection, executor, registry, app)), None)
+    return None if found is None else str(found)
+
+
+def device_for(connection: Connection, rule: RuleView, now: datetime, online_seconds: int) -> str | None:
+    """The device a build is placed on (module docstring, point 4); None while none has room."""
+    from agent_hub.scheduler import load  # noqa: PLC0415 - the scheduler imports the central area
+
+    row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
+    if row is None:
+        return None
+    cores = int(rule.field("cpus"))
+    found = [
+        candidate
+        for candidate in load.candidates(connection, row[0], now, online_seconds)
+        if candidate.online
+        and not candidate.below_minimum
+        and not candidate.unpaid
+        and not candidate.refused
+        and candidate.capacity.vm_slots_free >= 1
+        and candidate.capacity.vm_memory_budget_mib - candidate.capacity.vm_memory_used_mib >= cores * MIB_PER_CORE
+    ]
+    announced = {
+        str(device)
+        for (device,) in connection.execute(
+            ANNOUNCED, ([candidate.device_id for candidate in found], DEVICE_FEATURE)
+        ).fetchall()
+    }
+    eligible = [candidate for candidate in found if candidate.device_id in announced]
+    eligible.sort(key=lambda candidate: (100 if candidate.load is None else candidate.load.score, candidate.device_id))
+    return eligible[0].device_id if eligible else None
+
+
+@dataclass
+class Changes:
+    """What one pass wrote: the rows, and the executors and devices whose orders changed (they are told `reconcile`)."""
+
+    rows: int = 0
+    told: set[str] = field(default_factory=set)
+
+    def add(self, connection: Connection, build: loop.Build, now: datetime) -> loop.Build:
+        append(connection, build, now)
+        self.rows += 1
+        self.told |= {who for who in (build.executor, build.device) if who is not None}
+        return build
+
+
+def _losses(
+    connection: Connection,
+    builds: dict[str, loop.Build],
+    executors: list[UUID],
+    *,
+    now: datetime,
+    online_seconds: int,
+    changes: Changes,
+) -> None:
+    for rule_id, build in sorted(builds.items()):
+        changed = None
+        if build.running and build.executor is not None and UUID(build.executor) not in executors:
+            changed = loop.on_executor_lost(build)
+        elif build.state in loop.ON_DEVICE and build.device is not None:
+            online = central.online(connection, [UUID(build.device)], now=now, online_seconds=online_seconds)
+            changed = None if online else loop.on_device_lost(build)
+        if changed is not None:
+            builds[rule_id] = changes.add(connection, changed, now)
+
+
+def decide(
+    connection: Connection, root_key: bytes, heads: Mapping[str, Read], now: datetime, online_seconds: int
+) -> Changes:
+    """One pass of the loop over what the job read (module docstring)."""
+    changes = Changes()
+    rules = views(connection)
+    builds = newest(connection, rules)
+    executors = serving(connection, root_key, now, online_seconds)
+    _losses(connection, builds, executors, now=now, online_seconds=online_seconds, changes=changes)
+    for rule in sorted(rules.values(), key=lambda view: view.id):
+        found = heads.get(rule.id)
+        if rule.removed or found is None:
+            continue
+        record_read(connection, rule.id, found, now)
+        if found.head is None:
+            continue
+        current = builds.get(rule.id)
+        active = current if current is not None and current.state not in loop.ENDED else None
+        last = current if current is not None and current.state in loop.ENDED else None
+        for row in loop.on_head(rule.loop_rule(), found.head, active, last, str(uuid7())):
+            builds[rule.id] = changes.add(connection, row, now)
+    for rule_id, build in sorted(builds.items()):
+        view = rules.get(rule_id)
+        if build.state not in (loop.WAITING, loop.PLACING):
+            continue
+        if view is None or view.removed:
+            builds[rule_id] = changes.add(connection, loop.ended(build, loop.SUPERSEDED, RULE_REMOVED), now)
+            continue
+        if build.state == loop.WAITING:
+            others = [other for key, other in builds.items() if key != rule_id]
+            started = loop.start(build, executor_for(connection, view, executors), others)
+        else:
+            device = device_for(connection, view, now, online_seconds)
+            started = None if device is None else loop.place(build, device)
+        if started is not None:
+            builds[rule_id] = changes.add(connection, started, now)
+    if not changes.rows:
+        recorder.unchanged()
+    return changes
+
+
+# -- the orders ------------------------------------------------------------------------------------------------------
+
+
+def _item_of(connection: Connection, rule: RuleView | None, build: loop.Build) -> Mapping[str, Any] | None:
+    """The rule's signed item of the build's version: the newest one when it is that version, else `seams.item`."""
+    if rule is not None and rule.version == build.version:
+        return rule.item
+    return seams.item(connection, build.rule_id, build.version)
+
+
+def executor_orders(connection: Connection, executor: UUID) -> list[dict[str, Any]]:
+    """`central.builds` of the executor's desired state (module docstring)."""
+    rules = views(connection)
+    out = []
+    for rule_id, build in sorted(newest(connection, rules).items()):
+        item = _item_of(connection, rules.get(rule_id), build)
+        if not build.running or build.executor != str(executor) or item is None:
+            continue
+        out.append(
+            {
+                "build_id": build.id,
+                "rule": dict(item),
+                "head": build.head,
+                "state": build.state,
+                "step": build.step,
+                "attempt": build.retries,
+                "device": build.device,
+                "placement": build.placements,
+                "size": build.size,
+                "sha256": build.sha256,
+            }
+        )
+    return out
+
+
+def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
+    """`central_builds` of the device's desired state (module docstring)."""
+    rules = views(connection)
+    out = []
+    for rule_id, build in sorted(newest(connection, rules).items()):
+        item = _item_of(connection, rules.get(rule_id), build)
+        if build.state not in loop.ON_DEVICE or build.device != str(device) or item is None or build.executor is None:
+            continue
+        rule = cast(Mapping[str, Any], item["rule"])
+        out.append(
+            {
+                "build_id": build.id,
+                "executor": build.executor,
+                "channel": seams.channel(connection, UUID(build.executor)),
+                "task_id": str(rule["task"]),
+                "cpus": int(rule["cpus"]),
+                "timeout_seconds": int(rule["timeout_seconds"]),
+                "max_bytes": int(rule["max_bytes"]),
+                "head": build.head,
+                "placement": build.placements,
+                "state": build.state,
+            }
+        )
+    return out
+
+
+# -- the reports -----------------------------------------------------------------------------------------------------
+
+
+def _reported(
+    connection: Connection, build: loop.Build, now: datetime, changed: loop.Build | None, reporter: UUID
+) -> dict[str, Any]:
+    if changed is None:
+        recorder.unchanged()
+        return {"state": build.state}
+    append(connection, changed, now, reporter)
+    return {"state": changed.state}
+
+
+def step_report(
+    connection: Connection, executor: UUID, build_id: str, *, step: str, outcome: str, reason: str | None, now: datetime
+) -> dict[str, Any]:
+    """The executor's report of a step (module docstring); `404 not_found` for a build that is not its own."""
+    build = build_of(connection, build_id)
+    if build is None or build.executor != str(executor):
+        raise HubError("not_found")
+    return _reported(connection, build, now, loop.on_step(build, step, outcome, reason), executor)
+
+
+def device_report(
+    connection: Connection, device: UUID, build_id: str, body: Mapping[str, Any], now: datetime
+) -> dict[str, Any]:
+    """The device's report (module docstring); `404 not_found` for a build not placed on it."""
+    build = build_of(connection, build_id)
+    if build is None or build.device != str(device):
+        raise HubError("not_found")
+    changed = loop.on_device(
+        build,
+        str(device),
+        str(body["outcome"]),
+        reason=body.get("reason"),
+        size=body.get("size"),
+        sha256=body.get("sha256"),
+    )
+    return _reported(connection, build, now, changed, device)
