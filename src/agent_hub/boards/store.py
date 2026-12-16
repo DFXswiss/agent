@@ -40,7 +40,16 @@ recommendation). Nothing is deleted: a board and a column are archived, a status
 - **Locks.** Every write of a board, and the remap of a status that goes, takes the organization's lock of its
   configuration first (`CONFIG_LOCK`, the lock of `agent_hub.workflows.store`), then the rows of its board: so a board
   is judged against the workflow of its topic as the last change of either left them, and a status cannot go between
-  the check of a board and its commit. No write of a board touches a task.
+  the check of a board and its commit.
+- **The unit a board counts in** (ADR-906 section 4, work package WM-07): `estimate_unit`, `points`, `time` or `tasks`
+  (the default of a new board and of every board stored before; the computed default board counts in `tasks`). A
+  `PUT` that names none keeps the stored unit.
+- **Sprints** (work package WM-07): only a live board of mode `scrum` has planned or active sprints. A `PUT` that
+  changes a board from `scrum` to `kanban` and an archive are refused while the board has an active sprint (`409
+  conflict`, `sprint_active`), and archive the board's planned sprints with their tasks going to the backlog
+  (`agent_hub.sprints.store.settle_board`) - the only writes of a board that touch a task. They take the organization's
+  lock of its sprints after the configuration lock and before the board's row (place 2c of
+  `agent_hub.workitems.store.LOCK_ORDER`); every other write of a board touches no task.
 """
 
 from __future__ import annotations
@@ -59,6 +68,8 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.sessions.effects import Effects
+from agent_hub.sprints.locks import lock_sprints
 from agent_hub.tasks.fields import STATUSES, topic_known
 
 Connection = psycopg.Connection[Any]
@@ -81,8 +92,11 @@ STATUS_ARCHIVED, WORKFLOW_CHANGE = "status_archived", "workflow_change"
 """`cause` of the audit row `board.remap`."""
 _HEAD = (
     "id, org_id, topic_id, mode, swimlane, position, version, created_by, created_at, updated_by, updated_at,"
-    " archived_at"
+    " archived_at, estimate_unit"
 )
+UNITS = ("points", "time", "tasks")
+"""The units a board counts in (`agent_hub.sprints.store.UNITS`)."""
+DEFAULT_UNIT = "tasks"
 
 
 @dataclass(frozen=True)
@@ -222,15 +236,16 @@ def _mapped(connection: Connection, board: UUID) -> dict[UUID, list[str]]:
 
 
 def _head_json(row: Sequence[Any]) -> dict[str, Any]:
-    board, _org, topic, mode, swimlane, position, version, created_by, created_at, updated_by, updated_at, archived = (
-        row
-    )
+    board, _org, topic, mode, swimlane, position, version, created_by, created_at, updated_by, updated_at, archived = row[
+        :12
+    ]
     return {
         "board_id": str(board),
         "topic_id": str(topic),
         "computed": False,
         "mode": mode,
         "swimlane": swimlane,
+        "estimate_unit": row[12],
         "position": position,
         "version": version,
         "created_by": str(created_by),
@@ -277,6 +292,7 @@ def default_json(connection: Connection, topic: UUID) -> dict[str, Any]:
         "computed": True,
         "mode": KANBAN,
         "swimlane": NO_LANE,
+        "estimate_unit": DEFAULT_UNIT,
         "position": 0,
         "version": 0,
         "created_by": None,
@@ -416,15 +432,19 @@ def put_board(
     swimlane: str,
     columns: Sequence[ColumnSpec],
     now: datetime,
+    estimate_unit: str | None = None,
+    effects: Effects | None = None,
 ) -> dict[str, Any]:
     """`PUT /v1/orgs/{org}/boards/{board}` in the caller's transaction (module docstring). Repeating the stored board
-    changes nothing."""
+    changes nothing; a request without `estimate_unit` keeps the stored unit."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     if not is_uuid7(str(board)):
         raise HubError("not_found")
     lock_config(connection, org)
+    lock_sprints(connection, org)
     held, topic_id = _held_board(connection, org, board, expected_version=expected_version, topic=topic)
     version = 0 if held is None else held[6]
+    unit = estimate_unit or (DEFAULT_UNIT if held is None else held[12])
     stored = {row[0]: row for row in _columns(connection, board, " FOR UPDATE")}
     keys = _check_columns(connection, topic_workflow(connection, topic_id), columns, stored)
     new = [spec.id for spec in columns if spec.id not in stored]
@@ -445,7 +465,7 @@ def put_board(
     same = held is not None and _same(
         held, mode=mode, swimlane=swimlane, columns=columns, stored=stored, keys=keys, mapped=mapped
     )
-    if held is not None and same:
+    if held is not None and same and held[12] == unit:
         unchanged()
         return {"board": board_json(connection, held)}
     if held is None:
@@ -457,14 +477,18 @@ def put_board(
         )[0]
         connection.execute(
             "INSERT INTO hub.board (id, org_id, topic_id, mode, swimlane, position, version, created_by, created_at,"
-            " updated_by, updated_at) VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s)",
-            (board, org, topic_id, mode, swimlane, position, user, now, user, now),
+            " updated_by, updated_at, estimate_unit) VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s, %s)",
+            (board, org, topic_id, mode, swimlane, position, user, now, user, now, unit),
         )
     else:
+        if held[3] == "scrum" and mode != "scrum":
+            from agent_hub.sprints.store import BOARD_KANBAN, settle_board  # noqa: PLC0415 - imports the boards area
+
+            settle_board(connection, user, org, board, cause=BOARD_KANBAN, now=now, effects=effects or Effects())
         connection.execute(
-            "UPDATE hub.board SET mode = %s, swimlane = %s, version = version + 1, updated_by = %s, updated_at = %s"
-            " WHERE id = %s",
-            (mode, swimlane, user, now, board),
+            "UPDATE hub.board SET mode = %s, swimlane = %s, estimate_unit = %s, version = version + 1,"
+            " updated_by = %s, updated_at = %s WHERE id = %s",
+            (mode, swimlane, unit, user, now, board),
         )
     _write_columns(connection, (board, org), columns, stored, now)
     _write_map(connection, (board, org), keys, mapped, now)
@@ -479,6 +503,7 @@ def put_board(
         version=version + 1,
         mode=mode,
         swimlane=swimlane,
+        estimate_unit=unit,
         columns=len(keys),
         created=held is None,
     )
@@ -564,19 +589,31 @@ def _add(connection: Connection, place: tuple[UUID, UUID], column: UUID, key: st
 
 
 def archive_board(
-    connection: Connection, user: UUID, org: UUID, board: UUID, *, archived: bool, now: datetime
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    board: UUID,
+    *,
+    archived: bool,
+    now: datetime,
+    effects: Effects | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/orgs/{org}/boards/{board}/archive` and `…/unarchive` (module docstring). A repetition changes
-    nothing."""
+    nothing. An archive settles the board's sprints first; an unarchive restores none of them."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     lock_config(connection, org)
+    lock_sprints(connection, org)
     held = _row(connection, board, " FOR UPDATE")
     if held is None or held[1] != org:
         raise HubError("not_found")
     if (held[11] is not None) == archived:
         unchanged()
         return {"board": board_json(connection, held)}
-    if not archived:
+    if archived:
+        from agent_hub.sprints.store import BOARD_ARCHIVED, settle_board  # noqa: PLC0415 - imports the boards area
+
+        settle_board(connection, user, org, board, cause=BOARD_ARCHIVED, now=now, effects=effects or Effects())
+    else:
         live = _live_count(connection, held[2])[0]
         if live >= LIVE_BOARDS:
             raise _quota("topic", LIVE_BOARDS, live)

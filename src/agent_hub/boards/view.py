@@ -24,6 +24,14 @@ names: the hub's over all tasks of the column, the same for every reader.
 - **The query** (`query`, `tz`: the hub part of a query of ADR-906 section 6, as the task list takes it) filters every
   figure but the WIP count; an order of the query is refused (`400 request_invalid` at `/query/order`): a board is
   ordered by rank.
+- **The sprint of a Scrum board** (ADR-906 section 4; work package WM-07): a stored board of mode `scrum` shows the
+  tasks of one sprint - the one `sprint` names (a sprint of the board, `400 request_invalid` at `/sprint` otherwise),
+  else its active sprint, else none, and then no card. `sprint` of the answer is that sprint (null for none and for a
+  board of another mode, which takes no `sprint`: `400` at `/sprint`), and its WIP counts are over the tasks of that
+  sprint. `summary.sprint` is its health for the reader (`agent_hub.sprints.health`, on the reader's day of `tz`).
+- **The estimate** (work package WM-07): every column and the summary answer `estimate`, the hub's figure of the same
+  cards in the board's unit (`estimate_unit`: points, remaining time in seconds, or tasks;
+  `agent_hub.sprints.store.UNIT_SQL`).
 
 A statement that takes longer than the query core allows is stopped (`agent_hub.tasks.query.bounded`).
 """
@@ -33,6 +41,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, cast
 from uuid import UUID
 
@@ -46,6 +55,8 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
+from agent_hub.sprints import store as sprints
+from agent_hub.sprints.health import health_of
 from agent_hub.tasks import query as task_query
 from agent_hub.tasks import reader
 from agent_hub.tasks.fields import URGENCIES
@@ -71,10 +82,49 @@ LANE_SQL = {
 
 @dataclass(frozen=True)
 class Asked:
-    """The filters of a request: the lane (None: all), the condition of the query's hub part."""
+    """The filters of a request: the lane (None: all), the condition of the query's hub part, and for a Scrum board
+    the sprint it shows (`scrum` true, `sprint` None: no sprint, so no card)."""
 
     lane: str | None = None
     where: tuple[list[str], list[Any]] = ([], [])
+    scrum: bool = False
+    sprint: UUID | None = None
+
+
+def named_sprint(connection: Connection, org: UUID, board: dict[str, Any], text: str | None) -> UUID | None:
+    """The sprint a request names for a board: None, or a sprint of the stored board (`400 request_invalid` at
+    `/sprint` for any other text, of any length)."""
+    if text is None:
+        return None
+    try:
+        if len(text) != 36:
+            raise ValueError("no ID")
+        sprint = UUID(text)
+        if str(sprint) != text:
+            raise ValueError("no ID in its canonical form")
+    except ValueError:
+        raise _invalid("/sprint") from None
+    held = sprints.find(connection, sprint)
+    if held is None or held.org_id != org or str(held.board_id) != board["board_id"]:
+        raise _invalid("/sprint")
+    return sprint
+
+
+def shown_sprint(
+    connection: Connection, org: UUID, board: dict[str, Any], text: str | None
+) -> tuple[bool, sprints.Sprint | None]:
+    """`(scrum, sprint)` of a request (module docstring): whether the board is a stored Scrum board, and the sprint it
+    shows - the named one, else the active one, else none. A board of another mode takes no `sprint` (`400` at
+    `/sprint`)."""
+    scrum = not board["computed"] and board["mode"] == "scrum"
+    if not scrum:
+        if text is not None:
+            raise _invalid("/sprint")
+        return False, None
+    named = named_sprint(connection, org, board, text)
+    if named is not None:
+        return True, sprints.find(connection, named)
+    return True, sprints.active_of(connection, UUID(board["board_id"]))
 
 
 def _invalid(pointer: str) -> HubError:
@@ -127,8 +177,12 @@ def _cards(board: dict[str, Any], readable: Sequence[UUID], asked: Asked) -> tup
     elif asked.lane is not None:
         clauses.append(f"{lane} = %s")
         params.append(asked.lane)
+    if asked.scrum:
+        clauses.append("t.sprint_id = %s")
+        params.append(asked.sprint)
     sql = (
-        f"SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category FROM hub.task t"
+        f"SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category, t.points, t.remaining_seconds,"
+        " t.estimate_seconds FROM hub.task t"
         " JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key)"
         " ON k.key = hub.board_status_key(t.topic_id, t.status_id, t.status)"
         f" WHERE {' AND '.join(clauses)}"
@@ -136,21 +190,23 @@ def _cards(board: dict[str, Any], readable: Sequence[UUID], asked: Asked) -> tup
     return sql, params
 
 
-def _wip(connection: Connection, board: dict[str, Any]) -> dict[str, int]:
+def _wip(connection: Connection, board: dict[str, Any], asked: Asked) -> dict[str, int]:
     """The WIP count of each live column (column ID -> number): the hub's over all tasks of the board's topic in the
-    column, in every workgroup and without the request's filters - the same for every reader of the board, the
-    exception of a bound that ADR-906 section 12, invariant 2 names for it. It tells a number, never a task."""
+    column - of a Scrum board: of the sprint it shows -, in every workgroup and without the request's filters - the
+    same for every reader of the board, the exception of a bound that ADR-906 section 12, invariant 2 names for it. It
+    tells a number, never a task."""
     columns, keys = _keys(board)
+    sprint = " AND t.sprint_id = %s" if asked.scrum else ""
     found = connection.execute(
         "SELECT k.column_id, count(*) FROM hub.task t JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key)"
-        " ON k.key = hub.board_status_key(t.topic_id, t.status_id, t.status) WHERE t.topic_id = %s"
+        f" ON k.key = hub.board_status_key(t.topic_id, t.status_id, t.status) WHERE t.topic_id = %s{sprint}"
         " GROUP BY k.column_id",
-        (columns, keys, board["topic_id"]),
+        (columns, keys, board["topic_id"], *((asked.sprint,) if asked.scrum else ())),
     ).fetchall()
     return {str(column): int(count) for column, count in found}
 
 
-def _rows(connection: Connection, user: UUID, ids: Sequence[UUID]) -> tuple[list[dict[str, Any]], list[Any]]:
+def rows_of(connection: Connection, user: UUID, ids: Sequence[UUID]) -> tuple[list[dict[str, Any]], list[Any]]:
     """The task rows of `ids` in that order, with their attention, and the per-reader parts beside them."""
     if not ids:
         return [], []
@@ -169,18 +225,48 @@ def _board(connection: Connection, user: UUID, org: UUID, ref: store.BoardRef) -
     return store.resolve(connection, org, ref), readable_workgroups(connection, org, user)
 
 
+def _asked(
+    connection: Connection,
+    org: UUID,
+    board: dict[str, Any],
+    readable: Sequence[UUID],
+    *,
+    lane: str | None,
+    where: Any,
+    sprint: str | None,
+) -> tuple[Asked, sprints.Sprint | None]:
+    """The filters of a request and the sprint the board shows (module docstring)."""
+    checked = check_lane(board["swimlane"], lane)
+    scrum, shown = shown_sprint(connection, org, board, sprint)
+    asked = Asked(checked, where(readable), scrum, None if shown is None else shown.id)
+    return asked, shown
+
+
 def view(
-    connection: Connection, user: UUID, org: UUID, ref: store.BoardRef, *, lane: str | None, where: Any
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    ref: store.BoardRef,
+    *,
+    lane: str | None,
+    where: Any,
+    sprint: str | None = None,
+    today: date | None = None,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/view` (module docstring). `where` answers the query's condition for the
-    workgroups the caller reads (called once)."""
+    workgroups the caller reads (called once); `today` is the reader's day for the health of the sprint shown."""
     board, readable = _board(connection, user, org, ref)
-    asked = Asked(check_lane(board["swimlane"], lane), where(readable))
+    asked, shown = _asked(connection, org, board, readable, lane=lane, where=where, sprint=sprint)
     cards, params = _cards(board, readable, asked)
+    unit = board["estimate_unit"]
     with task_query.bounded(connection, True):
-        counts = dict(
-            connection.execute(f"SELECT column_id, count(*) FROM ({cards}) c GROUP BY column_id", params).fetchall()
-        )
+        figures = {
+            column: (int(count), int(estimate))
+            for column, count, estimate in connection.execute(
+                f"SELECT column_id, count(*), {sprints.UNIT_SQL[unit]} FROM ({cards}) t GROUP BY column_id", params
+            ).fetchall()
+        }
+        counts = {column: count for column, (count, _estimate) in figures.items()}
         first = connection.execute(
             f"SELECT column_id, id FROM (SELECT column_id, id, rank, row_number() OVER"
             f" (PARTITION BY column_id ORDER BY rank) AS place FROM ({cards}) c) f WHERE place <= %s"
@@ -191,9 +277,9 @@ def view(
             connection.execute(f"SELECT category, count(*) FROM ({cards}) c GROUP BY category", params).fetchall()
         )
         lanes, total = _lanes(connection, board, cards, params, after=None, limit=LANES)
-        wip = _wip(connection, board)
+        wip = _wip(connection, board, asked)
     ids = [task for _column, task in first]
-    tasks, readers = _rows(connection, user, ids)
+    tasks, readers = rows_of(connection, user, ids)
     by_id = {task["task_id"]: task for task in tasks}
     per_column: dict[str, list[dict[str, Any]]] = {}
     for column, task in first:
@@ -210,17 +296,24 @@ def view(
                 "statuses": column["statuses"],
                 "wip_max": limit,
                 "count": counts.get(column["column_id"], 0),
+                "estimate": figures.get(column["column_id"], (0, 0))[1],
                 "wip_count": load,
                 "over_limit": limit is not None and load > limit,
                 "cards": per_column.get(column["column_id"], []),
             }
         )
+    health = None
+    if shown is not None:
+        health = health_of(connection, shown, unit, readable, cast(date, today))
     body: dict[str, Any] = {
         "board": board,
+        "sprint": None if shown is None else shown.json(),
         "columns": columns,
         "summary": {
             "total": sum(counts.values()),
+            "estimate": sum(estimate for _count, estimate in figures.values()),
             "by_category": {category: categories.get(category, 0) for category in ("todo", "inProgress", "completed")},
+            "sprint": health,
         },
         "readers": readers,
     }
@@ -269,7 +362,7 @@ def _decode(text: str) -> dict[str, Any]:
     return data
 
 
-def _card_cursor(connection: Connection, org: UUID, readable: Sequence[UUID], text: str) -> str:
+def card_cursor(connection: Connection, org: UUID, readable: Sequence[UUID], text: str) -> str:
     """The rank after which the next page of cards starts: the rank the cursor's task - the last card of the page
     before - holds now. The cursor names that task, never a rank (the rank is hub-internal); a cursor whose task is no
     task of the organization the caller reads is `400 request_invalid` at `/cursor`."""
@@ -313,15 +406,16 @@ def column_cards(
     where: Any,
     cursor: str | None,
     limit: int,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards`: the cards of one live column by rank, a page after
-    the card `cursor` names (`_card_cursor`), with `total`, the column's count under the same filters (`404 not_found`
-    for a column the board does not show)."""
+    the card `cursor` names (`card_cursor`), with `total`, the column's count under the same filters (`404 not_found`
+    for a column the board does not show); a Scrum board's cards are those of the sprint it shows."""
     board, readable = _board(connection, user, org, ref)
     if column not in {found["column_id"] for found in board["columns"] if found["archived_at"] is None}:
         raise HubError("not_found")
-    asked = Asked(check_lane(board["swimlane"], lane), where(readable))
-    after = None if cursor is None else _card_cursor(connection, org, readable, cursor)
+    asked = _asked(connection, org, board, readable, lane=lane, where=where, sprint=sprint)[0]
+    after = None if cursor is None else card_cursor(connection, org, readable, cursor)
     cards, params = _cards(board, readable, asked)
     with task_query.bounded(connection, True):
         total = cast(
@@ -334,7 +428,7 @@ def column_cards(
             (*params, column, *(() if after is None else (after,)), limit + 1),
         ).fetchall()
     shown = found[:limit]
-    tasks, readers = _rows(connection, user, [task for task, _rank in shown])
+    tasks, readers = rows_of(connection, user, [task for task, _rank in shown])
     more = len(found) > limit
     return {
         "tasks": tasks,
@@ -345,12 +439,21 @@ def column_cards(
 
 
 def lanes(
-    connection: Connection, user: UUID, org: UUID, ref: store.BoardRef, *, where: Any, cursor: str | None, limit: int
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    ref: store.BoardRef,
+    *,
+    where: Any,
+    cursor: str | None,
+    limit: int,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/lanes`: every lane of the board with its number of cards, page by page in the
-    view's order (module docstring); `total` the number of all lanes. A board without swimlane answers none."""
+    view's order (module docstring); `total` the number of all lanes. A board without swimlane answers none; a Scrum
+    board's lanes are those of the sprint it shows."""
     board, readable = _board(connection, user, org, ref)
-    asked = Asked(None, where(readable))
+    asked = _asked(connection, org, board, readable, lane=None, where=where, sprint=sprint)[0]
     after = None if cursor is None else _lane_cursor(cursor)
     cards, params = _cards(board, readable, asked)
     with task_query.bounded(connection, True):

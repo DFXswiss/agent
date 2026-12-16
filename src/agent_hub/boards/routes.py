@@ -37,6 +37,7 @@ from agent_hub.tasks import days
 from agent_hub.tasks import query as task_query
 from agent_hub.tasks.routes import Asked
 from agent_hub.workgroups.routes import path_id
+from agent_hub.workitems.store import concurrent
 
 router = HubRouter()
 VERSION_MAX = 2**31 - 1
@@ -61,6 +62,7 @@ class BoardRequest(BaseModel):
     mode: str
     swimlane: str
     columns: list[ColumnBody] = Field(min_length=1, max_length=store.STORED_COLUMNS)
+    estimate_unit: str | None = None
 
 
 class RankRequest(BaseModel):
@@ -78,7 +80,7 @@ class EmptyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-def _body_id(text: str, pointer: str) -> UUID:
+def body_id(text: str, pointer: str) -> UUID:
     """A body ID in canonical UUID form (`400 request_invalid` with the pointer otherwise)."""
     try:
         found = parse_uuid(text)
@@ -91,7 +93,7 @@ def _body_id(text: str, pointer: str) -> UUID:
 
 def _new_id(text: str, pointer: str) -> UUID:
     """A client-chosen ID: a UUIDv7 in canonical form (`400 request_invalid` with the pointer otherwise)."""
-    found = _body_id(text, pointer)
+    found = body_id(text, pointer)
     if not is_uuid7(str(found)):
         raise HubError("request_invalid", detail={"pointers": [pointer]})
     return found
@@ -120,11 +122,17 @@ def _read(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any, 
 
 
 def _write(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any, **options: Any) -> dict[str, Any]:
-    with context.pool.connection() as connection, connection.transaction():
-        return work(connection, *args, now=context.clock(), **options)
+    """A board write in one transaction; the frames of the tasks it moved (the sprints of a board that is archived or
+    changed to `kanban`, WM-07) are sent after the commit. A deadlock with a writer of those tasks is `409 conflict`
+    (`agent_hub.workitems.store.concurrent`), never a failure."""
+    effects = Effects()
+    with concurrent(), context.pool.connection() as connection, connection.transaction():
+        body = work(connection, *args, now=context.clock(), effects=effects, **options)
+    effects.flush()
+    return body
 
 
-def _filter(query: str | None, tz: str | None, user: UUID, now: datetime) -> Callable[[list[UUID]], Any]:
+def query_filter(query: str | None, tz: str | None, user: UUID, now: datetime) -> Callable[[list[UUID]], Any]:
     """The condition of the request's query for the workgroups the caller reads (`agent_hub.boards.view`): the hub
     part of a query as the task list takes it; its order is refused (`400 request_invalid` at `/query/order`)."""
     zone = days.zone_of(tz)
@@ -188,11 +196,12 @@ async def put_board(
         _user(principal),
         path_id(org),
         path_id(board),
-        topic=None if body.topic_id is None else _body_id(body.topic_id, "/topic_id"),
+        topic=None if body.topic_id is None else body_id(body.topic_id, "/topic_id"),
         expected_version=body.expected_version,
         mode=_code(body.mode, store.MODES, "/mode"),
         swimlane=_code(body.swimlane, store.SWIMLANES, "/swimlane"),
         columns=columns,
+        estimate_unit=None if body.estimate_unit is None else _code(body.estimate_unit, store.UNITS, "/estimate_unit"),
     )
 
 
@@ -230,11 +239,23 @@ async def board_view(
     lane: str | None = None,
     query: str | None = None,
     tz: str | None = None,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
-    where = _filter(query, tz, user, context.clock())
+    now = context.clock()
+    where = query_filter(query, tz, user, now)
+    today = now.astimezone(days.zone_of(tz)).date()
     return await asyncio.to_thread(
-        _read, context, view.view, user, path_id(org), store.parse_board(board), lane=lane, where=where
+        _read,
+        context,
+        view.view,
+        user,
+        path_id(org),
+        store.parse_board(board),
+        lane=lane,
+        where=where,
+        sprint=sprint,
+        today=today,
     )
 
 
@@ -257,9 +278,10 @@ async def column_cards(
     tz: str | None = None,
     cursor: str | None = None,
     limit: str | None = None,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
-    where = _filter(query, tz, user, context.clock())
+    where = query_filter(query, tz, user, context.clock())
     count = parse_count(limit, view.PAGE_DEFAULT, 1, view.PAGE_MAX)
     return await asyncio.to_thread(
         _read,
@@ -273,6 +295,7 @@ async def column_cards(
         where=where,
         cursor=cursor,
         limit=count,
+        sprint=sprint,
     )
 
 
@@ -293,9 +316,10 @@ async def board_lanes(
     tz: str | None = None,
     cursor: str | None = None,
     limit: str | None = None,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
-    where = _filter(query, tz, user, context.clock())
+    where = query_filter(query, tz, user, context.clock())
     count = parse_count(limit, view.PAGE_DEFAULT, 1, view.PAGE_MAX)
     return await asyncio.to_thread(
         _read,
@@ -307,6 +331,7 @@ async def board_lanes(
         where=where,
         cursor=cursor,
         limit=count,
+        sprint=sprint,
     )
 
 
@@ -320,10 +345,10 @@ def _rank(context: HubContext, user: UUID, tasks: list[UUID], anchor: ranks.Anch
 
 @router.post("/v1/tasks/rank", auth="browser", right="task:write", feature=WORK_MANAGEMENT)
 async def rank_tasks(context: Context, principal: CurrentPrincipal, body: RankRequest) -> dict[str, Any]:
-    tasks = [_body_id(task, f"/task_ids/{index}") for index, task in enumerate(body.task_ids)]
+    tasks = [body_id(task, f"/task_ids/{index}") for index, task in enumerate(body.task_ids)]
     if (body.before_task_id is None) == (body.after_task_id is None):
         raise HubError("request_invalid", detail={"pointers": [""]})
     after = body.after_task_id is not None
     pointer = "/after_task_id" if after else "/before_task_id"
-    anchor = ranks.Anchor(_body_id(cast(str, body.after_task_id if after else body.before_task_id), pointer), after)
+    anchor = ranks.Anchor(body_id(cast(str, body.after_task_id if after else body.before_task_id), pointer), after)
     return await asyncio.to_thread(_rank, context, _user(principal), tasks, anchor)

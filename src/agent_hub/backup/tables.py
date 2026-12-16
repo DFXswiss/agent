@@ -262,16 +262,18 @@ RULES: tuple[TableRule, ...] = (
     # own type refers to them
     TableRule("issue_type", ORG_ROWS),
     TableRule("topic_type", ORG_ROWS),
+    # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
+    # to the workflow's status; before the task rows, because a task's sprint refers to a sprint of a board
+    TableRule("board", ORG_ROWS),
+    TableRule("board_column", ORG_ROWS),
+    TableRule("board_column_status", ORG_ROWS),
+    # the sprints of the org's boards (ADR-906 section 4): after their board, before the task rows that name them
+    TableRule("sprint", ORG_ROWS),
     TableRule("task", ORG_ROWS),
     # the keys of the org's topics (ADR-906 section 2): after the task rows they name; exported keys keep their
     # numbers, so each topic's counter continues
     TableRule("topic_key_counter", ORG_ROWS),
     TableRule("task_key", ORG_ROWS),
-    # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
-    # to the workflow's status
-    TableRule("board", ORG_ROWS),
-    TableRule("board_column", ORG_ROWS),
-    TableRule("board_column_status", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
     # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life

@@ -1,0 +1,170 @@
+"""What the hub computes over sprints (ADR-906 section 4; work package WM-07): the backlog of a board, the tasks of a
+sprint page by page, and sprint health.
+
+Every figure is the hub's over the tasks of the board's topic in the workgroups the caller reads (invariant 2 of
+ADR-906 section 12: no row, count or estimate tells of a task the caller cannot read), in the board's unit
+(`estimate_unit`: the sum of the story points, the sum of the remaining estimates in seconds - the original estimate
+where a task has no remaining one -, or the number of tasks; `agent_hub.sprints.store.UNIT_SQL`).
+
+- **The backlog** (`GET /v1/orgs/{org}/boards/{board}/backlog`): for a board of mode `scrum`, the sprints that take
+  tasks - the active one first, then the planned ones by number -, each with its `count`, its `estimate` and its first
+  `SPRINT_ROWS` tasks by rank, and below them the backlog proper: the open tasks of the topic in no sprint (an epic is
+  in no sprint and stands in no backlog), with its `count`, `estimate` and first `BACKLOG_ROWS` tasks by rank;
+  `sprints_planned` is the number of the board's planned sprints. For a board of mode `kanban` (and the computed
+  default board) there are no sprints, and the backlog is the tasks of the topic not yet begun: those in the category
+  `todo`. The hub part of a query (`query`, `tz`) filters every row and figure; its order is refused (a backlog is
+  ordered by rank). `readers` are the per-reader parts of every task of the answer.
+- **One part page by page** (`GET …/backlog/tasks`): the backlog proper, or with `sprint` one sprint of the board, by
+  rank after the task a cursor names (the rank is hub-internal: a cursor names the page's last task, never a rank),
+  with `total`, the part's count under the same filters.
+- **Sprint health** (`GET /v1/orgs/{org}/sprints/{sprint}/health`, and `summary.sprint` of the board view): over the
+  current tasks of the sprint the caller reads - the estimate in the board's unit in all and per category, the number
+  of tasks per category, and the days of the sprint (its first and last day counted) with those elapsed and remaining
+  on the reader's day (`tz`, UTC without one; invariant 15), null for a sprint without days.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import date, datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.attention.read import readable_workgroups
+from agent_hub.boards import store as boards
+from agent_hub.boards import view as boards_view
+from agent_hub.orgs import rights
+from agent_hub.sprints import store
+from agent_hub.sprints.health import health_of
+from agent_hub.tasks import query as task_query
+
+Connection = psycopg.Connection[Any]
+SPRINT_ROWS = 5
+"""The first tasks of each sprint in the backlog."""
+BACKLOG_ROWS = 10
+"""The first tasks of the backlog proper."""
+PAGE_DEFAULT, PAGE_MAX = 50, 200
+
+
+def _part(
+    board: dict[str, Any], readable: Sequence[UUID], where: tuple[list[str], list[Any]], sprint: UUID | None
+) -> tuple[str, list[Any]]:
+    """The statement of one part's tasks (`id`, `rank` and the columns the unit sums) under the request's filters: the
+    tasks of `sprint`, or the backlog proper (module docstring)."""
+    clauses = ["t.topic_id = %s", "t.wg_id = ANY(%s::uuid[])", *where[0]]
+    params: list[Any] = [board["topic_id"], list(readable), *where[1]]
+    if sprint is not None:
+        clauses.append("t.sprint_id = %s")
+        params.append(sprint)
+    elif board["mode"] == "scrum" and not board["computed"]:
+        clauses += ["t.sprint_id IS NULL", "t.status <> 'completed'", "hub.task_level(t.issue_type, t.type_id) <> 'epic'"]
+    else:
+        clauses += ["t.status = 'todo'", "hub.task_level(t.issue_type, t.type_id) <> 'epic'"]
+    sql = (
+        "SELECT t.id, t.rank, t.status, t.points, t.remaining_seconds, t.estimate_seconds FROM hub.task t"
+        f" WHERE {' AND '.join(clauses)}"
+    )
+    return sql, params
+
+
+def _figures(connection: Connection, unit: str, part: tuple[str, list[Any]]) -> tuple[int, int]:
+    """`(count, estimate)` of a part."""
+    sql, params = part
+    found = connection.execute(f"SELECT count(*), {store.UNIT_SQL[unit]} FROM ({sql}) t", params).fetchone()
+    count, estimate = cast(tuple[int, int], found)
+    return int(count), int(estimate)
+
+
+def _first(connection: Connection, part: tuple[str, list[Any]], limit: int, after: str | None = None) -> list[UUID]:
+    sql, params = part
+    page = "" if after is None else " WHERE rank > %s"
+    found = connection.execute(
+        f"SELECT id FROM ({sql}) c{page} ORDER BY rank LIMIT %s", (*params, *(() if after is None else (after,)), limit)
+    ).fetchall()
+    return [row[0] for row in found]
+
+
+def _board(connection: Connection, user: UUID, org: UUID, ref: boards.BoardRef) -> tuple[dict[str, Any], list[UUID]]:
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    return boards.resolve(connection, org, ref), readable_workgroups(connection, org, user)
+
+
+def backlog(connection: Connection, user: UUID, org: UUID, ref: boards.BoardRef, *, where: Any) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/boards/{board}/backlog` (module docstring). `where` answers the query's condition for the
+    workgroups the caller reads (called once)."""
+    board, readable = _board(connection, user, org, ref)
+    asked = where(readable)
+    unit = board["estimate_unit"]
+    sprints = [] if board["computed"] or board["mode"] != "scrum" else store.open_of(connection, UUID(board["board_id"]))
+    sections = []
+    shown: list[UUID] = []
+    with task_query.bounded(connection, True):
+        for sprint in sprints:
+            part = _part(board, readable, asked, sprint.id)
+            count, estimate = _figures(connection, unit, part)
+            first = _first(connection, part, SPRINT_ROWS)
+            shown += first
+            sections.append((sprint, count, estimate, first))
+        part = _part(board, readable, asked, None)
+        count, estimate = _figures(connection, unit, part)
+        first = _first(connection, part, BACKLOG_ROWS)
+        shown += first
+    tasks, readers = boards_view.rows_of(connection, user, shown)
+    by_id = {task["task_id"]: task for task in tasks}
+    return {
+        "board": board,
+        "sprints": [
+            {
+                "sprint": sprint.json(),
+                "count": found,
+                "estimate": value,
+                "tasks": [by_id[str(task)] for task in ids],
+            }
+            for sprint, found, value, ids in sections
+        ],
+        "backlog": {"count": count, "estimate": estimate, "tasks": [by_id[str(task)] for task in first]},
+        "sprints_planned": sum(1 for sprint in sprints if sprint.state == store.PLANNED),
+        "readers": readers,
+    }
+
+
+def backlog_tasks(
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    ref: boards.BoardRef,
+    *,
+    sprint: str | None,
+    where: Any,
+    cursor: str | None,
+    limit: int,
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/boards/{board}/backlog/tasks`: one part page by page (module docstring)."""
+    board, readable = _board(connection, user, org, ref)
+    named = boards_view.named_sprint(connection, org, board, sprint)
+    asked = where(readable)
+    after = None if cursor is None else boards_view.card_cursor(connection, org, readable, cursor)
+    part = _part(board, readable, asked, named)
+    with task_query.bounded(connection, True):
+        total, estimate = _figures(connection, board["estimate_unit"], part)
+        found = _first(connection, part, limit + 1, after)
+    shown = found[:limit]
+    tasks, readers = boards_view.rows_of(connection, user, shown)
+    return {
+        "tasks": tasks,
+        "readers": readers,
+        "next_cursor": boards_view.encode_cursor({"id": str(shown[-1])}) if len(found) > limit else None,
+        "total": total,
+        "estimate": estimate,
+    }
+
+
+def health(connection: Connection, user: UUID, org: UUID, sprint: UUID, *, now: datetime, zone: Any) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/sprints/{sprint}/health` (module docstring)."""
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    held = store.of_org(connection, org, sprint)
+    unit = cast(tuple[Any, ...], store.board_row(connection, held.board_id))[4]
+    readable = readable_workgroups(connection, org, user)
+    return {"health": health_of(connection, held, unit, readable, now.astimezone(zone).date())}
