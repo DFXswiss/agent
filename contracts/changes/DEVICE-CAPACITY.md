@@ -48,7 +48,7 @@ Every figure is the hub's (`agent_hub.monitoring.capacity`): the free percent of
   A device counts only in the steps that lie wholly within one of its memberships (the receipts of the log entries `joined_seq` and `removed_seq` of the new projection table `hub.org_member_span`, one row per membership) and start before it was retired, so a past step no longer changes when a device leaves or joins again.
 - The newest steps of `24h` and longer, after the bucket the rollup pass reached, are read from the raw samples instead of answering null.
 
-## `GET /v1/monitoring/runner-usage`: `pending` (repair of hub-call-inventory V14, now M16)
+## `GET /v1/monitoring/runner-usage`: `pending` (repair of hub-call-inventory V15, now M25)
 
 - New required field `pending`, `{from, to}` or null: the span of the window that the rollup pass has not reached and that lies before the window's newest hour (`agent_hub.monitoring.capacity.RAW_SPAN`).
   The hub reads the raw samples for that newest hour only, so a request stays within 100 ms while the pass lags; the use of the pending span is in no figure of the answer.

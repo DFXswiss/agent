@@ -38,7 +38,7 @@ from agent_runner.ci.install import (
 from agent_runner.ci.repos import parse
 from agent_runner.workvm import firewall
 
-from .kit import FIXED_SESSION, FIXED_TASK, ORG, REPO, SIZES, WG
+from .kit import FIXED_SESSION, FIXED_TASK, ORG, REPO, WG
 
 BASE = Path("/var/agent-ci")
 RECORD_DIR = Path("/var/db/agent-ci")
@@ -329,7 +329,7 @@ def test_install_creates_the_controller_and_switches_the_runner_area_on() -> Non
     assert host.dirs[BASE / "run"] == (0o750, 600, 601)
     assert host.dirs[BASE / "metrics"] == (0o755, 601, 601)
     assert host.dirs[BASE / "images"] == (0o770, 600, 601)  # the runner writes, the controller reads and deletes
-    assert host.dirs[BASE / "registry"] == (0o700, 601, 601)  # the registry tokens: the controller's account only
+    assert BASE / "registry" not in host.dirs  # no registry token on a device any more (ADR-538 section 4c)
     assert host.dirs[RUNNER_HOME / "ci"] == (0o750, 600, 20)
     data, mode, uid, gid = host.files[CONFIG]
     assert (mode, uid, gid) == (0o600, 601, 601)
@@ -338,7 +338,7 @@ def test_install_creates_the_controller_and_switches_the_runner_area_on() -> Non
     assert config.socket == BASE / "run" / "ci.sock"
     assert config.spool == BASE / "spool"
     assert config.images == BASE / "images"
-    assert config.registries == {}  # no build rule: no registry
+    assert config.builds_ignored is False  # install writes no build rule and no registry
     assert config.key_file == BASE / "app.pem"
     assert (config.poll_seconds, config.task_url) == (30, "https://agent.example/o/x/t/{task_id}")
     assert config.repositories[0].task_id == FIXED_TASK
@@ -708,7 +708,7 @@ def test_install_and_uninstall_on_a_fresh_tree_with_the_real_host(
     }
     assert stat.S_IMODE((runner_home / "ci" / "area.json").stat().st_mode) == 0o640
     assert stat.S_IMODE((base / "images").stat().st_mode) == 0o770
-    assert stat.S_IMODE((base / "registry").stat().st_mode) == 0o700
+    assert not (base / "registry").exists()
     assert (601, 601) in owners
     assert (0, 0) in owners
     assert install.install(options, lines.append, host) == 0  # a second run on the real tree
@@ -775,31 +775,6 @@ def test_the_former_size_option_is_refused_vm_size_invalid(name: str) -> None:
         repository_option(REPOSITORY + f",size={name}")
     assert refused.value.code == "vm_size_invalid"
     assert refused.value.detail == f"size=: {vm_size.message(f'size names are gone: {name}')}"
-
-
-@pytest.mark.parametrize("cpus", SIZES)
-def test_every_one_of_the_twelve_sizes_is_a_build_cpus_option(cpus: int) -> None:
-    rule = ",build=develop>example-org/example-api:beta"
-    entry = repository_option(REPOSITORY + rule + f",build_cpus={cpus}")
-    assert entry["build_cpus"] == cpus
-    assert parse(configuration(None, _options(repositories=(entry,)))).repositories[0].build_cpus == cpus
-
-
-@pytest.mark.parametrize(
-    ("option", "reason"),
-    [
-        (",build=develop>example-org/example-api:beta", "cores missing"),  # required with a build rule
-        (",build=develop>example-org/example-api:beta,build_cpus=0", "cores not offered: 0"),
-        (",build=develop>example-org/example-api:beta,build_cpus=13", "cores not offered: 13"),
-        (",build_cpus=13", "cores not offered: 13"),
-        (",build_cpus=large", "cores not offered: large"),
-    ],
-)
-def test_a_build_cpus_option_out_of_range_is_refused_vm_size_invalid(option: str, reason: str) -> None:
-    with pytest.raises(InstallFailed) as refused:
-        repository_option(REPOSITORY + option)
-    assert refused.value.code == "vm_size_invalid"
-    assert refused.value.detail == f"build_cpus=: {vm_size.message(reason)}"
 
 
 def test_install_writes_and_changes_the_release_rules() -> None:

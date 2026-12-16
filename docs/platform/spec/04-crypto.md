@@ -297,7 +297,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 **(new, KOR-33)**; `platform-key-cert\0`, `platform-wrap\0` and `platform-cred\0` **(new, ADR-470, §4.15)**;
 `platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**; `relay-grant\0` **(new, ADR-538 §3a, §4.15d)**; `central-secret\0` and `central-secret-sig\0` **(new, ADR-538 §5,
 §4.15e)**;
-`central-result\0`, `central-check\0`, `central-gitstate\0`, `central-answer-sig\0`, `archive-channel\0`, `handover-boot\0`, `transfer-key\0` and `transfer-part\0` **(new, ADR-538 §4b, step P4; §4.15f)**; `central-item\0` and `central-item-key\0` **(new, ADR-538 §4b, step P4; §4.15g)**;
+`central-result\0`, `central-check\0`, `central-gitstate\0`, `central-answer-sig\0`, `archive-channel\0`, `handover-boot\0`, `transfer-key\0` and `transfer-part\0` **(new, ADR-538 §4b, step P4; §4.15f)**; `central-item\0` and `central-item-key\0` **(new, ADR-538 §4b, step P4; §4.15g)**; `build-rule-sig\0` **(new, ADR-538 §4c, step P4; §4.15i)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
@@ -1306,10 +1306,14 @@ until P6.
   `platform_management_key` (name `management`) or `operator_subscription` (name the label of the pool entry,
   `[A-Za-z0-9._-]{1,64}`); `id` a UUIDv7 of the secret, the same for its versions and recipients; `version` from 1;
   `device` the recipient; `created_at` a time of §1.
+  The image builds of the CI controller's loop (ADR-538 §4c point 1, step P4) add `registry_token` (name the registry host, also a host name such as `registry-1.docker.io`) and `github_app` (name the App's slug), each name `[A-Za-z0-9._-]{1,64}`; the build rules are no central secret (§4.15i).
   Anything else is `header_invalid`.
 - **Body.**
   Body JSON `{secret}` - one printable token, or null for a removed secret - and for `operator_subscription`
   also `owner` (the operator's account its `use: pool` record belongs to) and optionally `expires_at`.
+  - `registry_token`: `{secret, username, token_host}` - the token with read and write on the images of the build rules, the account it belongs to and the host of the registry's token service; a removed one is `{secret: null}`.
+  - `github_app`: `{secret, app_id}` - a private key of the dedicated GitHub App of the image builds (Contents read and Metadata read only, never the App "agent CI") in PEM form (lines ended by `\n`, at most 60 lines of base64) and the App's numeric ID; a removed one is `{secret: null}`.
+  - The operator CLI refuses before it seals, and the central executor refuses when it opens, a body of either kind that does not fit (`body_invalid`, `secretformat.body_refusal`, copied to the runner).
 - **Sealing.**
   The single-shot HPKE seal of §1 to the recipient's device `kem` from the verified platform log, empty
   AAD, `info = P‖"central-secret\0"‖canonical(fields)`.
@@ -1319,7 +1323,8 @@ until P6.
   executor now (§4.15a), and the recipient takes only such items addressed to itself.
 - **Vectors.**
   `contracts/vectors/central-secret.json` (the section `agent_hub.central.vectors`, copied to the runner as
-  `agent_runner.crypto.centralsecrets.vectors`): one item with fixed keys, its opened body, and the refused cases.
+  `agent_runner.crypto.centralsecrets.vectors`): one item with fixed keys, its opened body, and the refused cases;
+  `contracts/vectors/central-secret-build.json`: one item of `registry_token` and of `github_app`.
 
 ### 4.15f Operation result sealed to the boot key **(ADR-538 §4b, step P4: the formats built, carried by the hub's relay; the guest's part built; the runner not yet; rule E-62)**
 
@@ -1446,6 +1451,33 @@ A runner device hands each row of `runner.github_minted` - the owner and the SHA
 - **Recipients.**
   As in §4.15c, for the central executors that take the function `revocation`.
 - From step P5 "sealed to the central executor" means the central platform key (the note of §4.15); this form then ends with the re-sealing that step describes.
+
+### 4.15i Build rule **(new, ADR-538 §4c point 1, step P4)**
+
+A build rule of the image builds of branch heads, signed by the platform root and stored in clear at the hub, which schedules the builds (rule E-88); it names no secret, so it is no central secret (`agent_hub.central.buildrule`, copied to the runner as `agent_runner.crypto.centralsecrets.buildrule`).
+
+- **Fields.**
+  `{created_at, id, label, removed, rule, version}`: `id` a UUIDv7 of the rule, the same for its versions; `label` the operator's name of it, `[A-Za-z0-9._-]{1,64}`, which belongs to one ID for good (a removed rule comes back under its own ID); `version` from 1; `created_at` a time of §1.
+  `removed` is a boolean: true for the version that ends the rule (`--remove`, ADR-538 §4c point 1), whose `rule` is then null.
+  For every other version `removed` is false and `rule` is `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`; `task` (a UUIDv7) names the repository's fixed task, which the build VM belongs to and is billed to; `app` names the `github_app` and `registry` the `registry_token` central secret (§4.15e).
+  Anything else is `header_invalid`.
+- **Signature.**
+  Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`, beside the fields as `sig`.
+  The hub stores only items whose signature verifies, so it can name neither what is built nor where it is pushed; the central executor verifies the signature of every rule it is ordered to build for (ADR-538 §4c point 1).
+  Its steps are built by #1419 and call the verification once a later pull request wires `agent_runner.central.buildseams` to it, until then they refuse every rule; they also need the archive channel of #1384.
+- **Content.**
+  The operator CLI refuses before it signs and the hub before it stores, with the one check of the format (`buildrule.rule_refusal`, copied to the runner for the central executor, whose steps (#1419) apply it before they build once the later wiring pull request connects `agent_runner.central.buildseams` to it):
+  - a branch `main`, `master`, `HEAD` or a name that may resolve to another branch, in any case (`build_branch_production`);
+  - the channel tag `latest` or one of the form of a commit SHA (`build_tag_reserved`);
+  - cores that are no size of the package catalogue (`vm_size_invalid`);
+  - any other field out of form, a `timeout_seconds` outside 60 to 21600 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
+- **Across the rules.**
+  The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`).
+  The hub also refuses a label a version of another ID ever carried (`label_taken`: a label belongs to one ID for good, so a removed rule comes back under its own ID), a version that renames its rule (`label_changed`) and a fixed task it does not know (`task_unknown`).
+- **Defaults.**
+  The operator CLI writes `timeout_seconds` 3600 and `max_bytes` 8 GiB when the operator names none.
+- **Vectors.**
+  `contracts/vectors/build-rule.json` (the section of `agent_hub.central.vectors`): a rule and its removal signed with a fixed root key, the refused rules with their codes and the conflicts.
 
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
@@ -2123,6 +2155,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: handles, responsibility view, audit actor
 - Data: Operation type, state, decision, error code, dedupe tag, timestamps, actor; the GitHub identity (record ID) an operation acted with and the human who triggered it (ADR-078)
   - Purpose: duplicate protection, audit, limits, traceability
+- Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
+  - Purpose: naming the executor and its channel to the session's device
 - Data: Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; anonymous UI health counters per day, web client version and view type (`ui_health_daily`, ADR-081: no user, org, device or object ID)
   - Purpose: monitoring, limits, display (KONZEPT §6, §7)
 - Data: Notification records (recipient, kind, target IDs)

@@ -3576,6 +3576,12 @@ judges only the newest of each device, the one with the highest `seq`.
 - Method and path: `POST /v1/platform/central-secrets`
   - Auth, right: root
   - Answer: body `{items}` (1-100 items of 04-crypto.md §4.15e) → `{results: [{id, device, version, result}]}`: `stored`, `kept`, `not_central`, `stale` or `conflict` (below); a bad signature `400 params_invalid`; audit `central_secret.put` `{stored, kept, refused}` when one was stored; hint `reconcile` to every executor that got one
+- Method and path: `GET /v1/platform/build-rules` **(step P4)**
+  - Auth, right: root
+  - Answer: `{rules: [item]}`: the newest version of every build rule as its root-signed item of 04-crypto.md §4.15i, removed rules included, by label (ADR-538 §4c; read resource `platform.build_rules`)
+- Method and path: `POST /v1/platform/build-rules` **(step P4)**
+  - Auth, right: root
+  - Answer: body `{item}` (04-crypto.md §4.15i) → `{id, version, result, reason?}`: `stored`, `kept`, `stale`, `conflict` or `refused` with its reason (below); a bad signature `400 params_invalid`; audit `build_rule.put` `{result, version}` when it was stored
 - Method and path: `GET /v1/device/central-secrets`
   - Auth, right: device:session
   - Answer: `{secrets}`: the items of the newest versions sealed to the asking device, only for a valid central executor that announced `central.secrets` (read resource `device.central_secrets`)
@@ -3610,7 +3616,7 @@ judges only the newest of each device, the one with the highest `seq`.
 - Method and path: `POST /v1/device/central-checks/route` **(ADR-538 §4b, step P4; `agent_hub.central.transfers`)**
   - Auth, right: device (the device of the session, a platform device that announced `central.handover`; another device, or one that did not announce it, `403 forbidden`; an unknown session `404 not_found`)
   - Answer: body `{operation_id, session_id, type}` → `{executor_id, seq, channel}`, `channel` the URL of the executor's archive channel as the executor reported it (routing metadata).
-    `channel` is null until the outbox item `central_channel` is built (below, not built), and while the executor reported none.
+    `channel` is the newest address the executor reported in the outbox item `central_channel` (§6.1, `agent_hub.central.channel`), null while it reported none.
     The hub decides which central executor takes the operation, by the rule of the routing (§8.3), and records it with the operation's ID (metadata only, `hub.central_route`); the same request again answers the same route while the same device asks and its executor still serves the session under the same certification.
     A request of the device the session moved to, or after the executor was certified again, is a new route of that device and certification; only the device of the newest route sends the pre-check and reads its answer.
     An executor that no longer serves the session gets no route: the same request then names the next one as a new route.
@@ -3640,7 +3646,7 @@ judges only the newest of each device, the one with the highest `seq`.
     A result is at most 64 MiB, so every result type has a path (`github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies).
   - Effect: the hub records that the value came (metadata only, `hub.central_transfer`), keeps it in the transfer relay for the session's device, names it in that device's `central.transfers` and hints `reconcile` to it.
     The session's device is the one that asked for a re-delivery last, else the one that registered the operation; for `check` the device of the route.
-    The list `central.transfers` is not built yet (§6.1): until it is, the hint `reconcile` and `peek` tell the device of a value.
+    The device reads the value's entry in `central.transfers` of its desired state (§6.1) after the hint `reconcile`, and `peek` answers it.
     The executor posts the `gitstate` and the `result` before it reports the operation's result event and steps, so a result event the session's device sees has both in the relay unless the hub lost them.
     The session's device takes the `gitstate` first and holds it unapplied, hands the `result` to the guest, and writes the held values to its store only once the guest opened the result and imported its archive (05-runner.md §12.5).
 - Method and path: `POST /v1/device/central-transfers/peek` **(ADR-538 §4b, step P4; `agent_hub.central.transfers`)**
@@ -3658,7 +3664,7 @@ judges only the newest of each device, the one with the highest `seq`.
   - Auth, right: device (the device the session of a handed-over operation that ended - `succeeded`, `failed` or `expired` - runs on now, after a move of the session the new one, else `404 not_found`; handed over: routed to a central executor at its registration, with a route of `central-checks/route`)
   - Answer: body `{operation_id, boot_key, boot_sig}` (the session's current boot key, signed by the requesting device, 04-crypto.md §4.15f) → `{}`: the hub records the request, its time and the requesting device (metadata only), lists it to the operation's executor in `central.redeliveries` with that `device_id`, hands `boot_sig` on and hints `reconcile` to the executor.
     The record keeps the key and the signature with the request (`hub.central_transfer`).
-    It drops the result and the git metadata answer it still holds for the operation, so the device reads `pending` until the executor answered the request; the list `central.redeliveries` is not built yet (§6.1).
+    It drops the result and the git metadata answer it still holds for the operation, so the device reads `pending` until the executor answered the request.
     The executor verifies `boot_sig` against the key of exactly the device the entry names, from its own verified platform log, seals its own copy of the result anew to that key and answers it as `result` (04-crypto.md §4.15f, re-delivery), or answers `result_gone`; the operation does not run again.
     With the result it seals its kept git metadata answer anew to the device key of that device and answers it as `gitstate`, signed as every answer.
     The executor keeps its own sealed copy of a result and its git metadata answer at least 30 minutes after the operation ended, so a re-delivery asked within that time finds them.
@@ -3666,6 +3672,7 @@ judges only the newest of each device, the one with the highest `seq`.
   - Where: the central executor's TLS front, beside the relay (`RELAY_URL` of ADR-538 §3a); the hub hands no byte of it and sees only metadata (operation, kind, size).
   - Address: the executor reports the URL of its channel - its setting `ARCHIVE_URL`, beside `RELAY_URL` - in the outbox item `central_channel {url, at}` (§6.1, accepted only from a valid central executor).
     Each report is appended as routing metadata and never changed or deleted (E-66), and the newest row per executor counts; the hub names it as routing metadata in the answer of `central-checks/route` (`channel`) and in the entries of `central.transfers`.
+    The report of the address is built (`agent_runner.central.channel`, `agent_hub.central.channel`); the channel itself is not.
   - Authentication: the session's runner signs every request with its device key (the `agent-request-v1` form of device requests), and the executor verifies it against its verified platform log.
   - The executor signs every answer with its device key (`archive-channel`, 04-crypto.md §4.15f), and the runner checks that signature against the named executor's key in its verified platform log as well as the executor's central certificate and the TLS name of its front; a wrong address therefore gains nothing.
   - What it carries: the parts of the chunked form of 04-crypto.md §4.15f, as they are; any other request is refused with `404`.
@@ -3719,6 +3726,13 @@ of a stored version and recipient `conflict`; `GET /v1/platform/central-secrets`
 `platform.central_secrets`) lists the newest version of every secret without its ciphertext; `GET
 /v1/device/central-secrets` (read `device.central_secrets`) gives a valid central executor that announced
 `central.secrets` the items of the newest versions sealed to it, any other device none.
+The kinds are `platform_model_key`, `platform_management_key`, `operator_subscription` and, for the image builds of ADR-538 §4c (step P4), `registry_token` and `github_app` (hub migration `20261216102453_central_build_records`); the hub stores and lists them alike and opens none.
+**The build rules** (ADR-538 §4c point 1, step P4): `POST /v1/platform/build-rules` (root) stores one version `{item: {id, version, label, removed, rule, created_at, sig}}` of a build rule signed by the platform root (04-crypto.md §4.15i), in clear in `hub.build_rule`, appended and never changed (E-66).
+It answers `{id, version, result}`: `stored`, `kept` (the same item again), `stale` (below the newest version) or `conflict` (another item of a stored version).
+A rule it does not take is `refused` with `reason`: the content check (`build_branch_production`, `build_tag_reserved`, `vm_size_invalid`, `build_rule_invalid`).
+The checks across the rules refuse with `build_rule_conflict` (the image and tag, the image from another repository, or the branch of the same repository of another rule in force), `label_taken` (a version of another ID ever carried the label: a label belongs to one ID for good), `label_changed` (the version renames its rule) or `task_unknown` (the rule's fixed task does not exist).
+An item the root did not sign is `params_invalid`.
+`GET /v1/platform/build-rules` (root, read `platform.build_rules`) lists the newest version of every rule as its signed item, removed rules (`removed` true, `rule` null) included, by label.
 The hub names `secrets` only
 while such an executor is online (the presence rule of the routing, §8.3) and holds the newest version of both the
 platform key and the management key (metadata of `hub.central_secret`); before the operator imported both, every
@@ -3735,7 +3749,8 @@ itself.
 
 **The operation protocol** (ADR-538 §4b, step P4; `limits.api` 6): the transfer relay and the six routes above marked as step P4 are built (`agent_hub.central.transfer`, `agent_hub.central.transfers`).
 The hub's side of the hand-over of a registration is built as well (`handover`, `boot_key`, `boot_sig`, §8.3): the registration is routed only to the executor of the operation's newest route, else `rejected` with `params_lost` (`agent_hub.central.store.route_operation`).
-Not built yet are the runner's hand-over, the fields of `central` `api` 3 (§6.1), the outbox item `central_channel` and the archive channel; until they are, no runner hands an operation over and nothing reaches the routes.
+The fields of `central` `api` 3 (§6.1, `agent_hub.central.device_state`) and the outbox item `central_channel` (`agent_hub.central.channel`, `agent_runner.central.channel`) are built as well.
+Not built yet are the runner's hand-over and the archive channel; until they are, no runner hands an operation over and nothing reaches the routes.
 The content of a handed-over operation passes the hub only in the **transfer relay**, a store in the memory of the hub's process like the laptop bridge's (`agent_hub.hostbridge.relay`).
 It holds the items of a pre-check request for the executor (`params`), the executor's pre-check answer (`check`), its git metadata answer (`gitstate`) and its result (`result`), each signed by the executor where it comes from it, keyed by operation and kind, never written to a table and never opened by the hub, which checks only their form and size.
 Each item's content is sealed once under a data key, and that key to the one executor the hub named for the operation (04-crypto.md §4.15g, `central-checks/route`); the device chooses no recipient (rule E-76); every request and answer of the protocol stays within the default body limit of 1 MiB, so none is a large transfer of ADR-1191 §5.
@@ -4063,7 +4078,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session`.
     `mac_bookings:[{booking_id,wg_id,minimum_hours,minimum_until,ends_at,holder_session_id,holder_seq}]` – only while the switch `mac_booking` is on (ADR-1106): the live bookings of a dedicated Mac whose box is in this device's stock.
     The runner books a box for a member's booking that has none, gives the Mac to the holder whose `holder_seq` is above the one it carried out, ends a booked Mac at `ends_at`, never before `minimum_until`, and one the list no longer names once its minimum period passed.
-    `central:{api:2,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1 and P2, §4.16a; `agent_hub.central.device_state`;
+    `central:{api:3,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1, P2 and P4, §4.16a; `agent_hub.central.device_state`;
     `api` 2 since step P2: the function `measurement` and `renewals`), sent to every active device: `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization),
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
     at most 8), `platform_head` for a central executor the `seq` of the hub's stored platform-log head (it refuses a hand-over whose sender its copy shows decertified or whose signature fails only once its verified copy reached it).
@@ -4073,11 +4088,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     In it `rule` is the rule's item of the build's version as the root signed it, `step` the step the build orders (`judge`, `fetch`, `publish`, null while the device builds) and `attempt` the retries so far.
     `build_rules?` next to `builds`: the newest signed item of every build rule, removed ones included (`executor_section`, at most 1000), which the executor verifies and judges a rule's conflict with the other rules against.
   - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,cpus,timeout_seconds,max_bytes,head,placement,state}]` - no repository, branch, image or tag; absent for every other device.
-    Target of ADR-538 §4b (step P4, not built; this line names what is built): `api` 3, with `limits.api` 6, adds the fields below, each list at most `PAGE` (500) entries, oldest first, and a runner before it ignores them.
+    ADR-538 §4b (step P4, `agent_hub.central.device_state`): `api` 3, with `limits.api` 6, adds the fields below, each list at most `PAGE` (500) entries, oldest first, and a runner before it ignores them, so it keeps the behaviour of `api` 2.
     Every entry of `operations` names `handover` (the registration's mark), `boot_key` and `boot_sig` (null without `handover`; 04-crypto.md §4.15f);
     `checks` for a central executor the open pre-check requests the hub named it for (`[{operation_id,session_id,device_id,type,at}]`);
+    open means the newest request of the operation, whose newest route still names this executor and the requesting device, that no answer followed, within the 30 minutes the transfer relay holds its items;
     `redeliveries` for a central executor the results the session's current device asked for again (`[{operation_id,session_id,device_id,boot_key,boot_sig,at}]`, `device_id` the device that asked, against whose key the executor verifies `boot_sig` and to which alone it gives the result's parts);
-    `transfers` for the device of a session the values that came for it - answered pre-checks, git metadata answers and posted results, also re-delivered ones and `result_gone` (`[{operation_id,kind,executor_id,channel,at}]`, `channel` the executor's archive channel as routing metadata).
+    only the newest request of an operation that neither a result nor `result_gone` answered, within the 30 minutes after which the hub answers the device `gone` itself;
+    `transfers` for the device of a session the values that came for it - answered pre-checks, git metadata answers and posted results, also re-delivered ones and `result_gone` (`[{operation_id,kind,executor_id,channel,at}]`, `channel` the executor's archive channel as routing metadata, null while it reported none);
+    only values the device has not taken, that no newer value of the kind, no newer pre-check request (for `check`) and no request for re-delivery (for the other kinds) replaced, within the 30 minutes the relay holds them, and a pre-check answer only while the session runs on the device.
+    `checks` and `redeliveries` are sent only to a central executor, `transfers` only to a platform device that announced `central.handover`; the executor takes nothing of the branch keeper (ADR-538 §4b point 7, ADR-1316 D-4 open).
     The outcomes, obligations and the branch keeper of merged and open pull requests are no fields of this section: they are the hub's own by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9).
     Each absent: nothing of it
 - Endpoint: `POST /v1/device/platform-join` **(ADR-471)**
@@ -4356,6 +4375,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Outcomes the watch settles (ADR-608, amendment of 2026-12-12, point 6): no device reports here the link a device made from its session's `github.merge_base` row (`POST /v1/device/pr-involvement`, role `resolved_conflicts`, while the session neither created nor adopted the pull request);
     the hub's job `contexts.pr_watch_outcomes` (every 60 s) books its outcome from the conflict watch's kept state instead - `merged` or `closed` at the hub's time of the read that saw it, `open` again for a later `clean` or `conflict` read of a link it booked `closed` - audited `pr.outcome {epoch, outcome}` with the hub as actor, followed by the same completion of the task;
     an outcome recorded at or after the watch's read wins over that read.
+    The same job books the watch's `merged` or `closed` of every other link of a session while its device has not reported it yet (HOT-53, 2026-12-16); a merged link of that kind keeps its task open with `waiting` `reviews` until its device reported the review facts at the merged head.
+    Reconciliation: the hub's job `contexts.pulls_done` (every 60 s) applies the completion again to every open task whose pull requests all ended, on which no session runs or starts, whose attention record is `done` or `blocked`, which nobody reopened since its last outcome and that has no open obligation, so a task closes also when no report arrives after its agent went idle.
     [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-62](../KONZEPT.md#e-62), step P1, built; §4.16a): a device named in a valid central certificate may also report for sessions that ran on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (checked as for its own sessions), since the outcome reads move to the central executor with P4
 - Endpoint: `POST /v1/device/relay-grants` **(ADR-538)**
   - Right: device:session
@@ -4608,9 +4629,10 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{session_id,boot_key,at}` (`boot_key` b64u of 32 bytes, the public boot key the session's guest named in its newest start or resume answer; sent by a runner that announced `model.relay`)
   - Effect: for a session that runs on the reporting device (`device:session`; an unknown session `404 not_found`, one of another device `403 forbidden`, a malformed key `params_invalid`): appended to `hub.relay_key` with the device and `at` (no later than the hub's time), never changed or deleted (E-66); the newest row of a session counts (`agent_hub.central.relay.record_key`);
     a key that is new for the session (another device or another key than its newest row) hints `reconcile`, after the commit, to the online valid central executors that serve the relay (`executors_to_tell`), so they seal its grant at once (§4.16a)
-- `item_kind`: `central_channel` **(Target of ADR-538 §4b, step P4, not built)**
-  - Body: `{url,at}` (the URL of the central executor's archive channel, its setting `ARCHIVE_URL`)
+- `item_kind`: `central_channel` **(ADR-538 §4b point 3, step P4)**
+  - Body: `{url,at}` (the URL of the central executor's archive channel, its setting `ARCHIVE_URL`: `https`, printable ASCII, at most 2048 characters; sent by a central executor to a hub whose `central.api` is 3 or more, once per URL and daemon start, `agent_runner.central.channel`)
   - Effect: accepted only from a valid central executor (any other device `403 forbidden`): stored as routing metadata of that executor, appended and never changed or deleted (E-66); the newest row per executor counts and is named in `channel` of the answer of `POST /v1/device/central-checks/route` and of the entries of `central.transfers` (§4.16a)
+    The row of `hub.central_channel` keeps `at`, no later than the hub's time (`agent_hub.central.channel`).
 - `item_kind`: `audit`
   - Body: `{action,result,task_id?,session_id?,target_kind,target_id,detail}` (closed list `contracts/enums/outbox-audit-actions.json`: `hook.denied`, `read.session.<tool>`, `ping.delivered` (for a hub ping, `whiteboard.entry`, also marks the `session_ping` row delivered;
     the runner's own `subagent.finished`/`operation.finished` pings are audited without a hub row, KOR-07), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `session.context_restored`,
@@ -5247,16 +5269,14 @@ names it as `executor_id` (null: the session's device executes it), so a client 
 of that author.
 Without a hand-over, for a device of an organization (D-538-1) and for an
 older runner the session's device executes it as before; registration, rights and dedupe do not change.
-The hand-over per session (ADR-538 §4b point 1; the registration and its routing are built, `agent_hub.central.store.route_operation`, while no runner sends it yet, the next line names the runner's part, and the delivery of `boot_key` and `boot_sig` to the executor is the target of `central` `api` 3, §6.1).
+The hand-over per session (ADR-538 §4b point 1; the registration and its routing are built, `agent_hub.central.store.route_operation`, while no runner sends it yet, the next line names the runner's part, and the hub delivers `boot_key` and `boot_sig` to the executor in `central.operations` of `api` 3, §6.1).
 Sent only to a hub with `limits.api` 6, a registration names `handover: true`, the session's `boot_key` and the device's signature `boot_sig` over it (04-crypto.md §4.15f) only for a session whose guest reported a boot key and runs the guest change `ADR-538-P4-transfer`, and only after the central executor's pre-check answer (§4.16a).
-The three come together and only with `local_check: "passed"` (`400 request_invalid` with the pointer `/handover` otherwise);
-the hub stores `boot_key` and `boot_sig` with the operation, compares both on a repetition (`409 id_conflict`) and never checks `boot_sig`:
-it hands both to the executor, which seals nothing to a key whose signature does not verify against the session device's key in its own verified platform log.
+The three come together and only with `local_check: "passed"` (`400 request_invalid` with the pointer `/handover` otherwise).
+The hub stores `boot_key` and `boot_sig` with the operation, compares both on a repetition (`409 id_conflict`) and never checks `boot_sig`: it hands both to the executor, which seals nothing to a key whose signature does not verify against the session device's key in its own verified platform log.
 From `limits.api` 6 the hub routes an operation to a central executor only when its registration names `handover: true` and the registering runner announced `central.handover`; a registration without it stays with the session's device, also from a runner that announced `central.handover`.
-A handed-over operation goes to the executor the operation's newest route names (§4.16a, `central-checks/route`),
-which answered its pre-check and kept the parameters and the archive of that request for the execution,
-while that route names the registering device, the session and the type and its executor is still among the executors that may take the operation under the certification of the route;
-otherwise - also from a runner that did not announce `central.handover` - the operation is `rejected` with `params_lost` (nothing ran, retryable), so the registration and the route never disagree.
+A handed-over operation goes to the executor the operation's newest route names (§4.16a, `central-checks/route`), which answered its pre-check and kept the parameters and the archive of that request for the execution.
+That holds while that route names the registering device, the session and the type and its executor is still among the executors that may take the operation under the certification of the route.
+Otherwise - also from a runner that did not announce `central.handover` - the operation is `rejected` with `params_lost` (nothing ran, retryable), so the registration and the route never disagree.
 A registration with `handover: true` from a device that did not announce `central.handover` is `rejected` with `params_lost` as well, never `request_invalid`: nothing ran, and the runner registers the operation again without the hand-over.
 The hub's routing asks only that the route's executor still serves; whether that executor answered the pre-check it does not check, because the executor itself executes only parameters it kept from a pre-check request of that operation and refuses everything else.
 The registration carries no content; the operation row keeps `boot_key` and `boot_sig` (hub migration `20261216063512_operation_handover`) for the executor's result.
