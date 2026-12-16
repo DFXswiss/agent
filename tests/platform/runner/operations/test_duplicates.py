@@ -164,7 +164,8 @@ def test_an_original_failed_on_this_device_gives_its_code(rig: Rig) -> None:
             )
         kit_.hub.decisions.append(duplicate_of(first.id, "executing"))
         op = await kit_.run(sid, "github.comment", PARAMS)
-        assert op.answer == {"operation_id": op.id, "status": "failed", "error": {"code": "timeout"}}
+        error = {"code": "timeout", "message": "The operation failed with the code timeout."}  # always a message
+        assert op.answer == {"operation_id": op.id, "status": "failed", "error": error}
 
     run(rig, body)
 

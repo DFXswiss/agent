@@ -10,6 +10,9 @@ without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
+import os
+import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -61,24 +64,64 @@ def seed(checkpoints: Checkpoints) -> int:
         " WHEN ascii(tag) %% 4 = 0 THEN 'conflict' ELSE 'clean' END AS state) s WHERE wg_id = %s",
         scene.wg,
     )
-    desk.execute("ANALYZE hub.pr_link")
-    desk.execute("ANALYZE hub.pr_link_watch")
+    # auto-merge at its most (review 1 of #1311): every task has the working mode `auto_merge` on, so every open link
+    # is wanted and the figure `waiting` has every open link to decide; a fifth of the open links carry a setting of
+    # their own (`on` or `off`) and a third a stored state `waiting`
+    desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by)"
+        " SELECT t, 'auto_merge', 1, 'on', %s, 'web', now(), %s FROM unnest(%s::uuid[]) t",
+        scene.writer.id,
+        scene.writer.id,
+        tasks,
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " SELECT wg_id, epoch, tag, CASE WHEN ascii(tag) %% 2 = 0 THEN 'on' ELSE 'off' END, '{}', %s, now()"
+        " FROM hub.pr_link WHERE wg_id = %s AND outcome IS NULL AND ascii(substr(tag, 2, 1)) %% 5 = 0",
+        scene.writer.id,
+        scene.wg,
+    )
+    desk.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, refusals, updated_at)"
+        " SELECT wg_id, epoch, tag, 'waiting', 'checks', 0, now()"
+        " FROM hub.pr_link WHERE wg_id = %s AND outcome IS NULL AND ascii(substr(tag, 3, 1)) %% 3 = 0",
+        scene.wg,
+    )
+    for table in ("pr_link", "pr_link_watch", "task_mode", "pr_link_auto_merge", "auto_merge_state"):
+        desk.execute(f"ANALYZE hub.{table}")
     return LINKS // OPEN_EVERY
 
 
-def read_all(client: Any, path: str, query: dict[str, str]) -> list[dict[str, Any]]:
-    """Every row of the list, page by page."""
+def read_all(
+    client: Any, path: str, query: dict[str, str], times: dict[str, list[float]] | None = None
+) -> list[dict[str, Any]]:
+    """Every row of the list, page by page; with `times` the time of each request in ms, by `first` (the first page,
+    which carries `counts`) and `later` (the pages after it)."""
     rows: list[dict[str, Any]] = []
     cursor: str | None = None
     while True:
         params = {**query, "limit": str(LIMIT), **({"cursor": cursor} if cursor else {})}
+        start = time.perf_counter()
         response = client.get(path, params=params, extensions=NOT_CONTRACT)
+        if times is not None:
+            times["later" if cursor else "first"].append((time.perf_counter() - start) * 1000)
         assert response.status_code == 200, response.text
         answer = response.json()
         rows += answer["items"]
         cursor = answer["next_cursor"]
         if cursor is None:
             return rows
+
+
+def job_summary(line: str) -> None:
+    """Append `line` to the job summary of the GitHub Actions step that runs the test (the file `GITHUB_STEP_SUMMARY`
+    names), nothing outside such a step: the heavy suite runs pytest without `-rP`, so the printed figures of a passing
+    test never reach its log, while the job summary of the run shows them (ADR-1191 section 2: the time of each
+    request)."""
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    if target:
+        with Path(target).open("a", encoding="utf-8") as summary:
+            summary.write(line + "\n")
 
 
 @pytest.mark.timing
@@ -90,7 +133,28 @@ def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(checkp
     assert len(rows) == opened
     assert {row["outcome"] for row in rows} == {None}
     assert {row["watch"]["state"] for row in rows} == {"clean", "conflict"}
-    took = rounds_within(
-        lambda: read_all(scene.reader.browser, path, {"state": "open"}), BUDGET_MS, warmup=WARMUP, runs=RUNS
+    # the figures are measured with auto-merge at its most: most open links wait, those set `off` do not
+    first = scene.reader.browser.get(path, params={"state": "open", "limit": str(LIMIT)}, extensions=NOT_CONTRACT)
+    counts = first.json()["counts"]
+    assert counts["open"] == opened
+    assert 0 < counts["waiting"] < opened
+    assert counts["waiting"] == sum(1 for row in rows if row["auto_merge"]["state"] == "waiting")
+    # the measure of ADR-1191 section 2 is each request: the time of every request is kept per round, by the first page
+    # (with `counts`) and the later pages, and its maximum printed and written to the job summary of the run
+    rounds: list[dict[str, list[float]]] = []
+    calls = iter(range(10**6))
+
+    def measured() -> None:
+        index = next(calls) % (WARMUP + RUNS)  # `rounds_within`: `WARMUP` reads, then `RUNS` measured, per round
+        if index == 0:
+            rounds.append({"first": [], "later": []})
+        read_all(scene.reader.browser, path, {"state": "open"}, None if index < WARMUP else rounds[-1])
+
+    took = rounds_within(measured, BUDGET_MS, warmup=WARMUP, runs=RUNS)
+    maxima = [{kind: round(max(times), 1) for kind, times in each.items()} for each in rounds]
+    print("per request, the maximum in ms per round (first page with counts, later pages):", maxima)
+    job_summary(
+        "`test_pr_links_timing.py` (the open pull requests of a workgroup, `pr-links?state=open`), per request the"
+        f" maximum in ms per round (first page with counts, later pages): {maxima}"
     )
-    assert took[-1] <= BUDGET_MS, f"the open list took {took} ms at the 95th percentile, per round"
+    assert took[-1] <= BUDGET_MS, f"the open list took {took} ms at the 95th percentile, per round (maxima {maxima})"

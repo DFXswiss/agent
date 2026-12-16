@@ -1262,6 +1262,39 @@ describe('the page', () => {
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
   });
 
+  it('names the address of an own record on the landing page, or that it is unknown', async () => {
+    const t = await fullWorld();
+    mount(t, ALL, '/subscriptions?list=1');
+    await waitFor(() => expect(screen.getAllByTestId('subscriptions.row').length).toBeGreaterThan(0));
+    const email = (key: string) =>
+      document.querySelector(`[data-key="${key}"] [data-testid="subscriptions.row.email"]`) as HTMLElement | null;
+    // the row "own sessions" with the address of its account
+    await waitFor(() => expect(email(id(2))).toHaveTextContent('claude@example.com'));
+    expect(email(id(2))).toHaveAttribute('data-known', 'yes');
+    // a record that names none says so
+    expect(email(id(4))).toHaveTextContent('e-mail unknown');
+    expect(email(id(4))).toHaveAttribute('data-known', 'no');
+    // one that does not verify says nothing of its address
+    expect(email(id(7))).toBeNull();
+  });
+
+  it('names the address of every opened record, or that it is unknown', async () => {
+    const t = await fullWorld();
+    mount(t, ALL, '/subscriptions/all');
+    await openedSections();
+    toggle(category('workspace'), true);
+    toggle(category('view'), true);
+    const email = (key: string) => within(account(key)).queryByTestId('subscriptions.account.email');
+    // the own subscription with the address of its account
+    expect(email(id(2))).toHaveTextContent('claude@example.com');
+    expect(email(id(2))).toHaveAttribute('data-known', 'yes');
+    // a record that names none says so
+    expect(email(id(4))).toHaveTextContent('e-mail unknown');
+    expect(email(id(4))).toHaveAttribute('data-known', 'no');
+    // one that does not verify says nothing of its address
+    expect(email(id(7))).toBeNull();
+  });
+
   it('shows on its levels everything the removed table showed, and "Log in now"', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
@@ -1997,7 +2030,9 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     const found = screen.getAllByTestId('attention.subscription');
     // the longest waiting first; the platform at work asks nobody
     expect(found.map((entry_) => entry_.dataset.key)).toEqual([id(3), 'operator:night-file', id(1), id(2)]);
-    expect(found[2]).toHaveTextContent('Subscription “Night”Check needed – pass the check now · for 13 h');
+    expect(found[2]).toHaveTextContent(
+      'Subscription “Night (claude@example.com)”Check needed – pass the check now · for 13 h',
+    );
     cleanup();
     render(<SubscriptionRequests rows={null} asking={null} now={NOW} />);
     expect(screen.queryByTestId('attention.subscriptions')).toBeNull();

@@ -4,7 +4,8 @@ Status: Accepted (2026-11-24)
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§8](../KONZEPT.md#k-8), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
-- Summary: The audit is complete by construction: the request pipeline settles every write (own row, else `request.write`; refusals `request.refused` after the rollback); reads recorded before the answer with repeats counted (`audit.repeat`); the session's own events summarised per session and scope (`event.append_batch`)
+- Summary: The audit is complete by construction: the request pipeline settles every write (own row, else `request.write`; refusals `request.refused` after the rollback); reads recorded before the answer with repeats counted (`audit.repeat`); the session's own events summarised per session and scope (`event.append_batch`).
+  Since the addendum of 2026-12-15 (section 4) the summary also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result`.
 
 ## Context
 - The concept requires every action, change and execution to be recorded with actor, time, task, session, workgroup,
@@ -150,11 +151,27 @@ end of a pass.
 Whiteboard events keep their own row (the projection orders them by it).
 The source limit of file
 events (ADR-057) stays.
+- Since rule E-46 the hub refuses `session.terminal` (`kind_not_allowed`), and the job no longer summarises it: it is
+  not in `BATCHED_KINDS` (`src/agent_hub/storage/terminal.py`, ADR-111 section 2).
 - Addendum of 2026-12-12 (task 01a2699c): `platform.read` joins the summarised kinds.
   The event records a session's
   read of the platform, which the runner audits already as `read.session.<tool>` (03-api.md section 10); its own
   `event.append` row was a second audit row of the same read (about 16 % of the `event.append` rows of the production
   hub's busiest workgroup on 2026-12-11).
+  Every other kind keeps its own row.
+- Addendum of 2026-12-15 (owner decision e of [the measurement of 2026-12-12](../measurements/hub-db-size-2026-12-12.md), taken on 2026-12-15): `workvm.run`, `workvm.state`,
+  `operation.params` and `operation.result` join the summarised kinds.
+  These are the device's records of its work VMs and of the operations it carries out; their `event.append` rows
+  repeated only the event's metadata (kind, scope, position, size), which the stored event holds as well.
+  The measurement of 2026-12-12 found them to be most of the 157,000 `event.append` rows of the workgroup DFX on that
+  day.
+  In the 24 hours before 2026-12-15, measured on the production hub, they were 207,341 rows, about 94 % of all
+  `event.append` rows: 112,327 `workvm.run`, 40,933 `operation.params`, 40,827 `operation.result` and
+  13,254 `workvm.state`.
+  The records of an operation name the operation's task and session, so the job counts them in the row of that
+  session and author device.
+  Only an operation without a session is counted in a row with the session empty, and the task empty when it names
+  none.
   Every other kind keeps its own row.
 
 ### 5. Blocked attempts of sessions

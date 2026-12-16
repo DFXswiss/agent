@@ -34,10 +34,11 @@ function useAddress() {
   return [address, write] as const;
 }
 
-/** The value of `key` in the address ('' when it is not set) and its setter (null or '' removes the key). */
-export function useQueryParam(key: string): readonly [string, (value: string | null) => void] {
+/** The value of `key` in the address ('' when it is not set) and its setter (null or '' removes the key; `mode` as
+ *  `AddressWriter`'s, `effect` for a change made from an effect). */
+export function useQueryParam(key: string): readonly [string, (value: string | null, mode?: WriteMode) => void] {
   const [address, write] = useAddress();
-  const set = useCallback((value: string | null) => write({ [key]: value }), [key, write]);
+  const set = useCallback((value: string | null, mode?: WriteMode) => write({ [key]: value }, mode), [key, write]);
   return [readAddress(address, [key])[key]!, set];
 }
 

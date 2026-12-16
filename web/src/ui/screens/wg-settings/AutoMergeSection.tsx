@@ -69,8 +69,9 @@ export function AutoMergeSection({
       : chosen === undefined
         ? t('wg-settings.auto-merge.account.other')
         : text(chosen);
-  const since = (time: string | null) =>
-    time === null ? '' : formatEventTime(Date.parse(time), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
+  // only for a switch set at a known time: without one the state says "on" without a time (`on-default`)
+  const since = (time: string) =>
+    formatEventTime(Date.parse(time), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
   return (
     <section className="flex flex-col gap-2" data-testid="wg-settings.auto-merge" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="font-medium">

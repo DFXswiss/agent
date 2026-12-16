@@ -19,6 +19,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from agent_hub.http import timing
+
 LOG = logging.getLogger("agent_hub.jobs")
 STOP_GRACE_SECONDS = 10.0
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
@@ -63,9 +65,11 @@ class JobRunner:
         self._tasks: list[asyncio.Task[None]] = []
 
     async def run_once(self, job: Job) -> bool:
-        """One pass of `job` in a worker thread; False when it failed (logged)."""
+        """One pass of `job` in a worker thread, the owner of its statements (`agent_hub.http.timing.attributed`);
+        False when it failed (logged)."""
         try:
-            await asyncio.to_thread(job.run, self._context)
+            with timing.attributed(job.name):
+                await asyncio.to_thread(job.run, self._context)
         except Exception:
             LOG.error("job %s failed", job.name, exc_info=True)
             return False

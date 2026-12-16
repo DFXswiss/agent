@@ -102,7 +102,20 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <div className="flex min-w-0 flex-1 basis-44 flex-col">
           <h3 className="font-semibold [overflow-wrap:anywhere]">{title}</h3>
-          {item.email !== null && <span className="text-sm text-gray-700 [overflow-wrap:anywhere]">{item.email}</span>}
+          {item.email !== null ? (
+            <span className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="subcard.email">
+              {item.email}
+            </span>
+          ) : (
+            // a record that opened names its account always: without an address it says so; one that does not open
+            // (or is not checked yet) says nothing of it
+            item.status !== 'unverifiable' &&
+            item.status !== 'unchecked' && (
+              <span className="text-sm text-gray-700" data-testid="subcard.email" data-known="no">
+                {t('subscription-login.email.unknown')}
+              </span>
+            )
+          )}
         </div>
         <span data-testid="subcard.status" data-status={item.status}>
           <StateLabel

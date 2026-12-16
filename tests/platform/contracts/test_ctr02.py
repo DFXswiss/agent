@@ -325,7 +325,7 @@ SPEC_TOOLS = {
     ),
     "get_subagent_result": (
         "session_id wait_seconds",
-        "session_id state final_text finished_at instruction_id wake",
+        "session_id state final_text finished_at instruction_id wake reason cause",
     ),
     # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
     # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md);

@@ -20,6 +20,7 @@ session that failed or stopped - once per conflict state instead of once per bas
 ADR-608").
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the branch keeper's GitHub reads, merge commit and signature run in the central executor, never in the runner of a platform device; the workspace export and import are sealed between the guest and the central executor, and the runner keeps only the timing of the round (§2, §4, P4);
 devices of an organization keep this decision until D-538-1 (§6).
+Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P9; ADR-538 §4b point 7, pull request #1320): the keeper's round, its timing and its reads run on the hub, not on the runner or the central executor; who writes the merge commit is ADR-1316 D-4.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no

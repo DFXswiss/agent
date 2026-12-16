@@ -129,6 +129,14 @@
         "local": true
       }
     },
+    "pulls_stale_by_person": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
     "auto_fix_conflicts": {
       "environments": {
         "dev": true,

@@ -17,11 +17,14 @@ from agent_runner.operations.failures import POINTER_MAX, POINTERS_MAX, contract
 from agent_runner.operations.pipeline import clean_error
 
 from ..reconcile.rig import Rig
-from .kit import run, setup
+from .kit import ok, run, setup
 
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 MESSAGE = "comment_rules=summary_missing: The comment has no visible summary sentence; put one first."
 POINTERS = ["/params/body"]
+ENABLED = {"task.set_title": ok}
+"""The executor that enables the type on this device (`Pipeline.enabled`): without one the pipeline refuses the type
+`unknown_type` before its pre-check runs, and the pre-check's reason never reaches the session."""
 
 
 def refusing(message: str | None, pointers: list[str] | None) -> Any:
@@ -41,7 +44,7 @@ def test_the_pre_check_reason_reaches_the_session_and_the_result_event(rig: Rig,
     session's answer and the result event carry the message and the pointers exactly as the pre-check raised them."""
 
     async def body(env: Any) -> None:
-        kit_ = await setup(env, prechecks={"task.set_title": refusing(MESSAGE, POINTERS)})
+        kit_ = await setup(env, executors=ENABLED, prechecks={"task.set_title": refusing(MESSAGE, POINTERS)})
         sid = await kit_.session()
         kit_.hub.decisions.append(decision)
         op = await kit_.run(sid, "task.set_title", {"title": "x"})
@@ -62,7 +65,7 @@ def test_a_pointer_outside_the_contract_leaves_the_reason_whole(rig: Rig) -> Non
 
     async def body(env: Any) -> None:
         pointers = ["/params/title", "params/title", "/" + "x" * POINTER_MAX]
-        kit_ = await setup(env, prechecks={"task.set_title": refusing(MESSAGE, pointers)})
+        kit_ = await setup(env, executors=ENABLED, prechecks={"task.set_title": refusing(MESSAGE, pointers)})
         sid = await kit_.session()
         kit_.hub.decisions.append({"state": "rejected", "error_code": "params_invalid"})
         op = await kit_.run(sid, "task.set_title", {"title": "x"})

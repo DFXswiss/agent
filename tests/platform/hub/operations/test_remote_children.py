@@ -1,7 +1,7 @@
 """U-HUB-operations (ADR-631 section 7, implementation step 4): a new subagent on a device with room.
 
 The scene has two org devices assigned to the workgroup, `device` (the parent's) and `other_device`. Their capacity
-and VM start queue decide where a child starts while the hub switch `AGENT_HUB_CAPACITY_MOVE` is on (`moving`):
+and VM start queue decide where a child starts (always, the former switch `AGENT_HUB_CAPACITY_MOVE` is gone, ADR-1284):
 `short` makes a device short (its capacity warning on with a work start waiting longer than a minute), `room` gives
 it the free RAM of `children` children (`agent_hub.operations.placement.CHILD_MIB` each). Every device state and hint
 is checked against the contracts by the test clients.
@@ -10,8 +10,6 @@ is checked against the contracts by the test clients.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
-from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -19,13 +17,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub.capacity import room as capacity_room
-from agent_hub.config import ConfigError, load_config
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import MODEL_ACCESS_ORDER
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.operations import placement, remote
 from agent_hub.scheduler.core import Candidate, Capacity
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.conftest import hub_environ
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -34,16 +30,6 @@ from tests.platform.hub.tasks.support import hints
 
 SUBAGENT = "subagent.request"
 BUDGET = 65536
-
-
-@pytest.fixture
-def moving(ops: Ops) -> Iterator[None]:
-    """The hub switch `AGENT_HUB_CAPACITY_MOVE` on for the test."""
-    state = ops.hub.app.state
-    original = state.hub
-    state.hub = replace(original, config=replace(original.config, capacity_move=True))
-    yield
-    state.hub = original
 
 
 LOW_BUDGET = 16 * BUDGET
@@ -124,25 +110,110 @@ def _route(ops: Ops, operation: str, child: str, step: str = "routed", device: A
 # --- placement ---------------------------------------------------------------------------------------------------
 
 
-def test_the_switch_is_read_from_the_environment_and_off_unless_configured() -> None:
-    assert load_config(hub_environ()).capacity_move is False
-    assert load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="0")).capacity_move is False
-    assert load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="1")).capacity_move is True
-    with pytest.raises(ConfigError, match="AGENT_HUB_CAPACITY_MOVE must be 0 or 1"):
-        load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="yes"))
-
-
-def test_with_the_switch_off_every_child_starts_on_its_parents_device(ops: Ops) -> None:
+def test_a_child_of_a_short_parent_device_always_starts_where_there_is_room(ops: Ops) -> None:
+    """No switch (ADR-1284, the owner's rule of 2026-12-15): a child of a parent on a short device starts on the device
+    with room, with the hub's default configuration."""
     _task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=3)
     _operation, answer = ops.decide(parent, SUBAGENT)
+    assert answer.get("child_elsewhere") is True
+    assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
+
+
+def _strained(ops: Ops, device: Actor, *, queued: int, children: float = 3) -> None:
+    """The device has the RAM of `children` children and its capacity warning off, but `queued` work VMs wait in its
+    queue: strained by `queue` (`agent_hub.scheduler.core.Capacity.strain`), not short."""
+    ops.desk.set_capacity(
+        device,
+        {
+            **CAPACITY,
+            "vm_memory_budget_mib": BUDGET,
+            "memory_free_mib": int(children * placement.CHILD_MIB),
+            "vms_queued": queued,
+        },
+    )
+
+
+def _third(ops: Ops) -> Actor:
+    """A third org device of the workgroup, online (with the features of a current runner)."""
+    world = ops.desk.scene.world
+    third: Actor = world.device()
+    world.join(ops.desk.scene.draft, third, wgs={ops.desk.wg: "device"})
+    ops.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", ops.desk.org, third.id)
+    ops.desk.online(third)
+    return third
+
+
+def _older(ops: Ops, device: Actor) -> None:
+    """The device's runner has not announced `capacity.move` (ADR-1284 decision 6)."""
+    older = ["log.trust", "log.agents_alongside"]
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", older, device.id)
+
+
+def test_a_child_leaves_a_strained_parent_device_that_is_not_short(ops: Ops) -> None:
+    """ADR-1284 on the database: the parent's device has RAM and its warning off, but work VMs wait in its queue, so
+    the child's work would wait there: the child goes to the device that is not strained."""
+    _task, parent = ops.session()
+    _strained(ops, ops.device, queued=2)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert answer.get("child_elsewhere") is True
+    assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
+
+
+def test_the_least_strained_device_takes_the_child_whatever_the_scores(ops: Ops) -> None:
+    """ADR-1284: of two devices with room, the one that is not strained takes the child before one with queued work
+    VMs, although its load score is higher."""
+    third = _third(ops)
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _strained(ops, ops.scene.other_device, queued=4)
+    _capacity(ops, third, children=3)
+    ops.desk.measure(ops.scene.other_device, 1, 1)  # the lowest score: chosen by the score alone
+    ops.desk.measure(third, 90, 60)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert answer.get("child_elsewhere") is True
+    assert _device_of(ops, answer["child_session_id"]) == third.id
+
+
+def test_without_room_on_another_device_the_child_stays_with_its_parent(ops: Ops) -> None:
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    _operation, answer = ops.decide(parent, SUBAGENT)
     assert "child_elsewhere" not in answer
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
-    assert _state(ops, ops.device)["remote_children"] == []
 
 
-def test_a_child_stays_on_its_parents_device_while_it_has_room(ops: Ops, moving: None) -> None:
+def test_a_parent_on_an_older_runner_keeps_its_child_and_gets_no_capacity_move(ops: Ops) -> None:
+    """ADR-1284 decision 6, protocol compatibility: a runner that has not announced `capacity.move` refuses the answer
+    `child_elsewhere`, so its child stays with it although another device has room, and its device state carries no
+    `capacity_move`, as before; a current runner gets both."""
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _older(ops, ops.device)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert "capacity_move" not in _state(ops, ops.device)
+    assert _state(ops, ops.scene.other_device)["capacity_move"] == {"api": 1}
+
+
+def test_a_child_never_goes_to_an_older_runner(ops: Ops) -> None:
+    """The only device with room has not announced `capacity.move` (it would not take a remote child): the child
+    stays with its parent."""
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _older(ops, ops.scene.other_device)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+def test_a_child_stays_on_its_parents_device_while_it_has_room(ops: Ops) -> None:
     _task, parent = ops.session()
     vm = ops.desk.vm(ops.device, "running")
     ops.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, parent)
@@ -157,7 +228,7 @@ def test_a_child_stays_on_its_parents_device_while_it_has_room(ops: Ops, moving:
 
 
 def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
-    ops: Ops, moving: None, published: MemoryPublisher
+    ops: Ops, published: MemoryPublisher
 ) -> None:
     task, parent = ops.session()
     vm = ops.desk.vm(ops.device, "running")
@@ -195,9 +266,7 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
     assert task in {row[0] for row in ops.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", child)}
 
 
-def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on_that_model(
-    ops: Ops, moving: None
-) -> None:
+def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on_that_model(ops: Ops) -> None:
     """ADR-1032 section 6, the rule of the task's model (ADR-641, amendment 2026-12-12) for the subagent setting: a
     child that takes the setting is placed on another device only when that device announced `model.access_order`;
     a device that did not is not eligible, so the child stays with its parent."""
@@ -210,7 +279,10 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on
         ops.hub.clock(),
         "claude-sonnet-5-5",
     )
-    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], ops.device.id)
+    ops.desk.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], ops.device.id
+    )
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CAPACITY_MOVE], ops.scene.other_device.id)
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=3)
     _operation, kept = ops.decide(parent, SUBAGENT)
@@ -219,7 +291,7 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on
     assert _device_of(ops, kept["child_session_id"]) == ops.device.id
     # once the other device announced the feature, the next child goes there
     other = ops.scene.other_device.id
-    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], other)
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], other)
     _operation, moved = ops.decide(parent, SUBAGENT)
     assert moved.get("child_elsewhere") is True
     assert _device_of(ops, moved["child_session_id"]) == other
@@ -228,9 +300,7 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on
     ]
 
 
-def test_a_failed_remote_child_on_the_subagent_settings_model_is_listed_with_that_failure(
-    ops: Ops, moving: None
-) -> None:
+def test_a_failed_remote_child_on_the_subagent_settings_model_is_listed_with_that_failure(ops: Ops) -> None:
     """ADR-1032 section 3: a child on another device that failed at its start because no model access serves the
     model it took from its owner's setting for subagents is listed to the parent's device with `setting_failure`
     (the model and the reason), so that device fails the request with the sentence that names the setting. Every
@@ -258,7 +328,7 @@ def test_a_failed_remote_child_on_the_subagent_settings_model_is_listed_with_tha
     assert listed(model, "requested", None) == {**plain, "state": "requested"}
 
 
-def test_a_child_on_another_device_runs_on_its_parents_model_unless_its_task_has_one(ops: Ops, moving: None) -> None:
+def test_a_child_on_another_device_runs_on_its_parents_model_unless_its_task_has_one(ops: Ops) -> None:
     """ADR-631 section 7 item 2, as a local child (`agent_runner.subagents.controller.child_desired`): without a model
     of its task the child's device lists it with the model its parent runs on, not required; with one, the task's
     model, required; with neither the owner's default. A `model_id` of the request wins on the child's device
@@ -290,9 +360,7 @@ def test_a_child_on_another_device_runs_on_its_parents_model_unless_its_task_has
     assert "parent_elsewhere" not in local[child]
 
 
-def test_a_child_on_another_device_takes_its_parents_binding_unless_its_task_has_a_model(
-    ops: Ops, moving: None
-) -> None:
+def test_a_child_on_another_device_takes_its_parents_binding_unless_its_task_has_a_model(ops: Ops) -> None:
     """ADR-791 section 2, as the hub binds a local child (`agent_hub.models.access.BOUND_FAMILY`): the child's device
     lists a child placed there without a binding of its own with its parent's binding - the parent's own, else that of
     the session the parent continues -, not with a model of its task or of its request (a model a person chose,
@@ -331,7 +399,7 @@ def test_a_child_on_another_device_takes_its_parents_binding_unless_its_task_has
     assert binding() == {"family": "openrouter", "model_id": "deepseek/deepseek-v4.1-flash-1017"}
 
 
-def test_a_child_leaves_a_parents_device_without_room_even_when_it_is_not_short(ops: Ops, moving: None) -> None:
+def test_a_child_leaves_a_parents_device_without_room_even_when_it_is_not_short(ops: Ops) -> None:
     _task, parent = ops.session()
     _capacity(ops, ops.device, children=0.5)
     _capacity(ops, ops.scene.other_device, children=2)
@@ -339,7 +407,7 @@ def test_a_child_leaves_a_parents_device_without_room_even_when_it_is_not_short(
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
 
 
-def test_without_a_device_with_room_the_child_stays_with_its_parent(ops: Ops, moving: None) -> None:
+def test_without_a_device_with_room_the_child_stays_with_its_parent(ops: Ops) -> None:
     _task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=4, low=True)  # its warning is on: no room whatever its RAM
@@ -359,8 +427,8 @@ def _close(ops: Ops, device: Actor) -> None:
     )
 
 
-def test_a_closed_parent_device_has_no_room_for_a_new_child(ops: Ops, moving: None) -> None:
-    """Review 1 of #675 at f0e999ac (ADR-075 addendum 11 as changed by ADR-631 section 7): with the switch on, a closed
+def test_a_closed_parent_device_has_no_room_for_a_new_child(ops: Ops) -> None:
+    """Review 1 of #675 at f0e999ac (ADR-075 addendum 11 as changed by ADR-631 section 7): a closed
     parent device counts as offline among the scheduler's candidates, so a new child goes to a device with room - and
     with none it still starts on its parent's device, also a closed one."""
     _task, parent = ops.session()
@@ -376,18 +444,7 @@ def test_a_closed_parent_device_has_no_room_for_a_new_child(ops: Ops, moving: No
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
 
 
-def test_with_the_switch_off_a_child_starts_on_its_closed_parent_device(ops: Ops) -> None:
-    """ADR-075 addendum 11: without `AGENT_HUB_CAPACITY_MOVE` a new subagent starts on its parent's device as before,
-    also on a closed device."""
-    _task, parent = ops.session()
-    _capacity(ops, ops.scene.other_device, children=5)
-    _close(ops, ops.device)
-    answer = ops.decide(parent, SUBAGENT)[1]
-    assert "child_elsewhere" not in answer
-    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
-
-
-def test_a_child_in_a_dedicated_vm_stays_with_its_parent(ops: Ops, moving: None) -> None:
+def test_a_child_in_a_dedicated_vm_stays_with_its_parent(ops: Ops) -> None:
     """ADR-112: a test workgroup runs a task in a VM of its own, which its children share."""
     _task, parent = ops.session()
     ops.desk.execute(
@@ -401,7 +458,7 @@ def test_a_child_in_a_dedicated_vm_stays_with_its_parent(ops: Ops, moving: None)
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
 
 
-def test_a_device_without_the_workgroup_key_is_never_chosen(ops: Ops, moving: None) -> None:
+def test_a_device_without_the_workgroup_key_is_never_chosen(ops: Ops) -> None:
     """A device assigned through the organization only that holds no wrap of the workgroup's key cannot open the
     task (the scheduler's key check)."""
     _task, parent = ops.session()
@@ -416,7 +473,7 @@ def test_a_device_without_the_workgroup_key_is_never_chosen(ops: Ops, moving: No
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
 
 
-def test_a_task_with_a_dedicated_mac_keeps_its_children_on_its_device(ops: Ops, moving: None) -> None:
+def test_a_task_with_a_dedicated_mac_keeps_its_children_on_its_device(ops: Ops) -> None:
     """ADR-325: the Mac is in the stock of the parent's device and steered by its runner; after `mac.release` the
     children may go elsewhere again."""
     task, parent = ops.session()
@@ -434,7 +491,7 @@ def test_a_task_with_a_dedicated_mac_keeps_its_children_on_its_device(ops: Ops, 
     assert task == ops.scene.sessions[parent][0]
 
 
-def test_a_device_chosen_for_the_task_binds_no_child(ops: Ops, moving: None) -> None:
+def test_a_device_chosen_for_the_task_binds_no_child(ops: Ops) -> None:
     """Rule E-78 point 6: a child of a task an operator placed by hand goes where there is room, like any child."""
     task, parent = ops.session()
     ops.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", ops.device.id, task)
@@ -478,7 +535,7 @@ def test_short_and_room_are_the_terms_of_the_capacity_warning(ops: Ops) -> None:
         assert placement.room(connection, candidate(tight), now) is False
 
 
-def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops, moving: None) -> None:
+def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops) -> None:
     """The bookings of the moves count for a child placement (`agent_hub.capacity.room.booked_mib`, ADR-631 section
     1): an open release mark whose target is `other_device` books the moving task's need there, so the child of a
     parent on a short device stays with its parent; once the mark is cleared, the next child goes there. The children
@@ -509,7 +566,7 @@ def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops, moving
         assert capacity_room.booked_mib(connection, other.id, now) == placement.CHILD_MIB  # the child, once
 
 
-def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops, moving: None) -> None:
+def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
     """Many requests at once: a child placed elsewhere is booked there until its device reported the child's VM and
     then a capacity report newer than that (review of #675: before, the device's free RAM does not show the VM)."""
     task, parent = ops.session()
@@ -547,7 +604,7 @@ def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops, moving: No
 
 
 def test_an_instruction_is_routed_to_the_childs_device_and_completed_on_acceptance(
-    ops: Ops, moving: None, published: MemoryPublisher
+    ops: Ops, published: MemoryPublisher
 ) -> None:
     _task, parent, request, child = _remote_child(ops)
     other = ops.scene.other_device
@@ -581,7 +638,7 @@ def test_an_instruction_is_routed_to_the_childs_device_and_completed_on_acceptan
     assert "accepted" not in _state(ops, ops.device)["remote_children"][0]
 
 
-def test_the_hub_takes_a_child_prompt_only_from_the_parents_device_for_its_own_child(ops: Ops, moving: None) -> None:
+def test_the_hub_takes_a_child_prompt_only_from_the_parents_device_for_its_own_child(ops: Ops) -> None:
     task, parent, request, child = _remote_child(ops)
     other = ops.scene.other_device
     instruct = ops.decide(parent, "subagent.instruct")[0]
@@ -612,7 +669,7 @@ def test_the_hub_takes_a_child_prompt_only_from_the_parents_device_for_its_own_c
     assert task == ops.scene.sessions[child][0]
 
 
-def test_an_instruction_to_an_ended_child_is_recorded_without_effect(ops: Ops, moving: None) -> None:
+def test_an_instruction_to_an_ended_child_is_recorded_without_effect(ops: Ops) -> None:
     _task, parent, _request, child = _remote_child(ops)
     ops.desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE id = %s", child)
     instruct = ops.decide(parent, "subagent.instruct")[0]
@@ -620,7 +677,7 @@ def test_an_instruction_to_an_ended_child_is_recorded_without_effect(ops: Ops, m
     assert ops.desk.rows("SELECT accepted_at FROM hub.child_prompt WHERE operation_id = %s", instruct) == [(None,)]
 
 
-def test_a_stop_of_the_parent_stops_the_child_on_its_device(ops: Ops, moving: None, published: MemoryPublisher) -> None:
+def test_a_stop_of_the_parent_stops_the_child_on_its_device(ops: Ops, published: MemoryPublisher) -> None:
     _task, parent, _request, child = _remote_child(ops)
     stop = ops.decide(parent, "subagent.stop")[0]
     published.clear()
@@ -645,7 +702,7 @@ def test_a_stop_of_the_parent_stops_the_child_on_its_device(ops: Ops, moving: No
     ]
 
 
-def test_only_instructions_are_listed_accepted_or_refused_never_a_stop_or_the_request(ops: Ops, moving: None) -> None:
+def test_only_instructions_are_listed_accepted_or_refused_never_a_stop_or_the_request(ops: Ops) -> None:
     """Review 2 of #675 at 2be6ce1e: `remote_children[].accepted` and `refused` hold only `subagent.instruct`
     operations (the contract): neither a routed stop, which the hub marks accepted itself, nor a refused request."""
     _task, parent, request, child = _remote_child(ops)
@@ -668,7 +725,7 @@ def test_only_instructions_are_listed_accepted_or_refused_never_a_stop_or_the_re
     ]
 
 
-def test_a_remote_child_ends_with_its_parent(ops: Ops, moving: None, published: MemoryPublisher) -> None:
+def test_a_remote_child_ends_with_its_parent(ops: Ops, published: MemoryPublisher) -> None:
     _task, parent, _request, child = _remote_child(ops)
     published.clear()
     seq = ops.outbox.position() + 1
@@ -692,7 +749,7 @@ def test_a_remote_child_ends_with_its_parent(ops: Ops, moving: None, published: 
         assert remote.listing(connection, UUID(ops.device.id), ops.hub.clock()) == []
 
 
-def test_a_working_remote_child_or_an_unaccepted_instruction_keeps_the_task(ops: Ops, moving: None) -> None:
+def test_a_working_remote_child_or_an_unaccepted_instruction_keeps_the_task(ops: Ops) -> None:
     task, parent, request, child = _remote_child(ops)
     other = ops.scene.other_device
 
@@ -724,7 +781,7 @@ def test_a_working_remote_child_or_an_unaccepted_instruction_keeps_the_task(ops:
     assert busy() is None
 
 
-def test_the_hub_never_cuts_a_waiting_turn_of_a_remote_child(ops: Ops, moving: None) -> None:
+def test_the_hub_never_cuts_a_waiting_turn_of_a_remote_child(ops: Ops) -> None:
     """Section 5: a subagent's turn that waits for a work VM is never cut; only a main session's turn is. The hub has
     no request for a child: the device state of the child's device carries no `release`."""
     _task, _parent, _request, child = _remote_child(ops)
@@ -734,7 +791,7 @@ def test_the_hub_never_cuts_a_waiting_turn_of_a_remote_child(ops: Ops, moving: N
     assert "release" not in listed[child]
 
 
-def test_a_child_its_device_never_started_releases_its_booking_and_is_listed_failed(ops: Ops, moving: None) -> None:
+def test_a_child_its_device_never_started_releases_its_booking_and_is_listed_failed(ops: Ops) -> None:
     """The child's device fails a placed child whose request never arrived (`agent_start_failed`): the booking ends,
     and the parent's device sees the end (and fails its request with it)."""
     _task, parent, _request, child = _remote_child(ops)
@@ -753,7 +810,7 @@ def test_a_child_its_device_never_started_releases_its_booking_and_is_listed_fai
     ]
 
 
-def test_a_job_of_an_idle_remote_child_keeps_the_task(ops: Ops, moving: None) -> None:
+def test_a_job_of_an_idle_remote_child_keeps_the_task(ops: Ops) -> None:
     """ADR-631 section 5: the child's device reports `jobs` with the child's state; a job keeps the task also while the
     child is idle, until the device reports it ended or the child ends."""
     task, parent, request, child = _remote_child(ops)
@@ -796,7 +853,7 @@ def test_a_job_of_an_idle_remote_child_keeps_the_task(ops: Ops, moving: None) ->
     assert ops.desk.rows("SELECT count(*) FROM hub.child_jobs WHERE session_id = %s", local) == [(0,)]
 
 
-def test_an_ended_run_of_jobs_stays_stored_and_a_new_run_opens_a_new_row(ops: Ops, moving: None) -> None:
+def test_an_ended_run_of_jobs_stays_stored_and_a_new_run_opens_a_new_row(ops: Ops) -> None:
     """Review 1 of #675, E-66 (the hub does not delete): the end of a run of jobs marks its row, a repeated running
     report keeps the first `reported_at`, and a running report after the end opens a new row."""
     task, _parent, request, child = _remote_child(ops)
@@ -840,7 +897,7 @@ def test_an_ended_run_of_jobs_stays_stored_and_a_new_run_opens_a_new_row(ops: Op
     assert listed[child]["jobs"] is True
 
 
-def test_only_an_accepted_or_executing_operation_is_routed_or_listed(ops: Ops, moving: None) -> None:
+def test_only_an_accepted_or_executing_operation_is_routed_or_listed(ops: Ops) -> None:
     """Review of #675: an instruction whose operation the hub refused, or that ended, is neither taken nor listed."""
     _task, parent, request, child = _remote_child(ops)
     other = ops.scene.other_device
@@ -861,7 +918,7 @@ def test_only_an_accepted_or_executing_operation_is_routed_or_listed(ops: Ops, m
     assert "child_prompts" not in listed[child]
 
 
-def test_an_instruction_refused_for_good_is_listed_to_the_parent_and_releases_the_task(ops: Ops, moving: None) -> None:
+def test_an_instruction_refused_for_good_is_listed_to_the_parent_and_releases_the_task(ops: Ops) -> None:
     task, parent, request, child = _remote_child(ops)
     other = ops.scene.other_device
     _route(ops, request, child, "accepted", other)
@@ -897,9 +954,7 @@ def test_an_instruction_refused_for_good_is_listed_to_the_parent_and_releases_th
     assert "refused" not in _state(ops, ops.device)["remote_children"][0]
 
 
-def test_each_list_of_a_child_holds_at_most_its_bound_oldest_first(
-    ops: Ops, moving: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_each_list_of_a_child_holds_at_most_its_bound_oldest_first(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """The contract's `maxItems` (100): `child_prompts`, `accepted` and `refused` of a child, oldest first."""
     monkeypatch.setattr(remote, "LIST_MAX", 2)
     _task, parent, request, child = _remote_child(ops)
@@ -928,7 +983,7 @@ def test_each_list_of_a_child_holds_at_most_its_bound_oldest_first(
     assert [entry["operation_id"] for entry in found] == refused[:2]
 
 
-def test_a_child_prompt_is_never_a_prompt_of_a_main_session(ops: Ops, moving: None) -> None:
+def test_a_child_prompt_is_never_a_prompt_of_a_main_session(ops: Ops) -> None:
     """The instruction travels in the parent's `operation.params`, never as a `prompt` event: `task_prompts` (the
     routing of `pending_prompts`) never sees it, on either device."""
     _task, parent, request, child = _remote_child(ops)
@@ -942,7 +997,7 @@ def test_a_child_prompt_is_never_a_prompt_of_a_main_session(ops: Ops, moving: No
         assert all(instruct not in ids for ids in state["delivered_prompt_event_ids"].values())
 
 
-def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: Ops, moving: None) -> None:
+def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: Ops) -> None:
     """Review 2 of #675 (ADR-631 section 7.1): a child kept with its parent is booked on the parent's device like one
     placed elsewhere; never the parent itself, never an ended child."""
     task, parent, _request, child = _remote_child(ops)
@@ -972,7 +1027,7 @@ def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: O
         assert placement.booked_mib(connection, ops.scene.other_device.id) == 0
 
 
-def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops, moving: None) -> None:
+def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops) -> None:
     """Review 2 of #675: the parent's device is not short and has room for one child (1.5), another device for five;
     four requests in a row keep the first with its parent and send the next three to the other device, because the
     first is booked on the parent's device until that device shows it."""

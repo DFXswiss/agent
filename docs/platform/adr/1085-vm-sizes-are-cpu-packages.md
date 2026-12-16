@@ -85,6 +85,14 @@ The owner's words: „wir sollten die regel ändern, wer 12 Kerne kauft bekommt 
 Reason: a customer who buys all the cores of a device gets the device, and RAM no other VM can use is not left idle; the sizes 1, 2, 4 and 8 keep 2 GiB per core, so the price of 0.072 USD per core and hour and the rest of the offer do not change.
 The disk follows from the cores, is never chosen on its own and has no price of its own.
 Disk is not overbooked on a device of class M6: the sum of the disks of the VMs such a device hands out must fit on the device (class M5: D15).
+A clone never has less disk than the base it is cloned from, because Lima can grow the disk of a clone but cannot shrink it (13-work-vm.md §2).
+The owner ordered on 2026-12-15: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
+So the clone base of a work VM has the smallest disk of the device class's table, and each clone grows it to exactly the disk of its cores.
+A base cannot be smaller than the exported disk of its work image, because Lima creates no disk smaller than its source image.
+While the work image is built with the 50 GiB of `images/workvm.yaml`, a work VM whose cores give less keeps 50 GiB.
+That larger disk is the owner's decision for this case, not a deviation: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
+The bases already follow the class minimum, so a smaller work image, a separate change, makes every clone get exactly the disk of its row.
+The disk checks reserve the disk a clone really gets, and its row records it.
 Reason: the owner's order „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“.
 
 Why 15 GiB per package (measurements on the platform's Mac mini M6 on 2026-12-14):
@@ -98,6 +106,20 @@ Why 15 GiB per package (measurements on the platform's Mac mini M6 on 2026-12-14
 Consequence: a session VM, which had 20 GiB, now gets 15 GiB per core (4 cores = 60 GiB), and a work VM of 4 cores gets 60 GiB instead of 50, one of 8 cores 120 instead of 100, and the largest 180 instead of the 200 of the former `xlarge`.
 So the sum of the disks on a device grows, and fewer VMs may fit on a device than before.
 That is the owner's rule, not overbooking.
+
+Addendum of 2026-12-15 (task 01a27a11): the booking follows the real disk of the VM volume.
+The defect: after the runner update to 248559d9 every VM of guest 0.69.0 counted as unsupported, so every new session needed a new VM.
+On the platform's Mac mini (228 GiB volume) the booking left 8 GiB for a new VM of 60 GiB, although 119 GiB were really free (`vm.slot_refused ... reason=disk`).
+The stopped VMs of the unsupported guest are never started again, yet each kept its whole nominal disk booked.
+The owner's words: „Plattenbuchung an der realen freien Platte ausrichten, abgelehnte Kinder auf ein anderes Gerät legen bzw. erneut versuchen, und der Session einen klaren Grund melden“.
+The rule: a VM that may grow - in the pool, assigning, running or stopping - books its whole disk, as before.
+A stopped workgroup VM cannot grow, so it books only the GiB its instance really allocated on the volume (the blocks of its sparse disk, `vm.capacity.booked_disk_gib`), never more than its disk.
+Its restart books the rest of its disk and is checked against the room like the disk of a new VM (`VmManager._restart_disk`), so a running VM always has room to grow to its whole disk.
+The sum of what every VM books therefore stays within the volume less `HOST_DISK_RESERVE_GIB`, and the device is never filled beyond its volume.
+A VM whose instance cannot be measured books its whole disk.
+The check that the volume really has the new VM's disk free (`disk_free_mib`) stays as it is.
+Work VMs, which the work VM area stops and starts itself, keep booking their whole disk.
+Reason: the device measures what it really holds (ADR-820), and a disk nobody can ever use again no longer refuses a new VM.
 
 ### D4 - Old names only for history and device configuration
 
@@ -429,3 +451,30 @@ The rows of [KONZEPT part D](../KONZEPT.md#d-offen) name these points.
 ## Deviation from DESIGN.md
 
 None.
+
+## Addendum 2026-12-15: sessions of an older guest
+
+The deploy order above assumed that the guest changes with the runner.
+It did not: the golden image build failed since this change (#1283 fixes it), so every session VM still ran a guest without the contract change `ADR-1085-vm-cpus`.
+Such a guest cannot name cores: its `workvm_exec` and `workvm_browse` have no `cpus`, its `workvm.request` and `test.run` offer only `size` (`standard`, `large`, `xlarge`), and its harness rules promise "without a declaration you get standard (4 CPU / 8 GiB)".
+Two failures followed in production.
+
+1. Every work VM start of such a session without a resource declaration ended `cores missing`, a refusal the session cannot fix (task 01a27997, the owner's report of 2026-12-15).
+2. A `workvm.request` with `size` stayed `pending` for good: the runner refused it with `vm_size_invalid` (`checks._size_check`), and the guest refused that answer.
+   The operation error codes of its contracts have no `vm_size_invalid`, and `guest_features.answer_for` had no older form for it.
+   The hub recorded the operation `rejected` while the session waited (operation 01a27998-181c-7a29-a5e4-90dfeda03181, and 01a27999-c017-749a-9353-fde3ffdad4b5 on a device with 45 of 59 slots free).
+
+The owner decided on 2026-12-15, confirmed through the orchestrator in the owner's words: „wenn man nichts mitgibt bekommt man 1 Kern“.
+The owner recorded it in rule [E-84](../KONZEPT.md#e-84) point 2, with the same meaning in `CONTRIBUTING.md` and `REVIEW.md`: default = 1 core when no size is given.
+This replaces the "no default" of D1, D2 and D8 and an earlier transition idea of the same day (a default of 4 cores for older guests only); this addendum carries out the rule and grants no exception of its own.
+
+Decision, for every guest:
+
+- A `workvm.request`, a `test.run` or the implicit start of `workvm_exec` / `workvm_browse` that names no size - no `cpus` and no resource declaration - gets 1 core.
+- The hub decides the default (ADR-820, rule E-76): every device state names `default_cpus` (1; null for a device without a class; `agent_hub.vm_size.default_cpus`, `agent_hub.sessions.device_state`).
+- The runner carries it out (`WorkVms.default_cpus`, `Deps.default_cpus`): it never replaces a VM the scope already has, so the default never enlarges anything.
+  Without the hub's value (an older hub) the start fails visibly with `vm_size_invalid` and the reason `vm_size.DEFAULT_MISSING`; the runner chooses no size itself.
+- An invalid size stays refused at once as D1 and D2 say: cores that are no size of the class table, a RAM or disk that does not follow from the cores, and a size name (`size names are gone`).
+- A guest without the contract change `ADR-1085-vm-cpus` knows no error code `vm_size_invalid`: the runner gives it `params_invalid` with the same message, in the operation answer, `get_operation`, `list_operations` and `list_workgroup_operations` (`guest_features.without_size_codes`, `code_for`), so every refusal reaches it at once and nothing hangs.
+  Its `size` is refused like every size name; it asks again without a size and gets 1 core.
+  A session whose VM or golden the runner does not know counts as such an older guest, as for every gate of `guest_features`.

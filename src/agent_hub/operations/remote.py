@@ -21,7 +21,10 @@ parent's and the child's device locally before:
   has not completed yet, at most `LIST_MAX` each (`INSTRUCT`: never the request or a stop). A child that failed at
   its start because no model access serves the model it took from its owner's setting for subagents is listed with
   `setting_failure` `{model_id, reason}` (ADR-1032 section 3), so the parent's device fails the `subagent.request`
-  with the sentence that names the setting, as for a child on its own device.
+  with the sentence that names the setting, as for a child on its own device. To a device that announced
+  `subagent.retry` a child is also listed with `retry_of` and `operation_id` when it is the hub's next attempt of a
+  child a device refused for lack of capacity (`agent_hub.sessions.child_retry`), and with `reason`: the failure reason
+  of a failed child, or `capacity_exhausted` for such an attempt that waits without a device.
 - **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
   is not `idle`, `suspended` or ended, or one that has not ended with an instruction routed to it that its device has
   neither accepted nor refused while its operation is `accepted` or `executing` (a refused instruction, or one whose
@@ -30,8 +33,8 @@ parent's and the child's device locally before:
   run ended, E-66; section 5: such a job runs on after the child's turn and a move would end it). It answers
   `remote_child_reported_busy` of `agent_hub.capacity.marks` (ADR-631 step 3, #672), which returns
   `remote.busy(connection, task_id) is not None` for `marks.busy` and `marks.cut_prompt`, the release decision and the
-  cut pre-filter; while the switch `AGENT_HUB_CAPACITY_MOVE` is off only the queue rule of ADR-953
-  (`agent_hub.capacity.stuck`) acts on it. One case stays open: `busy`
+  cut pre-filter of the job of ADR-631 and of the queue rule of ADR-953 (`agent_hub.capacity.stuck`). One case stays
+  open: `busy`
   counts a child on another device than its parent (`ELSEWHERE`), while #672 compares with the device of the task's
   main session. A grandchild
   on device B whose parent is itself a child placed on B counts there by its state (#672's `remote_child_busy`), but
@@ -50,10 +53,11 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import ChildPromptBody
-from agent_hub.sessions.derive import FINAL, STOPPING
+from agent_hub.sessions.derive import FINAL, STOPPED, STOPPING
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
 
@@ -83,6 +87,14 @@ OPEN_SQL = "(r.accepted_at IS NULL AND r.refusal IS NULL)"
 """SQL over `hub.child_prompt r`: neither accepted nor refused by the child's device."""
 LIST_MAX = 100
 """At most this many instructions per child in `child_prompts`, `accepted` and `refused` (the contract's maxItems)."""
+MOVED_REQUEST_SQL = (
+    "EXISTS (SELECT 1 FROM hub.session a WHERE a.id = r.session_id AND a.retry_of IS NOT NULL"
+    " AND a.origin_operation_id = r.operation_id)"
+)
+"""SQL over `hub.child_prompt r`: the request of the hub's next attempt of a refused child, moved to it
+(`agent_hub.sessions.child_retry`)."""
+RETRY_REASON = "capacity_exhausted"
+"""The `reason` of a listed attempt that waits without a device (`agent_hub.sessions.child_retry`)."""
 
 
 def elsewhere(connection: Connection, child_id: UUID | str) -> bool:
@@ -105,7 +117,9 @@ def record_start(connection: Connection, child_id: UUID, operation_id: UUID, now
 def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
     """For each of `session_ids` whose parent runs on another device: its instructions but stops that its device has
     neither accepted nor refused (`OPEN_SQL`) while their operation is `accepted` or `executing` (`LIVE_SQL`), at most
-    `LIST_MAX`, oldest first (`child_prompts`, module docstring)."""
+    `LIST_MAX`, oldest first (`child_prompts`, module docstring). The request of the hub's next attempt of a refused
+    child (`agent_hub.sessions.child_retry`) is listed whatever its operation's state (`MOVED_REQUEST_SQL`): the
+    parent's device completed that `subagent.request` when the refused child's start ran on it."""
     found: dict[str, list[dict[str, Any]]] = {
         str(row[0]): []
         for row in connection.execute(
@@ -119,7 +133,7 @@ def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dic
         " r.routed_at, o.params_event_id, o.triggered_by, row_number() OVER (PARTITION BY r.session_id"
         " ORDER BY r.routed_at, r.operation_id) AS n FROM hub.child_prompt r JOIN hub.operation o"
         f" ON o.id = r.operation_id WHERE r.session_id = ANY(%s::uuid[]) AND {OPEN_SQL} AND o.type <> %s"
-        f" AND o.state IN {LIVE_SQL}) w WHERE n <= %s ORDER BY routed_at, operation_id",
+        f" AND (o.state IN {LIVE_SQL} OR {MOVED_REQUEST_SQL})) w WHERE n <= %s ORDER BY routed_at, operation_id",
         (list(found), STOP, LIST_MAX),
     ).fetchall():
         found[str(child)].append(
@@ -141,14 +155,15 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
         " LIMIT %s), ARRAY(SELECT ARRAY[r.operation_id::text, r.refusal] FROM hub.child_prompt r"
         " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
         f" AND o.type = %s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %s),"
-        " c.subagent_setting_model, c.state_reason"
+        " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL"
         " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         f" WHERE p.device_id = %s AND {ELSEWHERE} AND (c.ended_at IS NULL OR c.ended_at > %s)"
         " ORDER BY c.created_at, c.id",
         (INSTRUCT, LIST_MAX, INSTRUCT, LIST_MAX, device_id, now - RECENT),
     ).fetchall()
+    retries = bool(rows) and announced(connection, device_id, SUBAGENT_RETRY)
     found = []
-    for child, parent, state, accepted, refused, from_setting, reason in rows:
+    for child, parent, state, accepted, refused, from_setting, reason, first, request, waiting in rows:
         item: dict[str, Any] = {"session_id": str(child), "parent_session_id": str(parent), "state": state}
         if accepted:
             item["accepted"] = list(accepted)
@@ -157,8 +172,53 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
         if state == "failed" and from_setting is not None and reason in SETTING_REASONS:
             # no access serves the model of the owner's setting for subagents: the parent's device says so
             item["setting_failure"] = {"model_id": from_setting, "reason": reason}
+        if retries:
+            item |= _retry_fields(first, request, state, reason, waiting=bool(waiting))
         found.append(item)
     return found
+
+
+REFUSED_SQL = (
+    "SELECT c.id::text, (SELECT a.id::text FROM hub.session a WHERE a.retry_of = COALESCE(c.retry_of, c.id)"
+    " AND (a.created_at, a.id) > (c.created_at, c.id) ORDER BY a.created_at, a.id LIMIT 1)"
+    " FROM hub.session p JOIN hub.session c ON c.parent_session_id = p.id"
+    # the literals of the index predicate, never parameters: a generic plan matches the partial index only so
+    " WHERE p.device_id = %s AND p.state NOT IN ('stopped', 'failed')"
+    " AND c.state = 'failed' AND c.state_reason = 'capacity_exhausted' AND c.first_working_at IS NULL"
+    " ORDER BY c.ended_at, c.id"
+)
+"""The refused children of a device's sessions (`refused`), driven by the device's sessions that have not ended: the
+partial index `session_device_live` (`device_id`, predicate as above), their children by `session_parent`, the attempt
+by `session_retry_of`. The cost follows the sessions running on the device now, never its history (ADR-1191 section
+6)."""
+
+
+def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
+    """`refused_children` of the device state, for a device that announced `subagent.retry`: every child of its
+    sessions that have not ended that a device refused with `capacity_exhausted` before it ever worked, with the hub's
+    next attempt (`attempt_id`) or without one - then no attempt follows (`agent_hub.sessions.child_retry` decided so
+    in the refusal's transaction). Listed as long as the parent has not ended, whenever the device reads its state
+    (no window: a device that reads it only hours later still learns the decision). The parent's device waits for
+    nothing of its own: a refused child it does not find here yet is one the hub has not received."""
+    rows = connection.execute(REFUSED_SQL, (device_id,)).fetchall()
+    return [
+        {"session_id": child} if attempt is None else {"session_id": child, "attempt_id": attempt}
+        for child, attempt in rows
+    ]
+
+
+def _retry_fields(first: Any, operation: Any, state: str, reason: str | None, *, waiting: bool) -> dict[str, Any]:
+    """The fields of SUBAGENT-RETRY for a device that announced `subagent.retry` (`listing`): the chain and the request
+    of the hub's next attempt of a refused child (`agent_hub.sessions.child_retry`), and why a child failed or waits
+    without a device."""
+    out: dict[str, Any] = {}
+    if first is not None and operation is not None:
+        out["retry_of"], out["operation_id"] = str(first), str(operation)
+    if state == "failed" and reason is not None:
+        out["reason"] = reason
+    elif state == "requested" and waiting and first is not None:
+        out["reason"] = RETRY_REASON
+    return out
 
 
 def busy(connection: Connection, task_id: UUID | str) -> str | None:
@@ -228,8 +288,13 @@ def stopping_children(connection: Connection, task: TaskRow, session_id: UUID, n
 def _stop(connection: Connection, task: TaskRow, child: SessionRow, now: datetime, effects: Any) -> None:
     """The stop of a session with a device (as `agent_hub.tasks.service.control`): `stopping` and the hint
     `session.control` for its device; a session already ending is left as it is."""
+    if child.device_id is None:
+        # the hub's next attempt of a refused child that waits for a device (`agent_hub.sessions.child_retry`): no
+        # device ends it, so the hub does
+        hub_transition(connection, task, child, STOPPED, now, actor=HUB, effects=effects)
+        return
     if hub_transition(connection, task, child, STOPPING, now, actor=HUB, effects=effects):
-        effects.hint(cast(UUID, child.device_id), CONTROL_HINT, {"session_id": str(child.id), "action": "stop"})
+        effects.hint(child.device_id, CONTROL_HINT, {"session_id": str(child.id), "action": "stop"})
 
 
 def handle(item: ItemContext, body: ChildPromptBody) -> None:
@@ -269,8 +334,8 @@ def _routed(item: ItemContext, body: ChildPromptBody) -> None:
             "UPDATE hub.child_prompt SET accepted_at = %s WHERE operation_id = %s", (item.now, body.operation_id)
         )
         _stop(connection, task, child, item.now, item.effects)
-    else:
-        item.effects.hint(cast(UUID, child.device_id), RECONCILE_HINT, {})
+    elif child.device_id is not None:  # an attempt that waits for a device gets it listed once it is placed
+        item.effects.hint(child.device_id, RECONCILE_HINT, {})
 
 
 def _answered(item: ItemContext, body: ChildPromptBody) -> None:
