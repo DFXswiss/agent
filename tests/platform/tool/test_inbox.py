@@ -384,6 +384,7 @@ def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, 
         {**usage, "pending": "x"},
         {**usage, "pending": {"from": pending["pending"]["from"]}},
         {**usage, "pending": {"from": 1, "to": pending["pending"]["to"]}},
+        {**usage, "pending": {"from": "x", "to": pending["pending"]["to"]}},
     ):
         hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(broken)
         assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["reason"] == "response_invalid", broken

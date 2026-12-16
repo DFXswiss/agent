@@ -336,7 +336,7 @@ def _pending(value: object) -> dict[str, str] | None:
     from a hub before the field, which counted the whole window) or its `from` and `to`."""
     if value is None:
         return None
-    if not (isinstance(value, dict) and isinstance(value.get("from"), str) and isinstance(value.get("to"), str)):
+    if not (isinstance(value, dict) and all(parsed_time(value.get(name)) is not None for name in ("from", "to"))):
         raise unverified("response_invalid")
     return {"from": value["from"], "to": value["to"]}
 
