@@ -281,25 +281,31 @@ export function StatusButton({
   }, [app, row.task_id, writer, wanted, version, round]);
   const workflow = read.status === 'ready' ? read.moves.workflow : null;
   const known = defaults?.workflow ?? null;
+  // the workflow whose default statuses could not be read: its moves name their statuses
+  const [unnamed, setUnnamed] = useState<string | null>(null);
   useEffect(() => {
     if (workflow === null || names === null || known === workflow) return;
     let live = true;
     loadDefaults(app.tasks, row.org_id, workflow).then(
       (ids) => live && setDefaults({ workflow, ids }),
-      () => undefined,
+      () => live && setUnnamed(workflow),
     );
     return () => {
       live = false;
     };
   }, [app, row.org_id, workflow, names, known]);
-  // the opened menu takes the focus: its first item, again once the moves are read
+  // the menu shows the moves once their names are settled: while the default statuses of their workflow are read it
+  // still says "Loading", so no item changes its name under the person (a default status is named by its category)
+  const naming = workflow !== null && names !== null && known !== workflow && unnamed !== workflow;
+  const view = useMemo<Read>(() => (naming ? { status: 'loading' } : read), [naming, read]);
+  // the opened menu takes the focus: its first item, again once the moves are shown
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  }, [open, read]);
+  }, [open, view]);
   useEffect(() => {
-    showing.current = open && read.status === 'ready';
-  }, [open, read]);
-  const moves = useMemo(() => (read.status === 'ready' ? read.moves.moves : []), [read]);
+    showing.current = open && view.status === 'ready';
+  }, [open, view]);
+  const moves = useMemo(() => (view.status === 'ready' ? view.moves.moves : []), [view]);
   const close = (focus: boolean) => {
     setOpen(false);
     showing.current = false;
@@ -404,18 +410,18 @@ export function StatusButton({
             const to = event.relatedTarget as Node | null;
             if (!event.currentTarget.contains(to) && to !== button.current) close(false);
           }}
-          aria-busy={read.status === 'loading'}
+          aria-busy={view.status === 'loading'}
           data-testid={`${testId}.menu`}
         >
-          {read.status === 'loading' && (
+          {view.status === 'loading' && (
             <li role="menuitem" aria-disabled="true" tabIndex={-1} className="px-3 py-2 text-sm text-theme-text-muted">
               {t('work.page.status.loading')}
             </li>
           )}
-          {read.status === 'error' && (
+          {view.status === 'error' && (
             <li role="none" className="flex flex-col gap-1 px-3 py-2 text-sm text-theme-danger-text">
-              <span data-testid={`${testId}.load-failed`} data-code={read.code}>
-                {t('work.page.status.load-failed', { reason: error(read.code).title })}
+              <span data-testid={`${testId}.load-failed`} data-code={view.code}>
+                {t('work.page.status.load-failed', { reason: error(view.code).title })}
               </span>
               <button
                 type="button"
@@ -428,7 +434,7 @@ export function StatusButton({
               </button>
             </li>
           )}
-          {read.status === 'ready' && moves.length === 0 && (
+          {view.status === 'ready' && moves.length === 0 && (
             <li role="menuitem" aria-disabled="true" tabIndex={-1} className="px-3 py-2 text-sm text-theme-text-muted">
               {t('work.page.status.none')}
             </li>

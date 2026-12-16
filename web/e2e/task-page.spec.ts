@@ -597,6 +597,12 @@ test('the German page says everything in German', async ({ page, baseURL }, info
   await checks(page);
   await picture(page, info, '14-two-columns-de', page.getByTestId('task.tabs'));
   await page.getByTestId('task.status.button').click();
-  await expect(page.getByRole('menuitem', { name: /braucht/ })).toHaveText(/– braucht erledigte Unter-Tasks$/);
+  // a default status by its category in the reader's language (the unit test holds the menu at "Loading" until then)
+  await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText([
+    'Offen',
+    'In Arbeit',
+    'Erledigt – braucht erledigte Unter-Tasks',
+    'Ship it',
+  ]);
   await picture(page, info, '15-status-menu-de', page.getByRole('menu'));
 });

@@ -137,14 +137,23 @@ describe('the status button of a writer', () => {
 
   it('names a move into a default status by its category, as the lozenge shows a task in it', async () => {
     const { t, row } = await world();
-    t.client.on(`GET /v1/orgs/${t.org}/workflows/${WORKFLOW}`, () => ({
-      workflow: { statuses: [{ status_id: DONE, category: 'completed', category_default: true }] },
-    }));
+    const workflow = held<unknown>();
+    t.client.on(`GET /v1/orgs/${t.org}/workflows/${WORKFLOW}`, () => workflow.promise);
     mountWork(t, <StatusButton row={row} writer />);
-    fireEvent.focus(button());
+    fireEvent.click(button());
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/workflows/${WORKFLOW}`)).toHaveLength(1));
-    await openMenu();
+    // while the default statuses are read the menu still says "Loading": no item changes its name under the person
+    const menu = screen.getByRole('menu');
+    expect(menu).toHaveAttribute('aria-busy', 'true');
+    expect(within(menu).getByRole('menuitem')).toHaveTextContent('Loading the moves …');
+    expect(screen.queryByTestId('task.status.move')).toBeNull();
+    await act(async () =>
+      workflow.resolve({
+        workflow: { statuses: [{ status_id: DONE, category: 'completed', category_default: true }] },
+      }),
+    );
     await waitFor(() => expect(items()[2]).toHaveTextContent('Completed – needs a person'));
+    expect(items()[0]).toHaveFocus();
     // read once per workflow
     expect(t.client.of(`GET /v1/orgs/${t.org}/workflows/${WORKFLOW}`)).toHaveLength(1);
   });
