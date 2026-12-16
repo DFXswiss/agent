@@ -91,6 +91,19 @@ def test_the_epics_by_rank_with_their_spans_readers_and_links(desk: Desk) -> Non
     assert (body["total"], body["next_cursor"]) == (4, None)
 
 
+def test_a_blocking_task_due_on_the_day_the_blocked_one_starts_is_in_time(desk: Desk) -> None:
+    set_clock(desk, "2026-11-21T12:00:00.123Z")
+    topic_id = topic(desk)
+    first = epic_in(desk, topic_id, start_date="2026-12-01", due_date="2026-12-10")
+    second = epic_in(desk, topic_id, start_date="2026-12-10", due_date="2026-12-20")
+    third = epic_in(desk, topic_id, start_date="2026-12-09", due_date="2026-12-30")
+    in_time = link(desk, first, second)  # due 12-10, starts 12-10: the same day is in time
+    one_day = link(desk, first, third)  # due 12-10, starts 12-09: late by one day
+    body = ok(_get(desk, topic_id))
+    assert {item["link_id"]: item["late"] for item in body["links"]} == {in_time: False, one_day: True}
+    assert body["summary"]["late_links"] == 1
+
+
 def test_the_children_of_an_epic_and_the_parents_that_are_not_found(desk: Desk) -> None:
     topic_id = topic(desk)
     epic = epic_in(desk, topic_id)
