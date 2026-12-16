@@ -75,7 +75,7 @@ describe('session.error in the chat', () => {
       'Session error: The model refused a request because the conversation no longer fits its context window.',
     );
     expect(rows[2]).toHaveTextContent('Unknown error (brand_new).');
-    expect(GUEST_ERROR_CODES.size).toBe(15);
+    expect(GUEST_ERROR_CODES.size).toBe(16);
   });
 });
 

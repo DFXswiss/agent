@@ -128,6 +128,7 @@ GUEST_ERROR_CODES = frozenset(
         "scanner_failed",
         "journal_write_failed",
         "pending_expired",
+        "pending_unanswered",
         "session_unit_failed",
         "credential_missing",
         "auth_failed",

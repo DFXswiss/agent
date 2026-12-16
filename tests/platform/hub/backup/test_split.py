@@ -889,9 +889,20 @@ def test_a_running_backup_is_neither_removed_nor_called_a_leftover(
         finally:
             holder.rollback()
         stdout, stderr = first.communicate(timeout=120)
-    assert (first.returncode, stderr) == (0, b"")
+    assert first.returncode == 0
+    # A's `LOCK` waited behind the holder on purpose: once that wait passes the statement budget the hub writes its one
+    # `hub.statement` warning for it (`agent_hub.http.timing`, 100 ms), whose length depends on the runner's load;
+    # that line of that statement is the only thing A may write to stderr
+    waited = [line for line in stderr.decode().splitlines() if not _the_waited_lock(line)]
+    assert waited == [], stderr
+    assert len(stderr.splitlines()) <= 1, stderr
     assert len(stdout.splitlines()) == len(split_backup(estate)[0])
     assert [path.name for path in tmp_path.iterdir()] == ["exports"]
+
+
+def _the_waited_lock(line: str) -> bool:
+    """The `hub.statement` line of the `LOCK` of a backup run that waited behind another session's lock."""
+    return line.startswith('hub.statement owner="(unattributed)" ms=') and ' sql="LOCK TABLE hub.' in line
 
 
 @pytest.mark.usefixtures("source_env")

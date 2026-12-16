@@ -35,7 +35,7 @@ TAG_BYTES = 16
 
 class BootKeyError(Exception):
     """``bootkey_unavailable`` (the library does not load), ``hpke_short`` or ``decrypt_failed`` (04-crypto.md
-    section 8)."""
+    section 8), and ``key_invalid`` for a recipient key ``seal_to`` cannot seal to."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -96,3 +96,50 @@ def create(library: str) -> BootKey:
     """A new boot key (``bootkey_unavailable`` when the library of ``library`` does not load)."""
     hpke, private_key, refused = _library(library)
     return BootKey(hpke, private_key.generate(), refused)
+
+
+# -- the other primitives of a handed-over operation (ADR-538 section 4b; 04-crypto.md sections 4.15f and 4.15g) ----
+# The control process seals an item to the central executor the hub named and opens the parts of a transfer whose key
+# its boot key opened (``agent_guest.handover``). They use the library ``create`` loaded from its pinned directory; the
+# imports stay inside the functions, so no other process that loads the package loads the library.
+
+NONCE_BYTES = 12
+"""The AES-GCM nonce in front of an item's content and of each part."""
+
+
+def seal_to(public: bytes, info: bytes, plaintext: bytes) -> bytes:
+    """The single-shot HPKE seal of 04-crypto.md section 1 to the X25519 key ``public`` (``enc || ct``, empty AAD);
+    ``key_invalid`` for a key that is not 32 bytes and for a small-order point (all zero bytes, for example), whose
+    shared secret the library refuses."""
+    from cryptography.hazmat.primitives import hpke  # noqa: PLC0415
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey  # noqa: PLC0415
+
+    suite = hpke.Suite(hpke.KEM.X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)
+    try:
+        recipient = X25519PublicKey.from_public_bytes(public)
+        sealed: bytes = suite.encrypt(plaintext, recipient, info=info)
+    except ValueError:
+        raise BootKeyError("key_invalid") from None
+    return sealed
+
+
+def aead_seal(key: bytes, plaintext: bytes, aad: bytes) -> bytes:
+    """``nonce(12) || AES-256-GCM(key, plaintext, aad)`` with a random nonce."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: PLC0415
+
+    nonce = os.urandom(NONCE_BYTES)
+    return nonce + AESGCM(key).encrypt(nonce, plaintext, aad)
+
+
+def aead_open(key: bytes, blob: bytes, aad: bytes) -> bytes:
+    """The inverse of ``aead_seal``: ``decrypt_failed`` for a short blob, another key or AAD or a changed byte."""
+    from cryptography.exceptions import InvalidTag  # noqa: PLC0415
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: PLC0415
+
+    if len(blob) < NONCE_BYTES + TAG_BYTES:
+        raise BootKeyError("decrypt_failed")
+    try:
+        opened: bytes = AESGCM(key).decrypt(blob[:NONCE_BYTES], blob[NONCE_BYTES:], aad)
+    except InvalidTag:
+        raise BootKeyError("decrypt_failed") from None
+    return opened

@@ -17,9 +17,10 @@ does every statement behind them.
   credential store and an outbox push, with several live sessions of one owner in one organization, in two scenarios
   (ADR-1191 section 6: an open call must not become slower). STEADY, every session's order stays as it is in the
   call: with nothing held (`test_steady_decision_calls_with_nothing_held`) and with every session held and staying
-  held (`test_steady_decision_calls_with_every_session_held`). CHANGE, the outbox push changes the order of every
-  session (`test_change_decision_call`): a reading that uses the subscription up begins a quota wait of every session
-  and the next one ends it - on the base's own code by that mechanism alone. With the rule a request only reads it
+  held (`test_steady_decision_calls_with_every_session_held`, in `test_timing_held.py`). CHANGE, the outbox push
+  changes the order of every session (`test_change_decision_call`, in `test_timing_held.py`): a reading that uses
+  the subscription up begins a quota wait of every session and the next one ends it - on the base's own code by that
+  mechanism alone. With the rule a request only reads it
   (ADR-1148 section 4 point 4): where the quota wait would end the hold of a session, the request keeps the held order
   and leaves the end of the hold to the decision after its answer. Each row also names the access rows and the audit
   rows a request writes.
@@ -59,7 +60,6 @@ from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.urgency import jobs, rule
-from agent_hub.urgency import signals as urgency_signals
 from agent_hub.urgency import store as urgency
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.models.support import Keys
@@ -438,39 +438,3 @@ def test_steady_decision_calls_with_nothing_held(keys: Keys, owner: psycopg.Conn
     report = _report(figures)
     print("\nTIMING steady, nothing held\n" + report)
     _bound(figures, report)
-
-
-@pytest.mark.usefixtures("bound")
-def test_steady_decision_calls_with_every_session_held(keys: Keys, owner: psycopg.Connection[Any]) -> None:
-    """STEADY with the figure below the thresholds of `low` and `normal`: every session is held and stays held in each
-    call. Beside it the decision a change of the urgency leaves for after the answer (on the notification worker: no
-    call, ADR-1191 section 4, reported, not bound) and the job's pass."""
-    writer, task, sessions = _scene(keys, owner, HELD_USED)
-    assert _held(keys, sessions) == len(sessions)  # urgency only
-    figures = _steady(keys, writer, task, sessions)
-    assert _held(keys, sessions) == len(sessions)  # urgency only
-    after = {
-        f"decision after the answer of the urgency change ({MAINS} live sessions)": measured(
-            lambda: urgency_signals.on_changed_work(UUID(task), None)(keys.hub)
-        )
-    }
-    after.update(_job(keys))  # urgency only
-    report = _report({**figures, **{name: (times, 0.0, 0.0) for name, times in after.items()}})
-    print("\nTIMING steady, every session held\n" + report)
-    _bound(figures, report)
-
-
-@pytest.mark.usefixtures("bound")
-def test_change_decision_call(keys: Keys, owner: psycopg.Connection[Any]) -> None:
-    """CHANGE: the outbox push whose readings (`CHANGE_READINGS`) begin and end a quota wait of every session in turn
-    - on the base's own code the order change of every session by that mechanism; with the rule (the figure of
-    `HELD_USED`) the request keeps every held order and leaves the end and the beginning of the holds to the decision
-    after its answer, so it writes nothing of the rule. One subscription, so the used-up one leaves the sessions none
-    to move to."""
-    writer, _task, sessions = _scene(keys, owner, HELD_USED, subscriptions=1)
-    assert _held(keys, sessions) == len(sessions)  # urgency only
-    push_reading, _store = _pushes(keys, writer, sessions, CHANGE_READINGS)
-    figures = {f"POST /v1/device/outbox (reading, {len(sessions)} sessions on it)": _writes(keys, push_reading)}
-    assert _held(keys, sessions) in {0, len(sessions)}  # urgency only
-    report = _report(figures)
-    print("\nTIMING change\n" + report)

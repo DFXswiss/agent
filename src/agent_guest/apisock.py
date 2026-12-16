@@ -24,9 +24,11 @@ Interface:
   ``call(op, args, timeout=None) -> dict`` raises ``ApiSockError(code, detail)``; helpers ``hello()``,
   ``resolve_session(token, peer_uid=None) -> dict | None`` (raises ``AuthLimited`` while the failure limit of the
   connecting UID holds, ``authguard.py``), ``append(kind, body, session_id=None) -> int``,
-  ``pending_create(session_id, kind, body) -> str``, ``pending_wait(pending_id, session_id, timeout) -> dict | None``
-  (a wait whose connection broke after it was sent is asked again for the rest of its time: it only reads the
-  pending call, which the control process keeps in its journal across a restart)
+  ``pending_create(session_id, kind, body) -> str``,
+  ``pending_wait(pending_id, session_id, timeout, final=False) -> dict | None`` (a wait whose connection broke after
+  it was sent is asked again for the rest of its time: it only reads the pending call - a ``final`` wait ends it only
+  at its own time limit, never before the client's -, which the control process keeps in its journal across a
+  restart)
 """
 
 from __future__ import annotations
@@ -353,20 +355,24 @@ class ApiClient:
         result = self.call("pending.create", {"session_id": session_id, "kind": kind, "body": dict(body)})
         return str(result["pending_id"])
 
-    def pending_wait(self, pending_id: str, session_id: str, timeout: float) -> dict[str, Any] | None:
+    def pending_wait(
+        self, pending_id: str, session_id: str, timeout: float, final: bool = False
+    ) -> dict[str, Any] | None:
         """The runner's answer to a pending call, None after `timeout`. A wait whose connection broke after it was sent
-        (the control process ended under it) is asked again for the rest of `timeout`: it only reads. One that broke
-        when its time was over is None as well (no answer in time): the time a wait for the control process took
-        before the send may have made the client stop reading before the control process answered."""
+        (the control process ended under it) is asked again for the rest of `timeout`: it only reads (a `final` wait
+        ends the call only at its own time limit, never before the client's end). One that broke when its time was
+        over is None as well (no answer in time): the time a wait for the control process took before the send may
+        have made the client stop reading before the control process answered. `final`: the tool's only wait for a
+        read or work VM call - the control process ends the call when it stays unanswered (`pending.wait`,
+        `guest.error pending_unanswered`)."""
         end = self.clock() + timeout
         while True:
             left = max(end - self.clock(), 0.0)
+            args: dict[str, Any] = {"pending_id": pending_id, "session_id": session_id, "timeout": left}
+            if final:
+                args["final"] = True
             try:
-                result = self.call(
-                    "pending.wait",
-                    {"pending_id": pending_id, "session_id": session_id, "timeout": left},
-                    timeout=left + WAIT_MARGIN,
-                )
+                result = self.call("pending.wait", args, timeout=left + WAIT_MARGIN)
             except ApiSockError as error:
                 if error.code != "unavailable" or SENT not in error.detail:
                     raise

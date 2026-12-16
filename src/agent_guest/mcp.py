@@ -218,7 +218,7 @@ def forward_query(call: ToolCall, wait: float | None = None) -> Any:
         pending_id = call.control.pending_create(
             call.session_id, "query", {"tool": call.tool, "arguments": call.arguments}
         )
-        answer = call.control.pending_wait(pending_id, call.session_id, limit)
+        answer = call.control.pending_wait(pending_id, call.session_id, limit, final=True)
     except ApiSockError:
         raise ToolError("unavailable", "The platform is not reachable right now. Try again later.") from None
     if answer is None:

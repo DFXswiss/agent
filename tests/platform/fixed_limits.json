@@ -1804,6 +1804,9 @@
    "MAX_PAGES": "page",
    "MAX_UPLOAD": "answer"
   },
+  "src/agent_guest/control_routes/handover.py": {
+   "MAX_TRANSFER_BODY": "size"
+  },
   "src/agent_guest/profiler.py": {
    "MAX_CHUNKS": "answer",
    "MAX_OUTPUT_BYTES": "size",
@@ -4064,6 +4067,15 @@
   "contracts/guest/session-monitor-run.response.json": {
    "/properties/hits/maxItems": "answer",
    "/properties/operations/maximum": "integer"
+  },
+  "contracts/guest/session-handover.request.json": {
+   "/properties/seq/maximum": "integer"
+  },
+  "contracts/guest/session-handover-export.request.json": {
+   "/properties/paths/maxItems": "answer"
+  },
+  "contracts/guest/session-handover-params.response.json": {
+   "/properties/item/properties/keys/maxItems": "answer"
   },
   "contracts/monitor/run.json": {
    "/$defs/output/properties/hits/maxItems": "answer"

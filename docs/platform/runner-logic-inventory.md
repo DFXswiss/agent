@@ -4087,6 +4087,7 @@ covers that.
   - Kind: schedule, threshold
   - Where: `src/agent_guest/journal.py` `Journal.prune` (353), `Journal.prune_pending` (361); `src/agent_guest/control.py` `ControlService._prune_loop` (363); `src/agent_guest/contexts.py` `prune` (775)
   - Decides: acknowledged journal records leave after 24 h; a pending call unanswered for 1 h is expired (`pending_expired`, a later answer is refused `not_found`); a staged context unused for 6 h is deleted.
+    A read or work VM call unanswered at the end of its tool's only wait is ended then (`pending_unanswered`).
   - Package: -
 - ID: GU-23
   - Risk: low
@@ -4608,6 +4609,8 @@ covers that.
   - Items: GU-22
 - Module: `src/agent_guest/control_routes/files.py`
   - Items: none - carries out import/export
+- Module: `src/agent_guest/control_routes/handover.py`
+  - Items: none - carries out the runner's hand-over of an operation: keeps the named executor, seals, opens, imports and exports (ADR-538 section 4b); nothing is chosen
 - Module: `src/agent_guest/control_routes/health.py`
   - Items: none - reports state
 - Module: `src/agent_guest/control_routes/hook_summary.py`
@@ -4660,6 +4663,8 @@ covers that.
   - Items: GU-09, GU-10, GU-11, GU-12, GU-13, GU-14
 - Module: `src/agent_guest/gateway_credentials.py`
   - Items: GU-10, GU-12
+- Module: `src/agent_guest/handover.py`
+  - Items: none - the sealed formats of a handed-over operation on the guest's side (crypto, ADR-538 section 4b)
 - Module: `src/agent_guest/harness.py`
   - Items: GU-01, GU-03, GU-24
 - Module: `src/agent_guest/hook_addons/__init__.py`

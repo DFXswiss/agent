@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-handover-export.request.json",
+  "title": "guest POST /v1/sessions/{id}/handover/{operation_id}/export request",
+  "description": "The one export of a handed-over github.commit (commit_snapshot: the archive of files/export) or github.merge_base (workspace_listing: one line path NUL blob NUL mode LF per file, with the git blob of object_format, which only it names), sealed to the named executor (04-crypto.md section 4.15f).",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "commit_snapshot",
+        "workspace_listing"
+      ]
+    },
+    "dir": {
+      "$ref": "objects.json#/$defs/rel_path"
+    },
+    "paths": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/rel_path"
+      },
+      "minItems": 1,
+      "maxItems": 500
+    },
+    "object_format": {
+      "type": "string",
+      "enum": [
+        "sha1",
+        "sha256"
+      ]
+    }
+  },
+  "required": [
+    "kind",
+    "dir"
+  ],
+  "additionalProperties": false
+}

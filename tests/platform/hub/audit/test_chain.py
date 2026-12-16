@@ -382,3 +382,86 @@ def test_a_cut_off_tail_does_not_verify(writer: psycopg.Connection[Any]) -> None
     rows = _three(writer)
     assert verify_chain(writer, 1, 5) == ChainCheck(ok=False, head_seq=3, head_hash=rows[2].hash, broken_seq=4)
     assert verify_chain(writer, 1, 3).ok
+
+
+# ------------------------------------------------------------------------------------- rows held for the next append
+
+
+def _appends(writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The heads of the statements that take the audit lock: one per append."""
+    sent: list[str] = []
+    original = writer.execute
+
+    def recorded(query: Any, *args: Any, **kwargs: Any) -> Any:
+        if "pg_advisory_xact_lock" in str(query):
+            sent.append("append")
+        return original(query, *args, **kwargs)
+
+    monkeypatch.setattr(writer, "execute", recorded)
+    return sent
+
+
+def test_a_held_row_joins_the_next_append_before_its_rows(
+    writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inside `held` a row of `hold` waits; the next append on the connection writes it first, in the same append, and
+    answers its own rows alone - the chain is the one two appends in that order would have written."""
+    appends = _appends(writer, monkeypatch)
+    with writer.transaction(), chain.held(writer):
+        chain.hold(writer, ROW_1)
+        assert writer.execute("SELECT count(*) FROM hub.audit").fetchone() == (0,)
+        (second,) = chain.append_audits(writer, [ROW_2])
+    assert appends == ["append"]
+    assert (second.seq, second.prev_hash, second.hash) == (2, HASH_1, HASH_2)
+    assert [stored.hash for stored in read_audit(writer)] == [HASH_1, HASH_2]
+    assert verify_chain(writer).ok
+
+
+def test_a_held_row_is_appended_at_the_end_of_the_block(
+    writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row no later append took is appended when the block ends; a block that keeps nothing appends nothing."""
+    appends = _appends(writer, monkeypatch)
+    with writer.transaction(), chain.held(writer):
+        chain.hold(writer, ROW_1)
+    assert appends == ["append"]
+    with writer.transaction(), chain.held(writer):
+        pass
+    assert appends == ["append"]
+    assert [stored.hash for stored in read_audit(writer)] == [HASH_1]
+
+
+def test_a_held_row_is_dropped_when_the_block_fails(writer: psycopg.Connection[Any]) -> None:
+    def fail() -> None:
+        with writer.transaction(), chain.held(writer):
+            chain.hold(writer, ROW_1)
+            raise RuntimeError("abort")
+
+    with pytest.raises(RuntimeError):
+        fail()
+    assert writer.execute("SELECT count(*) FROM hub.audit").fetchone() == (0,)
+    assert chain.append_audit(writer, ROW_1).seq == 1  # nothing held is left over for a later append
+
+
+def test_hold_appends_at_once_outside_a_block_and_for_another_connection(
+    writer: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    chain.hold(writer, ROW_1)
+    assert writer.execute("SELECT count(*) FROM hub.audit").fetchone() == (1,)
+    with migrated_db.connect(migrated_db.writer_role) as other:
+        with other.transaction(), chain.held(other):
+            chain.hold(writer, ROW_2)  # not the block's connection: appended at once
+            assert writer.execute("SELECT count(*) FROM hub.audit").fetchone() == (2,)
+            chain.append_audits(writer, [])  # nothing held for this connection: nothing appended
+        assert writer.execute("SELECT count(*) FROM hub.audit").fetchone() == (2,)
+    assert verify_chain(writer).ok
+
+
+def test_a_held_row_is_checked_when_it_is_held(writer: psycopg.Connection[Any]) -> None:
+    with writer.transaction(), chain.held(writer):
+        with pytest.raises(AuditRowInvalid):
+            chain.hold(writer, replace(ROW_1, action="no.such_action"))
+        chain.hold(writer, ROW_1)
+        with pytest.raises(AuditRowInvalid):
+            chain.append_audits(writer, [replace(ROW_1, result="maybe")])
+    assert [stored.hash for stored in read_audit(writer)] == [HASH_1]  # the refused append left the held row kept
