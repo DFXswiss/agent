@@ -109,7 +109,10 @@ pinned to the family of the second agent program (`openai`) walks the one step `
 the first program's own step (`_program_order`, `program_step`; the owner decision of 2026-12-14 recorded in ADR-1027
 and ADR-538): the owner's own record of `openai_api_key` or `openai_subscription` under `CK` - missing: no access with
 `combination_unavailable` and the detail `credential`; a record the session's device cannot open (no `CK`): not
-usable now, tried again after `RECHECK`; else the order names the pinned kind from the own record (`OWN`). The central
+usable now, tried again after `RECHECK`; a record with a limit the hub keeps of it - under the family's own keys
+(`limits.own_key`, never the first program's) - as the first program's own record: refused by the device's runner,
+used up, or refused by its provider for the session that runs on it; else the order names the pinned kind from the own
+record (`OWN`). The central
 relay is no condition of it: it serves such a session as it serves the first program's, only while a central executor
 serves it online (`agent_hub.central.relay`). A task pinned to the relayed family (`google`) walks no step at all: its
 access is the central relay of ADR-538 section 3 (`agent_hub.agents.relay`), never a record a runner could open. Its
@@ -158,7 +161,8 @@ session ran on is gone), `blocked` and `deferred` (a central limit, or the devic
 `not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
 `limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
 refused the order, `limits.refuse`). The runner's refusal also bars the owner's own
-record (`own_step`) and DFX access (`platform_step`) on that device while it holds. A deferral holds for new
+record (`own_step`, and the second program's record in `program_step`) and DFX access (`platform_step`) on that device
+while it holds. A deferral holds for new
 placements only: the session that runs on a deferred subscription keeps it (`KEPT`), and a start whose candidates are
 all deferred waits until the first deferral ends (`WAITED`, `deferral`), as on a used-up one. A record on probation
 (`limits.probation`: a reading or an answered request ended its block, and no answered request on it was made after
@@ -1155,12 +1159,39 @@ def _own_record(connection: Connection, facts: Facts, kind: str) -> Step | None:
 def program_step(connection: Connection, facts: Facts) -> Step:
     """The own step of a session pinned to the second agent program's family (module docstring, `_program_order`):
     the owner's own record of the pinned kind under `CK` (`openai_api_key`, `openai_subscription`), checked exactly
-    as the first program's own record (`_own_record`); free when the device may open it. The hub keeps no quota or
-    limit of this family's own records, so a usable record is free."""
-    assert facts.pinned is not None
-    assert facts.pinned.further
-    assert not facts.pinned.relayed
-    return _own_record(connection, facts, facts.pinned.credential_kind) or Step(FREE)
+    as the first program's own record (`_own_record`), with the limits the hub keeps of that record alone under the
+    family's keys (`limits.own_key`, `limits.own_api_key` with the family; never the first program's): not usable on
+    the device while its runner refused the record there (`limits.refuse`); an API key is free then. A subscription
+    its provider refused (`limits.BLOCKED`) is `refused`, with the release it has besides that; one used up by a streak
+    or a provider's wait (`limits.EXHAUSTED`) or refusing the session's model (`limits.REFUSED_MODEL`) is used up until
+    the latest end. The hub reads no quota of this family's records, so nothing else uses one up."""
+    pinned = facts.pinned
+    assert pinned is not None
+    assert pinned.further
+    assert not pinned.relayed
+    found = _own_record(connection, facts, pinned.credential_kind)
+    if found is not None:
+        return found
+    subscription = pinned.kind == "subscription"
+    own = (limits.own_key if subscription else limits.own_api_key)(facts.owner, pinned.family)
+    # one read of the record's limits serves the runner's refusal and the marks of its provider
+    held = limits.active(connection, [own], facts.now).get(own, [])
+    barred_until = limits.refused_by(held, facts.device, facts.now)
+    if barred_until is not None:
+        return Step(UNUSABLE, until=barred_until)
+    if not subscription:
+        return Step(FREE)
+    # every limit that holds has an end after `now` (`limits.active`), except a block
+    ends = [
+        limit.until
+        for limit in held
+        if limit.until is not None
+        and (limit.kind == limits.EXHAUSTED or (limit.kind == limits.REFUSED_MODEL and limit.model == facts.model))
+    ]
+    until = max(ends) if ends else None
+    if any(limit.kind == limits.BLOCKED for limit in held):
+        return Step(REFUSED, until=until)
+    return Step(FREE) if until is None else Step(USED_UP, until=until)
 
 
 def own_step(connection: Connection, facts: Facts, step: str, model: str | None = None) -> Step:
@@ -1801,7 +1832,7 @@ def _judge(
         gateway=_gateway(connection, facts),
     )
     fixed = _fixed(facts)
-    walked = fixed or _program_order(connection, facts) or _walked(connection, facts, reader, hosted, runs)
+    walked = fixed or _program_order(connection, facts, runs) or _walked(connection, facts, reader, hosted, runs)
     # the hold by urgency over the walk's order, judged on the true times (`Facts.waiting` is without the offset)
     subject = _subject(connection, facts, reader, hosted, walked, raised_from)
     held_now = current is not None and current[REASON_AT] == urgency.REASON
@@ -1864,12 +1895,15 @@ def _fixed(facts: Facts) -> Order | None:
     return _pinned_order(facts, Order(reason=UNAVAILABLE))
 
 
-def _program_order(connection: Connection, facts: Facts) -> Order | None:
+def _program_order(connection: Connection, facts: Facts, runs: Sequence[Any] | None) -> Order | None:
     """The order of a session pinned to the second agent program's family (module docstring): its one own step
     (`program_step`) taken like the first program's own step - free: the pinned kind from the own record (`OWN`);
-    not usable on the device: a wait until it is tried again (a child session as on a used-up access); missing:
-    `combination_unavailable` with the detail `credential` (`_pinned_order`). No relay, executor or other kind is a
-    condition or a fallback. None for every other session.
+    not usable on the device, or used up: a wait until it is tried again or released (a child session as on a
+    used-up access); refused by its provider: no access for the session that runs on it (`runs`, its current order,
+    as `walk` with `on`; the decision then keeps that session's order, `_holds`), free for every other; missing, or
+    nothing to wait for: `combination_unavailable` with the
+    detail `credential` (`_pinned_order`). No relay, executor or other kind is a condition or a fallback. None for
+    every other session.
 
     **Production logs stay with Anthropic** (ADR-775 section 3, the rule `walk` applies to the first program's steps):
     the family is outside Anthropic, so once the session's task has read production logs (`Facts.logs`) its step is
@@ -1884,6 +1918,10 @@ def _program_order(connection: Connection, facts: Facts) -> Order | None:
         out.logs = True  # the pinned step would serve the session: marked, never taken (`walk`)
         return _pinned_order(facts, order_of(out, depth=facts.depth, credit_exhausted=False))
     found = program_step(connection, facts)
+    # a subscription its provider refused is no access only for the session that runs on it, as the first
+    # program's (`walk` with `on`, `_unblocked`)
+    if _on(runs) != pinned.kind:
+        found = _unblocked(found)
     if found.state != MISSING:
         _take(out, pinned.kind, found)
     return _pinned_order(facts, order_of(out, depth=facts.depth, credit_exhausted=False))
@@ -2062,13 +2100,22 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
     """A session on the owner's own subscription keeps its order while the provider refuses that subscription and no
     other access is allowed (ADR-081 section 4 point 7): the refusal follows a renewal as a rule, the runner continues
     the session on the renewed record, and a session whose access was taken away instead would fail. With another
-    access allowed the hub moves it like any session whose access cannot be used. Only the first program's own
-    subscription: a session pinned to a further program's family runs on no Claude record."""
+    access allowed the hub moves it like any session whose access cannot be used. A session pinned to a further
+    program's family (not relayed) on its own subscription keeps its order the same way while its provider refuses
+    that family's own record (`program_step` `REFUSED`, a block of a `401`/`403`): its own step is its only access,
+    the stored record ends the block (`limits.renewed` with the family), and the second program's credentials work
+    exactly like the first program's (ADR-818 section 6). A refusal of the runner (`UNUSABLE`) or a used-up record is
+    no such case, and neither is a task that has read production logs: its pinned step is left out, fail closed
+    (ADR-775 section 3, `_program_order`)."""
+    own = (current[0], current[1]) == ("subscription", OWN)
+    if not own or order.kind is not None:
+        return False
     pinned = reader.facts.pinned
     if pinned is not None and pinned.further:
-        return False
-    own = (current[0], current[1]) == ("subscription", OWN)
-    return own and order.kind is None and reader.look("subscription").state == REFUSED
+        if pinned.relayed or pinned.kind != "subscription" or reader.facts.logs:
+            return False
+        return program_step(reader.connection, reader.facts).state == REFUSED
+    return reader.look("subscription").state == REFUSED
 
 
 def label_of(order: Order) -> str | None:

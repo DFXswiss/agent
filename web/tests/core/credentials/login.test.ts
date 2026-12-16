@@ -8,9 +8,11 @@ import {
   AUTOMATION_FAILED,
   checkProgress,
   loginProgress,
+  programLoginProgress,
   sendCode,
   startCheck,
   startLogin,
+  startProgramLogin,
 } from '../../../src/core/credentials/login';
 import type { OpenedResponse, RequestView } from '../../../src/core/requests/client';
 import { credWorld, type CredWorld } from './world';
@@ -126,6 +128,41 @@ describe('loginProgress', () => {
     expect(loginProgress(view('delivered', [authorize, forged]), null)).toMatchObject({ step: 'authorize' });
     // a body of another kind never reaches the flow (bodies.ts); were it there, it would count as no answer
     expect(loginProgress(view('delivered', [ok(1, { step: 'device_code' })]), null)).toEqual({ step: 'waiting' });
+  });
+});
+
+describe('the second agent program’s login', () => {
+  it('sends program.login with the kind of its subscription to the chosen device', async () => {
+    const t = await credWorld();
+    accept(t);
+    const prepared = await startProgramLogin(t.context, t.device.id);
+    expect(prepared.kind).toBe('program.login');
+    expect(await opened(t, 0)).toMatchObject({
+      header: { kind: 'program.login', follows: '', device: t.device.id },
+      body: { kind: 'openai_subscription' },
+    });
+  });
+
+  it('reads waiting, the address with or without a code, done, failures and hub ends', () => {
+    const url = 'https://auth.example.com/codex/device';
+    expect(programLoginProgress(view('pending', []))).toEqual({ step: 'waiting' });
+    const coded = ok(1, { step: 'authorize', url, user_code: 'ABCD-1234' });
+    expect(programLoginProgress(view('delivered', [coded]))).toEqual({ step: 'authorize', url, userCode: 'ABCD-1234' });
+    const plain = ok(1, { step: 'authorize', url });
+    expect(programLoginProgress(view('delivered', [plain]))).toEqual({ step: 'authorize', url, userCode: null });
+    expect(programLoginProgress(view('answered', [coded, ok(2, { step: 'done' }, true)]))).toEqual({ step: 'done' });
+    const failed = ok(2, { step: 'failed', code: 'login_cli_failed' }, true);
+    expect(programLoginProgress(view('answered', [coded, failed]))).toEqual({
+      step: 'failed',
+      code: 'login_cli_failed',
+    });
+    // a hub state that ended the request without a final answer wins over a shown address
+    expect(programLoginProgress(view('expired', [coded]))).toEqual({ step: 'failed', code: 'timeout' });
+    expect(programLoginProgress(view('failed', []))).toEqual({ step: 'failed', code: 'request_failed' });
+    // an unverifiable response counts as none
+    const forged: OpenedResponse = { seq: 2, status: 'unverifiable', code: 'signature_invalid' };
+    expect(programLoginProgress(view('delivered', [plain, forged]))).toMatchObject({ step: 'authorize' });
+    expect(programLoginProgress(view('delivered', [forged]))).toEqual({ step: 'waiting' });
   });
 });
 

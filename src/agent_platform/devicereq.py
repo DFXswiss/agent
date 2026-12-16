@@ -83,6 +83,10 @@ GITHUB_OAUTH_APP = "github_oauth_app"
 SUBSCRIPTION_LOGIN = "subscription_login"
 """The purpose of `GET /v1/me/devices` for a Claude login: a device that announced `subscriptions` and not
 `LOGIN_CLI_MISSING` (`agent_hub.requests.purposes`)."""
+PROGRAM_LOGIN_PURPOSE = "program_login"
+"""The purpose of `GET /v1/me/devices` for the second agent program's login (`program.login`): a device that announced
+`login.program` - its runner handles the kind and the program's login command is there
+(`agent_hub.requests.purposes`)."""
 LOGIN_CLI_MISSING = "login.cli_missing"
 """The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`)."""
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
@@ -207,6 +211,24 @@ def _login(body: dict[str, Any]) -> bool:
     return step == "done" and _keys(body, {"step"}, frozenset({"email"})) and email_valid
 
 
+PROGRAM_LOGIN = "program.login"
+"""The second agent program's subscription login (the owner decision of 2026-12-14), routed like `claude.login`."""
+PROGRAM_URL_RE = re.compile(r"https://[!-~]{1,2040}")
+PROGRAM_CODE_RE = re.compile(r"[A-Za-z0-9-]{4,32}")
+
+
+def _program_login(body: dict[str, Any]) -> bool:
+    """`contracts/requests/program.login.response.json`: `authorize` with the address and, where the program shows
+    one, the code to confirm there; `done` without a token (`failed` is checked for every kind)."""
+    if body.get("step") == "authorize":
+        return (
+            _keys(body, {"step", "url"}, frozenset({"user_code"}))
+            and _match(body.get("url"), PROGRAM_URL_RE)
+            and ("user_code" not in body or _match(body["user_code"], PROGRAM_CODE_RE, 32))
+        )
+    return body.get("step") == "done" and set(body) == {"step"}
+
+
 def _check(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and _keys(body, {"step", "valid"}) and isinstance(body.get("valid"), bool)
 
@@ -302,6 +324,7 @@ def _telegram_link(body: dict[str, Any]) -> bool:
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "github.connect": _github,
     "claude.login": _login,
+    PROGRAM_LOGIN: _program_login,
     "credential.check": _check,
     "mailbox.check": _check,
     "model.check": _check,  # ADR-1027: on the central executor only (`agent_platform.modelcreds`)
@@ -427,14 +450,15 @@ def serving_reason(
     """Why no device serves `purpose`: `device_not_assigned` (no device at all, or the verified logs do not confirm
     the chosen one), `device_offline` (a device can serve it but none is online: the web's "no device"),
     `login_cli_missing` (the named device, or without a name one of the devices, announced that its login program is
-    missing, `LOGIN_CLI_MISSING`: install it there as runner-installation.md §1 says) or `device_outdated` (no device
-    can serve it, or the named one cannot)."""
+    missing, `LOGIN_CLI_MISSING`: install it there as runner-installation.md §1 says; that announcement concerns the
+    first program's login only, never `PROGRAM_LOGIN_PURPOSE`) or `device_outdated` (no device can serve it, or the
+    named one cannot)."""
     if serves or not rows:
         return "device_not_assigned"
     if device is None and any(purpose in row["can"] for row in rows):
         return "device_offline"
     named = [row for row in rows if device is None or str(row.get("device_id")) == chosen]
-    if any(LOGIN_CLI_MISSING in _features(row) for row in named):
+    if purpose != PROGRAM_LOGIN_PURPOSE and any(LOGIN_CLI_MISSING in _features(row) for row in named):
         return "login_cli_missing"
     return "device_outdated"
 

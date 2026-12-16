@@ -3441,6 +3441,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("milestone_task", "(milestone_id, task_id) WHERE (ended_at IS NULL)"),
         ("milestone_task", "(task_id) WHERE (ended_at IS NULL)"),
         ("milestone_item", '(milestone_id, "position") WHERE (ended_at IS NULL)'),
+        # rule E-87, migration 20261215134311_session_live: the reads of the live sessions' access orders
+        ("session", "(id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))"),
+        # and the limits that can still hold, which `_UNDECIDED` probes for each live session
+        ("access_limit", "(access_key) WHERE ((ended_at IS NULL) AND (kind <> 'deferred'::text))"),
         # the routing from its newest start on (ADR-1191, migrations 20261215234412_prompt_route_start and
         # 20261215234413_prompt_route_start_index): a task's starts, and its prompts from the index alone
         ("prompt_route_start", "(task_id, created_at, session_id)"),
