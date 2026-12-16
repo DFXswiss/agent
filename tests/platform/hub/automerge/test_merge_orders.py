@@ -28,7 +28,7 @@ from tests.platform.hub.automerge.test_decision import (
     shown,
     switch,
 )
-from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
@@ -172,7 +172,10 @@ def test_only_an_admin_sets_and_ends_an_order_and_never_a_session(checkpoints: C
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/person_id"]}},
     )
-    assert order(checkpoints, person_id=person, repo="no-slash")[0] == 400
+    off_contract = scene_.admin.browser.post(
+        orders_path(checkpoints), json={"person_id": person, "repo": "no-slash"}, extensions=NOT_CONTRACT
+    )
+    assert off_contract.status_code == 400
     unknown = scene_.admin.browser.post(
         f"/v1/workgroups/{new_id()}/merge-orders", json={"person_id": person, "repo": REPO}
     )
