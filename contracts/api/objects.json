@@ -7488,7 +7488,7 @@
       "additionalProperties": false
     },
     "auto_merge_class_reason": {
-      "description": "contracts/changes/ADR-1276.md: why the head of a candidate is in no class of its repository (the closed list of agent_hub.automerge.conditions.CLASS_REASONS): no_class (the device reported the head in no class), unread (a link the hub asked for its class reported none) or not_asked (a link set on or of a task with the mode, whose class the hub asks no device for); the clients translate it",
+      "description": "contracts/changes/ADR-1276.md: why the head of a candidate is in no class of its repository (the closed list of agent_hub.automerge.conditions.CLASS_REASONS): no_class (the hub's facts put the head in no class), unread (facts the hub kept without a class, for a link left inherit) or not_asked (facts the hub kept without a class, for a link set on or of a task with the mode); since ADR-1316 P5 the hub builds the class of every link itself; the clients translate it",
       "type": "string",
       "enum": [
         "unread",
