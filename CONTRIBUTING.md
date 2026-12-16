@@ -253,7 +253,7 @@ The review does not change files.
   Every check run and status of the head and of GitHub's merge commit must have run and concluded success: a skipped, neutral or cancelled check fails.
   Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
   A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
-  The hub merges with the method the base's rulesets and settings allow (a merge commit, else a squash; here a squash), and when a finished head has no run of its light checks it has the CI gate of ADR-902 started once for that head.
+  The hub merges with the method the base's rulesets and settings allow (a merge commit, else a squash; here a squash), and when a finished head in a class has no run of its light checks it has the CI gate of ADR-902 started once for that head (a head in no class waits `not_eligible` first, so the hub neither marks it ready nor starts its light checks).
   It tells the task's session when it merged, when GitHub refused the merge, and why a finished head cannot be merged, except a head in no class, which it shows and audits only (ADR-1276 section 4).
   A finished pull request in a class (**Auto-merge only for changes that alter nothing in production** above) that a person has to merge by hand is a bug of the hub.
   The hub records the class of each head in the audit, and after it merged a head in a class the merge account posts one comment that names the class and the head.

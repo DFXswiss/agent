@@ -294,7 +294,7 @@ def test_every_link_is_a_candidate_by_default(checkpoints: Checkpoints) -> None:
     assert desk.rows("SELECT count(*) FROM hub.auto_merge_state") == [(0,)]
     assert events(checkpoints) == []
     # with a merge account the link is a candidate: the assignment names the account, the protected paths, the release
-    # branches and `finished`; `by_class` asks for the class of the head, for the audit only
+    # branches and `finished`; `by_class` asks for the class of the head, which decides the merge (ADR-1276)
     identity = company(checkpoints)
     assert switch(checkpoints, identity=identity)[0] == 200
     assert shown(checkpoints) == {**NO_AUTO_MERGE, "effective": True, "state": "waiting", "reason": "unread"}

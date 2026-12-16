@@ -111,6 +111,7 @@ The conditions of ADR-695 §3 stay the same.
 A head in no class waits `not_eligible`, and the pull request shows why ("Auto-merge: waiting - not_eligible: <reason>"); the task's session is not told of it.
 A bug fix and a feature behind a switch that is off for `prd` are in no class the hub decides today (ADR-1276 section 3): a person merges them.
 - The device reads the class only for a link left `inherit` with its task's mode off (`by_class`); a link set `on` or of a task with the mode waits `not_eligible: not_asked`: set it back to `inherit`, or a person merges it.
+- The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the person who merges it marks it ready and starts them, with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
 ## What the task is told
@@ -129,7 +130,7 @@ Nothing is told while a required light workflow has no run on the head and no ch
 
 ## Missing light checks
 
-A finished head with a clean Review 1 whose light checks never ran (no run of a workflow the trusted `lifecycle` requires, `platform-pr-check`) gets them started once: the hub orders the device to start `ci-after-review-1.yml` with `pr=<n>` with the merge account (audit event `dispatched`), and merges once they are green.
+A finished head in a class (ADR-1276; a head in no class waits `not_eligible` first and gets no start) with a clean Review 1 whose light checks never ran (no run of a workflow the trusted `lifecycle` requires, `platform-pr-check`) gets them started once: the hub orders the device to start `ci-after-review-1.yml` with `pr=<n>` with the merge account (audit event `dispatched`), and merges once they are green.
 A red check never starts it; an order whose answer was lost is not repeated for the same head: a new head, or a person who starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), goes on.
 The hub's start is a `workflow_dispatch`, whose job condition always holds; the gate's script then reads the Review 1 block as strict JSON, so a spaced `"defects": 0` starts the light checks like the compact form (only the `issue_comment` trigger asks for the compact text).
 What still differs is how the poster is judged: the hub counts Review 1 as the guard does, a comment of the pull request's author, while the gate counts a comment of a person whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of an allowlisted platform App, and never another bot.
@@ -138,7 +139,7 @@ A second Review 1 comment of the same head and result is refused as `review_dupl
 
 ## Drafts
 
-A finished pull request that is still a draft is marked ready for review by the hub (ADR-695, owner decision of 2026-12-14, point 8 "Ready").
+A finished pull request in a class (ADR-1276) that is still a draft is marked ready for review by the hub (ADR-695, owner decision of 2026-12-14, point 8 "Ready").
 The hub orders it once per head, when the draft is the only thing that holds the merge: no person's draft hold, Review 1 and Review 2 clean on the head, no red check, no fork, no release, no protected path, a valid text and a merge method.
 The device marks it with the merge account (audit event `readied`), and the task is told once the mutation went through.
 When the call fails, the task is told instead that the pull request is still a draft, with the code (for example `GitHub 403`).
