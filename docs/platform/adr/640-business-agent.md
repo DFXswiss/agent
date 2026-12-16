@@ -9,6 +9,7 @@ carries content of the user's own conversation to the Telegram accounts the user
 [E-57](../KONZEPT.md#e-57) (the daily mail as the only written exception to content-free messages to persons outside
 the platform) is open for the owner ([Offene Abweichungen](../KONZEPT.md#d-offen)): the channel is built pending the
 owner's E-57 decision.
+Amended by the owner decision of 2026-12-14 in [ADR-695](695-auto-merge-per-task-and-pull-request.md) ("merge by default"): the hub merges every finished pull request into `develop` by itself, also one of a task this concept proposes (since ADR-1276 only a head in a class that changes nothing in production); where this ADR says "the owner merges", that now holds for releases only.
 Target of [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): where this concept lets "the device" or "the runner" open the mailbox record and send the mail (the mailboxes row of the context, §4.1, the consequences), the central executor opens the record and sends it, never a runner device of the platform (§4, P4); the hub still never sees the text.
 
 - [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57), [E-14](../KONZEPT.md#e-14), [E-15](../KONZEPT.md#e-15), [E-32](../KONZEPT.md#e-32), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [E-56](../KONZEPT.md#e-56), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [§10 Punkt 3](../KONZEPT.md#k-10-b3),
@@ -223,11 +224,20 @@ under "VM move" above); before, it never left the workspace checkpoint, sealed f
 ([ADR-072](072-session-context-resume.md) §3).
 
 #### 2.4 Pauses by quota, credit and cap
-- **Quota (urgency rule, task 01a2421b, pull request #639, in progress):** as a `low` task it is paused when the
-  platform's net free quota falls below 10 % and continues by itself when it is back above.
+- **Quota (urgency rule, [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)):** as a
+  `low` task its main session is held while the net free figure of the subscriptions its organization's sessions may
+  use is below 10 %, and continues by itself once the figure is back at 10 % (after a hold of at least 15 minutes).
+  The rule acts only while its switch `urgency_quota_pause` is on (`src/agent_hub/features.json`).
+  The hub holds it with a wait of its access order; the attention record of the task is `blocked/urgency_hold`
+  (`needs_decision/credit_empty` while the organization's credit is used up), and `urgency_hold` of
+  `GET /v1/tasks/{task}` names the hold.
+  The rule holds only a main session on the organization's subscriptions: on another access kind it is not held.
+  A raise of the task's urgency whose threshold the figure reaches lifts the hold at once, and so does `urgent` always.
   While it is paused the
   driver's wakes wait (they are never lost) and the report is replaced by a **fixed-text mail** the driver itself
   requests (§4.4) – no model is needed for it.
+  The driver's wakes are prompts of the held session.
+  The hub names the hold, the driver does not judge the figure (rule E-76): it reads the hold from the hub's answer.
 - **Credit:** the operator's organization is billed like every organization (ADR-062 §6); an exhausted organization
   pauses it like every task.
 - **Daily cap:** a driver requests operations and cannot call a session's read tool such as `get_usage`.

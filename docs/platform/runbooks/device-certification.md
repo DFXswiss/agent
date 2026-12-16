@@ -106,10 +106,9 @@ When every device of a workgroup is closed, its new tasks wait with `device_offl
 every device is offline.
 
 **What does not change.**
-Sessions that run there go on, take prompts and resume on their own VM; a new subagent starts
-on its parent's device, also on the closed one, while the hub switch `AGENT_HUB_CAPACITY_MOVE` is off (with it on, a
-closed parent device counts as offline and so has no room: the subagent goes to another device with room, and with
-none it still starts on its parent's device, ADR-631 §7); work VMs, test runs and browsers of running sessions stay.
+Sessions that run there go on, take prompts and resume on their own VM; a closed parent device counts as offline and
+so has no room for a new subagent: it goes to another device with room, and with none it still starts on its parent's
+device (ADR-631 §7, always since ADR-1284); work VMs, test runs and browsers of running sessions stay.
 The switch
 is no drain and stops nothing.
 

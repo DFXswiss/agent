@@ -27,7 +27,6 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.attention.read import readable_workgroups
 from agent_hub.boards import ranks
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_MANAGEMENT
@@ -85,19 +84,26 @@ def settle(
         return result
     actor = ACTING.get()
     user = actor.id if actor is not None and actor.kind == "user" else None
-    place = None if anchor.task == task.id else ranks.anchor_rank(connection, user, task.org_id, anchor.task)
+    if anchor.task == task.id:
+        raise _invalid()
+    # the workgroups the mover reads, the anchor, its right and the gap beside it in one statement
+    # (`agent_hub.boards.ranks.anchor_gap`)
+    place = ranks.anchor_gap(connection, user, task.org_id, anchor, excluded=[task.id])
     if place is None:
         raise _invalid()
-    found, anchor_wg = place
-    _ANCHOR.set((anchor, anchor_wg))
+    _ANCHOR.set((anchor, place.anchor_wg))
     own = str(current[RANK])
-    readable = None if user is None else readable_workgroups(connection, task.org_id, user)
-    low, high = ranks.gap(connection, task.org_id, found, anchor.after, [task.id], readable=readable)
-    if ranks.in_place(low, high, [own]):
+    if ranks.in_place(place.low, place.high, [own]):
         result[RANK] = own
         return result
     planned = ranks.plan(
-        connection, task.org_id, low, high, moved=[task.id], current=[own], salted=readable is not None
+        connection,
+        task.org_id,
+        place.low,
+        place.high,
+        moved=[task.id],
+        current=[own],
+        salted=place.readable is not None,
     )
     if planned.neighbours:
         ranks.defer_uniqueness(connection)
@@ -119,12 +125,20 @@ def audit_detail(connection: Connection, task: TaskRow, changed: Mapping[str, An
 
 
 def after_update(  # noqa: PLR0917 - the signature of the extension point `agent_hub.tasks.fields.TASK_AFTER`
-    connection: Connection, task: TaskRow, changed: Mapping[str, Any], now: datetime, actor: Actor, effects: Effects
+    connection: Connection,
+    task: TaskRow,
+    changed: Mapping[str, Any],
+    now: datetime,
+    actor: Actor,
+    effects: Effects,
+    *,
+    previous: Mapping[str, Any],
 ) -> None:
     """The neighbours a spread of this request gives new ranks (`agent_hub.boards.ranks.store_neighbours`): their rows,
     after the task's own row - no audit row and no frame of theirs. A request that changed the task's rank keeps the
-    number shifted for its one spread row, which `finish` writes after every other row of the request."""
-    del effects, now, actor
+    number shifted for its one spread row, which `finish` writes after every other row of the request. The values
+    before the request (`previous`) are not needed here."""
+    del effects, now, actor, previous
     planned = _PLAN.get()
     _PLAN.set(None)
     if RANK in changed:

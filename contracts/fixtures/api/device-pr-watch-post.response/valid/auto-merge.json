@@ -11,7 +11,9 @@
         "attempt": {
           "id": "0193002d-0000-7000-8000-000000000070",
           "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
-          "facts_key": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFQ"
+          "facts_key": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFQ",
+          "merge_method": "squash",
+          "head_sha": null
         }
       }
     },
@@ -23,7 +25,13 @@
       "auto_merge": {
         "state": "waiting",
         "reason": "checks",
-        "attempt": null
+        "attempt": null,
+        "dispatch": {
+          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
+          "workflow": "ci-after-review-1.yml",
+          "head_sha": null
+        },
+        "tell": null
       }
     },
     {
@@ -34,7 +42,15 @@
       "auto_merge": {
         "state": "stopped",
         "reason": "stopped",
-        "attempt": null
+        "attempt": null,
+        "dispatch": null,
+        "tell": {
+          "event": "stopped",
+          "reason": "stopped",
+          "code": "rights_denied",
+          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
+          "head_sha": null
+        }
       }
     }
   ]

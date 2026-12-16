@@ -144,6 +144,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'milestone.state',
   'milestone.task_link',
   'milestone.task_unlink',
+  'minted_handover.confirm',
+  'minted_handover.put',
   'model.provider_outside_allowlist',
   'monitor.check_set',
   'monitor.delivered',
@@ -220,6 +222,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.model_credential',
   'read.device.monitor.check',
   'read.device.monitor.run',
+  'read.device.notices',
   'read.device.orchestrator',
   'read.device.personal_rules',
   'read.device.platform_key',
@@ -247,6 +250,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.mailbox',
   'read.me',
   'read.me.agents',
+  'read.me.approval_passkeys',
   'read.me.attention.summary',
   'read.me.audit',
   'read.me.bundles.recovery',
@@ -276,6 +280,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.monitoring.capacity',
   'read.monitoring.job',
   'read.monitoring.overview',
+  'read.monitoring.runner_hours',
   'read.monitoring.runner_usage',
   'read.monitoring.series',
   'read.monitors',
@@ -341,6 +346,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.platform.waiting',
   'read.push.key',
   'read.scope.events',
+  'read.scope.removed_events',
   'read.session',
   'read.session.get_context',
   'read.session.get_metrics',
@@ -443,6 +449,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'session.stopped',
   'session.stopping',
   'session.suspended',
+  'session.urgency_held',
+  'session.urgency_released',
   'session.vm_assigning',
   'session.vm_ready',
   'session.working',
@@ -682,10 +690,56 @@ export interface Checkpoint {
   readonly published_at: string;
 }
 
+/**
+ * What the hub's job `audit.verify` verified and stored (ADR-1191): the last verified row and the time of the job's
+ * newest step (`at` null before its first step), the rows of the head not verified yet, the first row found that does
+ * not verify, and the newest complete re-check (`swept`).
+ * A re-check starts at row 1, or at the signed anchor's row once the audit has one (`VerifyResult.anchor`, ADR-063
+ * section 6); the stored one may have started before the anchor was set.
+ */
+export interface StoredVerification {
+  readonly verified: { readonly seq: number; readonly hash: string; readonly at: string | null };
+  readonly unverified: number;
+  readonly brokenSeq: number | null;
+  readonly swept: { readonly startedAt: string; readonly seq: number } | null;
+}
+
+/** The hub's statement about the chain (`state` of the answer, ADR-1191), shown as it comes. */
+export const VERIFY_STATES = ['intact', 'pending', 'broken', 'broken_row'] as const;
+export type VerifyState = (typeof VERIFY_STATES)[number];
+
 export interface VerifyResult {
   readonly ok: boolean;
+  /** Null when the hub sent none (a hub before ADR-1191). */
+  readonly state: VerifyState | null;
   readonly head: { readonly seq: number; readonly hash: string };
   readonly checkpoint: Checkpoint | null;
+  /** Null when the hub sent no stored verification (a hub before ADR-1191). */
+  readonly stored: StoredVerification | null;
+  /**
+   * How the hub proves the chain (`proof`): `full` from row 1, `from_anchor` from the signed anchor on (ADR-063
+   * section 6); null when the hub sent none (a hub before the anchor).
+   */
+  readonly proof: VerifyProof | null;
+  /** The signed anchor the hub proves the chain from; present exactly when `proof` is `from_anchor`. */
+  readonly anchor: AuditAnchor | null;
+}
+
+export const VERIFY_PROOFS = ['full', 'from_anchor'] as const;
+export type VerifyProof = (typeof VERIFY_PROOFS)[number];
+
+/**
+ * The signed anchor of the audit as the hub sends it (`anchor_json`, ADR-063 section 6): its row (`seq`, `hash`), the
+ * key and time it was signed with, and the number and range of the rows its removal took.
+ */
+export interface AuditAnchor {
+  readonly hub_key_id: string;
+  readonly seq: number;
+  readonly hash: string;
+  readonly published_at: string;
+  readonly removed: number;
+  readonly removed_first: number;
+  readonly removed_last: number;
 }
 
 const isPosition = (value: unknown): value is { seq: number; hash: string } =>
@@ -696,7 +750,69 @@ const isCheckpoint = (value: unknown): value is Checkpoint =>
   typeof (value as Record<string, unknown>).hub_key_id === 'string' &&
   typeof (value as Record<string, unknown>).published_at === 'string';
 
-/** The body of `GET /v1/orgs/{org}/audit/verify`; a malformed one is `unavailable`. */
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** The stored verification of the answer; null without one, `unavailable` when it is malformed. */
+function parseStored(body: Record<string, unknown>): StoredVerification | null {
+  if (body.verified === undefined) return null;
+  const { verified, swept } = body;
+  if (
+    !isPosition(verified) ||
+    ((verified as Record<string, unknown>).at !== null &&
+      typeof (verified as Record<string, unknown>).at !== 'string') ||
+    !isCount(body.unverified) ||
+    (body.broken_seq !== null && !isCount(body.broken_seq)) ||
+    (swept !== null && !(isRecord(swept) && typeof swept.started_at === 'string' && isCount(swept.seq)))
+  ) {
+    throw new HubError('unavailable', 200);
+  }
+  return {
+    verified: { seq: verified.seq, hash: verified.hash, at: (verified as Record<string, unknown>).at as string | null },
+    unverified: body.unverified,
+    brokenSeq: body.broken_seq as number | null,
+    swept: swept === null ? null : { startedAt: swept.started_at as string, seq: swept.seq as number },
+  };
+}
+
+/**
+ * The proof and anchor of the answer; `unavailable` for an unknown `proof`, a `from_anchor` without a well-formed
+ * anchor, or an anchor next to another `proof`.
+ */
+function parseProof(body: Record<string, unknown>): { proof: VerifyProof | null; anchor: AuditAnchor | null } {
+  const { proof, anchor } = body;
+  if (proof === undefined && (anchor === undefined || anchor === null)) return { proof: null, anchor: null };
+  if (proof === 'full' && anchor === null) return { proof: 'full', anchor: null };
+  if (
+    proof !== 'from_anchor' ||
+    !isPosition(anchor) ||
+    !isCount(anchor.seq) ||
+    typeof (anchor as Record<string, unknown>).hub_key_id !== 'string' ||
+    typeof (anchor as Record<string, unknown>).published_at !== 'string' ||
+    !isCount((anchor as Record<string, unknown>).removed) ||
+    !isCount((anchor as Record<string, unknown>).removed_first) ||
+    !isCount((anchor as Record<string, unknown>).removed_last)
+  ) {
+    throw new HubError('unavailable', 200);
+  }
+  const fields = anchor as Record<string, unknown>;
+  return {
+    proof: 'from_anchor',
+    anchor: {
+      hub_key_id: fields.hub_key_id as string,
+      seq: anchor.seq,
+      hash: anchor.hash,
+      published_at: fields.published_at as string,
+      removed: fields.removed as number,
+      removed_first: fields.removed_first as number,
+      removed_last: fields.removed_last as number,
+    },
+  };
+}
+
+/**
+ * The body of `GET /v1/orgs/{org}/audit/verify`; a malformed one is `unavailable`, and so is a `broken_row` without
+ * the row (`broken_seq`), so a page never shows a broken row without its number.
+ */
 export function parseVerify(body: unknown): VerifyResult {
   if (!isRecord(body) || typeof body.ok !== 'boolean' || !isPosition(body.head)) {
     throw new HubError('unavailable', 200);
@@ -707,7 +823,18 @@ export function parseVerify(body: unknown): VerifyResult {
     point === null
       ? null
       : { hub_key_id: point.hub_key_id, seq: point.seq, hash: point.hash, published_at: point.published_at };
-  return { ok: body.ok, head: { seq: body.head.seq, hash: body.head.hash }, checkpoint };
+  const state = body.state;
+  if (state !== undefined && !VERIFY_STATES.includes(state as VerifyState)) throw new HubError('unavailable', 200);
+  const stored = parseStored(body);
+  if (state === 'broken_row' && (stored === null || stored.brokenSeq === null)) throw new HubError('unavailable', 200);
+  return {
+    ok: body.ok,
+    state: state === undefined ? null : (state as VerifyState),
+    head: { seq: body.head.seq, hash: body.head.hash },
+    checkpoint,
+    stored,
+    ...parseProof(body),
+  };
 }
 
 /** Where the referenced event of a row is shown: the session detail, else the task page; null without one. */

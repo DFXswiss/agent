@@ -152,6 +152,11 @@ TABLES = {
         "boot_key",
         # 20261214074500_session_agent_program (ADR-1027): the agent program the session was provisioned for
         "agent_program",
+        # 20261215151501_subagent_retry (#1310): the closed failure reason of a session that ended `failed` and, for a
+        # start refused for capacity, the refused resource; the hub's decision about a child refused for capacity
+        "failure_reason",
+        "failure_detail",
+        "retry_decided",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at
@@ -304,6 +309,10 @@ TABLES = {
         "created_at",
         "done_at",
         "reported_at",
+        # 20261215135430_auto_merge_attempt_unclear: the head key of the head the hub ordered the attempt for
+        "head_key",
+        # 20261215223519_auto_merge_attempt_head_sha (ADR-1316 P5): the ordered head in the clear
+        "head_sha",
     ],
     # 0010 (KOR-08, ADR-047): scope queues of the outbox
     "outbox_held": [
@@ -352,6 +361,10 @@ TABLES = {
         "accepted_at",
         "actor_typed",
         "ended_at",  # 20261212065927_monitor_turn_end
+        # 20261214083159_conflict_fix_priority (ADR-1088): the hub's priority-1 order and its hand-over
+        "priority",
+        "handed_at",
+        "hold_until",
     ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [
@@ -614,6 +627,8 @@ TABLES = {
         "created_at",
         "state",
         "ended_at",
+        # 20261215151501_subagent_retry (#1310): the first child of the chain of a subagent's attempts
+        "retry_of",
     ],
     "remote_child_event": [
         "event_id",

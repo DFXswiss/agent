@@ -45,6 +45,11 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   and for a `web.request` whether its body carries the review marker (`review_once.web_facts`), in plaintext, only
   towards a hub with `limits.api` 3 or more (`review_facts`, `review_once.hub_takes_facts`): the hub refuses on these
   facts (`review_duplicate`), and it refuses such a type without them;
+- `merge_release` (ADR-695 addendum of 2026-12-14): for a `github.merge` that passed the local checks, whether its base
+  or head is a release branch, measured from the branches its pre-check read (`github.merge_release.BRANCHES`) against
+  the names the hub sends (`release_names`, `github.merge_release.release_facts`), in plaintext, only towards a hub
+  that sends them (`limits.api` 5): the hub refuses on these facts (`merge_release_base`) and refuses a merge without
+  them.
 - `mac_booking` (ADR-1106): for a `mac.request` that passed the local checks, its duration in plaintext
   (`{duration_minutes}`), only towards a hub that decides bookings (`mac_facts`, `hub_books_macs`: its desired state
   carries `mac_bookings`). The hub's answer then names the booking order (`mac_booking`, `Decision.mac_booking`) of a
@@ -87,7 +92,7 @@ from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import dispatch_facts as dispatch_pull
-from agent_runner.github import identity, label_ci, review_once
+from agent_runner.github import identity, label_ci, merge_release, review_once
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import contentfree, records
@@ -181,6 +186,27 @@ class Decision:
     dispatch_refused: str | None = None
     """A refusal of `github.workflow_dispatch` by check H4c: the hub's reason (`dispatch_pull: {refused}`), whose
     sentence the session reads (`github.dispatch_facts.sentence`)."""
+    outdated_needs: str | None = None
+    """A refusal `runner_outdated` (`agent_hub.compat`): the registration field the hub needs and this runner does not
+    send (`runner_outdated: {needs}`), whose sentence the session reads (`failures.outdated_reason`)."""
+
+
+OUTDATED = "runner_outdated"
+"""The field of a refusal with the code `runner_outdated` (`{needs}`), answered only to a runner that announced
+`code.runner_outdated` (`agent_runner.sync.ws.FEATURES`)."""
+NEEDS_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+def parse_outdated(value: object) -> str | None:
+    """The field the hub needs of `runner_outdated: {needs}`, None without the field; ValueError for any other form."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping) or set(value) != {"needs"}:
+        raise ValueError("decision")
+    needs = value["needs"]
+    if not isinstance(needs, str) or not NEEDS_RE.fullmatch(needs):
+        raise ValueError("decision")
+    return needs
 
 
 async def attribution(context: Any, session: Any, operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -251,15 +277,17 @@ async def build(
     label_facts: bool = False,
     review_facts: bool = False,
     mac_facts: bool = False,
+    release_names: tuple[frozenset[str], frozenset[str]] | None = None,
     github_api_url: str | None = None,
     dispatch_facts: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
     (`github.review_once.hub_takes_facts`); `mac_facts`: the hub decides bookings of dedicated Macs
-    (`hub_books_macs`); `github_api_url`: the runner's configured GitHub API, whose host the review facts of a
-    `web.request` count as GitHub's (`review_once.github_hosts`); `dispatch_facts`: the hub takes `dispatch_pull`
-    (`github.dispatch_facts.hub_takes_facts`)."""
+    (`hub_books_macs`); `release_names`: the release branches the hub sends (`github.merge_release.release_names`),
+    with which a `github.merge` names `merge_release`; `github_api_url`: the runner's configured GitHub API, whose host
+    the review facts of a `web.request` count as GitHub's (`review_once.github_hosts`); `dispatch_facts`: the hub takes
+    `dispatch_pull` (`github.dispatch_facts.hub_takes_facts`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -323,9 +351,7 @@ async def build(
             body["params_event"] = sealed
             return Built(body=body, size_exceeded=False, key_conflict=True)
         body.update({"local_check": "passed", "dedupe": slot})
-        facts = label_ci.web_facts(params).registration() if op.type == label_ci.WEB else noted.get(label_ci.DATA)
-        if label_facts and isinstance(facts, Mapping) and op.type in label_ci.HUB_TYPES:
-            body[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
+        body.update(hub_facts(op.type, params, noted, label_facts=label_facts, release_names=release_names))
         reviews = review_field(op.type, params, noted, workgroup_key=key, epoch=epoch, github_api_url=github_api_url)
         body.update(reviews if review_facts else {})
         if op.type == PERSON_REQUEST:
@@ -337,6 +363,25 @@ async def build(
         )
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
+
+
+def hub_facts(
+    op_type: str,
+    params: Mapping[str, Any],
+    noted: Mapping[str, Any],
+    *,
+    label_facts: bool,
+    release_names: tuple[frozenset[str], frozenset[str]] | None,
+) -> dict[str, Any]:
+    """The facts a checked registration names in plaintext for the hub's refusals (module docstring): `label_ci` of a
+    type that sets labels (`label_facts`) and `merge_release` of a `github.merge` (`release_names`)."""
+    found: dict[str, Any] = {}
+    facts = label_ci.web_facts(params).registration() if op_type == label_ci.WEB else noted.get(label_ci.DATA)
+    if label_facts and isinstance(facts, Mapping) and op_type in label_ci.HUB_TYPES:
+        found[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
+    if release_names is not None and op_type == merge_release.TYPE:
+        found[merge_release.FACTS] = merge_release.release_facts(noted.get(merge_release.BRANCHES), release_names)
+    return found
 
 
 def review_field(
@@ -481,9 +526,10 @@ DECISION_FIELDS = frozenset(
         "milestone",
         MAC_BOOKING,
         dispatch_pull.DATA,
+        OUTDATED,
     }
 )
-ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original"}
+ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED}
 """The fields of an accepted decision."""
 CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """The form of an operation error code (`contracts/enums/operation-error-codes.json`). A refusal with a code of this
@@ -565,11 +611,14 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             original_result_event_id=None if event_id is None else _uuid(event_id),
         )
     code = data.get("error_code")
-    fields = {"state", "replayed", "error_code", dispatch_pull.DATA}
+    fields = {"state", "replayed", "error_code", dispatch_pull.DATA, OUTDATED}
     if set(data) - fields or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
     refused = dispatch_pull.parse_refused(data.get(dispatch_pull.DATA))
-    return Decision(str(state), error_code=known_code(code), dispatch_refused=refused)
+    needs = parse_outdated(data.get(OUTDATED))
+    if needs is not None and code != OUTDATED:
+        raise ValueError("decision")  # the contract: the field only with the code
+    return Decision(str(state), error_code=known_code(code), dispatch_refused=refused, outdated_needs=needs)
 
 
 class Registrar:

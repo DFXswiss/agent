@@ -386,7 +386,8 @@
         "conflict",
         "combination_fixed",
         "combination_unavailable",
-        "vm_size_invalid"
+        "vm_size_invalid",
+        "backup_unhealthy"
       ],
       "description": "codes the hub sends (enums/error-codes.json)"
     },
@@ -433,7 +434,9 @@
         "host_offline",
         "label_forbidden",
         "review_duplicate",
-        "vm_size_invalid"
+        "vm_size_invalid",
+        "merge_release_base",
+        "runner_outdated"
       ],
       "description": "enums/operation-error-codes.json"
     },
@@ -679,6 +682,42 @@
         "at",
         "by",
         "reason"
+      ],
+      "additionalProperties": false
+    },
+    "device_runner_version": {
+      "type": "object",
+      "description": "KONZEPT E-89, ADR-1299: the runner version the device's runner named on its last live-channel connection (running, null when it named none: a runner older than the rule) and the minimum the hub release expects (expected); state below_minimum_version means the hub gives the device no new work (sessions, work VMs, subagents, moves, handed operations), ok that it meets the minimum. Judged by the hub; an older hub does not send it.",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "below_minimum_version"
+          ]
+        },
+        "running": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expected": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "state",
+        "running",
+        "expected"
       ],
       "additionalProperties": false
     },
@@ -1087,7 +1126,6 @@
         "claude.login",
         "credential.check",
         "mailbox.check",
-        "github.pull_status",
         "vnc.open",
         "mac.restore",
         "process.profile",
@@ -1096,6 +1134,25 @@
         "model.check",
         "model.login",
         "program.login"
+      ]
+    },
+    "stored_request_kind": {
+      "description": "the kind of a stored device request and of its audit rows: every request_kind, and github.pull_status, which the hub takes no more (ADR-1316 work package P2: the hub keeps the state of pull requests itself, ADR-1137); a request of that kind created before stays readable and ends like every other",
+      "type": "string",
+      "enum": [
+        "github.connect",
+        "claude.login",
+        "credential.check",
+        "mailbox.check",
+        "vnc.open",
+        "mac.restore",
+        "process.profile",
+        "terminal.attach",
+        "telegram.link",
+        "model.check",
+        "model.login",
+        "program.login",
+        "github.pull_status"
       ]
     },
     "request_state": {
@@ -1166,7 +1223,7 @@
         },
         "memory_free_mib": {
           "$ref": "#/$defs/count",
-          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib: the smaller of the really free RAM and the room the promise leaves (contracts/changes/CAPACITY-STATE.md; a runner before it reported this less memory_queued_mib, DEVICE-CPU.md)"
+          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib: on a measured host the really free RAM less the VMs still settling, within the device's count of VMs; without a measurement the smaller of that and the room the promise leaves (contracts/changes/CAPACITY-STATE.md, ADR-364 addendum of 2026-12-15; a runner before it reported this less memory_queued_mib, DEVICE-CPU.md)"
         },
         "memory_measured_free_mib": {
           "$ref": "#/$defs/count",
@@ -1537,6 +1594,70 @@
               },
               "minItems": 1,
               "maxItems": 8
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "stale",
+                "unknown",
+                "failed"
+              ],
+              "description": "backup_unhealthy: the state of the daily backup of the hub database (GET /v1/health/backup, contracts/changes/HEALTH-BACKUP.md)"
+            },
+            "reasons": {
+              "type": "array",
+              "description": "backup_unhealthy: every reason that holds, in the order of the rule (contracts/changes/HEALTH-BACKUP.md)",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "status_unreadable",
+                  "no_run_recorded",
+                  "clock_skew",
+                  "last_run_failed",
+                  "no_success_recorded",
+                  "last_success_too_old",
+                  "space_unknown",
+                  "space_low",
+                  "no_space_for_dump"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 9,
+              "uniqueItems": true
+            },
+            "last_success_at": {
+              "description": "backup_unhealthy: the end of the last complete backup, null when none is known",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "last_dump_at": {
+              "description": "backup_unhealthy: the end of the last run that kept a valid dump, null when none is known",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "generations_fit": {
+              "description": "backup_unhealthy: further full backups that fit into the free space, one decimal rounded down, null without a space verdict",
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false
@@ -3895,7 +4016,7 @@
           "$ref": "#/$defs/uuid"
         },
         "kind": {
-          "$ref": "#/$defs/request_kind"
+          "$ref": "#/$defs/stored_request_kind"
         },
         "follows": {
           "$ref": "#/$defs/uuid_or_empty"
@@ -3938,7 +4059,7 @@
           "$ref": "#/$defs/uuid"
         },
         "kind": {
-          "$ref": "#/$defs/request_kind"
+          "$ref": "#/$defs/stored_request_kind"
         },
         "in_reply_to": {
           "$ref": "#/$defs/uuid"
@@ -5550,7 +5671,7 @@
         "reason"
       ],
       "additionalProperties": false,
-      "description": "why an access order was made (ADR-818 sections 5 and 6): the trigger of the decision (start, child, observation, reading, refusal, runner, setting, consent, model, credential, release, timer), for an order without an access or a child that would have to wait the reason (a session failure reason), and - for a session that ran on an access before this order - former: what it ran on and why it leaves it; detail (ADR-1027) only with the reason combination_unavailable"
+      "description": "why an access order was made (ADR-818 sections 5 and 6): the trigger of the decision (start, child, observation, reading, refusal, runner, setting, consent, model, credential, release, timer; urgency: the task's urgency changed, ADR-1148 section 4), for an order without an access or a child that would have to wait the reason (a session failure reason; urgency_hold: an order that keeps its access with a wait because the organization's free subscription quota is below the threshold of the task's urgency, ADR-1148, contracts/changes/URGENCY-HOLD.md), and - for a session that ran on an access before this order - former: what it ran on and why it leaves it; detail (ADR-1027) only with the reason combination_unavailable"
     },
     "access_former": {
       "type": "object",

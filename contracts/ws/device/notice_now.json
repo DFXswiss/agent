@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/device/notice_now.json",
+  "title": "device hint notice_now",
+  "description": "Hint frame notice_now from the hub to the device that is to hand a notice to a session it runs (03-api.md section 6.2, ADR-1316 P4): read the notices now.",
+  "$ref": "objects.json#/$defs/hint_notice_now"
+}

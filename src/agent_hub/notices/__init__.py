@@ -1,0 +1,21 @@
+"""The hub's notices to sessions: the hub writes every text, the device only hands it to its own session (ADR-1316
+work package P4; rule E-88).
+
+One route for every kind of notice (`routes`, `03-api.md` section 6.1, `contracts/changes/PR-HUB-NOTICES.md`):
+
+- `GET /v1/device/notices` (`device:any`): every open notice the calling device is to hand to a session it runs, each
+  `{id, kind, session_id, prompt_id, text, line, covers}`: `text` is the hub's text of the prompt, `line` the hub's
+  sender line shown with it, `prompt_id` the prompt's ID (the same for every hand-over of the same notice to the same
+  session, so the guest takes it once), `covers` the IDs of the stored notices the one prompt carries. The device
+  writes no text and decides nothing: it hands `text` unchanged and reports the outcome.
+- `POST /v1/device/notices/{id}` (`device:any`): `{kind, outcome, session_id, covers}` with `outcome` `delivered`,
+  `held` (the session cannot take a prompt now: nothing changes, the notice is listed again) or `refused` (the guest
+  refused the prompt; with its `code`), answering `{state}`.
+- The hub sends the content-free hint `notice_now` to the device that is to hand a notice when it orders one.
+
+The kinds (`KINDS`), each a module of this package with `listed` and `outcome`:
+
+- `monitor` (`monitor`): the notices of monitors to their owner's hosted orchestrator (ADR-940 section 7, stored in
+  `hub.monitor_notice` by `agent_hub.monitorops.notices`), one prompt per orchestrator session; before P4 the device
+  wrote their text (`agent_runner.monitor.notices`).
+"""

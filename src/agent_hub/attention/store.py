@@ -14,7 +14,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    to the commit, so a transaction never waits for the audit lock while it holds an attention row: the attention row
    adds no cycle to the existing lock order (the order of the task, session and audit locks among the other writers is
    unchanged by this area);
-2. reads the inputs (`read_inputs_all`) and derives the record (`agent_hub.attention.derive`);
+2. reads the inputs (`read_inputs_all`; the open holds of the urgency rule, `agent_hub.urgency.store.held_sessions`,
+   only while the switch `urgency_quota_pause` is on, ADR-1148) and derives the record (`agent_hub.attention.derive`);
 3. writes only on a change; `updated_at` grows strictly per row (at least 1 µs past the stored value), so a client
    that keeps the newest record by `updated_at` never drops a later write as stale. `seq` counts the occasions: +1
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
@@ -203,12 +204,26 @@ _LAST_TURN = (
 _NO_PROMPT = datetime.fromisoformat("0001-01-01T00:00:00+00:00")
 
 
-def _credit_exhausted(connection: Connection, inputs: tuple[Any, ...], now: datetime) -> bool:
-    """Whether the org's credit is exhausted - read only for a main session waiting for model quota."""
+def _credit_exhausted(connection: Connection, inputs: tuple[Any, ...], now: datetime, *, held: bool) -> bool:
+    """Whether the org's credit is exhausted - read only for a main session that waits for model quota or is held by
+    the urgency rule (`held`, rule 2a)."""
     main_state, main_reason, wait_until, org_id = inputs
-    if not waits(main_state, main_reason, wait_until):
+    if not held and not waits(main_state, main_reason, wait_until):
         return False
     return credit.exhausted(connection, org_id, now)
+
+
+def _held(connection: Connection, main_ids: Sequence[UUID | None]) -> set[UUID]:
+    """The main sessions of `main_ids` with an open hold of the urgency rule (rule 2a a, which counts it only for a live
+    main session; ADR-1148 section 7), one statement for all of them on the partial index of the open hold - read only
+    while the switch `urgency_quota_pause` is on: switched off the rule is not asked at all."""
+    from agent_hub.urgency import rule  # noqa: PLC0415 - the urgency area derives tasks through this module
+    from agent_hub.urgency import store as urgency  # noqa: PLC0415 - as above
+
+    sessions = [main_id for main_id in main_ids if main_id is not None]
+    if not sessions or not rule.enabled():
+        return set()
+    return urgency.held_sessions(connection, sessions)
 
 
 def person_input(task: str) -> str:
@@ -286,6 +301,7 @@ def read_inputs_all(connection: Connection, task_ids: Sequence[UUID], now: datet
         ).fetchall()
         for row in found:
             last_turns[turns[int(row[0]) - 1]].append(Operation(*row[1:]))
+    held = _held(connection, [rows_by_task[task_id][3] for task_id in ordered])
     found = connection.execute(
         _ASKED_ALL,
         {
@@ -309,6 +325,7 @@ def read_inputs_all(connection: Connection, task_ids: Sequence[UUID], now: datet
             last_turn=tuple(last_turns[task_id]),
             asked=asked.get(task_id),
             untold=task_id in untold,
+            held=rows_by_task[task_id][3] in held,
         )
         for task_id in ordered
     }
@@ -322,6 +339,7 @@ def _read(
     last_turn: tuple[Operation, ...],
     asked: Operation | None,
     untold: bool,
+    held: bool,
 ) -> Read:
     """The `Read` of one task from its `_INPUTS` row and what `read_inputs_all` found for it."""
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
@@ -342,7 +360,8 @@ def _read(
         main_wait_until=wait_until,
         main_dfx_choice=bool(dfx_choice),
         model_consent=bool(consent),
-        credit_exhausted=_credit_exhausted(connection, (main_state, main_reason, wait_until, org_id), now),
+        credit_exhausted=_credit_exhausted(connection, (main_state, main_reason, wait_until, org_id), now, held=held),
+        main_held=held,
         assigned_to=assigned_to,
         # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
         # HOT-52 stage 3b), and the operation goes on by itself at that time anyway

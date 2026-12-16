@@ -49,6 +49,10 @@ export const CALM: Readonly<
  *  still applies to them. */
 export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   'route:/subscriptions': 'ADR-796 section 8 point 6: the two charts stand one below the other in the full width',
+  // the hubs of the volume suite have every feature on, so the start page shows the device capacity below the
+  // subscriptions' chart in both of its specs (the situation view stays short without it)
+  'route:/o/:org':
+    "ADR-1291 section 6: by the owner's order of 2026-12-15 the start page shows the charts of the subscriptions and of the devices open, one below the other",
 };
 /** The most rows a list of a landing page shows (C3). */
 export const MAX_ROWS = 10;

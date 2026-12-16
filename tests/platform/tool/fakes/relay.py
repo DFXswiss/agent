@@ -44,9 +44,9 @@ from . import telegram as telegram_fake
 KINDS = (
     "github.connect",
     "claude.login",
+    "program.login",
     "credential.check",
     "mailbox.check",
-    "github.pull_status",
     "vnc.open",
     "mac.restore",
     "process.profile",

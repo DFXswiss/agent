@@ -8,7 +8,9 @@ and a fake `WorkVms`; the handler gets a fake journal that resolves the session.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,7 +21,7 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.guestlink.errors import GuestError
+from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.mac.manager import NO_STOCK
 from agent_runner.sessions.journal import JournalRecordInvalid
 from agent_runner.sessions.moving import MOVING
@@ -645,6 +647,166 @@ def test_the_answer_is_given_up_after_three_attempts(sleeps: list[float]) -> Non
     assert sleeps == [0.2, 0.4, pytest.approx(0.6)]
 
 
+def test_a_late_answer_is_logged_once_and_never_sent_again(sleeps: list[float]) -> None:
+    """2026-12-15: the guest had given up on the call (its pending call expired, `404 not_found`); the runner asked
+    it three times more and logged each refusal as a failure."""
+    env = FakeEnv(answer_errors=[GuestRefused("pending", 404, "not_found")])
+    calls = calls_with(FakeWorkVms())
+
+    async def run() -> None:
+        calls.spawn(env, VM, session(), pending_id=PENDING, tool="workvm_exec", arguments={"command": "x"})
+        await settle(calls)
+
+    asyncio.run(run())
+    assert (len(env.attempts), env.answers, sleeps) == (1, [], [])
+    [line] = env.lines
+    assert line.startswith(f"runner.workvm answer_late pending_id={PENDING} tool=workvm_exec seconds=")
+
+
+def test_an_answer_already_given_ends_the_delivery(sleeps: list[float]) -> None:
+    env = FakeEnv(answer_errors=[GuestRefused("pending", 409, "state_conflict")])
+    calls = calls_with(FakeWorkVms())
+
+    async def run() -> None:
+        calls.spawn(env, VM, session(), pending_id=PENDING, tool="workvm_status", arguments={})
+        await settle(calls)
+
+    asyncio.run(run())
+    assert (len(env.attempts), env.answers, env.lines, sleeps) == (1, [], [], [])
+
+
+def test_an_answer_the_guest_refuses_is_replaced_by_a_tool_error_once(sleeps: list[float]) -> None:
+    refusal = GuestRefused("pending", 400, "request_invalid", pointers=["/result/workvm"])
+    env = FakeEnv(answer_errors=[refusal])
+    assert answer_of(calls_with(FakeWorkVms()), env) == {
+        "status": "error",
+        "error": {"error": "unavailable", "message": journal.REFUSED},
+    }
+    assert env.attempts[0][1] == {"status": "ok", "result": {"tool": "workvm_status"}}
+    assert env.lines == [
+        f"runner.workvm answer_refused pending_id={PENDING} tool=workvm_status status=400 refusal=request_invalid"
+        " pointers=/result/workvm"
+    ]
+    assert sleeps == []
+    env = FakeEnv(answer_errors=[refusal, refusal])
+    calls = calls_with(FakeWorkVms())
+
+    async def run() -> None:
+        calls.spawn(env, VM, session(), pending_id=PENDING, tool="workvm_status", arguments={})
+        await settle(calls)
+
+    asyncio.run(run())
+    assert (len(env.attempts), env.answers, len(env.lines)) == (2, [], 2)  # the replacement is not replaced again
+
+
+def test_a_refusal_after_the_last_retry_still_sends_its_replacement(sleeps: list[float]) -> None:
+    """Review 2 of #1304: unreachable, unreachable, then `400 request_invalid` on the last attempt - the replacement is
+    sent outside the attempts of an unreachable guest, so the session gets it instead of its time-out."""
+    unreachable = GuestError("guest_unreachable", "answer_pending")
+    refusal = GuestRefused("pending", 400, "request_invalid")
+    env = FakeEnv(answer_errors=[unreachable, unreachable, refusal])
+    assert answer_of(calls_with(FakeWorkVms()), env) == {
+        "status": "error",
+        "error": {"error": "unavailable", "message": journal.REFUSED},
+    }
+    assert len(env.attempts) == 4
+    assert [line.split()[1] for line in env.lines] == ["answer_failed", "answer_failed", "answer_refused"]
+    assert sleeps == [0.2, 0.4]
+
+
+def test_a_call_that_outlasts_the_guests_wait_is_answered_in_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The guest waits `wait_seconds` plus 5 s, at most 33 s, counted before the runner took the call: a call whose
+    work goes on (a slow start, a slow store) is answered `timeout` within that time, its own result is not sent."""
+    monkeypatch.setattr(journal, "GUEST_MAX", 0.15)
+    monkeypatch.setattr(journal, "DELIVERY_S", 0.1)
+    ended: list[str] = []
+
+    async def slow(tool: str, arguments: Mapping[str, Any]) -> Json:
+        await asyncio.sleep(0.3)
+        ended.append(tool)
+        return {"tool": tool}
+
+    env = FakeEnv()
+    calls = calls_with(FakeWorkVms(slow))
+    assert answer_of(calls, env, "workvm_exec", {"command": "x"}) == {
+        "status": "error",
+        "error": {"error": "timeout", "message": journal.SLOW},
+    }
+    assert ended == ["workvm_exec"]  # the work went on to its end without its caller
+    [line] = env.lines
+    assert line.startswith(f"runner.workvm call_slow pending_id={PENDING} tool=workvm_exec seconds=")
+    assert line.endswith(" error=none")
+    assert (calls.running, calls.tasks) == ({SESSION_A: 0}, set())
+
+
+def test_an_answer_cancelled_while_it_waits_cancels_the_calls_work() -> None:
+    """The daemon ends while a call waits for its work: the work ends with it, nothing is answered."""
+    started, ended = asyncio.Event(), list[str]()
+
+    async def forever(tool: str, arguments: Mapping[str, Any]) -> Json:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.append(tool)
+        return {}
+
+    env = FakeEnv()
+    calls = calls_with(FakeWorkVms(forever))
+
+    async def run() -> None:
+        task = calls.spawn(env, VM, session(), pending_id=PENDING, tool="workvm_status", arguments={})
+        assert task is not None
+        await started.wait()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        for _ in range(5):  # the cancellation of the work reaches its innermost await
+            await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert (ended, env.attempts, env.lines) == (["workvm_status"], [], [])
+    assert (calls.running, calls.tasks) == ({SESSION_A: 0}, set())
+
+
+def test_the_end_of_a_slow_call_names_how_it_ended() -> None:
+    """`_slow_end` (a call answered `timeout`): its work ended, was cancelled or raised."""
+
+    async def run() -> list[str]:
+        env, calls = FakeEnv(), calls_with(FakeWorkVms())
+
+        async def boom() -> None:
+            raise RuntimeError("x")
+
+        async def hang() -> None:
+            await asyncio.Event().wait()
+
+        failed = asyncio.ensure_future(boom())
+        with contextlib.suppress(RuntimeError):
+            await failed
+        cancelled = asyncio.ensure_future(hang())
+        await asyncio.sleep(0)
+        cancelled.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await cancelled
+        for work in (failed, cancelled):
+            calls.tasks.add(work)
+            calls._slow_end(env, PENDING, "workvm_exec", time.monotonic(), work)
+        assert calls.tasks == set()
+        return [line.split()[-1] for line in env.lines]
+
+    assert asyncio.run(run()) == ["error=RuntimeError", "error=cancelled"]
+
+
+def test_guest_waits_follows_the_guest() -> None:
+    assert journal.guest_waits({"wait_seconds": True}) == 33.0  # no integer: the guest's default
+    assert journal.guest_waits({}) == 33.0
+    assert journal.guest_waits({"wait_seconds": 30}) == 33.0
+    assert journal.guest_waits({"wait_seconds": 10}) == 15.0
+    assert journal.guest_waits({"wait_seconds": 0}) == 5.0
+    assert journal.guest_waits({"url": URL}) == 33.0  # a browser tool names no wait
+
+
 def test_a_pending_call_is_taken_once(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(journal, "PENDING_MEMORY", 2)
     env, workvms = FakeEnv(), FakeWorkVms()
@@ -661,6 +823,29 @@ def test_a_pending_call_is_taken_once(monkeypatch: pytest.MonkeyPatch) -> None:
     # the third ID evicts the first, so a late repeat of the first is taken again; the second is still known
     assert asyncio.run(run()) == [True, False, True, True, False, True]
     assert list(calls.answered) == [pending(3), pending(1)]
+    assert [pending_id for pending_id, _ in env.answers] == [pending(1), pending(2), pending(3), pending(1)]
+
+
+def test_a_call_answered_elsewhere_is_taken_once_in_the_same_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Calls.elsewhere` takes a call like `spawn` (`Calls._take`): once, in the same bounded memory."""
+    monkeypatch.setattr(journal, "PENDING_MEMORY", 2)
+    env, workvms = FakeEnv(), FakeWorkVms()
+    calls = calls_with(workvms)
+
+    async def run() -> list[bool]:
+        taken = []
+        for n in (1, 1, 2, 3, 1):
+            task = calls.elsewhere(env, VM, pending_id=pending(n), tool="workvm_status")
+            taken.append(task is not None)
+        again = calls.spawn(env, VM, session(), pending_id=pending(3), tool="workvm_status", arguments={})
+        taken.append(again is not None)
+        await settle(calls)
+        return taken
+
+    # the third ID evicts the first, which is then taken again; a call answered elsewhere is not run by `spawn`
+    assert asyncio.run(run()) == [True, False, True, True, True, False]
+    assert list(calls.answered) == [pending(3), pending(1)]
+    assert workvms.calls == []
     assert [pending_id for pending_id, _ in env.answers] == [pending(1), pending(2), pending(3), pending(1)]
 
 
@@ -804,13 +989,37 @@ def test_handler_gives_the_profile_check_the_machine_target_only(
     assert env.answers == [(PENDING, refusal)]
 
 
-def test_handler_ignores_a_session_of_another_vm(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_handler_ignores_an_invalid_call_of_a_session_of_another_vm(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(journal, "workvms_for", lambda context: pytest.fail("no Calls needed"))
     env = FakeEnv()
     target = FakeJournal(env, None)
     asyncio.run(journal.workvm_call(target, cast(Any, None), record({"garbage": True})))
     assert env.attempts == []
     assert not hasattr(env.context, journal.ATTRIBUTE)
+
+
+def test_handler_answers_the_call_of_a_session_of_another_vm_with_a_named_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2026-12-16 (bursts of `guest.error pending_expired`): the valid call of a session that does not run on the VM
+    that journaled it is answered at once, once, with `unavailable` (`ELSEWHERE`); nothing of it runs. Red before: no
+    answer at all - the guest's call ended only at its own time limit and its pending row an hour later."""
+    workvms = FakeWorkVms()
+    monkeypatch.setattr(journal, "workvms_for", lambda context: workvms)
+    env = FakeEnv()
+    target = FakeJournal(env, None)
+    entry = record(body("workvm_status", {}))
+
+    async def run() -> None:
+        await journal.workvm_call(target, cast(Any, None), entry)
+        await journal.workvm_call(target, cast(Any, None), entry)  # the loop after the lane: answered once
+        await settle(journal.calls_for(env.context))
+
+    asyncio.run(run())
+    assert workvms.calls == []
+    elsewhere = {"status": "error", "error": {"error": "unavailable", "message": journal.ELSEWHERE}}
+    assert env.answers == [(PENDING, elsewhere)]
+    assert [line.split()[1] for line in env.lines] == ["call_elsewhere"]
 
 
 def test_handler_refuses_an_invalid_body(monkeypatch: pytest.MonkeyPatch) -> None:

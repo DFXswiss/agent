@@ -1,10 +1,10 @@
 """The conditions of auto-merge on the facts of one head (ADR-695 sections 2-4 and 10 point 4).
 
-`first_missing` is a pure function: the workgroup switch, the merge account, the facts the watching device reported
-(`Facts`, null when it could not read them), the extra conditions of the link (`Conditions`, decision D1) and the
-hub's time in, the first condition that is not met out - or None when every condition holds and the hub may order the
-merge. The order is the order of `REASONS` (contracts/changes/ADR-695.md, `enums/auto-merge-reasons.json`), so the
-link shows the first missing condition in the guard's words.
+`first_missing` is a pure function: the workgroup switch, the merge account, the facts the hub built of the head
+(`Facts`, `agent_hub.automerge.hubfacts`, ADR-1316 P5; null without fresh ones), the extra conditions of the link
+(`Conditions`, decision D1) and the hub's time in, the first condition that is not met out - or None when every
+condition holds and the hub may order the merge. The order is the order of `REASONS` (contracts/changes/ADR-695.md,
+`enums/auto-merge-reasons.json`), so the link shows the first missing condition in the guard's words.
 
 It fails closed: a value it does not know never passes. Every flag must be exactly `True` (or `False`) to pass, every
 state exactly one of the passing words; anything else - an unknown word, a missing fact, a count of the wrong type - is
@@ -13,22 +13,53 @@ the condition's reason.
 - `release_base`: the base is one of the release branches the hub names (`base_release`), a base of `a38.exclude`
   (`base_excluded`), a base of a release rule (`base_release_rule`), or the repository's default branch while the
   trusted `.github/pr-guard.json` does not list it in `auto_merge.bases` (`base_default` without `base_listed`: a
-  default branch that is no allowed base is a release branch, ADR-695 section 2). A listed default branch such as
-  `develop` is allowed.
+  default branch that is no allowed base is a release branch, ADR-695 section 2), or the head is a branch of the release
+  path (`head_release`; a device that does not report it, an older one, counts as a release). A listed default branch
+  such as `develop` is allowed.
 - `base_not_allowed`: the base is not listed in `auto_merge.bases` (default `["develop"]`).
-- `review2`: only `clean` (a second run with defects 0) passes; `defects`, `missing` and `waived` (the word of an older
-  runner for an opener of `one_review_authors` without a second run) do not - `one_review_authors` waives no Review 2
-  for a merge (ADR-1153).
-- `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass.
+- `guard` (owner decision of 2026-12-14, "merge by default"): `success` passes; a present verdict that is not
+  `success` (`failure`, `pending`) never does. A missing verdict passes only where the guard is removed and the gate
+  judges A38 (`guard_source` `approval`, the check run `agent/approval`): there the hub checks both reviews itself
+  (`review1`, `review2`). A missing commit status of a guard workflow (`guard_source` `status`, or a device that does
+  not name the source) does not pass.
+- `review1`: only `clean` passes - the Review 1 comment the guard counts names exactly this head and reports no defect;
+  `defects`, `missing` and a fact the device did not report (None) do not.
+- `review2`: only `clean` passes - a counted second run whose block names exactly this head with the integer defects 0
+  (a second run of an older head the guard lets cover it is `missing`, owner decision of 2026-12-15, DFXswiss/app#1983);
+  `defects`, `missing` and `waived` (the word of an older runner for an opener of `one_review_authors` without a second
+  run) do not - `one_review_authors` waives no Review 2 for a merge (ADR-1153).
+- `checks`: only `success` passes - every check of the head and of GitHub's merge commit ran and concluded `success`
+  and every workflow and check the trusted lifecycle requires ran on them and passed; `none` (nothing ran but the
+  documented skips and the verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not
+  (owner decision of 2026-12-15: the only check of DFXswiss/app#1983 was a skipped one). The hub leaves out only the
+  documented skips: the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows` (by check suite,
+  whatever their conclusion), for a run without a check suite the cancellers' skipped `nothing to run` job, and the
+  unexpanded matrix placeholder (`agent_hub.automerge.rules.checks.documented_skip`); workflow runs that do not read
+  are `failure`.
+- `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass; a `missing` status
+  passes only when the head changes no file of a migration series (`migration_files` exactly `False`; the attempt runs
+  the migration check against the base's tip right before the merge call anyway).
+- `pr_text`: the title and text keep CONTRIBUTING.md "Pull request text" (`wording` exactly `True`; the device folds a
+  broken text into `criteria` as well, so a device that does not report `wording` still never passes).
+- `merge_method`: `method_of` finds a method GitHub allows on the base (`merge_methods`); none, or a device that did not
+  measure them, does not pass (fail closed).
 - `named_checks`: only when the link names checks; then only `success` passes.
 - `quiet_time`: only when the link sets a quiet time; it passes once at least that many minutes have passed since the
   head's commit.
 
-`classed` is the class of a link that only the repository's classes make a candidate (ADR-695 addendum of 2026-12-14,
-`agent_hub.automerge.store` "Classes"): it holds only for a `change_class` of `CLASSES` - `markdown` or `tests` - and
-fails closed for `none`, a class the device did not report (None) and any other value. It is no condition of
-`first_missing`: such a link waits for no reason it would show until its head falls in a class, and then on exactly the
-conditions above.
+`classed` is the class of the head (ADR-1276, rule of the owner of 2026-12-15): it holds only for a `change_class` of
+`CLASSES` - `markdown` or `tests`, which the hub's facts carry from the paths of the head (`hubfacts.change_class`)
+for every link (ADR-1316 P5) - and fails closed for `none`, facts without a class (None) and any other value. Every
+link a person did not set `off` is a candidate (owner decision of 2026-12-14, `agent_hub.automerge.store`
+"Candidate"), but only a head in a class may merge: `not_eligible` is missing while the head is in no class, right
+after the reasons without facts, so a head that can never merge shows why at once (`class_reason`). The classes
+`feature_off` and `bugfix` of ADR-1276 section 3 are not built yet: such a head is in no class and a person merges it.
+
+`dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
+first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
+failed but the verdicts on A38 (`red_checks` exactly `False`: the gate's `agent/approval` and the guard's status, which
+`checks` includes, stay red while a required check is missing), and a workflow the repository requires has no run on
+the head at all (`light_missing` exactly `True`). `ready_wanted` judges red checks the same way.
 """
 
 from __future__ import annotations
@@ -40,7 +71,13 @@ from datetime import datetime, timedelta
 REASONS = (
     "workgroup_off",
     "no_merge_account",
+    "read_throttled",
+    "read_failed",
+    "not_tied",
+    "not_core",
+    "not_read_yet",
     "unread",
+    "not_eligible",
     "closed",
     "draft",
     "fork",
@@ -48,27 +85,40 @@ REASONS = (
     "base_not_allowed",
     "draft_hold",
     "guard",
+    "review1",
     "review2",
     "checks",
     "migrations",
     "not_mergeable",
     "changes_requested",
+    "pr_text",
     "merge_criteria",
     "protected_path",
+    "merge_method",
     "approvals",
     "named_checks",
     "quiet_time",
 )
-"""The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons")."""
+"""The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons"). Without facts of the head
+the reason is one of `agent_hub.automerge.reads.READ_REASONS`, which name why (ADR-1316 P5); `unread`, the silent
+reason before them, is never decided any more and stays only on rows a previous hub wrote."""
 OUTCOMES = ("refused", "outdated", "stopped")
 """The reasons after an attempt (`refused`, `outdated`) and after three refusals of one head (`stopped`)."""
 CLASSES = ("markdown", "tests")
-"""The classes of a head that make a link a candidate without its setting or its task's mode (module docstring)."""
+"""The classes of a head that may merge automatically today (module docstring, ADR-1276): tests only, and the
+Markdown records of tests."""
+CLASS_REASONS = ("unread", "no_class", "not_asked")
+"""Why a head is in no class (`class_reason`, contracts/changes/ADR-1276.md), shown after `not_eligible`."""
+METHODS = ("merge", "squash")
+"""The merge methods the hub orders, in the order it prefers them (`method_of`): a merge commit keeps the reviewed,
+signed commits; a squash commit holds exactly the reviewed tree. A rebase is never ordered: it writes new commits that
+no review named."""
 
 
 @dataclass(frozen=True)
 class Facts:
-    """The facts of the current head the device reported (contracts/api/objects.json `auto_merge_facts`)."""
+    """The facts of the current head in the words of contracts/api/objects.json `auto_merge_facts`, built by the hub
+    (`hubfacts.facts_of`, ADR-1316 P5)."""
 
     head_key: str
     facts_key: str
@@ -93,13 +143,66 @@ class Facts:
     named_checks: str
     head_at: datetime
     change_class: str | None = None
-    """The class of every changed path (`markdown`, `tests`, `none`), reported only for a link the hub assigned
-    `by_class`; None when the report carried none."""
+    """The class of the head (`markdown`, `tests`, `none`); None when the report carried none (a runner before the
+    classes)."""
+    review1: str | None = None
+    """The Review 1 comment the guard counts on the head: `clean`, `defects` or `missing`; None from a device that does
+    not report it (module docstring)."""
+    head_release: bool | None = None
+    """The head is a release branch of the same repository (`release_base`); None from a device that does not report
+    it, which counts as a release."""
+    guard_source: str | None = None
+    """Where `guard` comes from: `status` (a guard workflow's commit status) or `approval` (the gate's check run of a
+    repository whose guard is removed)."""
+    migration_files: bool | None = None
+    """The head changes a file of a migration series the base declares."""
+    wording: bool | None = None
+    """The title and text keep the repository's binding rule."""
+    merge_methods: tuple[str, ...] | None = None
+    """The merge methods GitHub allows on the base: the repository's settings and every ruleset of the base."""
+    light_missing: bool | None = None
+    """A workflow the repository requires has no run at all on the head or GitHub's merge commit."""
+    red_checks: bool | None = None
+    """A check failed other than the verdicts on A38 (the gate's `agent/approval`, the guard's status), which stay red
+    while the light checks are missing; None from a device that does not report it, which counts as a red check."""
+    head_sha: str | None = None
+    """The head in the clear, of the hub's own facts of a core repository (ADR-1316 P5, `hubfacts.facts_of`): the
+    orders name it, so the device checks the head without a key of its own."""
 
 
 def classed(facts: Facts) -> bool:
     """The head falls in one of `CLASSES` (module docstring); anything else fails closed."""
     return facts.change_class in CLASSES
+
+
+def class_reason(facts: Facts, *, asked: bool = True) -> str:
+    """The reason shown after `not_eligible` for a head in no class: without a reported class `not_asked` for a link
+    whose class the hub asks no device for (`asked` false: set `on` or of a task with the mode) and `unread` for one it
+    asked (a runner before the classes); else `no_class` (`none`, or a word the hub does not know)."""
+    if facts.change_class is None:
+        return "unread" if asked else "not_asked"
+    return "no_class"
+
+
+def method_of(facts: Facts) -> str | None:
+    """The merge method the hub orders: the first of `METHODS` GitHub allows on the base; None when it allows none of
+    them or the device did not measure them."""
+    allowed = facts.merge_methods if isinstance(facts.merge_methods, tuple) else ()
+    return next((method for method in METHODS if method in allowed), None)
+
+
+def _guard(facts: Facts) -> bool:
+    """The guard's verdict holds the merge (module docstring)."""
+    if facts.guard == "success":
+        return False
+    return not (facts.guard == "missing" and facts.guard_source == "approval")
+
+
+def _migrations(facts: Facts) -> bool:
+    """The migration status holds the merge (module docstring)."""
+    if facts.migrations in ("success", "undeclared"):
+        return False
+    return not (facts.migrations == "missing" and facts.migration_files is False)
 
 
 @dataclass(frozen=True)
@@ -114,7 +217,7 @@ class Conditions:
 def _release(facts: Facts) -> bool:
     """The base is a release branch (module docstring); an unknown value counts as one."""
     default_release = facts.base_default is not False and facts.base_listed is not True
-    flags = (facts.base_release, facts.base_excluded, facts.base_release_rule)
+    flags = (facts.base_release, facts.base_excluded, facts.base_release_rule, facts.head_release)
     return default_release or any(flag is not False for flag in flags)
 
 
@@ -136,36 +239,85 @@ def _quiet(facts: Facts, conditions: Conditions, now: datetime) -> bool:
 
 Missing = Callable[[Facts, Conditions, datetime], bool]
 CHECKS: tuple[tuple[str, Missing], ...] = (
+    ("not_eligible", lambda facts, _conditions, _now: not classed(facts)),
     ("closed", lambda facts, _conditions, _now: facts.open is not True),
     ("draft", lambda facts, _conditions, _now: facts.draft is not False),
     ("fork", lambda facts, _conditions, _now: facts.fork is not False),
     ("release_base", lambda facts, _conditions, _now: _release(facts)),
     ("base_not_allowed", lambda facts, _conditions, _now: facts.base_listed is not True),
     ("draft_hold", lambda facts, _conditions, _now: facts.draft_hold != "none"),
-    ("guard", lambda facts, _conditions, _now: facts.guard != "success"),
+    ("guard", lambda facts, _conditions, _now: _guard(facts)),
+    ("review1", lambda facts, _conditions, _now: facts.review1 != "clean"),
     ("review2", lambda facts, _conditions, _now: facts.review2 != "clean"),
     ("checks", lambda facts, _conditions, _now: facts.checks != "success"),
-    ("migrations", lambda facts, _conditions, _now: facts.migrations not in ("success", "undeclared")),
+    ("migrations", lambda facts, _conditions, _now: _migrations(facts)),
     ("not_mergeable", lambda facts, _conditions, _now: facts.mergeable is not True),
     ("changes_requested", lambda facts, _conditions, _now: facts.changes_requested is not False),
+    ("pr_text", lambda facts, _conditions, _now: facts.wording is not True),
     ("merge_criteria", lambda facts, _conditions, _now: facts.criteria is not True),
     ("protected_path", lambda facts, _conditions, _now: facts.protected is not False),
+    ("merge_method", lambda facts, _conditions, _now: method_of(facts) is None),
     ("approvals", lambda facts, conditions, _now: _approvals(facts, conditions)),
     ("named_checks", lambda facts, conditions, _now: bool(conditions.checks) and facts.named_checks != "success"),
     ("quiet_time", _quiet),
 )
-"""The conditions on the facts, in the order of `REASONS` after `unread`: each predicate is true while its condition
-is missing."""
+"""The conditions on the facts, in the order of `REASONS` after the reasons without facts (module docstring): each
+predicate is true while its condition is missing."""
 
 
 def first_missing(
     facts: Facts | None, conditions: Conditions, now: datetime, *, enabled: bool, account: bool
 ) -> str | None:
-    """The first condition of `REASONS` that is not met, None when the hub may order the merge (module docstring)."""
+    """The first condition of `REASONS` that is not met, None when the hub may order the merge (module docstring).
+    Without facts it is `not_read_yet`: the decision names the precise reason from the hub's records of the link
+    (`agent_hub.automerge.reads`), which this pure function does not read."""
     if enabled is not True:
         return "workgroup_off"
     if account is not True:
         return "no_merge_account"
     if facts is None:
-        return "unread"
+        return "not_read_yet"
     return next((reason for reason, missing in CHECKS if missing(facts, conditions, now)), None)
+
+
+DISPATCH_AFTER = ("guard", "review2", "checks")
+"""The first missing conditions under which the light checks may be started (`dispatch_wanted`): every condition
+before them holds - the pull request is open, no draft, no fork, into an allowed base and not held as a draft. The
+gate's verdict (`guard`) stays red while a check the ruleset requires is missing, so it does not stop the start."""
+
+
+READY_WAITS = frozenset(
+    {
+        "draft",
+        "guard",
+        "checks",
+        "migrations",
+        "not_mergeable",
+        "merge_criteria",
+        "approvals",
+        "named_checks",
+        "quiet_time",
+    }
+)
+"""The conditions a draft may still miss when the hub has it marked ready (`ready_wanted`): besides the draft itself,
+those that hold only once its checks ran - a draft starts none before its label `ci` or its ready state (ADR-902) - or
+once GitHub reports it mergeable, which it never does for a draft."""
+
+
+def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: str | None) -> bool:
+    """The draft of the head should be marked ready for review (`store`, "Ready"): it is the first missing condition,
+    no person holds it (`draft_hold` `none`), Review 1 of the head is clean, no check failed but the verdicts on A38
+    (`red_checks` exactly `False`), and every condition outside `READY_WAITS` holds - Review 2, no fork, no release, an
+    allowed base, no change requested, the text, no protected path, a merge method."""
+    if missing != "draft" or facts.draft_hold != "none" or facts.review1 != "clean" or facts.red_checks is not False:
+        return False
+    return not any(test(facts, conditions, now) for reason, test in CHECKS if reason not in READY_WAITS)
+
+
+def dispatch_wanted(facts: Facts, missing: str | None) -> bool:
+    """The light checks of the head should be started (module docstring): every condition before `DISPATCH_AFTER`
+    holds, Review 1 of the head is clean (ADR-902 starts no CI before it), no check failed but the verdicts on A38
+    (`red_checks`), and a required workflow has no run at all."""
+    if missing not in DISPATCH_AFTER or facts.review1 != "clean":
+        return False
+    return facts.red_checks is False and facts.light_missing is True

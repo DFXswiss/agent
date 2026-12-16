@@ -400,10 +400,10 @@
           "$ref": "#/$defs/hint_github_events"
         },
         {
-          "$ref": "#/$defs/hint_repo_overview"
+          "$ref": "#/$defs/hint_fix_order_now"
         },
         {
-          "$ref": "#/$defs/hint_fix_order_now"
+          "$ref": "#/$defs/hint_notice_now"
         }
       ]
     },
@@ -477,20 +477,6 @@
       ],
       "additionalProperties": false
     },
-    "hint_repo_overview": {
-      "type": "object",
-      "description": "The watched list of the repository overview changed: read GET /v1/device/repo-overview (ADR-1035; the reader of an organization)",
-      "properties": {
-        "type": {
-          "type": "string",
-          "const": "repo_overview"
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "additionalProperties": false
-    },
     "hint_fix_order_now": {
       "type": "object",
       "description": "The hub made or re-opened an order to fix a conflict of a task this device runs: read GET /v1/device/fix-orders now (ADR-1088 section 6, contracts/changes/PR-AUTO-FIX.md; only while the feature auto_fix_conflicts is on)",
@@ -498,6 +484,20 @@
         "type": {
           "type": "string",
           "const": "fix_order_now"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "hint_notice_now": {
+      "type": "object",
+      "description": "The hub ordered a notice for a session this device runs: read GET /v1/device/notices now (ADR-1316 P4, contracts/changes/PR-HUB-NOTICES.md)",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "notice_now"
         }
       },
       "required": [

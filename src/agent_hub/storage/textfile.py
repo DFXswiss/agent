@@ -30,9 +30,32 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_app_events_missing` | gauge | `app` (webhook events the App does not send, ADR-1051) |
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
 | `agent_hub_pulls_read_seconds` | histogram | `route` (a read of the core pull requests, ADR-1137 section 7) |
+| `agent_hub_pulls_read_failures_total` | counter | `code` (a failed read of the hub's pull reader, ADR-1316 P5) |
+| `agent_hub_request_duration_seconds` | histogram | `method`, `route` (template), `kind` (`agent_hub.http.timing`) |
+| `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over 100 ms) |
+| `agent_hub_request_duration_seconds_max` | gauge | `method`, `route`, `kind` (longest since the copy before) |
+| `agent_hub_statements_total`, `agent_hub_statement_seconds_total` | counter | `owner` (`Owner.name`), `statement` |
+| `agent_hub_statements_over_budget_total` | counter | `owner`, `statement` (statements over 100 ms) |
+| `agent_hub_statement_duration_seconds_max` | gauge | `owner`, `statement` (longest since the copy before) |
+| `agent_hub_statement_info` | gauge | `statement`, `sql` (the first 80 characters of the shape) |
+| `agent_hub_timing_failures_total` | counter | - (failures of the measurement; the work went on) |
+| `agent_hub_request_open_call` | gauge | `method`, `route` (1 per open call of ADR-1191 section 5, alarmed apart) |
+| `agent_hub_urgency_holds` | gauge | `urgency` (`low`, `normal`, `high`: open holds of live sessions, ADR-1148) |
+| `agent_hub_urgency_holds_total` | counter | `urgency` (every hold so far; the rows are never deleted) |
 
 The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
 for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
+The alert rule `agent-hub-pulls-read-failing` fires while the pull reader fails more than 5 times within 15 minutes, for
+15 minutes (ADR-1316 P5; the counter `agent_hub.pulls.metrics.READ_FAILURES`, cumulative in the hub process).
+
+The alert rules `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` and `agent-hub-statement-over-budget`
+fire per route, and per statement shape and owner of a request, while the longest of the last 15 minutes is above
+100 ms (ADR-1191 section 7; the durations of `agent_hub.http.timing`); the open calls of ADR-1191 section 5
+(`agent_hub_request_open_call`) fire the second rule, apart from the other calls, and the dashboard
+`agent-platform-hub` shows all of them.
+
+The two lines of the urgency rule (ADR-1148 section 8 point 3) are written only while its switch `urgency_quota_pause`
+is on (`urgency_holds`; switched off the rule is not asked). No alert: a hold is the intended behaviour.
 
 The alert rule `agent-hub-github-budget-low` fires while less than 30 % of a GitHub budget is left more than 15
 minutes before its reset, `agent-hub-github-budget-person-held` (critical) while a read or a write - a step a person
@@ -74,6 +97,7 @@ import psycopg
 
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.github_budgets import view
+from agent_hub.http import timing
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.handoff import HANDLERS
 from agent_hub.scheduler import health
@@ -245,6 +269,39 @@ def _webhook_alarms(apps: Sequence[tuple[str, list[str]]], owners: Sequence[tupl
     return lines
 
 
+@dataclass(frozen=True)
+class Holds:
+    """The holds of the urgency rule per urgency (ADR-1148 section 8 point 3, `agent_hub.urgency.store`): the open
+    holds of live sessions (`open`) and every hold so far (`total`)."""
+
+    open: Mapping[str, int]
+    total: Mapping[str, int]
+
+
+def urgency_holds(connection: psycopg.Connection[Any]) -> Holds | None:
+    """The holds of the urgency rule while its switch `urgency_quota_pause` is on, None while it is off (then no query
+    of the rule runs and the file names no line of it)."""
+    from agent_hub.urgency import rule, store  # noqa: PLC0415 - the urgency area reaches the storage area's readers
+
+    if not rule.enabled():
+        return None
+    return Holds(store.open_counts(connection), store.totals(connection))
+
+
+def _holds(found: Holds | None) -> list[str]:
+    """The lines of the urgency rule (module docstring); none while its switch is off."""
+    if found is None:
+        return []
+    return [
+        "# HELP agent_hub_urgency_holds Open holds of live main sessions by the urgency rule, by the task's urgency.",
+        "# TYPE agent_hub_urgency_holds gauge",
+        *(f'agent_hub_urgency_holds{{urgency="{urgency}"}} {count}' for urgency, count in found.open.items()),
+        "# HELP agent_hub_urgency_holds_total Holds by the urgency rule so far, by the task's urgency.",
+        "# TYPE agent_hub_urgency_holds_total counter",
+        *(f'agent_hub_urgency_holds_total{{urgency="{urgency}"}} {count}' for urgency, count in found.total.items()),
+    ]
+
+
 def render(
     sizes: Sizes,
     active: int,
@@ -257,9 +314,12 @@ def render(
     apps: Sequence[tuple[str, list[str]]] = (),
     owners: Sequence[tuple[str, int, int]] = (),
     pulls_reads: Sequence[str] = (),
+    timings: timing.Snapshot | None = None,
+    holds: Holds | None = None,
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
-    failures per device and GitHub budgets at Unix time `wall`."""
+    failures per device, GitHub budgets, the reads of the core pull requests, the durations of requests and
+    statements and the holds of the urgency rule at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -282,6 +342,8 @@ def render(
         *_budgets(budgets),
         *_webhook_alarms(apps, owners),
         *pulls_reads,
+        *(timing.prom_lines(timings) if timings is not None else []),
+        *_holds(holds),
     ]
     return "\n".join(lines) + "\n"
 
@@ -306,9 +368,13 @@ def write_atomic(directory: Path, text: str) -> Path:
 
 
 def write(connection: psycopg.Connection[Any], directory: Path, wall: float, data_dir: Path | None = None) -> Path:
-    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`."""
+    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`. The longest
+    durations of requests and statements are those since the copy behind the file written before: the copy taken here
+    starts the next interval, which the next file shows once this one was written, and a failed write keeps them for
+    the next one (`agent_hub.http.timing.Timings.written`)."""
     now = datetime.fromtimestamp(wall, UTC)
-    return write_atomic(
+    taken = timing.TIMINGS.snapshot(interval=True)
+    target = write_atomic(
         directory,
         render(
             measure(connection),
@@ -320,6 +386,10 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             budgets=budget_store.views(connection, now),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
-            pulls_reads=pull_metrics.READ_SECONDS.lines(),
+            pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
+            timings=taken,
+            holds=urgency_holds(connection),
         ),
     )
+    timing.TIMINGS.written()
+    return target

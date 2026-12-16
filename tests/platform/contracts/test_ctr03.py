@@ -25,8 +25,8 @@ SPEC_HINTS = (
     " ping decertified"
     " browser"  # 13-work-vm.md section 13.6 (KOR-44)
     " github_events"  # ADR-798 addendum 1: GitHub's webhooks delivered something new (platform devices)
-    " repo_overview"  # ADR-1035: the watched list of the repository overview changed (its reader)
     " fix_order_now"  # ADR-1088 section 6: read the hub's orders to fix a conflict now
+    " notice_now"  # ADR-1316 P4: read the hub's notices to the device's sessions now
 )
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
@@ -57,7 +57,7 @@ SPEC_CREDENTIAL_KINDS = (
     " openai_api_key openai_subscription"  # the second agent program's records under CK (owner decision 2026-12-14)
 )
 SPEC_REQUEST_KINDS = (
-    "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"
+    "github.connect claude.login credential.check mailbox.check vnc.open mac.restore process.profile"
     " terminal.attach telegram.link"
     " model.check model.login"  # ADR-1027: central executors only, model.login held until the owner decides
     " program.login"  # the second program's login, routed like claude.login (the owner decision of 2026-12-14)
@@ -154,6 +154,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1051",  # a central executor's GitHub budgets and the hub's shared view
         "ADR-1088",  # section 6: a device fetches the hub's orders to fix a conflict and reports their outcome
         "ADR-1137",  # section 6: the core repositories whose involvement rows name the pull request in the clear
+        "ADR-1316",  # P4: a device fetches the hub's notices to its sessions and reports their outcome
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
@@ -437,6 +438,8 @@ def test_credential_and_request_bodies(contracts: Contracts) -> None:
     common = defs(contracts, "common.json")
     assert common["credential_kind"]["enum"] == SPEC_CREDENTIAL_KINDS.split()
     assert common["request_kind"]["enum"] == SPEC_REQUEST_KINDS.split()
+    # ADR-1316: the stored kinds keep the removed `github.pull_status` (rows created before it was removed)
+    assert common["stored_request_kind"]["enum"] == [*SPEC_REQUEST_KINDS.split(), "github.pull_status"]
     assert schema_names("credentials") == {f"credentials/{k}.json" for k in SPEC_CREDENTIAL_KINDS.split()}
     assert schema_names("requests") == {
         f"requests/{k}.{part}.json" for k in SPEC_REQUEST_KINDS.split() for part in ("request", "response")

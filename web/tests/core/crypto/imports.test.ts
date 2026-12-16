@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { CRYPTO_CODES, LOG_CODES } from '../../../src/core/crypto/errors';
 import { WEB_DIR } from '../../helpers';
 
-const AREAS = ['encoding', 'crypto', 'passkey', 'tasks'];
+const AREAS = ['encoding', 'crypto', 'passkey', 'tasks', 'deploy'];
 const sources = AREAS.flatMap((area) =>
   readdirSync(join(WEB_DIR, 'src/core', area)).map((name) => `src/core/${area}/${name}`),
 );
@@ -22,7 +22,7 @@ const CRYPTO_PACKAGES =
   /^(?:@noble\/|@stablelib\/|@hpke\/|tweetnacl|libsodium|sodium|node-forge|crypto-js|elliptic|jose|jsrsasign|asmcrypto|sjcl|hash\.js|bn\.js|@peculiar\/|webcrypto|isomorphic-webcrypto|hpke)/;
 
 describe('crypto core dependencies', () => {
-  it('scans the four areas', () => {
+  it('scans the areas', () => {
     expect(sources).toEqual(expect.arrayContaining(['src/core/crypto/hpke.ts', 'src/core/tasks/title.ts']));
     expect(sources.every((path) => path.endsWith('.ts'))).toBe(true);
   });

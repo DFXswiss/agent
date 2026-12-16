@@ -10,7 +10,8 @@
 - `GitHubApp`: exchanges the JWT for an installation token (`POST /app/installations/{id}/access_tokens`, the one
   REST call), keeps it in memory only and renews it 50 minutes after it was issued, or 5 minutes before GitHub's
   `expires_at` when that comes first; a 401 drops it, so the next call takes a new one. `graphql` sends one query
-  (`POST /graphql`) that must ask `rateLimit { remaining resetAt }`.
+  (`POST /graphql`) that must ask `rateLimit { remaining resetAt }` and must not name `markPullRequestReadyForReview`
+  (`READY`, ADR-1298).
 - `RateGuard`: below `SLOW_BELOW` (1,000) remaining points the reconciliation stretches to 300 seconds, below
   `PAUSE_BELOW` (200) no query is sent until `resetAt`; a primary limit spent or a secondary rate limit
   (`retry-after`, `x-ratelimit-remaining: 0`, 429, a GraphQL `RATE_LIMITED` error) holds every query until the time
@@ -25,7 +26,10 @@ Every failure is a `GitHubAppError` with a `code`: `unauthorized` (401), `forbid
 `unavailable` (5xx), `timeout`, `unreachable` (transport), `invalid_answer` (a body that cannot be decoded, is no
 JSON of the expected shape, is nested too deeply to parse, or is longer than `MAX_BODY_BYTES`) and `refused` (any
 other status, a redirect included, which is never followed). Its text is the code and the status only: no body,
-no header, no key and no token. Nothing is logged.
+no header, no key and no token. Nothing is logged. Apart from its text it keeps GitHub's own `message` (the `message`
+of a REST answer's JSON, else of the first GraphQL error; `github_message`: printable characters only, whitespace
+folded, at most `MESSAGE_CHARS`), so the reader can record why GitHub refused a read (ADR-1316 P5) - such as
+"API rate limit exceeded for installation ID 1." -, never a body or a header beyond it.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ import base64
 import json
 import re
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -50,6 +55,10 @@ from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_A
 API_URL = "https://api.github.com"
 API_VERSION = "2022-11-28"
 USER_AGENT = "agent-hub-reader"
+READY = "markpullrequestreadyforreview"
+"""The GraphQL mutation that marks a pull request ready, case-folded: `graphql` refuses a query that names it, in any
+case and with any whitespace inside (ADR-1298; the runner's `ready_shapes.names_ready`, which the hub does not
+import)."""
 JWT_SECONDS = 9 * 60
 JWT_BACKDATE_SECONDS = 60
 TOKEN_RENEW_SECONDS = 50 * 60
@@ -63,6 +72,8 @@ RECONCILE_SECONDS = 60
 SLOW_RECONCILE_SECONDS = 300
 HOLD_SECONDS = 60
 """How long every query waits after a rate limit answer that names no time (GitHub: at least one minute)."""
+ETAGS_MAX = 4096
+"""The REST addresses whose ETag and answer `GitHubApp.rest` keeps (ADR-1316 P5), the least recently used dropped."""
 MAX_WAIT_SECONDS = 24 * 3600
 """The latest a hold or a reset GitHub names may lie ahead: a later (or absurd) time is taken as this one, so every
 time the guard keeps can be written as a date (`iso`). GitHub's hourly window never names more than an hour."""
@@ -76,20 +87,40 @@ MAX_TOKEN_CHARS = 4096
 no documented maximum, so the bound is generous; the characters are those of a JWT, safe in a header."""
 _TOKEN_RE = re.compile(rf"[A-Za-z0-9_.-]{{1,{MAX_TOKEN_CHARS}}}")
 _SECONDARY = b"secondary rate limit"
+MESSAGE_CHARS = 200
+"""The longest GitHub message an error keeps (`github_message`)."""
+_UNPRINTABLE = re.compile(r"[^ -~]+")
+
+
+def github_message(value: object) -> str | None:
+    """GitHub's message as an error keeps it (module docstring): runs of characters outside printable ASCII become one
+    space, whitespace is folded and the text cut to `MESSAGE_CHARS`; None for no text or an empty one."""
+    if not isinstance(value, str):
+        return None
+    found = " ".join(_UNPRINTABLE.sub(" ", value).split())[:MESSAGE_CHARS].rstrip()
+    return found or None
 
 
 class GitHubAppError(Exception):
     """A failed call of the App client: `code` (module docstring), the HTTP `status` when there was one, `reset_at`
-    (epoch seconds) for `rate_limited` and `throttled`, and the GraphQL error `types` of a failed query."""
+    (epoch seconds) for `rate_limited` and `throttled`, the GraphQL error `types` of a failed query and GitHub's own
+    `message` (`github_message`, None when GitHub named none)."""
 
     def __init__(
-        self, code: str, status: int | None = None, *, reset_at: float | None = None, types: tuple[str, ...] = ()
+        self,
+        code: str,
+        status: int | None = None,
+        *,
+        reset_at: float | None = None,
+        types: tuple[str, ...] = (),
+        message: str | None = None,
     ) -> None:
         super().__init__(code if status is None else f"{code} ({status})")
         self.code = code
         self.status = status
         self.reset_at = reset_at
         self.types = types
+        self.message = message
 
 
 @dataclass(frozen=True)
@@ -103,10 +134,12 @@ class AppCredentials:
 
 @dataclass(frozen=True)
 class GraphQLIssue:
-    """One entry of a GraphQL answer's `errors`: its `type` (`UNKNOWN` when GitHub names none) and `path`."""
+    """One entry of a GraphQL answer's `errors`: its `type` (`UNKNOWN` when GitHub names none), `path` and GitHub's
+    `message` (`github_message`)."""
 
     type: str
     path: tuple[str | int, ...]
+    message: str | None = None
 
 
 @dataclass(frozen=True)
@@ -298,7 +331,18 @@ def _issue(item: object) -> GraphQLIssue:
     found = item if isinstance(item, dict) else {}
     kind, path = found.get("type"), found.get("path")
     steps = tuple(step for step in path if isinstance(step, str | int)) if isinstance(path, list) else ()
-    return GraphQLIssue(kind if isinstance(kind, str) else "UNKNOWN", steps)
+    return GraphQLIssue(kind if isinstance(kind, str) else "UNKNOWN", steps, github_message(found.get("message")))
+
+
+def _first_message(issues: tuple[GraphQLIssue, ...]) -> str | None:
+    """The message of the first GraphQL error that names one."""
+    return next((issue.message for issue in issues if issue.message is not None), None)
+
+
+def _rest_message(body: bytes) -> str | None:
+    """The `message` of a REST answer's JSON body (`github_message`), None for any other body."""
+    found = _json(body)
+    return github_message(found.get("message")) if isinstance(found, dict) else None
 
 
 def _rate(data: Mapping[str, Any]) -> tuple[int, float] | None:
@@ -345,6 +389,8 @@ class GitHubApp:
         self._token: _Token | None = None
         self._lock = asyncio.Lock()
         self.guard = RateGuard()
+        self.etags: OrderedDict[tuple[str, tuple[tuple[str, str], ...]], tuple[str, Any, str]] = OrderedDict()
+        """The ETag, JSON and `Link` header of every REST address read (`rest`), the least recently used first."""
 
     def __repr__(self) -> str:
         return f"GitHubApp(app_id={self._app.app_id}, installation_id={self._app.installation_id})"
@@ -359,7 +405,14 @@ class GitHubApp:
         return {"reader": "ok", "reconcile_seconds": self.guard.reconcile_seconds(now)}
 
     async def _send(
-        self, path: str, authorization: str, payload: Mapping[str, Any] | None
+        self,
+        path: str,
+        authorization: str,
+        payload: Mapping[str, Any] | None,
+        *,
+        method: str = "POST",
+        params: Mapping[str, str | int] | None = None,
+        etag: str | None = None,
     ) -> tuple[int, httpx.Headers, bytes]:
         headers = {
             "Accept": "application/vnd.github+json",
@@ -367,11 +420,15 @@ class GitHubApp:
             "User-Agent": USER_AGENT,
             "X-GitHub-Api-Version": API_VERSION,
         }
+        if etag is not None:
+            headers["If-None-Match"] = etag
+        url = f"{self._api_url}{path}"
+        body = payload if method == "POST" else None
         try:
             async with (
                 asyncio.timeout(TIMEOUT_SECONDS),
                 httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False) as client,
-                client.stream("POST", f"{self._api_url}{path}", headers=headers, json=payload) as response,
+                client.stream(method, url, headers=headers, json=body, params=dict(params or {})) as response,
             ):
                 return response.status_code, response.headers, await _body(response)
         except (TimeoutError, httpx.TimeoutException):
@@ -384,10 +441,11 @@ class GitHubApp:
     def _refusal(self, status: int, headers: httpx.Headers, body: bytes) -> GitHubAppError:
         now = self._clock()
         until = _hold_until(status, headers, body, now)
+        message = _rest_message(body)
         if until is not None:
             self.guard.hold(until)
-            return GitHubAppError("rate_limited", status, reset_at=until)
-        return GitHubAppError(_code(status), status)
+            return GitHubAppError("rate_limited", status, reset_at=until, message=message)
+        return GitHubAppError(_code(status), status, message=message)
 
     async def _exchange(self) -> _Token:
         now = self._clock()
@@ -447,11 +505,11 @@ class GitHubApp:
             reset_at = self.guard.reset_at
             until = reset_at if reset_at is not None and reset_at > now else now + HOLD_SECONDS
             self.guard.hold(until)
-            raise GitHubAppError("rate_limited", status, reset_at=until, types=types)
+            raise GitHubAppError("rate_limited", status, reset_at=until, types=types, message=_first_message(issues))
         if isinstance(data, dict):
             return GraphQLAnswer(data, issues)
         if types:
-            raise GitHubAppError(_query_code(types), status, types=types)
+            raise GitHubAppError(_query_code(types), status, types=types, message=_first_message(issues))
         raise GitHubAppError("invalid_answer", status)
 
     async def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> GraphQLAnswer:
@@ -459,6 +517,8 @@ class GitHubApp:
         the budget is paused or held (module docstring)."""
         if "rateLimit" not in query:
             raise ValueError("a query of the reader asks rateLimit { remaining resetAt } (ADR-1137 section 3)")
+        if READY in re.sub(r"\s+", "", query).casefold():
+            raise ValueError("the reader never takes a pull request out of draft (ADR-1298)")
         self._admitted()
         token = await self.token()
         self._admitted()  # another call may have been refused with a rate limit while this one waited
@@ -470,6 +530,58 @@ class GitHubApp:
                 await self._drop(token)
             raise self._refusal(status, headers, body)
         return self._answer(status, body)
+
+    async def rest(self, path: str, params: Mapping[str, str | int] | None = None) -> RestAnswer:
+        """One `GET` of GitHub's REST API with the installation token (ADR-1316 P5: the facts of auto-merge), as a
+        conditional request: the answer of the same address and query read before is sent back with its ETag
+        (`If-None-Match`), and GitHub's `304` - which counts against no budget - answers from the kept body (`etags`,
+        at most `ETAGS_MAX` addresses, the oldest dropped first). The guard refuses it `throttled` before any request
+        while the budget is paused or held, like `graphql`; every other status than `200` and `304` is the
+        `GitHubAppError` of `_refusal` (a rate limit holds the reader), a body that is no JSON `invalid_answer`."""
+        if not path.startswith("/") or "?" in path:
+            raise ValueError("a REST path of the reader starts with / and carries no query")
+        self._admitted()
+        token = await self.token()
+        self._admitted()
+        key = (path, tuple(sorted((name, str(value)) for name, value in (params or {}).items())))
+        kept = self.etags.get(key)
+        status, headers, body = await self._send(
+            path, f"Bearer {token}", None, method="GET", params=params, etag=None if kept is None else kept[0]
+        )
+        self._observe(headers)
+        if status == 304 and kept is not None:
+            self.etags.move_to_end(key)
+            return RestAnswer(kept[1], kept[2], cached=True)
+        if status != 200:
+            if status == 401:
+                await self._drop(token)
+            raise self._refusal(status, headers, body)
+        data = _json(body)
+        if data is None and body.strip() != b"null":
+            raise GitHubAppError("invalid_answer", status)
+        link = headers.get("link") or ""
+        etag = headers.get("etag")
+        if etag is not None:
+            self.etags[key] = (etag, data, link)
+            self.etags.move_to_end(key)
+            while len(self.etags) > ETAGS_MAX:
+                self.etags.popitem(last=False)
+        return RestAnswer(data, link)
+
+
+@dataclass(frozen=True)
+class RestAnswer:
+    """A REST answer of `GitHubApp.rest`: its JSON (`data`), GitHub's `Link` header (empty without one, for the
+    pages of a list) and whether it came from the ETag cache (`cached`)."""
+
+    data: Any
+    link: str = ""
+    cached: bool = False
+
+    @property
+    def has_next(self) -> bool:
+        """GitHub's `Link` header names a next page."""
+        return 'rel="next"' in self.link
 
 
 def reader_status(app: GitHubApp | None) -> dict[str, Any]:

@@ -113,13 +113,16 @@ def test_a_further_own_record_opens_only_through_the_primary_records_release(sto
             async with acting.opened_identity(env.context, operation_of(wg=pid("a/wg/elsewhere")), own):
                 pass
         assert elsewhere.value.reason == acting.NOT_RELEASED_REASON
-        # no release needed: a person's own read, and a copy of the operator's account
+        # no release needed only for a copy of the operator's account; an operation that names itself a person's own
+        # read (`own_read`, whose path went with its last producer, ADR-1316 P2) needs the release like every other
         env.hub.records[(ALICE, "github")] = make_record(github_body(released=()), version=3)
         await cache.fetch(env.context, ALICE, "github")
         reader = operation_of()
         reader.own_read = True
-        async with acting.opened_identity(env.context, reader, own) as body_:
-            assert body_["login"] == "octo-user"
+        with pytest.raises(CredentialUnavailable) as marked:
+            async with acting.opened_identity(env.context, reader, own):
+                pass
+        assert marked.value.reason == acting.NOT_RELEASED_REASON
         operator_copy = await identities.meta(
             env.context, hub.add(identity_body(login="dfx-bot", use=None, source="operator"), owner=ALICE)
         )

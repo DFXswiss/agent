@@ -122,10 +122,18 @@ def test_local_rejections_keep_a_well_formed_error() -> None:
     assert journal.local_error({"local_check": "rejected", "local_error": {"code": "Bad Code"}}) == {
         "code": "params_invalid"
     }
-    good = {"code": "params_invalid", "pointers": ["/params/repo"], "message": "dropped"}
+    # the guest's message reaches the result event with the pointers (the incident of 2026-12-15)
+    good = {"code": "params_invalid", "pointers": ["/params/repo"], "message": "The parameters do not match."}
     assert journal.local_error({"local_check": "rejected", "local_error": good}) == {
         "code": "params_invalid",
+        "message": "The parameters do not match.",
         "pointers": ["/params/repo"],
+    }
+    # a message outside the contract is left out; a pointer outside it is left out alone
+    mixed = {"code": "params_invalid", "pointers": [1, "no-slash", "/params/body"], "message": "non-ASCII ü"}
+    assert journal.local_error({"local_check": "rejected", "local_error": mixed}) == {
+        "code": "params_invalid",
+        "pointers": ["/params/body"],
     }
     for pointers in ([], ["no-slash"], [1], "x", ["/" + "a" * 300]):
         error = {"code": "unknown_type", "pointers": pointers}

@@ -129,10 +129,41 @@ describe('rows and pages', () => {
     const checkpoint = { hub_key_id: 'hub-1', seq: 8, hash: 'b'.repeat(64), published_at: iso(T0), signature: 'sig' };
     expect(parseVerify({ ok: true, head, checkpoint })).toEqual({
       ok: true,
+      state: null,
       head,
       checkpoint: { hub_key_id: 'hub-1', seq: 8, hash: 'b'.repeat(64), published_at: iso(T0) },
+      stored: null,
+      proof: null,
+      anchor: null,
     });
-    expect(parseVerify({ ok: false, head, checkpoint: null })).toEqual({ ok: false, head, checkpoint: null });
+    expect(parseVerify({ ok: false, head, checkpoint: null })).toEqual({
+      ok: false,
+      state: null,
+      head,
+      checkpoint: null,
+      stored: null,
+      proof: null,
+      anchor: null,
+    });
+    const stored = {
+      verified: { seq: 7, hash: 'c'.repeat(64), at: iso(T0) },
+      unverified: 2,
+      broken_seq: null,
+      swept: { started_at: iso(T0), seq: 5 },
+    };
+    expect(parseVerify({ ok: true, head, checkpoint: null, ...stored }).stored).toEqual({
+      verified: { seq: 7, hash: 'c'.repeat(64), at: iso(T0) },
+      unverified: 2,
+      brokenSeq: null,
+      swept: { startedAt: iso(T0), seq: 5 },
+    });
+    const first = { verified: { seq: 0, hash: '0'.repeat(64), at: null }, unverified: 9, broken_seq: 3, swept: null };
+    expect(parseVerify({ ok: false, head, checkpoint: null, ...first }).stored).toEqual({
+      verified: { seq: 0, hash: '0'.repeat(64), at: null },
+      unverified: 9,
+      brokenSeq: 3,
+      swept: null,
+    });
     for (const bad of [
       null,
       { ok: 'yes', head, checkpoint: null },
@@ -140,8 +171,86 @@ describe('rows and pages', () => {
       { ok: true, head, checkpoint: { ...checkpoint, hub_key_id: 1 } },
       { ok: true, head, checkpoint: { ...checkpoint, published_at: null } },
       { ok: true, head, checkpoint: 'x' },
+      { ok: true, head, checkpoint: null, ...stored, verified: { seq: 7 } },
+      { ok: true, head, checkpoint: null, ...stored, verified: { ...stored.verified, at: 5 } },
+      { ok: true, head, checkpoint: null, ...stored, unverified: -1 },
+      { ok: true, head, checkpoint: null, ...stored, unverified: undefined },
+      { ok: true, head, checkpoint: null, ...stored, broken_seq: 'x' },
+      { ok: true, head, checkpoint: null, ...stored, swept: 'x' },
+      { ok: true, head, checkpoint: null, ...stored, swept: { started_at: 1, seq: 5 } },
+      { ok: true, head, checkpoint: null, ...stored, swept: { started_at: iso(T0), seq: -1 } },
     ]) {
       expect(() => parseVerify(bad)).toThrow(HubError);
+    }
+  });
+
+  it("takes the hub's state as it comes", () => {
+    const head = { seq: 9, hash: 'a'.repeat(64) };
+    for (const state of ['intact', 'pending', 'broken']) {
+      expect(parseVerify({ ok: true, state, head, checkpoint: null }).state).toBe(state);
+    }
+    const stored = { verified: { seq: 3, hash: 'c'.repeat(64), at: iso(T0) }, unverified: 6, swept: null };
+    const row = parseVerify({ ok: false, state: 'broken_row', head, checkpoint: null, ...stored, broken_seq: 4 });
+    expect([row.state, row.stored?.brokenSeq]).toEqual(['broken_row', 4]);
+    expect(parseVerify({ ok: true, head, checkpoint: null }).state).toBeNull(); // a hub before ADR-1191
+    for (const state of ['ok', 'broken-row', null, 1]) {
+      expect(() => parseVerify({ ok: true, state, head, checkpoint: null })).toThrow(HubError);
+    }
+    // a broken row without its row is refused: without the stored fields, and with broken_seq null
+    expect(() => parseVerify({ ok: false, state: 'broken_row', head, checkpoint: null })).toThrow(HubError);
+    expect(() =>
+      parseVerify({ ok: false, state: 'broken_row', head, checkpoint: null, ...stored, broken_seq: null }),
+    ).toThrow(HubError);
+  });
+
+  it('takes the proof and the signed anchor as the hub sends them', () => {
+    const head = { seq: 9, hash: 'a'.repeat(64) };
+    const base = { ok: true, state: 'intact', head, checkpoint: null };
+    const anchor = {
+      hub_key_id: 'hub-1',
+      seq: 5,
+      hash: 'b'.repeat(64),
+      kept: 3,
+      kept_digest: 'c'.repeat(64),
+      removed: 2,
+      removed_first: 2,
+      removed_last: 3,
+      session_reads_before: iso(T0),
+      device_reads_before: iso(T0),
+      published_at: iso(T0),
+      signature: 'sig',
+    };
+    expect(parseVerify({ ...base, proof: 'from_anchor', anchor })).toMatchObject({
+      proof: 'from_anchor',
+      anchor: {
+        hub_key_id: 'hub-1',
+        seq: 5,
+        hash: 'b'.repeat(64),
+        published_at: iso(T0),
+        removed: 2,
+        removed_first: 2,
+        removed_last: 3,
+      },
+    });
+    expect(parseVerify({ ...base, proof: 'full', anchor: null })).toMatchObject({ proof: 'full', anchor: null });
+    // a hub before the anchor sends neither, or a null anchor alone
+    expect(parseVerify({ ...base, anchor: null })).toMatchObject({ proof: null, anchor: null });
+    for (const bad of [
+      { proof: 'partial', anchor: null },
+      { proof: 'full', anchor },
+      { proof: 'full' },
+      { anchor },
+      { proof: 'from_anchor', anchor: null },
+      { proof: 'from_anchor' },
+      { proof: 'from_anchor', anchor: { ...anchor, hash: 1 } },
+      { proof: 'from_anchor', anchor: { ...anchor, seq: -1 } },
+      { proof: 'from_anchor', anchor: { ...anchor, hub_key_id: null } },
+      { proof: 'from_anchor', anchor: { ...anchor, published_at: 5 } },
+      { proof: 'from_anchor', anchor: { ...anchor, removed: -1 } },
+      { proof: 'from_anchor', anchor: { ...anchor, removed_first: 'x' } },
+      { proof: 'from_anchor', anchor: { ...anchor, removed_last: 1.5 } },
+    ]) {
+      expect(() => parseVerify({ ...base, ...bad })).toThrow(HubError);
     }
   });
 

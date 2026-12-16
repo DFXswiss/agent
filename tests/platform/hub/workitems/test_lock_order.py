@@ -199,7 +199,8 @@ def test_only_a_request_that_can_change_a_topic_takes_the_keys_lock(desk: Desk) 
 
 def _recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The order in which the paths take the steps of `LOCK_ORDER`: the tree and keys lock (`store`), the task's row
-    (`task_for_write`), `append_events` (the base's order, the audit lock at its end) and every audit row."""
+    (`task_for_write`, in the fields route `lock_task`), `append_events` (the base's order, the audit lock at its end)
+    and every audit row."""
     order: list[str] = []
 
     def spy(name: str, module: Any, attribute: str) -> None:
@@ -214,9 +215,11 @@ def _recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     spy("tree", store, "lock_tree")
     spy("keys", store, "lock_keys")
     spy("row", service, "task_for_write")
+    spy("row", task_fields_route, "lock_task")  # the fields route locks the row after its one check of the right
     spy("events", service, "append_events")
     spy("audit", service, "audit")
     spy("audit", task_fields_route, "audit")
+    spy("audit", task_fields_route, "hold")  # the task's own row, appended with the request's next append
     spy("audit", store, "_audit")
     return order
 

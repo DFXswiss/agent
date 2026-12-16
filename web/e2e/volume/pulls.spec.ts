@@ -1,7 +1,7 @@
 // Volume gate (ADR-086 §4): the pull requests of the volume workgroup (1 000 links over the hub's cursor pages) – the
 // default workgroup's landing page, the same page by its workgroup, the full list of each (calm pages WP-6, ADR-796),
-// the list of each of the merged pull requests whose reviews or fixes are pending (ADR-1153), and the "Pull requests"
-// tab of the big task (750 links).
+// the sub-page of every responsible person of the old ones of each, the list of each of the merged pull requests whose
+// reviews or fixes are pending (ADR-1153), and the "Pull requests" tab of the big task (750 links).
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
@@ -13,6 +13,9 @@ export const COVERS = [
   'route:/o/:org/pulls/obligations',
   'route:/o/:org/w/:wg/pulls/obligations',
   'list:pulls',
+  'route:/o/:org/pulls/people',
+  'route:/o/:org/w/:wg/pulls/people',
+  'list:pulls.people',
   'tab:pulls',
   'list:task.pulls',
 ];
@@ -52,6 +55,26 @@ test('route:/o/:org/w/:wg/pulls/all', async ({ volume }, info) => {
     id: 'route:/o/:org/w/:wg/pulls/all',
     path: orgPath(volume.data, `/w/${volume.data.wg}/pulls/all`),
     ready: (page) => page.getByTestId('pulls.item').first(),
+    primary: (page) => page.getByTestId('calm.filter.search'),
+  });
+});
+
+// every responsible person of the pull requests older than 24 hours (PR-STALE-BY-PERSON; half of the volume links are)
+test('route:/o/:org/pulls/people', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/pulls/people',
+    path: orgPath(volume.data, '/pulls/people'),
+    ready: (page) => page.getByTestId('pulls.people.row').first(),
+    primary: (page) => page.getByTestId('calm.filter.search'),
+    also: ['list:pulls.people'],
+  });
+});
+
+test('route:/o/:org/w/:wg/pulls/people', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/w/:wg/pulls/people',
+    path: orgPath(volume.data, `/w/${volume.data.wg}/pulls/people`),
+    ready: (page) => page.getByTestId('pulls.people.row').first(),
     primary: (page) => page.getByTestId('calm.filter.search'),
   });
 });

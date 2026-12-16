@@ -34,6 +34,8 @@ NPM_HINT = "run `npm ci --prefix contracts` first (docs/platform/runbooks/local-
 DRAFT = "https://json-schema.org/draft/2020-12/schema"
 ID_BASE = "https://agent.dfx.swiss/contracts/"
 SKIPPED_DIRS = frozenset({"node_modules", "fixtures", "__pycache__", ".pytest_cache"})
+PASSED_MAX = 4096
+"""The most texts `Contracts.validate_text` keeps as checked; then it starts again with none."""
 
 # The keyword whitelist of contracts/README.md (the subset implemented by the guest's stdlib validator).
 ASSERTION_KEYWORDS = frozenset(
@@ -198,6 +200,14 @@ class Contracts:
     root: Path
     schemas: dict[str, Schema]
     registry: Registry[Any] = field(repr=False)
+    validators: dict[str, Validator] = field(default_factory=dict, repr=False, compare=False)
+    """The validator of each schema, built once (`validator`): a validator keeps no state between two validations, and
+    building one took twice as long as the check of a task's answer with it (ADR-1191: the client's contract check of
+    the 4000 requests of `test_room`)."""
+    passed: set[tuple[str, bytes]] = field(default_factory=set, repr=False, compare=False)
+    """The JSON texts `validate_text` found valid, with their schema: the same text is the same instance and the
+    validator keeps no state, so its check again would find it valid again (ADR-1191: the 4000 requests of `test_room`
+    answer 35 distinct texts). At most `PASSED_MAX` of them; a failure is never kept."""
 
     @classmethod
     def load(cls, root: Path = CONTRACTS) -> Contracts:
@@ -206,7 +216,10 @@ class Contracts:
         return cls(root=root, schemas=schemas, registry=Registry().with_resources(resources))
 
     def validator(self, rel: str) -> Validator:
-        return StrictValidator(self.schemas[rel], registry=self.registry)
+        found = self.validators.get(rel)
+        if found is None:
+            found = self.validators[rel] = StrictValidator(self.schemas[rel], registry=self.registry)
+        return found
 
     def errors(self, rel: str, instance: Any) -> list[ValidationError]:
         return list(self.validator(rel).iter_errors(instance))
@@ -214,6 +227,16 @@ class Contracts:
     def validate(self, rel: str, instance: Any) -> None:
         """Raise `jsonschema.ValidationError` unless `instance` matches the schema at `rel` (`api/me.response.json`)."""
         self.validator(rel).validate(instance)
+
+    def validate_text(self, rel: str, text: bytes) -> None:
+        """`validate` of the JSON text `text` (`json.loads`), checked once per distinct text and schema (`passed`)."""
+        key = (rel, text)
+        if key in self.passed:
+            return
+        self.validate(rel, json.loads(text))
+        if len(self.passed) >= PASSED_MAX:
+            self.passed.clear()
+        self.passed.add(key)
 
     def resolve(self, rel: str, reference: str) -> object:
         """Resolve `reference` as written in the schema at `rel`."""

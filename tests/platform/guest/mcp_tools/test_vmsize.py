@@ -92,7 +92,8 @@ def test_a_refused_size_names_its_reason(given: dict[str, Any], why: str) -> Non
 
 
 def test_a_missing_size_is_left_to_the_runner() -> None:
-    """The guest does not see the declaration of the command's script: `cores missing` is the runner's refusal."""
+    """The guest does not see the declaration of the command's script and refuses no missing size: without both the
+    request gets 1 core, the default the hub names (KONZEPT E-84 point 2)."""
     assert vmsize.operation_error("test.run", TEST_RUN) is None
     assert vmsize.tool_refusal("workvm_exec", {"command": "ls"}) is None
 

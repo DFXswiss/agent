@@ -46,6 +46,9 @@ tool's.
   ADR-788 section 2 l).
 - `summary_lines(account, entries)`: the lines of `subscriptions summary` for `subscriptions list`: the line of every
   category and the line "Action needed".
+- ADR-1148: while the hub names it, `subscriptions summary` also gives `urgency_holds` - the thresholds of the urgency
+  rule and, per organization of the user, how many tasks it holds now, the figure of each variant and the line of the
+  page (`urgencyhold.summary_holds`); nothing of it without the field.
 
 A malformed answer of the hub is `response_invalid`.
 """
@@ -54,15 +57,24 @@ from __future__ import annotations
 
 import hashlib
 import math
+import time
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import urgencyhold
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
-from agent_platform.inbox import now_ms
 from agent_runner.crypto.encoding import format_time
+
+
+def now_ms() -> int:
+    """The device's time in milliseconds. Defined here and not taken from `agent_platform.inbox`: that import closed
+    the cycle `inbox` -> `optimize` -> `tasks` -> `urgencyhold` -> `subsummary` -> `inbox`, so a process whose first
+    import was `inbox` (or a module that imports it first, such as `orgskills`) failed with an ImportError."""
+    return int(time.time() * 1000)
+
 
 ROUTE = "/v1/me/subscriptions/summary"
 OPERATOR = "operator"
@@ -394,6 +406,8 @@ def overview(answer: dict[str, Any], entries: list[dict[str, Any]], *, fable: bo
         # the line of the figure "Action needed" after the categories' lines; none from an older hub
         "lines": [category["line"] for category in categories] + ([] if asking is None else [_asking_line(asking)]),
         "categories": categories,
+        # ADR-1148: how many tasks the urgency rule holds now per organization, only while the hub names it
+        **urgencyhold.summary_holds(answer),
     }
     if asking is not None:
         found["owner_requests"] = asking

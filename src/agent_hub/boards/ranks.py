@@ -66,14 +66,15 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention.read import readable_workgroups
+from agent_hub.attention.read import READABLE, readable_workgroups
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.boards import rank
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit_row
 
 Connection = psycopg.Connection[Any]
 RANK_LOCK = 906005
@@ -381,7 +382,12 @@ def audit_spread(connection: Connection, task: TaskRow, *, shifted: int, actor: 
     that changes a rank writes exactly one, as its last audit row, whether a spread happened or not, so the number of
     the chain's rows a move writes, and where they stand, depend on the moved tasks alone (ADR-906 section 12,
     invariant 2); no list answers the row (`agent_hub.audit.query.HIDDEN`)."""
-    audit(connection, actor, "task.rank", task, now, detail={"cause": SPREAD, "shifted": shifted})
+    append_audit(connection, spread_row(task, shifted=shifted, actor=actor, now=now))
+
+
+def spread_row(task: TaskRow, *, shifted: int, actor: Actor, now: datetime) -> AuditRow:
+    """The row `audit_spread` appends, for a request that appends it together with its other rows (`move_many`)."""
+    return audit_row(actor, "task.rank", task, now, detail={"cause": SPREAD, "shifted": shifted})
 
 
 def anchor_detail(anchor: Anchor, anchor_wg: UUID, task: TaskRow) -> dict[str, str]:
@@ -398,15 +404,58 @@ def defer_uniqueness(connection: Connection) -> None:
     connection.execute("SET CONSTRAINTS hub.task_rank_unique DEFERRED")
 
 
-def anchor_rank(connection: Connection, user: UUID | None, org: UUID, anchor: UUID) -> tuple[str, UUID] | None:
-    """`(rank, workgroup)` of the anchor, None when it is no task of `org` that `user` reads (None: any task of
-    `org`)."""
+def _reads(connection: Connection, user: UUID, wg: UUID, readable: Sequence[UUID] | None) -> bool:
+    """`task:read` of `user` on `wg`. A workgroup of `readable` (`readable_workgroups`: the user's own access rows)
+    is read without asking again - `rights.can` answers it from the same access row -; any other one is asked
+    (`rights.can`: also the support release of ADR-096)."""
+    return (readable is not None and wg in readable) or rights.can(connection, user, rights.TASK_READ, wg_id=wg)
+
+
+def anchor_rank(
+    connection: Connection, user: UUID, org: UUID, anchor: UUID, readable: Sequence[UUID]
+) -> tuple[str, UUID] | None:
+    """`(rank, workgroup)` of the anchor, None when it is no task of `org` that `user` reads; `readable` the
+    workgroups of `org` the user reads, as the caller read them for its gap (`_reads`)."""
     found = connection.execute("SELECT org_id, wg_id, rank FROM hub.task WHERE id = %s", (anchor,)).fetchone()
-    if found is None or found[0] != org:
-        return None
-    if user is not None and not rights.can(connection, user, rights.TASK_READ, wg_id=found[1]):
+    if found is None or found[0] != org or not _reads(connection, user, found[1], readable):
         return None
     return str(found[2]), found[1]
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where a move of one task goes (`anchor_gap`): the anchor's workgroup, the gap `(low, high)` beside it and the
+    workgroups of the organization the mover reads (None: a move of no person, which reads every task)."""
+
+    anchor_wg: UUID
+    low: str
+    high: str | None
+    readable: list[UUID] | None
+
+
+def anchor_gap(
+    connection: Connection, user: UUID | None, org: UUID, anchor: Anchor, *, excluded: Sequence[UUID]
+) -> Place | None:
+    """`readable_workgroups`, `anchor_rank` and `gap` of a move in one statement (ADR-1191), None when the anchor is no
+    task of `org` that `user` reads (None: any task of `org`). The rank next to the anchor is read with the anchor's
+    row - over the tasks of the workgroups the user reads (`READABLE`; every task for no user), the `excluded` ones
+    left out, as `gap` reads it - and used only once the anchor is known readable (`_reads`)."""
+    op, order = (">", "ASC") if anchor.after else ("<", "DESC")
+    found = connection.execute(
+        # no access row of the user is an empty list, never NULL: NULL stands for every task (a move of no person)
+        "WITH r AS (SELECT CASE WHEN %s::uuid IS NULL THEN NULL::uuid[] ELSE COALESCE("
+        f"(SELECT array_agg(x.wg_id ORDER BY x.wg_id) FROM ({READABLE}) x), '{{}}'::uuid[]) END AS wgs)"
+        " SELECT a.org_id, a.wg_id, a.rank, (SELECT n.rank FROM hub.task n WHERE n.org_id = a.org_id"
+        f" AND n.rank {op} a.rank AND NOT (n.id = ANY(%s::uuid[])) AND (r.wgs IS NULL OR n.wg_id = ANY(r.wgs))"
+        f" ORDER BY n.rank {order} LIMIT 1), r.wgs FROM hub.task a, r WHERE a.id = %s",
+        (user, org, user, list(excluded), anchor.task),
+    ).fetchone()
+    readable = None if found is None or found[4] is None else list(found[4])
+    if found is None or found[0] != org or (user is not None and not _reads(connection, user, found[1], readable)):
+        return None
+    rank_, next_ = str(found[2]), None if found[3] is None else str(found[3])
+    low, high = (rank_, next_) if anchor.after else (next_ or "", rank_)
+    return Place(found[1], low, high, readable)
 
 
 def _held(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> list[tuple[UUID, UUID, UUID, str]]:
@@ -450,28 +499,25 @@ def move_many(
         raise HubError("request_invalid", detail={"pointers": ["/task_ids"]})
     org = orgs.pop()
     lock_ranks(connection, org)  # place 2b of `LOCK_ORDER`: before the rows of the tasks and the audit lock
-    place = anchor_rank(connection, user, org, anchor.task)
+    # the workgroups the mover reads, once: for the anchor's right (`_reads`) and for the gap
+    readable = readable_workgroups(connection, org, user)
+    place = anchor_rank(connection, user, org, anchor.task, readable)
     if place is None:
         raise HubError("not_found")
     found, anchor_wg = place
-    locked = [
-        TaskRow(*row)
+    # the rows locked with their ranks as the organization's lock of its ranks leaves them (one read, not two)
+    locked = {
+        row[0]: (TaskRow(*row[:-1]), str(row[-1]))
         for row in connection.execute(
-            f"SELECT {_ROW} FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (list(tasks),)
+            f"SELECT {_ROW}, rank FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (list(tasks),)
         ).fetchall()
-    ]
-    by_id = {task.id: task for task in locked}
-    current = [
-        str(row[1])
-        for row in sorted(
-            connection.execute("SELECT id, rank FROM hub.task WHERE id = ANY(%s::uuid[])", (list(tasks),)).fetchall(),
-            key=lambda row: tasks.index(row[0]),
-        )
-    ]
-    low, high = gap(connection, org, found, anchor.after, tasks, readable=readable_workgroups(connection, org, user))
+    }
+    by_id = {task_id: task for task_id, (task, _rank) in locked.items()}
+    current = [locked[task_id][1] for task_id in tasks]
+    low, high = gap(connection, org, found, anchor.after, tasks, readable=readable)
     if in_place(low, high, current):
         unchanged()
-        return _answer(connection, tasks)
+        return _answer(rows.tasks_json(connection, tasks), tasks)
     planned = plan(connection, org, low, high, moved=tasks, current=current, salted=True)
     actor = Actor("user", user)
     with concurrent():
@@ -481,23 +527,26 @@ def move_many(
             (list(tasks), planned.ranks),
         )
     shifted = store_neighbours(connection, planned)
-    for task_id, old, new in zip(tasks, current, planned.ranks, strict=True):
-        if old == new:
-            # a moved task that already stood where the plan puts it (inside the gap, beside another moved task that
-            # comes in) keeps its rank: no stored change, so no audit row and no frame
-            continue
-        task = by_id[task_id]
-        detail = {"cause": MOVED, **anchor_detail(anchor, anchor_wg, task)}
-        audit(connection, actor, "task.rank", task, now, detail=detail)
-        effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
-    # the request's one spread row, last: spread or not (`audit_spread`)
-    audit_spread(connection, by_id[tasks[0]], shifted=shifted, actor=actor, now=now)
-    return _answer(connection, tasks)
+    # a moved task that already stood where the plan puts it (inside the gap, beside another moved task that comes
+    # in) keeps its rank: no stored change, so no audit row and no frame
+    changed = [by_id[task_id] for task_id, old, new in zip(tasks, current, planned.ranks, strict=True) if old != new]
+    audits = [
+        audit_row(actor, "task.rank", task, now, detail={"cause": MOVED, **anchor_detail(anchor, anchor_wg, task)})
+        for task in changed
+    ]
+    # the request's one spread row, last: spread or not (`spread_row`); all rows in one append (one lock, one read of
+    # the chain's head, one insert)
+    append_audits(connection, [*audits, spread_row(by_id[tasks[0]], shifted=shifted, actor=actor, now=now)])
+    # every row is final now: the frames and the answer from one read
+    read = rows.tasks_json(connection, tasks)
+    for task in changed:
+        effects.org_frame(task.org_id, "task", read.get(task.id) or {})
+    return _answer(read, tasks)
 
 
-def _answer(connection: Connection, tasks: Sequence[UUID]) -> dict[str, Any]:
-    """The answer of a move of many: the task rows of the moved tasks in the order named."""
-    return {"tasks": [rows.task_json(connection, task) for task in tasks]}
+def _answer(found: dict[UUID, dict[str, Any]], tasks: Sequence[UUID]) -> dict[str, Any]:
+    """The answer of a move of many: the task rows of the moved tasks (`rows.tasks_json`) in the order named."""
+    return {"tasks": [found.get(task) for task in tasks]}
 
 
 def in_place(low: str, high: str | None, current: Sequence[str]) -> bool:

@@ -16,8 +16,7 @@ fit the contract are left out (`truncated`). Before patches are added the rest i
 `mergeable` true, false or null, `mergeable_state` GitHub's word, e.g. `clean`, `dirty`, `draft`, `unknown`). GitHub
 computes `mergeable` asynchronously and starts on the first read, so `read_pull` reads an open pull request whose
 `mergeable` is still null again after 1 s and, if still null, after another 2 s (`REREAD_DELAYS`, the client's sleep);
-then null is passed on (a client shows it as "being checked", never as "no conflict"). The device request
-`github.pull_status` reads pull requests the same way (`github.pull_status`).
+then null is passed on (a client shows it as "being checked", never as "no conflict").
 
 `create_pull_request`: `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` first: an open pull request for
 the same head and base ends the operation with it and `existing:true` (the pipeline answers MCP `duplicate`); otherwise
@@ -51,7 +50,7 @@ from typing import Any
 
 from agent_runner.crypto.encoding import body_json
 from agent_runner.github import merge, ops, pullbatch, pullquery
-from agent_runner.github.client import GitHubClient, GitHubError, TextRefused
+from agent_runner.github.client import GitHubClient, GitHubError, ReadyRefused, TextRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.db import session
@@ -326,8 +325,11 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     try:
         answer = await client.request("POST", f"/repos/{repo}/pulls", body=body)
     except GitHubError as error:
-        if error.kind != "unprocessable" or isinstance(error, TextRefused):
-            raise  # a refused text (ADR-657) reaches the session as `params_invalid` (`ops.failure`)
+        if error.kind != "unprocessable" or isinstance(error, TextRefused | ReadyRefused):
+            # a refused text (ADR-657) reaches the session as `params_invalid`, a create the Ready rule refused
+            # before it was sent (ADR-1298) as `rights_denied` with `ready_rule=ready_not_permitted` and its log
+            # line (`ops.executor`)
+            raise
         if EXISTS_TEXT in error.message.lower():
             # the `422` answers this attempt's own `POST`, which created nothing: only a lost answer of an earlier
             # attempt may have opened it (module docstring)

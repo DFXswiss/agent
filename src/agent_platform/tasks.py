@@ -96,6 +96,10 @@ list` and `task show` name the task's `handling` while the hub has the switch on
 The link of the task: the answers of `task create`, `task prompt` (also `--cancel`), `task follow` and `task wait`, the
 task of `task show` and every row of `task list` carry `url` beside `task_id`, the task's page in the web client
 (`agent_platform.weblinks`).
+
+ADR-1148: `task show` names the urgency hold of the task's main session while the hub names one (`urgency_hold`: the
+session, urgency, threshold, variant, since when and the figure now, with a sentence and the command that lifts it;
+`urgencyhold.task_hold`); nothing of it without the field.
 """
 
 from __future__ import annotations
@@ -107,7 +111,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import attachments, autofix, customfields, stalled, tickets
+from agent_platform import attachments, autofix, customfields, removed, stalled, tickets, urgencyhold
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
@@ -791,7 +795,9 @@ def glance_of(account: Account, task: str) -> dict[str, Any] | None:
 def task_show(account: Account, task: str, limit: int | None = None, before: int | None = None) -> dict[str, Any]:
     """The task row and its chat - the newest `limit` (default `SHOW_DEFAULT`) chat events below the position
     `before` (default: the newest), opened and verified, with `next_before` for the older ones - and where its main
-    session runs. The chat is read from its end, so the length of a task does not matter (HOT-29)."""
+    session runs. The chat is read from its end, so the length of a task does not matter (HOT-29). The placeholders of
+    the events the hub's cleanup removed (`agent_platform.removed`) stand where their events stood, within the seqs the
+    page shows."""
     count = SHOW_DEFAULT if limit is None else limit
     if count < 1 or (before is not None and before < 0):
         raise PlatformError("invalid_argument")
@@ -832,6 +838,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "placement": row.get("placement"),
         "main_session": main_session(answer),
         "device_failure": device_failure(_main_row(answer)),
+        **urgencyhold.task_hold(answer),
         "agent_state": record_field(row, answer.get("attention"), "agent_state"),
         "next_action": record_field(row, answer.get("attention"), "next_action"),
         "last_change": _time(row.get("last_change_at")),
@@ -843,7 +850,10 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "next": task_next(row),
         **mode_view(account, org, row),
         "title": titles[-1] if titles else None,
-        "events": annotate(account, (org, wg, task), chat, metas),
+        "events": removed.merged(
+            annotate(account, (org, wg, task), chat, metas),
+            removed.placeholders(account, wg, task, tail.next_before or 0, before),
+        ),
         "next_before": tail.next_before,
         "unverified": unread + skipped,
     }
@@ -989,7 +999,8 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
     and verified like `task show`) and `next_after`, the position to pass to the next call, and the task's state.
     While the hub has `auto_fix_conflicts` on, the chat includes the hand-overs of an auto-fix order
     (`pr.fix_instruction`, ADR-1088 section 10), each with its one `line` (`autofix.chat_line`, null for a body of
-    another form).
+    another form). The placeholders of the events the hub's cleanup removed (`agent_platform.removed`) after `after`
+    stand where their events stood, and `next_after` passes them too.
     """
     if after < 0 or not 0 <= wait <= FOLLOW_WAIT_MAX_S:
         raise PlatformError("invalid_argument")
@@ -1020,7 +1031,9 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
             opened["line"] = autofix.chat_line(opened["body"])
         events.append(opened)
     now = _task_row(account, task)
-    chat = annotate(account, (org, wg, task), events, None)
+    gaps = removed.placeholders(account, wg, task, after)
+    last = max([last, *(gap["seq"] for gap in gaps)])
+    chat = removed.merged(annotate(account, (org, wg, task), events, None), gaps)
     return {
         "task_id": task,
         "url": task_url(account, org, task),

@@ -19,6 +19,7 @@
           "base_default": false,
           "base_excluded": false,
           "base_release_rule": false,
+          "head_release": false,
           "guard": "neutral",
           "review2": "clean",
           "checks": "success",

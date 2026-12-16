@@ -2,10 +2,12 @@
 
 Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert); addendum 2026-12-08 (dead space and
 autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); addendum 2026-12-12 (stored operations carry
-no file contents); the deletion rule of 1 December is replaced by
+no file contents); addendum 2026-12-14 (the visibility map of the routing's tables); the deletion rule of 1 December is replaced by
 [E-66](../KONZEPT.md#e-66) (section 7, 2026-12-08); section 1 is sharpened by the owner's decision of 2026-12-12
 ([E-67](../KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)):
-**a checkpoint holds no workspace** - the hub stores no copies of code, git holds it
+**a checkpoint holds no workspace** - the hub stores no copies of code, git holds it.
+Addendum 2026-12-15 (event contents): the stored event contents of before 2026-12-14 above 8192 sealed bytes go by
+hand, each with a placeholder.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -216,6 +218,9 @@ Since E-66 (section 7) every "go", "pruned" and "retention" of this section mean
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
   `session.file`, 63 MB of `workvm.run` on 1 December; 6.5 GB and 311 MB on 12 December), and under E-66 it deletes
   none of them; the caps and the reduction act on everything new.
+  Changed by the owner's decision of 2026-12-15 (addendum 2026-12-15 on event contents, below): the stored tool,
+  operation result, run and file events of before 2026-12-14 above 8192 sealed bytes go by hand through the class
+  `event-contents-2026-12`, each leaving a placeholder.
 - **Checkpoints**: `AGENT_HUB_CONTEXT_KEEP` 1 (section 1).
 - **Outbox receipts**: a receipt only answers a resend of its item, and a device resends only what it has not seen
   acknowledged (`device_stream.last_origin_seq`).
@@ -252,6 +257,9 @@ Every authenticated read writes `read.<resource>` before its answer leaves the h
 A summary per reader and hour would drop which pages and filters were read within the hour - the
 query fingerprint is part of the read key on purpose (ADR-063 §3) - and would need a new decision against P6; the
 chain is never shortened (ADR-063).
+The one exception is ADR-063 §6 (the owner's decision of 2026-12-15): the production hub removes the rows of
+`read.device.pull`, `read.session.get_operation` and `read.session.get_subagent_result` from before their fixes once,
+and proves the chain from a signed anchor on.
 (Since the addendum of 2026-12-14 to ADR-063 §3 the position of a polled feed - `cursor` and `after` of the three
 feed routes - is left out of that fingerprint: it names no filter, only where the reader stands; `before`, which pages
 back through history, stays in it.)
@@ -308,6 +316,7 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
 - **No disk is freed.**
   `agent-hub storage-cleanup` keeps only the phases `terminal` and `browser`; `storage-reclaim`
   gives back only what those and `VACUUM` free.
+  Later decisions of the owner added classes that delete by hand: those of 2026-12-14 for rows of the archives, and those of 2026-12-15 also for live checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, both of tasks no session works on (addenda 2026-12-14 and 2026-12-15 below).
 
 **Growth.**
 Without deletion the database grows.
@@ -400,6 +409,7 @@ the older versions travel inside the export as `row_history`.
 ## Consequences
 - Since E-66 (section 7) nothing of the consequences below frees disk except the phases `terminal` and `browser`;
   "gives back" and "go" mean that the rows leave the live tables for their archive.
+  The classes of the owner's decisions of 2026-12-14 and 2026-12-15 (addenda below) free disk too, after `storage-reclaim`.
 - The checkpoint tables stop growing with the size of the repositories; they grow with the work done in the sessions
   and give the checkpoints of closed tasks back after 30 days.
   Existing full checkpoints are replaced by small ones as
@@ -721,6 +731,7 @@ Owner decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren spei
 From then on `hub.context_object` and `hub.context_chunk` grow by checkpoints only: the hub takes no object of kind `log` (the full output of a test run, a work VM job, a job on a Mac or a CI check; ADR-080, addendum) and none of kind `workspace` (the copy of a workspace or head archive a handed test run or CI check carried; ADR-631, addendum).
 A `workvm.run` event keeps no output (section on events above); its event names only the size of the output and that it stays on the job's machine.
 The logs and workspace copies stored before stay (E-66) and are counted in the figures above; the log quota and the log limit of section B (`AGENT_HUB_LOG_*`) bound nothing any more.
+Since the owner's decision of 2026-12-15 the operator may delete those logs by hand with the classes `log-stored` and `log-archive` (second addendum 2026-12-15 below).
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.
@@ -853,6 +864,17 @@ The previous hub code refuses to export against the new schema (its rules name t
 The database goes from about 110 GB to about 61 GB right after the release: about 49 GB of archives (45 GB + 1758 MB + 1188 MB + 781 MB, and the two archives not among the ten largest) are dropped.
 The `pg_dump` shrinks correspondingly: the archives are about 45 of the about 69 GiB of the dump; the dump measured after the release tells the exact figure.
 
+## Addendum 2026-12-14: the visibility map of the routing's tables
+
+**Why.**
+The prompt routing reads a session's transitions and refusals from partial indexes alone (migration `20261214164819_routing_indexes`), and a row on a page the visibility map does not mark all-visible is fetched from the table as well.
+`hub.audit` and `hub.session_transition` only receive inserts, and with the server default (`autovacuum_vacuum_insert_scale_factor` 0.2) an insert-triggered vacuum came only after a fifth of the table was new: about 1.1 million transitions or 2.4 million audit rows at the size measured on 2026-12-14.
+
+**The change.**
+Migration `20261214231626_insert_vacuum_routing_tables` sets `autovacuum_vacuum_insert_scale_factor = 0` and `autovacuum_vacuum_insert_threshold = 10000` on both tables, so the unvacuumed tail of each stays at about 10,000 rows plus what arrives during the autovacuum naptime.
+They are the second and third hub tables with storage parameters, after `hub.context_chunk` (addendum of 2026-12-08); they are storage parameters only, taken under a SHARE UPDATE EXCLUSIVE lock for the moment of the change, which blocks no read and no write.
+Nothing is deleted or rewritten (E-66).
+
 ## Addendum B 2026-12-14: the archives receive only what the hub must keep
 
 The owner's decision B of 2026-12-14, verbatim: „der hub speichert alles was der hub bekommt, nicht was local passiert“; „diese Dinge löschen“; „wir müssen aufhören dumme sachen zu speichern, dann reicht die platte locker“.
@@ -876,11 +898,14 @@ Hub migration `20261214164822_narrow_archives` changes the AFTER DELETE triggers
   The task condition is exact: the hub writes an object's `task_id` and `session_id` from the session's own row (`contexts.store.own_session`) and changes neither later, so all objects of a session carry its one task.
   Without it the live lookup read every live object of the hub once per deleted chunk (no index starts with `session_id`).
   Measured on PostgreSQL 16 with 40,100 live objects: deleting 2,001 superseded checkpoints of one session in one transaction took 6.95 s in its COMMIT with the lookup by session and 0.06 s with the lookup by task; `test_narrowed_archives.py::test_a_live_successor_is_found_through_the_task_index` pins the index lookup in the trigger and in the class.
-  On DEV and STG a live older checkpoint whose newer one went while the chunk archive was dropped is not archived later either: the newer one's metadata in `context_object_removed` supersedes it.
+  On every hub a live older checkpoint whose newer one went while the chunk archive was dropped (DEV, STG) or before `20261215011719_empty_six_archives` emptied it (production, 2026-12-15) is not archived later either: the newer one's metadata in `context_object_removed` supersedes it.
 - `metric_sample`: a sample is copied unless the rollup of its 5-minute bucket took it in: it counts for a rollup (`agent_hub.monitoring.rollup.ran`) and its `received_at` is at most `received_through` of that bucket's live rollup.
   `metric_rollup.received_through` is a new column: the rollup pass sets it to the newest `received_at` of the samples it took in, under the pass's late-commit bound, and a rollup written before the column (NULL) counts as not known.
   The bound: `received_through` is at most the start of the pass minus `LATE_COMMIT_SECONDS` (300 s, the assumption the pass's cursor already makes), because `received_at` is the start of the inserting transaction, not its commit (`agent_hub.monitoring.rollup.TAKEN_IN_THROUGH`).
   A sample whose transaction started before the newest sample a pass read but committed after that pass is therefore not counted as taken in, and is copied if its bucket became final meanwhile.
+  Known limit of this decision: a sample whose inserting transaction runs longer than `LATE_COMMIT_SECONDS` (300 s) can commit below the bound of every later pass, so no pass touches its bucket for it.
+  If it counts and its bucket's rollup has a `received_through` at or after its `received_at`, the trigger does not copy it when the pass prunes it, so unless another counted sample of the bucket made a pass recompute that rollup after its commit, it reaches no rollup and no archive.
+  No statement or transaction timeout in `agent_hub` bounds the transaction that inserts a sample.
   A work VM sample that did not run, a sample that arrived after its bucket's rollup became final (also after a stalled pass) and a sample of a bucket without a rollup are copied; the class `sample-unrolled-expired` of #1127 keeps them 90 days.
 - `metric_rollup`: every rollup is copied as before, now with `received_through`.
 - `outbox_receipt`, `request_nonce`: the trigger and its function are dropped; the archive and its rows stay for the classes `receipt-archive` and `nonce-archive` of #1127.
@@ -894,6 +919,7 @@ A receipt records only that and when an item arrived, while what the item change
 A nonce only guards the replay check for 600 s, and a sample a rollup took in is summed up in that rollup.
 The last checkpoint of each session, logs, uploads, the metadata of every removed object, attachments, rollups, samples without a rollup, `hub.row_history`, the events and the audit stay under E-66.
 No audit row is changed or removed, and `audit verify` is not affected.
+The one exception for the audit is ADR-063 §6 (the owner's decision of 2026-12-15): it removes the legacy read rows on the production hub once and sets a signed anchor from which `audit verify` proves the chain; that is its own step, not part of these classes.
 
 **Stored rows.**
 This migration deletes no stored row.
@@ -901,7 +927,11 @@ The rows archived until then were deleted on production at 03:40 UTC on 2026-12-
 The class `sample-archive` judges an archived sample against the rollup that was live when the sample was pruned, as the trigger judges it at its delete: the sample counts as taken in only when it counts for a rollup and its `received_at` is at most `received_through` of that rollup.
 That rollup is the first rollup of the sample's bucket archived at or after the sample (`removed_at`), else the live rollup of the bucket (Review 1 of 19c61ecb).
 A rollup built after the sample was pruned never takes it in, archived or live (Review 2 of c8c4d73d): the class asks `received_through <= removed_at - LATE_COMMIT_SECONDS` of that rollup.
-A later rollup of the bucket (the pass builds one for a later sample of a bucket that had none, or after it pruned the old one at 90 days, for a sample whose time the device chose) took in a sample committed after the prune, so its `received_through` is later than that bound.
+A later rollup of the bucket (the pass builds one for a later sample of a bucket that had none, or after it pruned the old one at 90 days, for a sample whose time the device chose) took in a counted sample received after that bound, because only a sample that counts touches its bucket for the pass (`ROLLUP`), so its `received_through` is later than that bound.
+Until #1279 a sample that does not count (a stopped work VM's) touched its bucket too, and the pass could build a rollup of a bucket without one from older counted samples still raw in it, which `sample-archive` took as the rollup that took in an archived sample; #1279 lets only a counted sample touch a bucket.
+The cap of a later rollup is later than that bound as well: a pass takes its start from a statement it runs once it holds the cursor's lock (`agent_hub.monitoring.rollup.STARTED`, #1279), which begins after the pass before it committed, so the start is later than the cursor that pass left, which is the pruning pass's start or later.
+Before #1279 a pass started at the time of its locking statement, and PostgreSQL does not hand the cursor's lock to waiting passes in the order their statements began, so a pass that began waiting before the pruning pass's transaction and got the lock after it could cap its rollups below the bound and move the cursor back.
+Known limit: a clock of the database host that steps back can still put a rollup's cap at or below the bound of a sample pruned before the step.
 Before decision B the class counted every sample received within 6 h of its bucket's start, also one that arrived after a stalled pass had made the rollup final.
 A rollup written before the column has no `received_through`, so its archived samples are not in `sample-archive` and go only through `sample-unrolled-expired`: archived samples whose rollup predates the column stay up to 90 days.
 
@@ -957,7 +987,102 @@ Migration `20261215011719_empty_six_archives` empties each of the six archives t
 - `hub.attachment_chunk_removed`: empty
 - `hub.metric_rollup_removed`: empty
 
-`TRUNCATE` keeps each table's catalog and gives the files of the heap, the TOAST table and the indexes back at the commit, about 54.7 GB of table data; for it the migration disables the archive's `<archive>_no_truncate` trigger and enables it always again in the same transaction, and fails unless every append-only trigger of the archives is enabled always afterwards.
+`TRUNCATE` keeps each table's catalog and gives the files of the heap, the TOAST table and the indexes back at the commit, about 54.7 GB of table data; for it the migration disables the archive's `<archive>_no_truncate` trigger and enables it always again in the same transaction.
+Its last step fails if an append-only trigger (`<table>_no_change` or `<table>_no_truncate`) of any `*_removed` table of the schema, the two object archives included, is not enabled always at that point; its last step does not detect a missing trigger.
+The `<archive>_no_truncate` trigger of an archive it empties (one of the six that holds rows) is enabled always by the migration itself, whatever its state before, so of the existing triggers only one it leaves untouched can fail the run: every `<table>_no_change`, and the `<table>_no_truncate` of an empty archive or of an object archive.
+A missing `<archive>_no_truncate` of an archive with rows fails the run at its `DISABLE TRIGGER`, with nothing changed; every other missing trigger passes.
 `hub.context_object_removed` and `hub.attachment_object_removed` (the metadata of removed objects), the copy triggers on the live tables, every live table, the audit, the events and `hub.row_history` stay as they are; the audit chain is not touched and stays verifiable.
 On DEV and STG an archive that has collected rows since its restore is emptied as well; an empty one and a fresh database are not touched.
 The rows come back only from a copy taken before, such as the restore point of the release (ADR-618 section 1).
+
+## Addendum 2026-12-15 (second): the stored legacy of live checkpoints and logs is deleted
+
+The owner decided on 2026-12-15, in the owner's session ("mach es selbst"), on the proposal to delete the legacy the hub stored before its bounds, as far as signatures, the audit hash chain and the restore stay intact.
+It is a deviation from rule E-66 for the rows named here, removed by hand with `agent-hub storage-cleanup` and only for the classes the operator names ([runbook hub-storage](../runbooks/hub-storage.md) section 3).
+
+Measured on production on 2026-12-15 (read only):
+
+- Live context checkpoints larger than the bound of 32 MiB (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), all sealed from 2026-12-03 to 2026-12-10: 71 of closed tasks (8.5 GB), 1 of a failed task (0.16 GB), 12 of idle tasks (1.6 GB).
+  The bound was decided on 2026-12-08 and the production hub ran with it from that day (the two addenda of 2026-12-08, with the first refusals in the audit).
+  It became the hub's default with the release of 2026-12-10 (#797, on `main` since 2026-12-10).
+  The measurement nonetheless finds such checkpoints sealed up to 2026-12-10 and none sealed later; the reason for the ones of 2026-12-08 to 2026-12-10 is not recorded.
+  The old ones stay live for 30 days after their task closed, those of an idle task for ever.
+- Stored logs of test runs and work VM jobs (the hub takes none since 2026-12-12): 27,394 of closed tasks (1.4 GB), 683 of failed tasks (75 MB), 15,003 of idle tasks (0.8 GB), 1,259 of working tasks (43 MB).
+  The logs of an idle task never expire.
+
+The classes of `agent_hub.storage.classes`:
+
+- `checkpoint-oversized`: a live complete context checkpoint above 32 MiB of a closed or failed task.
+  A reopened task then starts from its messages (`context_missing`, ADR-072 section 7), as it does 30 days after its close.
+- `checkpoint-oversized-idle`: the same for an idle task, a class of its own so that it is decided apart: the task's next prompt starts from its messages instead of the conversation.
+- `log-stored`: a stored complete log of a task that is closed, failed or idle; the logs of a task a session works on stay until it is idle.
+  The run's event (`test.run`, `workvm.run`) stays; the full output is no longer readable.
+  The class `event-contents-2026-12` (addendum 2026-12-15 on event contents, below) removes a `workvm.run` event stored before 2026-12-14 above 8192 sealed bytes and leaves its placeholder in `hub.event_removed`; `test.run` events stay.
+- `checkpoint-oversized-archive` and `log-archive`: the archived chunks of such checkpoints and of logs in `context_chunk_removed`.
+  The live classes move what they remove into the archives through the copy triggers like every removal of the hub, so the operator names the archive class with its live class.
+
+Each class also checks the time: a checkpoint only when it was sealed (`completed_at`) before 2026-12-11T00:00Z, a log only when the hub took it (`created_at`) before 2026-12-13T00:00Z.
+So a checkpoint sealed later stays, also on a hub with a higher configured bound or after a change of the default; the cutoff of the logs is a safety net, since the hub takes no log since 2026-12-12.
+
+What stays: the metadata of every removed object (`context_object_removed`, with its manifest and signature), every event (also `test.run` and `workvm.run`), the audit and its chain, `hub.row_history`.
+These classes change or remove no event and no audit row, so `agent-hub audit verify` and the restore check of the events are not touched by them.
+The space returns to the file system only with `agent-hub storage-reclaim --table context_chunk --table context_chunk_removed` (runbook section 4).
+
+This addendum covers only the checkpoints and the logs.
+The two other decisions of the owner of 2026-12-15 on the stored legacy are carried out by their own pull requests:
+
+- The stored contents of the events `session.tool`, `operation.result`, `workvm.run` and `session.file` sealed before 2026-12-14T00:00Z above the cap of their kind are deleted ("Alles vor dem 14.12."), by #1303.
+- The audit rows `read.device.pull`, `read.session.get_operation` and `read.session.get_subagent_result` of the bugs fixed by #1128 and #1019 are deleted with a new signed anchor of the audit chain ("Löschen mit neuem Ankerpunkt"), by #1302.
+
+## Addendum 2026-12-15: the stored event contents of before 2026-12-14 above today's cap go, with a placeholder
+
+The owner's decision of 2026-12-15, verbatim: „Event-Inhalte: Alle Events der Arten session.tool, operation.result, workvm.run und session.file, die vor dem 14.12.2026 00:00 UTC gespeichert wurden und grösser sind als die heutige Kürzungsgrenze ihrer Art, werden gelöscht – bei allen Tasks, auch laufenden (Owner: 'Alles vor dem 14.12.').
+Umsetzung als Aufräum-Klasse des Hubs (storage-cleanup, mit Probelauf/dry run), keine Ad-hoc-SQL; die Lücke im Task-Verlauf soll im Web als 'Eintrag entfernt (Aufräumen 2026-12)' erkennbar sein statt still zu fehlen, soweit das ohne Signaturbruch der verbleibenden Events geht.“
+It is a deviation from the rule that the hub never deletes such data ([E-66](../KONZEPT.md#e-66), `CONTRIBUTING.md`, `REVIEW.md`), for exactly these events, by hand.
+Expected gain on production by the owner's measurement: about 8.5 GB (an extrapolation); the dry run gives the rows and sealed bytes per kind before the apply.
+
+**Which events.**
+Section 3 says why they were stored: until the owner's decisions of 2026-12-12 a tool call kept its input and result, an operation its whole result, a run the head and tail of its output and a file change its patch; the hub cannot shorten a sealed event, only remove it.
+The cleanup class `event-contents-2026-12` of `agent-hub storage-cleanup` (`agent_hub.storage.contents`) names an event of the kinds `session.tool`, `operation.result`, `workvm.run` and `session.file` that the hub stored (`received_at`) before 2026-12-14 00:00 UTC and whose sealed content (`size`, the bytes of `ct`) is larger than 8192 bytes - in every task, running or not.
+The hub never opens an event, so „today's cap of its kind“ has to be a stored size.
+The class reads it as one bound for all four kinds: 8192 bytes of sealed content (the plaintext body JSON plus the 16-byte seal tag), the number of `agent_runner.sessions.clip.FIELD_CAP`.
+That is a reading, not a cap the code applies in bytes: today's writer caps no event of these kinds in sealed bytes, only the characters of some fields.
+For `session.tool` the runner caps each of `input`, `result_summary` and `input_summary` at 8192 characters, 24,576 characters together.
+The body JSON is `json.dumps` with `ensure_ascii=False` (`agent_runner.crypto.encoding.body_json`): an ASCII character that JSON does not escape takes 1 byte, a quote, a backslash or a line break 2 bytes (`\"`, `\\`, `\n`), a non-ASCII character 2 to 4 bytes in UTF-8, most ASCII control characters 6 bytes (`\u001b`; tab, carriage return, backspace and form feed 2 bytes, like a line break).
+So the three fields of an event within today's character cap take about 25 KB of ASCII text without characters JSON escapes (24,576 bytes),
+up to about 49 KB when every character is one JSON writes as a 2-byte escape (2 × 24,576 = 49,152 bytes), up to about 98 KB of non-ASCII text (4 × 24,576 = 98,304 bytes) and at most about 148 KB of control characters JSON writes as `\u00XX` (6 × 24,576 = 147,456 bytes), each plus the other fields and the 16-byte tag.
+For `workvm.run` the runner kept until 2026-12-12 the head and tail of a job's output, 8192 characters in all, and keeps none of it since: about 8 KB of ASCII output without escaped characters,
+up to about 16 KB when every character is one JSON writes as a 2-byte escape (2 × 8192 = 16,384 bytes), and at most about 49 KB of control characters JSON writes as `\u00XX` (6 × 8192 = 49,152 bytes), each plus the run's other fields and the tag.
+Events of these two kinds that stayed within those character caps but are larger than 8192 sealed bytes are removed as well.
+For `operation.result` and `session.file` today's writer has no cap at all; the reduction of 2026-12-12 drops content instead of cutting it.
+Today's writer stores facts only in these kinds; a `workvm.run` event was about 550 bytes of ciphertext in the measurement of 2026-12-12 ([measurement](../measurements/hub-db-size-2026-12-12.md) section 1).
+How many events of before 2026-12-14 above the bound still carried content is not measured; an event at or below the bound stays, also when it carried content.
+The dry run counts the events per kind before anything is removed.
+The rule lives in the database (`hub.event_contents_2026_12`, migration `20261215135002_event_contents_cleanup`) and in Python; a test keeps the two equal.
+
+**How.**
+Like the terminal recordings (section 2): `hub.prune_event_contents` (owner's rights, fixed search path) is the only way such an event leaves the append-only table.
+It removes only what the rule names; for `session.tool` and `session.file`, the kinds the audit job summarised when these events were stored (before 2026-12-14; ADR-063 section 4), only at or below the job's cover, so every removed event is counted in an `event.append_batch` row first.
+`hub.refuse_change()` lets exactly that delete through while the transaction-local `hub.prune` is `event-contents-2026-12`.
+The function adds count, XOR of the seqs and bytes to `hub.event_pruned`, as for terminal output.
+The class finds its events in one read of `hub.event` and removes them scope by scope in batches (`--batch`, default 2000), each its own short transaction; it can be stopped and run again, and a second run finds nothing.
+Its dry run adds the rows and sealed bytes per kind (`"kinds"`), the bytes its apply reports.
+No job runs it: the operator applies it after the owner saw the dry run ([Runbook hub-storage](../runbooks/hub-storage.md) section 3).
+
+**Signatures stay intact.**
+An event's signature covers its own header and ciphertext only (04-crypto.md section 4.3); no event names the bytes or the hash of another, and the per-scope `scope_seq` is the hub's numbering, not part of any signature.
+Removing an event therefore changes nothing a kept event proves: every kept event is the signed original, byte for byte.
+The restore (`agent_hub.backup.restore.verify_events`) checks every kept signature and that the kept events and the pruned count make up each scope's head with matching XORs; `tests/platform/hub/backup/test_pruned_contents.py` exports and restores an org after the class ran.
+The audit chain is not touched: the audit rows of the removed events stay and still verify (`agent-hub audit verify`).
+
+**The gap in the history.**
+For every removed event the function writes one row of `hub.event_removed`: its scope and seq, its ID and the plaintext header facts the hub stored beside the sealed content anyway (organization, workgroup, task, session, author, kind, `ts`), its size and times, and the reason `cleanup-2026-12` - no content, no signature.
+The table is append-only (only the function writes it; the writer reads it) and goes with the org export.
+`GET /v1/scopes/{scope_id}/removed-events?task=` (03-api.md section 4.4, read log `read.scope.removed_events`) answers a task's placeholders, and the web's chat and tab "Claude Code" show each where the event stood as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“ / "Entry removed (cleanup 2026-12)".
+A placeholder is the hub's statement, not a signed event: the web shows it like an unverifiable item, never as content.
+
+**Confirmed by the owner.**
+The class uses one bound of 8192 bytes of sealed content for all four kinds, the reading of „heutige Kürzungsgrenze“ as option A.
+The owner confirmed it on 2026-12-15 („Keep 8192 bytes (A)“) and again on 2026-12-16 („Die Grössengrenze bleibt A (8192 Byte)“).
+It removes `session.tool` and `workvm.run` events that were within today's (or, for runs, the former) character cap but above 8192 sealed bytes, and it keeps smaller events that still carried content.
+The alternatives were not chosen: a bound per kind (for example the sealed upper bound of the character cap for `session.tool`, about 148 KB, and a small one for `workvm.run`), or every event of the four kinds of before 2026-12-14 whatever its size.

@@ -69,8 +69,9 @@ export function AutoMergeSection({
       : chosen === undefined
         ? t('wg-settings.auto-merge.account.other')
         : text(chosen);
-  const since = (time: string | null) =>
-    time === null ? '' : formatEventTime(Date.parse(time), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
+  // only for a switch set at a known time: without one the state says "on" without a time (`on-default`)
+  const since = (time: string) =>
+    formatEventTime(Date.parse(time), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
   return (
     <section className="flex flex-col gap-2" data-testid="wg-settings.auto-merge" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="font-medium">
@@ -85,9 +86,11 @@ export function AutoMergeSection({
       {release !== null && (
         <>
           <p data-testid="wg-settings.auto-merge.state" data-enabled={String(release.enabled)}>
-            {release.enabled
-              ? t('wg-settings.auto-merge.on', { since: since(release.setAt) })
-              : t('wg-settings.auto-merge.off')}
+            {!release.enabled
+              ? t('wg-settings.auto-merge.off')
+              : release.setAt === null
+                ? t('wg-settings.auto-merge.on-default')
+                : t('wg-settings.auto-merge.on', { since: since(release.setAt) })}
           </p>
           {release.enabled && release.identityId === null && (
             <p className="text-sm text-amber-900" data-testid="wg-settings.auto-merge.no-account">

@@ -450,6 +450,9 @@ CORE_PULL_TABLES = (
     # ADR-1035 amendment 1 (migration `20261214222314_core_pull_ignore`): the pull requests a person ignores, each by
     # its row of `hub.core_pull` (bound to a listed core repository through that row)
     "core_pull_ignore",
+    # ADR-1316 P5 (migration `20261215213012_core_pull_facts`, #1325): the facts of auto-merge the hub builds itself for
+    # a pull request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set)
+    "core_pull_facts",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset({"core_pull_ignore"})
@@ -480,9 +483,14 @@ def test_no_pull_request_table(ops: Ops) -> None:
     # state and kept notice (ADR-608) only that tag, an HMAC conflict key and a sealed notice body;
     # `pr_involvement` the same tag with the task, session and role of an operation that touched it (ADR-650);
     # `pr_link_auto_merge` the same tag with the link's auto-merge setting and its extra conditions (ADR-695 section
-    # 10); `milestone_pr` names such link rows by their tag (ADR-1049)
+    # 10); `milestone_pr` names such link rows by their tag (ADR-1049); `pr_fix`, `pr_fix_setting` and `pr_fix_state`
+    # hold auto-fix of a conflict only for a pull request of ADR-1137's central state (`pull_id` of `hub.core_pull`,
+    # named without a foreign key, migration `20261214082911_pr_auto_fix`, ADR-1088), so of a core repository
     assert sorted(tables) == [
         ("milestone_pr",),
+        ("pr_fix",),
+        ("pr_fix_setting",),
+        ("pr_fix_state",),
         ("pr_involvement",),
         ("pr_link",),
         ("pr_link_auto_merge",),

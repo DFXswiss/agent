@@ -11,10 +11,6 @@
 - `wakes`: every wake not yet delivered of a task whose newest live main session is on this device, oldest first:
   `{task_id, wake_id, run_id, kind, new, changed, cleared}`. The device hands the session the platform prompt of the
   run's hits and reports it delivered (`PUT /v1/device/tasks/{task}/monitor/wakes/{wake}`).
-- `notices` (P3): for every owner whose hosted orchestrator's newest main session is live on this device, the newest
-  undelivered notice of each of the owner's tasks, oldest first: `{notice_id, task_id, task_number, event,
-  session_id}` (`agent_hub.monitorops.notices`). The device hands a session its notices as one platform prompt
-  naming each task's number and event and reports them with one report (`PUT /v1/device/monitor/notices/{notice}`).
 - `turns` (P3): the turns whose end the device is to report, oldest first, each only while the main session its
   prompt went to is live on this device: `{task_id, kind, ref}` - a delivered wake (`kind` `wake`, `ref` the wake) or
   the newest prompt of the owner's hosted orchestrator (`asked`, `ref` the prompt) whose turn end is not told yet (the
@@ -23,7 +19,11 @@
   `agent_hub.monitorops.notices.watched`).
 
 Runs and wakes are listed only for tasks of workgroups the device is assigned to, whose mode is on and that are not
-closed. The section's presence tells a runner that this hub knows monitors.
+closed. A device whose runner is below the minimum runner version (KONZEPT E-89) gets no wake - new work - and no
+notice (`GET /v1/device/notices` lists none to it, `agent_hub.notices.routes`), and the hub orders no new run for it
+(`agent_hub.monitor.store`); a run ordered for it before is handed work and stays listed, as do its `turns`. The
+failover sweep continues a resting monitor session elsewhere (`agent_hub.failover.outdated`). The section's presence
+tells a runner that this hub knows monitors.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import runner_version
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.monitor.store import ACTIVE, LIVE_SESSION
 from agent_hub.monitorops import notices
@@ -42,6 +43,11 @@ API = 1
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `monitor` for the device of `request` (module docstring)."""
     wgs = [wg for _org, wg in request.view.assigned()]
+    # KONZEPT E-89: a device below the minimum runner version gets no wake (new work); a run already
+    # ordered for it was handed before (`agent_hub.monitor.store` orders no new one there) and stays listed, as do the
+    # turns it reports
+    below = runner_version.device_below(request.connection, request.device_id)
+    given = [] if below else wgs
     runs = request.connection.execute(
         "SELECT r.task_id, r.id, r.session_id, r.check_version, r.timeout_s, r.ordered_at, ok.id, m.last_ok_at"
         " FROM hub.monitor_run r JOIN hub.task t ON t.id = r.task_id JOIN hub.monitor m ON m.task_id = r.task_id"
@@ -57,7 +63,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " AND (SELECT s.device_id FROM hub.session s WHERE s.task_id = w.task_id AND s.depth = 0"
         " AND s.device_id IS NOT NULL AND s.state = ANY(%s) ORDER BY s.created_at DESC, s.id DESC LIMIT 1) = %s"
         " ORDER BY w.ordered_at, w.id",
-        (wgs, list(LIVE_SESSION), request.device_id),
+        (given, list(LIVE_SESSION), request.device_id),
     ).fetchall()
     return {
         "monitor": {
@@ -87,7 +93,6 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
                 }
                 for task, wake, run, kind, new, changed, cleared in wakes
             ],
-            "notices": notices.listed(request.connection, request.device_id),
             "turns": notices.watched(request.connection, request.device_id, wgs, list(LIVE_SESSION)),
         }
     }

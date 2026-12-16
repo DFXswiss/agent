@@ -1,0 +1,339 @@
+"""The approval policy of agent.dfx.swiss as the hub's auto-merge facts read it (ADR-1316 P5, piece 2).
+
+A copy of `agent_runner.github.approval_policy` and of the policy's parts that `agent_runner.github.automerge` and
+`review_rule.central_model` read: the gate's check run (`check_name`, `check_app_id`), the repositories whose guard is
+removed (`a38.guard_removed`), the accounts whose guard status counts (`a38.accounts`), the bases of the release rule
+and the model of Review 2 of a base (`review2_model`). The hub may not import `agent_runner` and cannot read the
+runner's `approval-policy.json` (`tests/platform/test_import_boundaries.py`), so the policy itself is copied as well:
+`SHIPPED` is the content of `src/agent_runner/github/approval-policy.json` without `environments`.
+
+`environments` is left out on purpose: it is the gate's feature switch per environment, which CONTRIBUTING.md
+("Switching a feature on or off is a one-line change") lets change by exactly one line of that file; a copy here would
+make a switch change a second line. Nothing of the hub's facts reads it.
+
+`tests/platform/hub/automerge/rules/test_policy_parity.py` pins the copy: `SHIPPED` equals the runner's file without
+`environments`, every form the original parses or refuses is parsed or refused the same way here, and `guard_of` and
+`own_verdicts` give the device's answers for the same GitHub answers. A change of the runner's file outside
+`environments` therefore fails that test until `SHIPPED` follows.
+
+Failures of a read: `guard_of` turns a failed read into `failure` exactly where the device's `automerge.guard_of` did,
+except the codes of `read.HOLDING`, which it re-raises (`read.is_holding`).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fnmatch
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from agent_hub.automerge.rules.read import GitHubRead, is_holding
+from agent_hub.pulls.github_app import GitHubAppError
+
+SCHEMA = "approval-policy/v1"
+SWITCHES = "environments"
+"""The key of the runner's file this copy leaves out (module docstring)."""
+RULE_KEYS = frozenset({"bases", "required_checks", "release_held_runs", "review2_waiver"})
+TOP_KEYS = frozenset({"schema", "check_name", "check_app_id", "repositories", "a38"}) | RULE_KEYS
+A38_KEYS = frozenset({"inline", "guard_removed", "accounts"})
+LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}(\[bot\])?$")
+GUARD_CHECK = "A38 / report ({base})"
+"""The guard's status in `required_checks`; its base is `BASE_TOKEN`."""
+BASE_KEYS = frozenset({"heads", "reviews", "merge"})
+MODEL_KEY = "review2_model"
+MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
+HELD_KEYS = frozenset({"enabled", "never"})
+WAIVER_KEYS = frozenset({"prefix", "accounts"})
+REVIEWS = frozenset({"a38", "none"})
+MERGERS = frozenset({"agent", "human"})
+FEATURE = "feature"
+BASE_TOKEN = "{base}"
+BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,255}$")
+PATTERN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/([A-Za-z0-9._-]{1,100}|\*)$")
+CHECK_RE = re.compile(r"^[A-Za-z0-9 ._/(){}:-]{1,100}$")
+WORKFLOW_RE = re.compile(r"^\.github/workflows/[A-Za-z0-9._-]{1,200}\.ya?ml$")
+MAX_ITEMS = 64
+APPROVAL_PAGES = 10
+"""At most this many pages of a head's check runs named `check_name` (`approval_state`), as the device read them."""
+STATUS_PAGES = 100
+"""At most this many pages of a head's statuses (`trusted_states`), as the device's client read them."""
+
+SHIPPED: Mapping[str, Any] = {
+    "schema": "approval-policy/v1",
+    "check_name": "agent/approval",
+    "check_app_id": 6080269,
+    "repositories": ["DFXswiss/*"],
+    "a38": {
+        "inline": ["DFXswiss/agent"],
+        "guard_removed": ["DFXswiss/agent"],
+        "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"],
+    },
+    "bases": {
+        "develop": {"heads": "feature", "reviews": "a38", "merge": "agent", "review2_model": "claude-fable-5-2"},
+        "staging": {"heads": ["develop"], "reviews": "none", "merge": "agent"},
+        "main": {"heads": ["staging"], "reviews": "none", "merge": "human"},
+    },
+    "required_checks": ["A38 / report ({base})"],
+    "release_held_runs": {"enabled": False, "never": []},
+    "review2_waiver": {"prefix": "ohne review 2:", "accounts": []},
+}
+"""`src/agent_runner/github/approval-policy.json` without `environments` (module docstring)."""
+
+
+class PolicyInvalid(ValueError):
+    """The policy is not in the form of `SCHEMA`; nothing is approved."""
+
+
+@dataclass(frozen=True)
+class BaseRule:
+    heads: tuple[str, ...] | None
+    """The head branches that may target the base; None for `feature`."""
+    reviews: str
+    merge: str
+    review2_model: str | None = None
+
+
+@dataclass(frozen=True)
+class Rule:
+    """The central rule: its bases, required checks, the release of held runs and the Review 2 waiver."""
+
+    bases: Mapping[str, BaseRule]
+    required_checks: tuple[str, ...]
+    release_held_runs: bool
+    never_release: frozenset[str]
+    waiver_prefix: str
+    waiver_accounts: frozenset[int]
+    branches: frozenset[str] = frozenset()
+
+    def base(self, name: str) -> BaseRule | None:
+        return self.bases.get(name)
+
+
+@dataclass(frozen=True)
+class Policy:
+    check_name: str
+    repositories: tuple[str, ...]
+    rule: Rule
+    a38_inline: tuple[str, ...] = ()
+    a38_guard_removed: tuple[str, ...] = ()
+    a38_accounts: frozenset[str] = frozenset()
+    check_app_id: int = 0
+
+    def a38_for(self, repo: str) -> tuple[bool, bool]:
+        """`(inline, guard_removed)` of `owner/name`."""
+
+        def named(patterns: tuple[str, ...]) -> bool:
+            return any(fnmatch.fnmatchcase(repo.lower(), pattern.lower()) for pattern in patterns)
+
+        return named(self.a38_inline), named(self.a38_guard_removed)
+
+    def guard_removed(self, repo: str) -> bool:
+        """Whether the guard workflows of `owner/name` are removed (the gate's check run is its verdict)."""
+        return self.a38_for(repo)[1]
+
+    def serves(self, repo: str) -> bool:
+        """Whether the gate serves `owner/name` (an exact name or `owner/*`, compared in lower case)."""
+        name = repo.lower()
+        return any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in self.repositories)
+
+    def release_rule_bases(self) -> frozenset[str]:
+        """The bases of the release rule: the bases that take only named heads (`automerge.release_rule_bases`)."""
+        return frozenset(name for name, base in self.rule.bases.items() if base.heads is not None)
+
+    def review2_model(self, repo: str, base_ref: str) -> str | None:
+        """The model of Review 2 the policy names for `base_ref` of `repo` (`review_rule.central_model`); None where it
+        names none or does not serve the repository."""
+        base = self.rule.base(base_ref) if self.serves(repo) else None
+        return None if base is None else base.review2_model
+
+
+def _object(value: Any, keys: frozenset[str], where: str, required: frozenset[str] | None = None) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise PolicyInvalid(f"{where} must be an object")
+    unknown = set(value) - keys
+    if unknown:
+        raise PolicyInvalid(f"{where} has unknown keys: {', '.join(sorted(unknown))}")
+    missing = (keys if required is None else required) - set(value)
+    if missing:
+        raise PolicyInvalid(f"{where} misses keys: {', '.join(sorted(missing))}")
+    return value
+
+
+def _bool(value: Any, where: str) -> bool:
+    if not isinstance(value, bool):
+        raise PolicyInvalid(f"{where} must be true or false")
+    return value
+
+
+def _strings(value: Any, pattern: re.Pattern[str], where: str, *, empty: bool) -> tuple[str, ...]:
+    if not isinstance(value, list) or len(value) > MAX_ITEMS or (not value and not empty):
+        raise PolicyInvalid(f"{where} must be a list of at most {MAX_ITEMS} entries")
+    if not all(isinstance(item, str) and pattern.fullmatch(item) for item in value):
+        raise PolicyInvalid(f"{where} has an entry out of form")
+    if len(set(value)) != len(value):
+        raise PolicyInvalid(f"{where} names an entry twice")
+    return tuple(value)
+
+
+def _bases(value: Any) -> dict[str, BaseRule]:
+    if not isinstance(value, dict) or not value or len(value) > MAX_ITEMS:
+        raise PolicyInvalid("bases must be a non-empty object")
+    found: dict[str, BaseRule] = {}
+    for name, raw in value.items():
+        if not BRANCH_RE.fullmatch(name):
+            raise PolicyInvalid(f"bases: {name!r} is no branch name")
+        entry = _object(raw, BASE_KEYS | {MODEL_KEY}, f"bases.{name}", required=BASE_KEYS)
+        heads = entry["heads"]
+        allowed = None if heads == FEATURE else _strings(heads, BRANCH_RE, f"bases.{name}.heads", empty=False)
+        if entry["reviews"] not in REVIEWS:
+            raise PolicyInvalid(f"bases.{name}.reviews must be one of {', '.join(sorted(REVIEWS))}")
+        if entry["merge"] not in MERGERS:
+            raise PolicyInvalid(f"bases.{name}.merge must be one of {', '.join(sorted(MERGERS))}")
+        model = entry.get(MODEL_KEY)
+        if model is not None and (not isinstance(model, str) or not MODEL_RE.fullmatch(model)):
+            raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} must be a model number")
+        if model is not None and entry["reviews"] != "a38":
+            raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} needs the reviews a38")
+        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], model)
+    return found
+
+
+def _held(value: Any) -> tuple[bool, frozenset[str]]:
+    entry = _object(value, HELD_KEYS, "release_held_runs")
+    return _bool(entry["enabled"], "release_held_runs.enabled"), frozenset(
+        _strings(entry["never"], WORKFLOW_RE, "release_held_runs.never", empty=True)
+    )
+
+
+def _waiver(value: Any) -> tuple[str, frozenset[int]]:
+    entry = _object(value, WAIVER_KEYS, "review2_waiver")
+    prefix, accounts = entry["prefix"], entry["accounts"]
+    if not isinstance(prefix, str) or not 1 <= len(prefix.strip()) <= 100 or prefix != prefix.strip():
+        raise PolicyInvalid("review2_waiver.prefix must be a trimmed text of 1 to 100 characters")
+    if not isinstance(accounts, list) or len(accounts) > MAX_ITEMS:
+        raise PolicyInvalid(f"review2_waiver.accounts must be a list of at most {MAX_ITEMS} account IDs")
+    if not all(type(item) is int and item > 0 for item in accounts) or len(set(accounts)) != len(accounts):
+        raise PolicyInvalid("review2_waiver.accounts must name positive GitHub account IDs, each once")
+    return prefix.lower(), frozenset(accounts)
+
+
+def _rule(data: Mapping[str, Any]) -> Rule:
+    held, never = _held(data["release_held_runs"])
+    prefix, accounts = _waiver(data["review2_waiver"])
+    checks = _strings(data["required_checks"], CHECK_RE, "required_checks", empty=True)
+    bases = _bases(data["bases"])
+    return Rule(bases, checks, held, never, prefix, accounts, frozenset(bases))
+
+
+def parse(data: Any) -> Policy:
+    """The policy of `data` (the runner's file without `environments`); `PolicyInvalid` for anything out of form."""
+    entry = _object(data, TOP_KEYS, "policy")
+    if entry["schema"] != SCHEMA:
+        raise PolicyInvalid(f"schema must be {SCHEMA}")
+    check = entry["check_name"]
+    if not isinstance(check, str) or not CHECK_RE.fullmatch(check) or BASE_TOKEN in check:
+        raise PolicyInvalid("check_name is out of form")
+    app_id = entry["check_app_id"]
+    if type(app_id) is not int or app_id <= 0:
+        raise PolicyInvalid("check_app_id must be a positive GitHub App ID")
+    repositories = _strings(entry["repositories"], PATTERN_RE, "repositories", empty=True)
+    a38 = _object(entry["a38"], A38_KEYS, "a38")
+    inline = _strings(a38["inline"], PATTERN_RE, "a38.inline", empty=True)
+    removed = _strings(a38["guard_removed"], PATTERN_RE, "a38.guard_removed", empty=True)
+    if not set(removed) <= set(inline):
+        raise PolicyInvalid("a38.guard_removed names a repository a38.inline does not: it would be left unjudged")
+    accounts = _strings(a38["accounts"], LOGIN_RE, "a38.accounts", empty=False)
+    return Policy(check, repositories, _rule(entry), inline, removed, frozenset(accounts), app_id)
+
+
+def load(data: Any = None) -> Policy:
+    """The shipped policy (`SHIPPED`, or `data` in its place); `PolicyInvalid` (a `ValueError`) when it does not
+    parse."""
+    return parse(SHIPPED if data is None else data)
+
+
+def own_verdicts(base_ref: str) -> frozenset[str]:
+    """The names of the verdicts on A38 themselves (`automerge.own_verdicts`): the guard's status of `base_ref` and the
+    gate's check run `check_name`; only the guard's when the policy does not load."""
+    names = {GUARD_CHECK.replace(BASE_TOKEN, base_ref)}
+    with contextlib.suppress(PolicyInvalid):
+        names.add(load().check_name)
+    return frozenset(names)
+
+
+def _obj(value: object) -> Mapping[str, Any]:
+    """An item of GitHub's list as an object; any other answer is `invalid_answer`, as the device's `ops.obj` refused
+    it (`invalid_response`)."""
+    if not isinstance(value, dict):
+        raise GitHubAppError("invalid_answer")
+    return value
+
+
+async def approval_state(read: GitHubRead, repo: str, head: str, policy: Policy) -> str:
+    """The gate's verdict on the head (`automerge.approval_state`): the newest check run `check_name` that the App
+    `check_app_id` created; a run of that name from any other App counts for nothing."""
+    runs = await read.items(
+        f"/repos/{repo}/commits/{head}/check-runs",
+        key="check_runs",
+        max_pages=APPROVAL_PAGES,
+        params={"check_name": policy.check_name, "filter": "all"},
+    )
+    newest: Mapping[str, Any] | None = None
+    for raw in runs:
+        run = _obj(raw)
+        app_data = run.get("app")
+        app_id = app_data.get("id") if isinstance(app_data, dict) else None
+        ident = run.get("id")
+        if run.get("name") != policy.check_name or type(app_id) is not int or app_id != policy.check_app_id:
+            continue
+        if type(ident) is not int:
+            return "failure"
+        if newest is None or ident > newest["id"]:
+            newest = run
+    if newest is None:
+        return "missing"
+    if newest.get("status") != "completed":
+        return "pending"
+    return "success" if newest.get("conclusion") == "success" else "failure"
+
+
+async def trusted_states(
+    read: GitHubRead, repo: str, sha: str, names: tuple[str, ...], accounts: frozenset[str]
+) -> dict[str, str]:
+    """The state of the newest status of each of `names` on `sha` that one of `accounts` posted
+    (`approval_gate.trusted_states` over `merge.statuses_of`); a name none of them posted is absent. `guard_of` always
+    asks one name, so the original's shortcut for no name is left out."""
+    found: dict[str, str] = {}
+    for item in await read.items(f"/repos/{repo}/commits/{sha}/statuses", max_pages=STATUS_PAGES):
+        data = _obj(item)
+        creator = data.get("creator")
+        login = creator.get("login") if isinstance(creator, dict) else None
+        context, state = str(data.get("context")), str(data.get("state"))
+        if isinstance(login, str) and login in accounts and context in names:
+            found.setdefault(context, state)
+    return found
+
+
+async def guard_of(read: GitHubRead, repo: str, head: str, base_ref: str) -> tuple[str, str]:
+    """`(guard, guard_source)` (`automerge.guard_of`): the gate's verdict (`approval`) where the policy removed the
+    repository's guard, else the guard's commit status (`status`, also when the policy does not load); a failed read
+    is `failure`, except a `read.HOLDING` code, which is re-raised."""
+    name = GUARD_CHECK.replace(BASE_TOKEN, base_ref)
+    try:
+        policy = load()
+    except PolicyInvalid:
+        return "failure", "status"
+    try:
+        if policy.guard_removed(repo):
+            return await approval_state(read, repo, head, policy), "approval"
+        found = await trusted_states(read, repo, head, (name,), policy.a38_accounts)
+    except GitHubAppError as error:
+        if is_holding(error):
+            raise
+        return "failure", "approval" if policy.guard_removed(repo) else "status"
+    state = found.get(name)
+    if state is None:
+        return "missing", "status"
+    return {"success": "success", "pending": "pending"}.get(state, "failure"), "status"

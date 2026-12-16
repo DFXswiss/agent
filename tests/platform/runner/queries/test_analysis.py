@@ -279,6 +279,79 @@ def test_a_guest_without_adr_983_sees_label_forbidden_as_params_invalid(rig: Rig
     analysis(rig, body)
 
 
+def test_a_guest_without_runner_outdated_sees_it_as_params_invalid(rig: Rig) -> None:
+    """`subagents.guest_features.OUTDATED`: a guest with every other change but without RUNNER-OUTDATED knows no
+    `runner_outdated` (the hub's compatibility window, `agent_hub.compat`); one with it reads the code as it is."""
+
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        await k.instruct(sid, ALICE)
+        group = {"type": "github.update_pull_request", "state": "rejected", "error_code": "runner_outdated", "count": 1}
+        others = ["ADR-631", "HOST-BRIDGE", "ADR-983", "ADR-1145", "MERGE-RELEASE-BASE"]
+        found: list[object] = []
+        for changes in (others, [*others, "RUNNER-OUTDATED"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", ("0.33.0", changes)
+                )
+            hub.raw["operations"] = (200, {"groups": [dict(group)], "truncated": False})
+            groups = (await k.ok(sid, "list_workgroup_operations", {"group_by": "type"}))["groups"]
+            found.append(groups[0]["error_code"])
+        assert found == ["params_invalid", "runner_outdated"]
+
+    analysis(rig, body)
+
+
+def test_a_guest_without_runner_outdated_sees_a_merge_refusal_as_rights_denied(rig: Rig) -> None:
+    """A `github.merge` the hub refused `runner_outdated`: a guest without RUNNER-OUTDATED reads `rights_denied`, the
+    code of the same refusal before, in the list and in the counts; one with the change the code itself."""
+
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        await k.instruct(sid, ALICE)
+        group = {"type": "github.merge", "state": "rejected", "error_code": "runner_outdated", "count": 1}
+        row = {**operation_row(), "type": "github.merge", "state": "rejected", "error_code": "runner_outdated"}
+        others = ["ADR-631", "HOST-BRIDGE", "ADR-983", "ADR-1145", "MERGE-RELEASE-BASE"]
+        found: list[object] = []
+        for changes in (others, [*others, "RUNNER-OUTDATED"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", ("0.33.0", changes)
+                )
+            hub.raw["operations"] = (200, {"groups": [dict(group)], "truncated": False})
+            groups = (await k.ok(sid, "list_workgroup_operations", {"group_by": "type"}))["groups"]
+            found.append(groups[0]["error_code"])
+            hub.raw["operations"] = (200, {"operations": [dict(row)], "next_before": None})
+            listed = (await k.ok(sid, "list_workgroup_operations"))["operations"]
+            found.append(listed[0]["error_code"])
+        assert found == ["rights_denied", "rights_denied", "runner_outdated", "runner_outdated"]
+
+    analysis(rig, body)
+
+
+def test_a_guest_without_merge_release_base_sees_it_as_rights_denied(rig: Rig) -> None:
+    """`subagents.guest_features.RELEASES`: a guest without the change MERGE-RELEASE-BASE knows no
+    `merge_release_base`; one with it reads the code as it is."""
+
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        await k.instruct(sid, ALICE)
+        group = {"type": "github.merge", "state": "rejected", "error_code": "merge_release_base", "count": 1}
+        found: list[object] = []
+        known = ["ADR-631", "HOST-BRIDGE", "ADR-983"]
+        for changes in (known, [*known, "MERGE-RELEASE-BASE"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", ("0.33.0", changes)
+                )
+            hub.raw["operations"] = (200, {"groups": [dict(group)], "truncated": False})
+            groups = (await k.ok(sid, "list_workgroup_operations", {"group_by": "type"}))["groups"]
+            found.append(groups[0]["error_code"])
+        assert found == ["rights_denied", "merge_release_base"]
+
+    analysis(rig, body)
+
+
 def test_get_metrics_reads_a_series_of_an_entity_of_the_workgroup(rig: Rig) -> None:
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)

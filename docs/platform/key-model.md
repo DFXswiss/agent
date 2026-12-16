@@ -101,9 +101,8 @@ the principal is the **user** (an account), whoever or whatever operates it, wit
 registering agent of an account without a person" becomes the holder of an access key of that account (KM-46, KM-50),
 and "Agent of the user" means only the delegated agent.
 
-A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, same device (with
-`AGENT_HUB_CAPACITY_MOVE`, a device with room when the parent's device is short of room,
-[ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) section 7), same rights, no keys.
+A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, same device (or a device with room when the parent's device has none or is strained,
+[ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) section 7, always since [ADR-1284](adr/1284-the-least-strained-device-first.md)), same rights, no keys.
 A **human that instructs another user's session** ([idea 36](KONZEPT.md#k-idee-36)) acts with its own
 identity (its prompt is an event signed by itself); the session reads with the rights of the task owner
 ([§8](#8-reading-across-workgroups)).
@@ -416,6 +415,7 @@ it never holds or derives a scope key, a private key, a PRF output, a code or a 
 zero-knowledge canary scan, KM-36); its own operator settings aside, the credentials it holds are its read login
 at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)) and the private key of its read-only GitHub App ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](KONZEPT.md#e-83)), and for a
 `loki.query` it sees the query text and relays the result in memory only.
+A GitHub App of the hub that writes for coordination is the open decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)); until the owner decides it the hub holds no such key.
 It sees the metadata of rights and key distribution (who is entitled to which
 epoch, who wrapped for whom, when a rotation happened) and the counters of [A4](KONZEPT.md#a-4).
 The read log of
@@ -648,6 +648,7 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-36
   - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials, ADR-775 its read login at the log store and ADR-1137 the private key of its read-only GitHub App); a full flow leaves no canary in its database or logs.
     The exception of [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (rule [E-83](KONZEPT.md#e-83)): the App's key lies in the hub's service environment, its installation tokens in the hub's memory only.
+    No further exception: whether the hub also holds a second GitHub App that writes for coordination is the open decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)), which only the owner takes.
   - Enforced by: hub
   - Evidence: test:`e2e/platform/specs/e2e-09-zero-knowledge.spec.ts::the hub sees no confidential content over the full flows`; test:`tests/platform/hub/requests/test_devices_and_zero_knowledge.py::test_canaries_never_reach_hub_storage`
 - Rule: KM-37
@@ -660,6 +661,7 @@ test of a rule that only one component enforces, as `path::test name`.
     the session (Claude Code) can neither read the key nor start the tool.
     Second ([ADR-538](adr/538-a-runner-is-only-hardware.md) §3, rule [E-62](KONZEPT.md#e-62), built with step P3; [04-crypto.md](spec/04-crypto.md) §4.15b):
     the guest's control process draws an X25519 **boot key** at each of its starts and holds the private key in its memory only - never in a file, the journal, a log or a socket -, names the public key in its session start answer and opens items sealed to it;
+    with the guest change `ADR-538-P4-transfer` (ADR-538 §4b, [04-crypto.md](spec/04-crypto.md) §4.15f and §4.15g) the same process also seals an operation's items and archives to the central executor the hub named, under data keys it draws for one item or transfer each and keeps in its memory only;
     for that it loads the pinned `cryptography` wheel (with `cffi` and `pycparser`, the pins of `images/versions.json` the first exception uses) from `/opt/agent-guest/crypto`, which belongs to root - the account of the control process;
     the guest agent has no other account besides `platform` of its API process - with no access for group or others, so neither `platform`, `agent-orch` nor a session account can import or read it, and the control process takes the library from that directory or does not start.
     The system's own `python3-cryptography` package of the base image (`/usr/lib/python3/dist-packages`, a dependency of cloud-init on Ubuntu 24.04) may exist and be readable by session accounts; it is not the guest agent's library and holds no key: the control process refuses every copy but the file in `/opt/agent-guest/crypto` (`bootkey._library`, the `samefile` check).
@@ -1349,6 +1351,18 @@ bearing on keys).
   - Section: –
 - Concept: [E-87](KONZEPT.md#e-87)
   - Bearing on the key model: Every API call of the hub answers within 100 ms, and no database statement behind a route takes longer ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)): a rule on response time and on how the hub is built, with no secret involved.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-88](KONZEPT.md#e-88)
+  - Bearing on the key model: Hub work runs only on the hub; runner devices run CI jobs, sessions and VMs ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
+    The rule moves coordination off the devices; whether the hub gets a second GitHub App that writes for coordination is its open decision D-1, which only the owner takes.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-89](KONZEPT.md#e-89)
+  - Bearing on the key model: A device whose runner is below the minimum runner version gets no work from the hub ([ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): the runner version is an unsigned header of the device's live channel, stored in clear as device metadata, and a device that lies about it only harms itself.
+    A successor on another device restores the same sealed checkpoint as after a device failure; no key moves with it.
     No new key, no new key holder.
   - Status: none
   - Section: –

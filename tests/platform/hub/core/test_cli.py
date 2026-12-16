@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import signal
@@ -107,6 +108,23 @@ def test_a_retired_fixed_limit_is_named_once_and_the_hub_starts(
     assert started[0].retired == ("AGENT_HUB_VMS_PER_WG",)
 
 
+def test_the_removed_switch_of_the_moves_is_named_once_and_the_hub_starts(
+    clean_environ: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ADR-1284: an older configuration with `AGENT_HUB_CAPACITY_MOVE` starts; the switch is gone, the moves are on."""
+    set_environ(clean_environ, hub_environ(AGENT_HUB_CAPACITY_MOVE="0"))
+    started: list[Any] = []
+
+    def serve(config: Any) -> int:
+        started.append(config)
+        return 0
+
+    clean_environ.setattr(cli, "serve", serve)
+    assert cli.main(["serve"]) == 0
+    assert capsys.readouterr().err == "agent-hub: config.ignored name=AGENT_HUB_CAPACITY_MOVE reason=switch_removed\n"
+    assert started[0].retired == ("AGENT_HUB_CAPACITY_MOVE",)
+
+
 def test_owner_database_stops_the_start(clean_environ: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     set_environ(clean_environ, hub_environ(AGENT_HUB_OWNER_DATABASE="postgresql://x"))
     assert cli.main([]) == cli.EXIT_CONFIG
@@ -183,6 +201,8 @@ def test_serve_in_process(
     assert response.headers["content-security-policy"].startswith("default-src 'none'")
     assert "server" not in response.headers
     assert servers[0].config.timeout_keep_alive == cli.KEEP_ALIVE_S
+    # ADR-1300: the served hub froze what its start built (`agent_hub.app.freeze_start_heap`)
+    assert gc.get_freeze_count() > 10_000
     # ADR-626 §2: the running hub writes the placement log (INFO) to a handler, not only under pytest's caplog
     placement = logging.getLogger(cli.PLACEMENT_LOGGER)
     assert placement.isEnabledFor(logging.INFO)
@@ -190,6 +210,7 @@ def test_serve_in_process(
     assert_idle_connection_kept(port)
     servers[0].should_exit = True
     thread.join(15)
+    gc.unfreeze()
     assert result == [0]
 
 

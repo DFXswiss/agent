@@ -68,10 +68,10 @@ BOUNDS: dict[str, str] = {
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
     "/v1/device/personal-rules/{owner}": ONE,  # ADR-478 section 3: the owner's record of one workgroup
     # ADR-1035: at most 50 watched repositories per organization (`repos.store.WATCH_MAX`), their open pull requests
-    # (one repository's with `pulls=1`, at most 500 per report) or at most 1000 changes (`CHANGES_MAX`, `more`)
+    # (one repository's with `pulls=1`, at most 500 per report of the removed reader) or at most 1000 changes
+    # (`CHANGES_MAX`, `more`)
     "/v1/orgs/{org}/repo-watches": "capped:50",
     "/v1/orgs/{org}/repo-overview": "capped:1000",
-    "/v1/device/repo-overview": "structural: the active entries of the organizations this device reads, 50 each",
     # ADR-1137 section 7: the listed core repositories of `core_repos.json` (a closed list of the document), at most
     # 1000 pull requests or changes per page (`agent_hub.pulls.read.PULLS_MAX`, `CHANGES_MAX`, `more`, `next`), one
     # pull request with the checks of one head and its review comments
@@ -81,6 +81,14 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}": ONE,
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
     "/v1/orgs/{org}/pulls/ignores": "capped:500",
+    # ADR-1088 section 13: one `auto_fix` per named pull request, 1 to 50 named (`agent_hub.autofix.routes.PULLS_MAX`)
+    "/v1/orgs/{org}/pulls/auto-fix": "capped:50",
+    # ADR-1088 section 13: the open orders of the device's sessions, the query's LIMIT 100 (`autofix.delivery`)
+    "/v1/device/fix-orders": "capped:100",
+    # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
+    "/v1/device/notices": "capped:100",
+    # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
+    "/v1/device/core-repos": "structural: the listed core repositories of docs/a38.md (a closed list)",
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
@@ -130,6 +138,8 @@ BOUNDS: dict[str, str] = {
         " explicit change of a writer or an admin (administrative set)"
     ),
     "/v1/health": ONE,
+    # 200: at most the 2 reasons space_unknown and space_low; the 503 detail: at most the 9 reasons of its closed list
+    "/v1/health/backup": "structural: one object (at most 2 reasons in the 200 body, at most 9 in the 503 detail)",
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
     "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
     # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
@@ -185,6 +195,7 @@ BOUNDS: dict[str, str] = {
     "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
+    "/v1/me/approval-passkeys": "capped:20",  # agent_hub.auth.approval_passkeys.PER_USER (ADR-849 section 5)
     "/v1/push/key": ONE,
     "/v1/me/orchestrator": ONE,  # the user's one hosted orchestrator (ADR-763)
     "/v1/me/telegram": "structural: the status of the user's one Telegram bot (metadata of one record)",
@@ -201,6 +212,9 @@ BOUNDS: dict[str, str] = {
     # times their points, which only DEVICE_LINES (3) devices carry (`device_points`), so at most 3 x 360 device
     # points beside the 2 x 360 of the total and the available devices; the largest list is the devices
     "/v1/monitoring/capacity": "capped:10000",
+    # the hours of the window (at most some 2 200 of a 90-day range, the contract's `maxItems`), each line one value per
+    # hour; at most four people and the three kinds (ADR-1291)
+    "/v1/monitoring/runner-hours": "capped:2200",
     "/v1/monitoring/runner-usage": (
         "structural: one entry per person whose sessions of the organization measured CPU in the window (the people"
         " behind the organization's sessions, complete by design)"
@@ -277,6 +291,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",
+    "/v1/scopes/{scope_id}/removed-events": "paged",  # `before` and `limit` (owner decision of 2026-12-15)
     "/v1/sessions/{session}": "capped:1000",
     "/v1/sessions/{session}/orchestrator": "structural: one session's availability and newest pairing",
     "/v1/stream": "structural: the live channel, bounded per connection (4 096 frames / 8 MiB, then resync)",

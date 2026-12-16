@@ -1,0 +1,6 @@
+{
+  "summary": "The operation error code merge_release_base, with which github.merge refuses a release - a pull request into staging or main, or from develop, staging or main of the same repository - because a person merges releases; the guest itself never writes it.",
+  "parts": [
+    "contracts/common.json#/$defs/operation_error_code"
+  ]
+}

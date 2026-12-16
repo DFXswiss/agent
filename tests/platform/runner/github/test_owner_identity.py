@@ -15,7 +15,7 @@ import pytest
 
 from agent_runner.contexts import outcomes
 from agent_runner.credentials import acting, cache, identities
-from agent_runner.github import identity, keeper, ops, pull_status
+from agent_runner.github import identity, keeper, ops, stand_in
 from agent_runner.metrics import counters
 from agent_runner.operations import register
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
@@ -152,27 +152,26 @@ def test_an_unknown_owner_acts_with_no_identity_whoever_instructs(store_dsn: str
     run(store_dsn, body)
 
 
-def test_only_a_persons_own_read_is_refused_without_the_alarm() -> None:
-    """The pull status a person reads on their own device raises no alarm; the stand-ins of the branch keeper and of
-    the outcome reads act for a task and are counted like every step."""
-    context = SimpleNamespace()
-    own_read = pull_status.Reader(BOB)
-    assert (own_read.owner_id, own_read.own_read) == (BOB, True)
-    refused = identity.foreign(context, own_read, "task")
-    assert (refused.code, refused.message) == ("identity_forbidden", identity.FORBIDDEN)
-    assert identity.foreign_total(context, 0) == 0
-    context.log = io.StringIO()
+def test_every_refused_use_of_another_persons_record_raises_the_alarm() -> None:
+    """The stand-ins of the branch keeper and of the outcome reads act for a task and are counted like every step; an
+    operation that still names itself a person's own read (`own_read`, whose path went with its last producer,
+    ADR-1316 P2) is counted as well."""
+    context = SimpleNamespace(log=io.StringIO())
     stand_ins = (
         keeper.Stand(ALICE, RELEASED_WG, task_id="task-1", session_id="session-1"),
         outcomes.Reader(ALICE, RELEASED_WG, task_id="task-1", session_id="session-1"),
     )
-    for stand_in in stand_ins:
-        assert identity.foreign(context, stand_in, "task").message == identity.FORBIDDEN
+    for standing in stand_ins:
+        refused = identity.foreign(context, standing, "task")
+        assert (refused.code, refused.message) == ("identity_forbidden", identity.FORBIDDEN)
     lines = context.log.getvalue().splitlines()
     assert len(lines) == 2
     assert all("task_id=task-1 session_id=session-1 source=task" in line for line in lines)
+    marked = SimpleNamespace(type="github.get_pull_request", id=stand_in.NIL, owner_id=BOB, own_read=True)
+    assert identity.foreign(context, marked, "task").message == identity.FORBIDDEN
+    assert identity.foreign_total(context, 0) == 3
     refused = identity.foreign(SimpleNamespace(), SimpleNamespace(id="op-1"), "param")  # no log stream: counted only
-    assert identity.foreign_total(context, 0) == 2
+    assert identity.foreign_total(context, 0) == 3
 
 
 def test_a_subagent_may_not_be_given_another_persons_own_account(store_dsn: str) -> None:

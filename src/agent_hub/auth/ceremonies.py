@@ -186,6 +186,18 @@ def purge_ceremonies(pool: Pool, now: datetime) -> int:
         return cursor.rowcount
 
 
+def lock_credential_id(connection: Any, credential_id: bytes) -> None:
+    """Hold the one writer of a credential ID across the sign-in and the approval passkeys until the end of the
+    transaction, so two registrations of the same ID never both commit (ADR-849 section 5). It never waits (ADR-1191
+    section 7): a registration of the same ID that runs at this moment already holds it, and this one is
+    `credential_invalid`."""
+    digest = hashlib.sha256(b"agent.dfx.swiss credential id\0" + credential_id).digest()
+    key = int.from_bytes(digest[:8], "big", signed=True)
+    taken = connection.execute("SELECT pg_try_advisory_xact_lock(%s)", (key,)).fetchone()
+    if taken is None or not taken[0]:
+        raise HubError("credential_invalid")
+
+
 def credential_reference(credential_id: bytes) -> str:
     """The audit `target_id` of a passkey: its b64u credential ID, or `sha256:<32 hex>` of it when too long."""
     text = b64url_encode(credential_id)

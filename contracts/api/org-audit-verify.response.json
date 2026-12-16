@@ -58,6 +58,153 @@
           "type": "null"
         }
       ]
+    },
+    "proof": {
+      "description": "full: the chain is verified from seq 1; from_anchor: the chain is verified from the signed anchor on without a gap, and before the anchor it is provable only up to the anchor (the operator's full check verifies the rows the anchor sealed; ADR-063 addendum of 2026-12-15). Sent by every hub since that addendum.",
+      "enum": [
+        "full",
+        "from_anchor"
+      ]
+    },
+    "anchor": {
+      "description": "the signed anchor of the chain after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15); null without one. With an anchor, ok also needs its signature under the hub key, and state is broken when it does not verify. Sent by every hub since that addendum.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "hub_key_id": {
+              "$ref": "../common.json#/$defs/hub_key_id"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/seq"
+            },
+            "hash": {
+              "$ref": "../common.json#/$defs/sha256_hex"
+            },
+            "kept": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "kept_digest": {
+              "$ref": "../common.json#/$defs/sha256_hex"
+            },
+            "removed": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "removed_first": {
+              "$ref": "../common.json#/$defs/seq"
+            },
+            "removed_last": {
+              "$ref": "../common.json#/$defs/seq"
+            },
+            "session_reads_before": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "device_reads_before": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "published_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "signature": {
+              "$ref": "../common.json#/$defs/b64u_64"
+            }
+          },
+          "required": [
+            "hub_key_id",
+            "seq",
+            "hash",
+            "kept",
+            "kept_digest",
+            "removed",
+            "removed_first",
+            "removed_last",
+            "session_reads_before",
+            "device_reads_before",
+            "published_at",
+            "signature"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "state": {
+      "description": "the hub's one statement about the chain, which a client shows as it comes: broken_row when a row was found that does not verify (broken_seq), broken when the newest checkpoint does not hold, pending while rows of head are not verified yet (unverified above 0), intact otherwise (ADR-1191). Sent by every hub since that change.",
+      "enum": [
+        "intact",
+        "pending",
+        "broken",
+        "broken_row"
+      ]
+    },
+    "verified": {
+      "description": "the last row the hub job audit.verify verified (every row up to it verifies and links from seq 1) and the time of the job's newest step; seq 0 with the empty hash and at null before its first step (ADR-1191). With a signed anchor (anchor) the job verifies from the anchor on instead of from seq 1 (ADR-063 addendum of 2026-12-15). Sent by every hub since that change.",
+      "type": "object",
+      "properties": {
+        "seq": {
+          "$ref": "../common.json#/$defs/seq"
+        },
+        "hash": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        },
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "seq",
+        "hash",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "unverified": {
+      "description": "the number of rows of head after verified, which the job has not verified yet. Sent by every hub since that change.",
+      "$ref": "../common.json#/$defs/count"
+    },
+    "broken_seq": {
+      "description": "the first row the job found that does not verify (or that is missing), null when it found none. Sent by every hub since that change.",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/seq"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "swept": {
+      "description": "the newest complete verification of every row again from seq 1 up to the tail: its start and the row it reached; null before the first. With a signed anchor (anchor) a sweep starts at the anchor instead of seq 1. Sent by every hub since that change.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "started_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/seq"
+            }
+          },
+          "required": [
+            "started_at",
+            "seq"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

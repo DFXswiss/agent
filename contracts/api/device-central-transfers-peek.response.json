@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-central-transfers-peek.response.json",
+  "title": "POST /v1/device/central-transfers/peek response",
+  "description": "The value the transfer relay holds, without taking it (03-api.md section 4.16a): the items of a pre-check request (params), or a seal with the executor's signature and, for a result or a large git metadata answer, the key item of its data key; else the hub's decision from its record - pending (the request is open and no value came yet, no loss), lost with its code (the value came and the hub no longer holds it, or the executor named for it went offline or lost its certificate before it answered) or gone (for result and gitstate after a re-delivery: the executor answered result_gone, or 30 minutes passed since the request for re-delivery).",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "items": {
+          "$ref": "device-central-checks-post.request.json#/$defs/central_items"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "sealed": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "minLength": 2,
+          "maxLength": 262144
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        },
+        "key": {
+          "$ref": "device-central-transfers-answer.request.json#/$defs/key_item"
+        }
+      },
+      "required": [
+        "sealed",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "pending": {
+          "const": true
+        }
+      },
+      "required": [
+        "pending"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "lost": {
+          "enum": [
+            "params_lost",
+            "check_lost",
+            "gitstate_lost",
+            "result_lost"
+          ]
+        }
+      },
+      "required": [
+        "lost"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "gone": {
+          "const": true
+        }
+      },
+      "required": [
+        "gone"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

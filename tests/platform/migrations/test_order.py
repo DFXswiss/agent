@@ -164,7 +164,7 @@ def test_every_history_of_the_runner_series_ends_with_the_fresh_schema(runner_pg
 
 
 def test_every_history_of_the_hub_series_ends_with_the_fresh_schema(tmp_path: Path) -> None:
-    files = load(HUB)
+    files = load(HUB, outside=True)
 
     def hub_snapshot(history: order.History, scratch: Path) -> order.Snapshot:
         with fresh_database() as database:

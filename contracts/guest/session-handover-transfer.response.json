@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-handover-transfer.response.json",
+  "title": "guest POST /v1/sessions/{id}/handover/{operation_id}/transfer response",
+  "description": "imported: the archive in the workspace, files and bytes as files/import answers them; opened: the whole large result; stale: the key item was sealed to an earlier boot key, boot_key the key of this start.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "imported",
+        "opened",
+        "stale"
+      ]
+    },
+    "files": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "bytes": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "type": {
+      "type": "string"
+    },
+    "result": {},
+    "boot_key": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}

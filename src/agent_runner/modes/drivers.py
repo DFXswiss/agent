@@ -231,7 +231,7 @@ async def deliver(
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
-    prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.monitor.notices`)."""
+    prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`)."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return False

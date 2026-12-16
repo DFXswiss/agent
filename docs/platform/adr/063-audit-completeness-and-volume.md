@@ -4,7 +4,8 @@ Status: Accepted (2026-11-24)
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§8](../KONZEPT.md#k-8), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
-- Summary: The audit is complete by construction: the request pipeline settles every write (own row, else `request.write`; refusals `request.refused` after the rollback); reads recorded before the answer with repeats counted (`audit.repeat`); the session's own events summarised per session and scope (`event.append_batch`)
+- Summary: The audit is complete by construction: the request pipeline settles every write (own row, else `request.write`; refusals `request.refused` after the rollback); reads recorded before the answer with repeats counted (`audit.repeat`); the session's own events summarised per session and scope (`event.append_batch`).
+  Since the addendum of 2026-12-15 (section 4) the summary also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result`.
 
 ## Context
 - The concept requires every action, change and execution to be recorded with actor, time, task, session, workgroup,
@@ -150,11 +151,27 @@ end of a pass.
 Whiteboard events keep their own row (the projection orders them by it).
 The source limit of file
 events (ADR-057) stays.
+- Since rule E-46 the hub refuses `session.terminal` (`kind_not_allowed`), and the job no longer summarises it: it is
+  not in `BATCHED_KINDS` (`src/agent_hub/storage/terminal.py`, ADR-111 section 2).
 - Addendum of 2026-12-12 (task 01a2699c): `platform.read` joins the summarised kinds.
   The event records a session's
   read of the platform, which the runner audits already as `read.session.<tool>` (03-api.md section 10); its own
   `event.append` row was a second audit row of the same read (about 16 % of the `event.append` rows of the production
   hub's busiest workgroup on 2026-12-11).
+  Every other kind keeps its own row.
+- Addendum of 2026-12-15 (owner decision e of [the measurement of 2026-12-12](../measurements/hub-db-size-2026-12-12.md), taken on 2026-12-15): `workvm.run`, `workvm.state`,
+  `operation.params` and `operation.result` join the summarised kinds.
+  These are the device's records of its work VMs and of the operations it carries out; their `event.append` rows
+  repeated only the event's metadata (kind, scope, position, size), which the stored event holds as well.
+  The measurement of 2026-12-12 found them to be most of the 157,000 `event.append` rows of the workgroup DFX on that
+  day.
+  In the 24 hours before 2026-12-15, measured on the production hub, they were 207,341 rows, about 94 % of all
+  `event.append` rows: 112,327 `workvm.run`, 40,933 `operation.params`, 40,827 `operation.result` and
+  13,254 `workvm.state`.
+  The records of an operation name the operation's task and session, so the job counts them in the row of that
+  session and author device.
+  Only an operation without a session is counted in a row with the session empty, and the task empty when it names
+  none.
   Every other kind keeps its own row.
 
 ### 5. Blocked attempts of sessions
@@ -163,6 +180,75 @@ Blocks of the second layer (sandbox) are not observable as such
 in the guest without kernel audit support (Landlock logging needs a newer kernel than the golden's 6.8); a tool call
 that failed (`PostToolUseFailure`) is journaled and appears in the task history.
 Recorded as a residual risk.
+
+### 6. Addendum of 2026-12-15: removal with a new anchor („Löschen mit neuem Ankerpunkt“)
+- Owner decision of 2026-12-15, verbatim: „Audit: Die Zeilen read.device.pull sowie read.session.get_operation und
+  read.session.get_subagent_result aus der Zeit vor den Fixes #1128 und #1019 werden gelöscht, und der Hub setzt danach
+  einen signierten Ankerpunkt (neuer Checkpoint mit hub key), ab dem der Befehl audit verify die Kette wieder lückenlos
+  prüft; davor gilt die Kette ausdrücklich als nur bis zum Anker beweisbar.“
+  Expected gain about 3 GB of `hub.audit`.
+- It is a deviation from §3 and from the constraint that the chain stays one gapless sequence, for exactly these rows,
+  once.
+  Each row's hash covers the hash of the row before, so removing rows breaks the plain verification of every later
+  row, and the hourly signed heads attest a head, they do not stand in for removed rows; the signed anchor below is the
+  replacement of the chain that the owner decided.
+- **Which rows**: `read.session.get_operation` and `read.session.get_subagent_result` written before
+  2026-12-14T07:04:42Z, `read.device.pull` written before 2026-12-14T23:32:57Z - the times the releases #1047 (with
+  #1019) and #1152 (with #1128) reached `main`, which production follows.
+  On the production hub the fixed code wrote no such row before its release, so there no row of the fixed code goes;
+  rows written after the cut-off stay, also of these actions.
+  The removal runs on the production hub only; DEV and STG do not run it.
+  There the fixes arrived earlier with `develop` (#1019 at 2026-12-12T14:31:47Z, #1128 at 2026-12-14T12:54:26Z), so the
+  same times would also take rows the fixed code wrote, which the owner's decision does not cover.
+  `agent-hub audit prune-reads --apply` refuses a hub whose public URL is not production's (the environment of
+  `agent_hub.features.environment_of`, ADR-758) and removes nothing there.
+  The times are fixed in the code (`agent_hub.audit.anchor.REMOVABLE`) and in the database
+  (`hub.refuse_audit_change()`, migration `20261215135608_audit_anchor`): the operator chooses no date.
+- **How**: `agent-hub audit prune-reads` (`agent_hub.audit.prune`), a dry run by default; `--apply` as the owner role,
+  in one transaction: it verifies the whole chain while it reads it (a chain that does not verify is refused, nothing is
+  removed), removes the rows through `hub.prune_audit_reads` and writes the anchor.
+  The removal and the anchor commit together or not at all; the hub keeps running and appending meanwhile.
+- **What the database enforces** (`hub.refuse_audit_change()`, the row trigger `audit_no_change` of `hub.audit`,
+  migration `20261215135608_audit_anchor`; every other append-only table keeps `hub.refuse_change()`): a DELETE of a row of
+  `hub.audit` passes only while the transaction-local setting `hub.prune` is `audit.legacy_reads`, only for a row of the
+  three actions written before its cut-off, and only while `hub.audit_anchor` holds no row; every other change of a row
+  of `hub.audit` or `hub.audit_anchor` is refused, by every role, also with the setting set.
+  `hub.prune_audit_reads` sets that setting for its own DELETE only and refuses to run once the anchor exists.
+  The writer has no DELETE right on `hub.audit` and may only read `hub.audit_anchor`; the setting itself can be set by
+  any session, so the remaining trust is in the owner role, which owns the tables and could switch their triggers off
+  as before this addendum.
+- **Reading during the run**: every single statement of a reader sees the chain before or after the removal.
+  The verification reads head, anchor, chain and checkpoint in one `REPEATABLE READ, READ ONLY` snapshot
+  (`agent_hub.audit.query.verify`), so it checks either the chain before the removal or the chain after it with its
+  anchor, never the gaps without the anchor; the export reads in one such snapshot as well.
+- **The anchor** (`hub.audit_anchor`, at most one row): the head of the chain when the rows went (its `seq` and hash;
+  that row stays), the number of kept rows up to it and the SHA-256 digest of their `seq` and hash in order, the number
+  and the first and last `seq` of the removed rows and the two cut-offs, signed with the hub key (text
+  `agent-audit-anchor-v1`, `agent_hub.audit.anchor`).
+- **Verification** (the full check of `agent-hub audit verify` and the restore check): from the anchor on
+  every hash and link is verified without a gap, starting at the anchor's hash, as before; any change fails.
+  Up to the anchor every kept row carries its recomputed hash, links to its predecessor where that row is kept, a gap
+  lies only in the removed range, and the kept rows are exactly those the anchor sealed (number, digest, the anchor's row
+  last; kept and removed rows make up every `seq` up to it).
+  That proves that no kept row changed or went missing since the anchor was signed; before the anchor the chain is
+  provable only up to the anchor, which the answer states (`proof` `from_anchor` with the `anchor`; a line on stderr of
+  the command) - neither a silent pass nor a failure.
+  An anchor whose signature does not verify under the hub key fails the verification.
+  A checkpoint whose row was removed verifies by its signature alone.
+- **The stored verification** (`GET /v1/orgs/{org}/audit/verify`, the job `audit.verify` of ADR-1191,
+  `agent_hub.audit.verification`): both cursors of the job start at the anchor's `seq` and hash, so the job verifies the
+  chain from the anchor on without a gap and never reaches a removed row; the rows up to the anchor are checked only by
+  the full check above.
+  A cursor that stood before the anchor when the removal committed starts again at it in the job's next step, with a
+  finding at or before the anchor cleared; the removal holds the job's lock `VERIFY_LOCK` for its whole transaction, so
+  no step runs while rows go.
+  The answer reads the anchor in the same snapshot as the stored state and names it (`proof` `from_anchor`, `anchor`);
+  `ok` needs its signature under the hub key, an anchor that does not verify makes `state` `broken`, and a newest
+  checkpoint whose row was removed holds by its signature alone.
+- The space returns to the file system with `agent-hub storage-reclaim --table audit`; runbook
+  [hub-storage](../runbooks/hub-storage.md) section 9 is the operator's step.
+- No audit row records the run: the anchor itself is the signed record of it (like the other cleanups of ADR-111, which
+  write none either).
 
 ## Measurements
 The same E2E scenarios before and after this decision (decisions `KOR-40.md`, section Measurements): the rows of
@@ -178,3 +264,5 @@ the chain per action, taken from the hub database of each run.
   `rotate_begin`.
   An old web or agent tool reads them as unknown actions (the audit list shows the action name).
 - The rollout order is hub first; runners and the web need no change for the audit.
+- Since the addendum of 2026-12-15 (§6) the chain of a hub that ran `agent-hub audit prune-reads --apply` is proven
+  without a gap from its signed anchor on and before it only up to the anchor.

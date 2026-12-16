@@ -17,7 +17,7 @@ from psycopg import sql
 
 from agent_hub.storage.history import ARCHIVED, HISTORY
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.test_schema import APPEND_ONLY, KEEP_TABLES
+from tests.platform.hub.test_schema import APPEND_ONLY, KEEP_TABLES, OWNER_WRITTEN
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 HASH = "a" * 64
@@ -68,6 +68,32 @@ def _row(table: str) -> dict[str, Any]:
             "origin_device_id": None,
             "origin_seq": None,
             "received_at": NOW,
+        },
+        # the placeholder of a removed event content (migration 20261215135002_event_contents_cleanup)
+        "event_removed": {
+            "scope_id": new(),
+            "scope_seq": 1,
+            "id": new(),
+            "org_id": new(),
+            "wg_id": None,
+            "task_id": None,
+            "session_id": None,
+            "author_id": new(),
+            "kind": "session.tool",
+            "ts": NOW,
+            "size": 9000,
+            "received_at": NOW,
+            "reason": "cleanup-2026-12",
+            "removed_at": NOW,
+        },
+        # a start of the prompt routing (migration 20261215234412_prompt_route_start)
+        "prompt_route_start": {
+            "session_id": new(),
+            "task_id": new(),
+            "created_at": NOW,
+            "seq_mark": 0,
+            "sessions_before": 1,
+            "recorded_at": NOW,
         },
         "task_transition": {
             "task_id": new(),
@@ -120,6 +146,21 @@ def _row(table: str) -> dict[str, Any]:
             "hub_key_id": "hub-test",
             "seq": 1,
             "hash": HASH,
+            "published_at": NOW,
+            "signature": bytes(64),
+        },
+        # the signed anchor of the audit (ADR-063 addendum of 2026-12-15)
+        "audit_anchor": {
+            "seq": 3,
+            "hash": HASH,
+            "kept": 2,
+            "kept_digest": HASH,
+            "removed": 1,
+            "removed_first": 1,
+            "removed_last": 1,
+            "session_reads_before": NOW,
+            "device_reads_before": NOW,
+            "hub_key_id": "hub-test",
             "published_at": NOW,
             "signature": bytes(64),
         },
@@ -374,6 +415,12 @@ def _changes(table: str) -> list[sql.Composed]:
     ]
 
 
+ROW_GUARDS = {"audit": "refuse_audit_change"}
+"""The append-only tables whose row trigger runs a guard of their own instead of `hub.refuse_change()`: `hub.audit`
+(migration 20261215135608_audit_anchor, ADR-063 section 6). Every other append-only table, and every TRUNCATE trigger,
+keeps `hub.refuse_change()`."""
+
+
 def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg.Connection[Any]) -> None:
     rows = owner.execute(
         "SELECT c.relname, t.tgname, t.tgenabled, t.tgtype, p.proname FROM pg_trigger t"
@@ -383,7 +430,7 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected = []
     for table in sorted(APPEND_ONLY):
         # tgtype bits: 1 row, 2 before, 8 delete, 16 update, 32 truncate.
-        expected.append((table, f"{table}_no_change", "A", 1 | 2 | 8 | 16, "refuse_change"))
+        expected.append((table, f"{table}_no_change", "A", 1 | 2 | 8 | 16, ROW_GUARDS.get(table, "refuse_change")))
         expected.append((table, f"{table}_no_truncate", "A", 2 | 32, "refuse_change"))
     # the other triggers: the guard of the kept presence rows before every update and delete, also against the
     # previous hub code (migration 0095_device_presence_kept);
@@ -453,6 +500,12 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("core_pull", "core_pull_claimed", "O", 1 | 2 | 4, "core_pull_claimed"))
     expected.append(("core_pull_task", "core_pull_task_claims", "O", 1 | 4, "core_pull_claimed"))
     expected.append(("task", "task_core_pull_claims", "O", 1 | 16, "core_pull_claimed"))
+    # and the time of the newest change of a core pull request: set before an insert or update of the pull request, and
+    # after an insert or update of one of its check runs or review comments (ADR-1316 P5, migration
+    # 20261215213012_core_pull_facts; 4 = insert, 16 = update)
+    expected.append(("core_pull", "core_pull_changed", "O", 1 | 2 | 4 | 16, "core_pull_changed"))
+    expected.append(("core_check", "core_check_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
+    expected.append(("core_review", "core_review_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
     assert sorted(rows) == sorted(expected)
 
 
@@ -467,8 +520,16 @@ def test_owner_cannot_change_append_only_rows(owner: psycopg.Connection[Any], ta
 
 
 @pytest.mark.parametrize("table", APPEND_ONLY)
-def test_writer_inserts_but_cannot_change_append_only_rows(writer: psycopg.Connection[Any], table: str) -> None:
-    _insert(writer, table)
+def test_writer_inserts_but_cannot_change_append_only_rows(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], table: str
+) -> None:
+    if table in OWNER_WRITTEN:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            _insert(writer, table)
+        writer.rollback()
+        _insert(owner, table)
+    else:
+        _insert(writer, table)
     for statement in _changes(table):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             writer.execute(statement)

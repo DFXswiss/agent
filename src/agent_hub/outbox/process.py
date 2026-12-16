@@ -29,7 +29,10 @@
 
 `acked_through` is the stream position after the push. The returned `Outcome` holds the response, the effects to
 send after the commit (`Outcome.flush`) and the writes the items left for after it (`Outcome.follow`: a transaction
-of its own each, because this one holds the lock of the audit chain from rule 2 on). Server-side failures (`5xx`
+of its own each, because this one may hold the lock of the audit chain from rule 2 on). Rule 2 takes that lock only
+for an event that gets its own `event.append` row (not for the kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`),
+so a handler that locks rows which a holder of the audit lock may wait for takes the audit lock itself first
+(`agent_hub.outbox.handlers_operation`). Server-side failures (`5xx`
 refusals, lost database connections) fail the whole push; the runner retries it.
 """
 
@@ -338,12 +341,11 @@ def process(
     *,
     now: datetime,
     root_key: bytes,
-    capacity_move: bool = False,
     online_seconds: int = 30,
     read_log: ReadLog | None = None,
 ) -> Outcome:
-    """Apply one push in the caller's transaction (module docstring); `capacity_move` and `online_seconds` reach the
-    handlers through the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
+    """Apply one push in the caller's transaction (module docstring); `online_seconds` reaches the handlers through
+    the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
     `agent_hub.outbox.handlers_audit`)."""
     last = _position(connection, device)
     planned = plan(connection, device, items, last)
@@ -352,7 +354,6 @@ def process(
         device=device,
         now=now,
         root_key=root_key,
-        capacity_move=capacity_move,
         online_seconds=online_seconds,
         read_log=read_log,
     )

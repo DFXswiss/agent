@@ -7,7 +7,7 @@ and `credentials/login.ts`). The hub relays opaque envelopes only; everything is
 - Which device a request goes to without `--device` the hub decides (`GET /v1/me/devices?purpose=...`, its
   `preferred` device; 03-api.md section 4.1, E-58), the same choice the web shows: `request` for any request
   (`choose_device`, preferring the default workgroup), `github_sign_in`/`github_oauth_app` for a connection,
-  `subscription_*` for a subscription's login and `pull_status` for pull-request states. The tool keeps only its own
+  `subscription_*` for a subscription's login. The tool keeps only its own
   check of the device's keys against the verified logs: a preferred device they do not confirm is not used
   (`no_device`).
 - Without a device (a fresh private org) the tool assigns one to the default workgroup first, as the web does: a
@@ -23,8 +23,7 @@ and `credentials/login.ts`). The hub relays opaque envelopes only; everything is
   hub, is checked the same way (`seq` = its `frame`) and kept only when it verifies (`picture`).
 - The tool waits (polling) up to `--wait` seconds for the next step a person would act on, then returns; a later call
   with `--request` continues. A device code or authorization link is opened in the user's browser.
-- `github.pull_status` (KOR-48, ADR-084 section 2) reads the fresh state of pull requests; its answer is checked by
-  `pullstate.valid_response`, its failures add `github_not_connected` and `forbidden` (`pulls` sends it).
+- No device reads the state of a pull request: the hub keeps it (ADR-1137, ADR-1316; `agent_platform.pullstate`).
 """
 
 from __future__ import annotations
@@ -44,7 +43,6 @@ from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.orgs import device_assign, now_text
 from agent_platform.pairing import open_browser
-from agent_platform.pullstate import valid_response
 from agent_platform.reader import excluded
 from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -82,10 +80,13 @@ REQUEST = "request"
 """The purpose of `GET /v1/me/devices` for any device request (03-api.md section 4.1)."""
 GITHUB_SIGN_IN = "github_sign_in"
 GITHUB_OAUTH_APP = "github_oauth_app"
-PULL_STATUS = "pull_status"
 SUBSCRIPTION_LOGIN = "subscription_login"
 """The purpose of `GET /v1/me/devices` for a Claude login: a device that announced `subscriptions` and not
 `LOGIN_CLI_MISSING` (`agent_hub.requests.purposes`)."""
+PROGRAM_LOGIN_PURPOSE = "program_login"
+"""The purpose of `GET /v1/me/devices` for the second agent program's login (`program.login`): a device that announced
+`login.program` - its runner handles the kind and the program's login command is there
+(`agent_hub.requests.purposes`)."""
 LOGIN_CLI_MISSING = "login.cli_missing"
 """The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`)."""
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
@@ -210,6 +211,24 @@ def _login(body: dict[str, Any]) -> bool:
     return step == "done" and _keys(body, {"step"}, frozenset({"email"})) and email_valid
 
 
+PROGRAM_LOGIN = "program.login"
+"""The second agent program's subscription login (the owner decision of 2026-12-14), routed like `claude.login`."""
+PROGRAM_URL_RE = re.compile(r"https://[!-~]{1,2040}")
+PROGRAM_CODE_RE = re.compile(r"[A-Za-z0-9-]{4,32}")
+
+
+def _program_login(body: dict[str, Any]) -> bool:
+    """`contracts/requests/program.login.response.json`: `authorize` with the address and, where the program shows
+    one, the code to confirm there; `done` without a token (`failed` is checked for every kind)."""
+    if body.get("step") == "authorize":
+        return (
+            _keys(body, {"step", "url"}, frozenset({"user_code"}))
+            and _match(body.get("url"), PROGRAM_URL_RE)
+            and ("user_code" not in body or _match(body["user_code"], PROGRAM_CODE_RE, 32))
+        )
+    return body.get("step") == "done" and set(body) == {"step"}
+
+
 def _check(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and _keys(body, {"step", "valid"}) and isinstance(body.get("valid"), bool)
 
@@ -305,10 +324,10 @@ def _telegram_link(body: dict[str, Any]) -> bool:
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "github.connect": _github,
     "claude.login": _login,
+    PROGRAM_LOGIN: _program_login,
     "credential.check": _check,
     "mailbox.check": _check,
     "model.check": _check,  # ADR-1027: on the central executor only (`agent_platform.modelcreds`)
-    "github.pull_status": valid_response,
     "vnc.open": _vnc,
     "mac.restore": _mac_restore,
     PROFILE_KIND: _profile,
@@ -431,14 +450,15 @@ def serving_reason(
     """Why no device serves `purpose`: `device_not_assigned` (no device at all, or the verified logs do not confirm
     the chosen one), `device_offline` (a device can serve it but none is online: the web's "no device"),
     `login_cli_missing` (the named device, or without a name one of the devices, announced that its login program is
-    missing, `LOGIN_CLI_MISSING`: install it there as runner-installation.md §1 says) or `device_outdated` (no device
-    can serve it, or the named one cannot)."""
+    missing, `LOGIN_CLI_MISSING`: install it there as runner-installation.md §1 says; that announcement concerns the
+    first program's login only, never `PROGRAM_LOGIN_PURPOSE`) or `device_outdated` (no device can serve it, or the
+    named one cannot)."""
     if serves or not rows:
         return "device_not_assigned"
     if device is None and any(purpose in row["can"] for row in rows):
         return "device_offline"
     named = [row for row in rows if device is None or str(row.get("device_id")) == chosen]
-    if any(LOGIN_CLI_MISSING in _features(row) for row in named):
+    if purpose != PROGRAM_LOGIN_PURPOSE and any(LOGIN_CLI_MISSING in _features(row) for row in named):
         return "login_cli_missing"
     return "device_outdated"
 

@@ -32,8 +32,9 @@ only merged the base counts for Ready only, never for a merge: such a head needs
 
 - `review1`: `ok` (a valid first run covers the head), `stale` (the newest declaration names an older head with code
   changes after it, or a head that is not this pull request), else `missing`.
-- `review2`: `clean` (defects 0 and, where the base names a model, that model number on every pass lane), `defects`
-  (any defect, also one that does not block the merge), `model` (a clean second run of another model), `stale` (also
+- `review2`: `clean` (the integer defects 0, a block that names exactly the head and, where the base names a model,
+  that model number on every pass lane), `defects` (any defect, also one that does not block the merge), `model` (a
+  clean second run of another model), `stale` (a clean second run of an older head the guard lets cover the head, also
   when no second run counts at the head and the author's second runs name another head only, `_second_run_heads`: an
   older head before a merge of the base, refused `review_head_mismatch`), else `missing`.
   An `n_a` second run of a Markdown-only pull request has no pass lane, and the guard counts an `n_a` lane only without
@@ -140,12 +141,13 @@ def model_named(payload: Mapping[str, Any], model: str) -> bool:
     return bool(passes) and all(lane.get("model_number") == model for lane in passes)
 
 
-def review2_of(status: str, second: Mapping[str, Any] | None, model: str | None) -> str:
-    """`review2` of the guard's choice of the newest second run (module docstring; no waiver, "No waiver")."""
+def review2_of(status: str, second: Mapping[str, Any] | None, model: str | None, *, head: str) -> str:
+    """`review2` of the guard's choice of the newest second run for a merge of `head` (module docstring; no waiver, "No
+    waiver"; "Exactly the merged head")."""
     from agent_cli.a38_review import is_stale_review_reason  # noqa: PLC0415
 
     if status == "clear" and second is not None:
-        return _counted(second, model)
+        return _counted(second, model, head)
     if status == "absent":
         return MISSING
     if status == ANCESTRY_UNAVAILABLE:
@@ -155,8 +157,12 @@ def review2_of(status: str, second: Mapping[str, Any] | None, model: str | None)
     return DEFECTS if status == "blocking" else MISSING
 
 
-def _counted(second: Mapping[str, Any], model: str | None) -> str:
-    """`review2` of a second run the guard counts as clear (no blocking defect): its defects and its model."""
+def _counted(second: Mapping[str, Any], model: str | None, head: str) -> str:
+    """`review2` of a second run the guard counts as clear (no blocking defect) for a merge of `head`: its model, its
+    defects and its head - the one rule of `github.merge` and auto-merge (`automerge.review2_of`). Defects that are no
+    integer are no result (`MISSING`: `false == 0` and `0.0 == 0` in Python); any other count than the integer 0 is
+    `DEFECTS`, whichever head the run names; the integer 0 is `CLEAN` only when the block names exactly `head` (without
+    case) - a run of an older head the guard lets cover it is `STALE`, a block without a head `MISSING`."""
     from agent_cli.a38_review import ReviewError, parse_review_block  # noqa: PLC0415
 
     try:
@@ -165,7 +171,14 @@ def _counted(second: Mapping[str, Any], model: str | None) -> str:
         return MISSING
     if model is not None and not model_named(payload, model):
         return MODEL
-    return CLEAN if payload.get("defects") == 0 else DEFECTS
+    defects, named = payload.get("defects"), payload.get("head")
+    if isinstance(defects, bool | float):
+        return MISSING
+    if defects != 0:
+        return DEFECTS
+    if not isinstance(named, str):
+        return MISSING
+    return CLEAN if named.lower() == head.lower() else STALE
 
 
 def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None = None) -> Reviews:
@@ -199,7 +212,7 @@ def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None 
         }
         first, reasons = a38_review.select_review_comment(comments, **args)
         status, second = a38_review._second_run_selection(comments, **args)
-        review2 = review2_of(status, second, model)
+        review2 = review2_of(status, second, model, head=head)
         named = a38_review._second_run_heads(comments, author_id=snap.author_id, guard_user_id=NO_GUARD)
         if status == "absent" and any(found != head for found in named):
             review2 = STALE  # a second run names another head only (module docstring, "Exactly the merged head")

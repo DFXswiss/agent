@@ -39,6 +39,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import compat
 from agent_hub.audit import period as audit_period
 from agent_hub.audit import query as audit_query
 from agent_hub.audit.period import query_time
@@ -128,6 +129,17 @@ def _workgroup(connection: Connection, view: DeviceView, wg: UUID) -> UUID:
     if row is None or not view.reads_wg(wg):
         raise HubError("not_found")
     return UUID(str(row[0]))
+
+
+def _workgroup_and_code(connection: Connection, view: DeviceView, wg: UUID) -> bool:
+    """`_workgroup`'s check in the same statement, extended by whether the reading device knows `runner_outdated`
+    (`agent_hub.compat.KNOWS_COLUMN`, a probe of `hub.device`'s primary key): no statement is added (ADR-1191)."""
+    row = connection.execute(
+        f"SELECT org_id, {compat.KNOWS_COLUMN} FROM hub.wg WHERE id = %s", (*compat.knows_params(view.device_id), wg)
+    ).fetchone()
+    if row is None or not view.reads_wg(wg):
+        raise HubError("not_found")
+    return bool(row[1])
 
 
 def _figures(values: tuple[Any, ...]) -> dict[str, int]:
@@ -282,7 +294,8 @@ def operations(
 ) -> dict[str, Any]:
     """The operations of every task of the workgroup (module docstring); `grouped`: the counts per type, state and
     error code instead."""
-    _workgroup(connection, view, wg)
+    # `runner_outdated` in the form the reading device knows (`agent_hub.compat`), read with the workgroup's check
+    knows = _workgroup_and_code(connection, view, wg)
     clauses = ["wg_id = %s", "created_at >= %s", "created_at < %s"]
     params = list[Any]([wg, when.since, when.until])
     for column, value in (("type", op_type), ("state", state)):
@@ -290,7 +303,8 @@ def operations(
             clauses.append(f"{column} = %s")
             params.append(value)
     if grouped:
-        return _groups(connection, "hub.operation", ("type", "state", "error_code"), clauses, params)
+        found_groups = _groups(connection, "hub.operation", ("type", "state", "error_code"), clauses, params)
+        return {**found_groups, "groups": device_groups(found_groups["groups"], knows=knows)}
     if before is not None:
         at, op_id = decode_cursor(before)
         clauses.append("(created_at, id) < (%s, %s)")
@@ -307,7 +321,7 @@ def operations(
             "session_id": str(item[2]),
             "type": item[3],
             "state": item[4],
-            "error_code": item[5],
+            "error_code": compat.device_code(item[5], knows=knows, op_type=item[3]),
             "created_at": format_time(item[6]),
             "finished_at": None if item[7] is None else format_time(item[7]),
         }
@@ -315,6 +329,21 @@ def operations(
     ]
     last = found[limit - 1] if len(found) > limit else None
     return {"operations": rows, "next_before": None if last is None else encode_cursor(last[6], last[0])}
+
+
+def device_groups(groups: list[dict[str, Any]], *, knows: bool) -> list[dict[str, Any]]:
+    """The groups of `operations` with `runner_outdated` in the form the device knows (`compat.device_code`): a group
+    whose translated key equals another one's is merged into it with the sum of both counts, so a device that does not
+    know the code reads each (type, state, error code) once; the order of the largest count first (ties by the
+    values) holds again."""
+    merged: dict[tuple[Any, Any, Any], int] = {}
+    for group in groups:
+        code = compat.device_code(group["error_code"], knows=knows, op_type=group["type"])
+        key = (group["type"], group["state"], code)
+        merged[key] = merged.get(key, 0) + int(group["count"])
+    # as the statement orders them: count descending, then the values ascending with null last
+    ordered = sorted(merged.items(), key=lambda item: (-item[1], *((v is None, str(v)) for v in item[0])))
+    return [{"type": key[0], "state": key[1], "error_code": key[2], "count": count} for key, count in ordered]
 
 
 def _groups(

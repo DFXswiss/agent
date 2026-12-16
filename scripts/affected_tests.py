@@ -56,6 +56,7 @@ import ast
 import functools
 import importlib.util
 import math
+import re
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
@@ -111,6 +112,27 @@ finished, 0.87 to 0.91 s per worker-second, and thirty-three ran out of their 9 
 tests (465 s for 96 %: about 1.0 s per worker-second), after 87 to 144 s of setup. 360 take at most 360 s at that rate,
 504 s with the longest setup seen, 7 % below the 9 minutes; on the 8 December fit (112 s + 0.313 s per worker-second)
 they take about 225 s."""
+TIMING_SECONDS = 180.0
+"""The measured seconds of `tests/platform/timing_seconds.json` one part of the job `timing` of `platform-runner.yml`
+may hold: its tests marked `timing`, one at a time (`-n 0`), under `coverage run` with their calls untraced. The table
+holds the seconds of a serial run on a 4-CPU machine times 1.9, the ratio of the runner's seconds to that machine's in
+the parts of run 49736944530 that named theirs (develop f2d1c1e4: 2136 s in 43 files, the longest file 159 s). A part
+of 180 seconds plus the longest setup seen for the same steps (144 s) stays below 6 minutes (`TIMING_PART_MINUTES`),
+three minutes short of the job's limit of 9: today's table takes thirteen parts of 165 to 167 s. In run 49664884862
+three parts dealt by the shard table (seconds of whole files, not of their timing tests) each collected a third of the
+suite and two ran out of their 9 minutes before their last test; in run 49736944530 two of seven parts dealt by a table
+measured without that ratio, and lacking ten new files, ran out of theirs."""
+TIMING_PART_MINUTES = 6
+"""The minutes one part of the job `timing` may take with its setup (`TIMING_SECONDS`), of the job's 9."""
+TIMING_SETUP_SECONDS = 144
+"""The longest setup seen for the steps of a part (a shard of `platform-runner.yml`, 87 to 144 s)."""
+TIMING_TABLE = "timing_seconds.json"
+"""The table of measured seconds of the tests marked `timing` per test file (`tests/platform/`, the format of
+`shard_seconds.json`, renewed from the summaries of the job `timing`)."""
+TIMING_MARK = re.compile(r"^[ \t]*@?pytest\.mark\.timing\b|^pytestmark\b.*\btiming\b", re.MULTILINE)
+"""A test file with a test marked `timing`: a line that starts with the decorator `@pytest.mark.timing`, with the mark
+as an item of a `pytestmark` list, or is a one-line `pytestmark` that names it (a mention inside a string or a comment
+is none)."""
 MAX_SHARDS = 128
 """The most shards a run gets, also the whole suite (`.github/workflows/platform-runner.yml`, a manual run): half of
 the 256 jobs GitHub allows in one matrix, and about seven rounds of the organization's 20 concurrent GitHub jobs; the
@@ -501,33 +523,34 @@ def _measured(name: str, seconds: dict[str, float]) -> float:
     return seconds.get(name, cast(float, SHARD_PLUGIN.DEFAULT_SECONDS))
 
 
-def oversized(files: list[str], seconds: dict[str, float]) -> list[str]:
-    """The test files that alone hold more than `SHARD_SECONDS`: no shard count splits a file, so each runs in a shard
-    of its own (`fits`). `SHARD_SECONDS` keeps about 7 % to the 9 minutes on the slowest runner seen and far more on a
-    typical one, so a file a little above it still passes alone; a file far above it runs out of time in its own
-    shard, whose job summary names its seconds. `ci_plan.py` names every such file in the log of `plan`: split it."""
-    return sorted(name for name in set(files) if _measured(name, seconds) > SHARD_SECONDS)
+def oversized(files: list[str], seconds: dict[str, float], limit: float = SHARD_SECONDS) -> list[str]:
+    """The test files that alone hold more than `limit` (`SHARD_SECONDS`; `TIMING_SECONDS` for the parts of the tests
+    marked `timing`): no shard count splits a file, so each runs in a shard of its own (`fits`). `SHARD_SECONDS` keeps
+    about 7 % to the 9 minutes on the slowest runner seen and far more on a typical one, so a file a little above it
+    still passes alone; a file far above it runs out of time in its own shard, whose job summary names its seconds.
+    `ci_plan.py` names every such file in the log of `plan`: split it."""
+    return sorted(name for name in set(files) if _measured(name, seconds) > limit)
 
 
-def fits(files: list[str], count: int, seconds: dict[str, float]) -> bool:
-    """Whether `pytest_shard.assign` among `count` shards keeps every shard within `SHARD_SECONDS`, a shard that holds
-    one file above it alone excepted (`oversized`)."""
+def fits(files: list[str], count: int, seconds: dict[str, float], limit: float = SHARD_SECONDS) -> bool:
+    """Whether `pytest_shard.assign` among `count` shards keeps every shard within `limit` (`SHARD_SECONDS`), a shard
+    that holds one file above it alone excepted (`oversized`)."""
     loads = [0.0] * count
     held = [0] * count
     for name, shard in SHARD_PLUGIN.assign(files, count, seconds).items():
         loads[shard - 1] += _measured(name, seconds)
         held[shard - 1] += 1
-    return all(load <= SHARD_SECONDS or files_held == 1 for load, files_held in zip(loads, held, strict=True))
+    return all(load <= limit or files_held == 1 for load, files_held in zip(loads, held, strict=True))
 
 
-def shard_count(files: list[str], seconds: dict[str, float]) -> int:
-    """The fewest shards, at most `MAX_SHARDS`, that `fits` (a file the table lacks counts the plugin's default);
-    `MAX_SHARDS` when none up to it does, which `budget_notes` names. It starts at the bound no count below can meet:
-    one shard per oversized file and the seconds of the other files over `SHARD_SECONDS`."""
-    alone = oversized(files, seconds)
+def shard_count(files: list[str], seconds: dict[str, float], limit: float = SHARD_SECONDS) -> int:
+    """The fewest shards, at most `MAX_SHARDS`, that `fits` within `limit` (`SHARD_SECONDS`; a file the table lacks
+    counts the plugin's default); `MAX_SHARDS` when none up to it does, which `budget_notes` names. It starts at the
+    bound no count below can meet: one shard per oversized file and the seconds of the other files over `limit`."""
+    alone = oversized(files, seconds, limit)
     rest = sum(_measured(name, seconds) for name in set(files) - set(alone))
-    for count in range(max(1, min(MAX_SHARDS, len(alone) + math.ceil(rest / SHARD_SECONDS))), MAX_SHARDS + 1):
-        if fits(files, count, seconds):
+    for count in range(max(1, min(MAX_SHARDS, len(alone) + math.ceil(rest / limit))), MAX_SHARDS + 1):
+        if fits(files, count, seconds, limit):
             return count
     return MAX_SHARDS
 
@@ -561,6 +584,36 @@ def whole_suite_shards(root: Path = REPO_ROOT) -> int:
     narrow): `shard_count` of every test file of `tests/platform` in the committed table of `root`, computed on every
     run, so it grows with the suite (`MAX_SHARDS`)."""
     return shard_count(_test_files(root, [TESTS]), _seconds(root))
+
+
+def timing_files(root: Path, targets: list[str]) -> list[str]:
+    """The test files of `targets` that hold a test marked `timing` (`TIMING_MARK`), as pytest names them under
+    `tests/platform/pytest.ini`: the only files a part of the job `timing` collects, so no part imports the rest of the
+    suite to deselect it."""
+    found = []
+    for name in _test_files(root, targets):
+        text = (root / TESTS / name).read_text(encoding="utf-8", errors="replace")
+        if TIMING_MARK.search(text):
+            found.append(name)
+    return sorted(set(found))
+
+
+def timing_parts(root: Path, targets: list[str]) -> list[list[str]]:
+    """The parts of the job `timing` for `targets`: the files of `timing_files` dealt out by their measured seconds in
+    `TIMING_TABLE` as the shards deal theirs (`pytest_shard.assign`), in the fewest parts that keep each within
+    `TIMING_SECONDS` (`shard_count`; a file the table lacks counts the shard plugin's default), each part's files as
+    paths below the repository root; none without such a file."""
+    files = timing_files(root, targets)
+    if not files:
+        return []
+    table = root / TESTS / TIMING_TABLE
+    seconds = cast(dict[str, float], SHARD_PLUGIN.load_seconds(table)) if table.is_file() else {}
+    count = shard_count(files, seconds, TIMING_SECONDS)
+    dealt = SHARD_PLUGIN.assign(files, count, seconds)
+    parts = [
+        sorted(f"{TESTS}/{name}" for name, part in dealt.items() if part == index) for index in range(1, count + 1)
+    ]
+    return [part for part in parts if part]
 
 
 def _cover(paths: list[str], root: Path) -> list[str]:

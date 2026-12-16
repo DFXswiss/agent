@@ -21,7 +21,7 @@ from agent_hub.http import limits
 from agent_hub.pulls import read
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY
+from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY, job_summary
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 CHANGES, IGNORED = 10, 10
@@ -87,12 +87,15 @@ def call(desk: Desk, path: str, params: dict[str, str], contract: bool = False) 
     return dict(response.json())
 
 
-def p95(desk: Desk, path: str, params: dict[str, str]) -> float:
+def p95(desk: Desk, path: str, params: dict[str, str], kept: list[float] | None = None) -> float:
+    """The 95th percentile in seconds of `CALLS` requests; with `kept` the time of each request added to it."""
     durations = []
     for _ in range(CALLS):
         started = time.perf_counter()
         call(desk, path, params)
         durations.append(time.perf_counter() - started)
+    if kept is not None:
+        kept.extend(durations)
     return statistics.quantiles(durations, n=100)[94]
 
 
@@ -131,6 +134,11 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
     assert (len(ignored["changes"]), ignored["more"]) == (read.CHANGES_MAX, True)
     assert call(desk, *routes[LATE], contract=True)["changes"] == []
     assert len(call(desk, *ROUTES["ignores"], contract=True)["ignores"]) == REPOS * IGNORED
-    measured = {name: p95(desk, path, params) for name, (path, params) in routes.items()}
+    durations: dict[str, list[float]] = {name: [] for name in routes}
+    measured = {name: p95(desk, path, params, durations[name]) for name, (path, params) in routes.items()}
     print("p95 seconds:", {name: round(value, 4) for name, value in measured.items()})
+    # the measure of ADR-1191 section 2 is each request: its maximum per route, also in the job summary of the run
+    maxima = {name: round(max(values) * 1000, 1) for name, values in durations.items()}
+    print("per request, the maximum in ms:", maxima)
+    job_summary(f"`routes/test_pulls_read_timing.py` (hub routes), per request the maximum in ms: {maxima}")
     assert all(value < P95_SECONDS for value in measured.values()), measured

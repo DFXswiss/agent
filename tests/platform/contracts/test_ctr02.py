@@ -121,6 +121,15 @@ SPEC_GUEST = {
         "run_id task_id interpreter script salt last_ok_at state timeout_s",
         "outcome error_code started_at ended_at hits state note operations",
     ),
+    # an operation handed to a central executor (ADR-538 section 4b, guest change ADR-538-P4-transfer)
+    ("PUT", "/v1/sessions/{id}/handover/{operation_id}"): ("executor seq kem type", ""),
+    ("POST", "/v1/sessions/{id}/handover/{operation_id}/export"): ("kind dir paths object_format", "files bytes"),
+    ("POST", "/v1/sessions/{id}/handover/{operation_id}/params"): ("params", "item"),
+    ("POST", "/v1/sessions/{id}/handover/{operation_id}/result"): ("sealed", "state type result boot_key"),
+    ("POST", "/v1/sessions/{id}/handover/{operation_id}/transfer"): (
+        "dir replace changes",
+        "state files bytes type result boot_key",
+    ),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (
@@ -325,7 +334,7 @@ SPEC_TOOLS = {
     ),
     "get_subagent_result": (
         "session_id wait_seconds",
-        "session_id state final_text finished_at instruction_id wake",
+        "session_id state final_text finished_at instruction_id wake reason cause",
     ),
     # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
     # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md);

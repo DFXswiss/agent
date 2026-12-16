@@ -65,14 +65,18 @@ _ROW_WIDTH = ROW_WIDTH
 """The attention columns come first, so a wider task row (more task columns of other packages) cannot shift them."""
 
 
+READABLE = (
+    "SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+    " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
+    " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL"
+)
+"""The workgroups of an org (first parameter) a user (second) reads: the statement of `readable_workgroups`, for a
+statement that reads them together with other rows (`agent_hub.boards.ranks.anchor_gap`)."""
+
+
 def readable_workgroups(connection: Connection, org: UUID, user: UUID) -> list[UUID]:
     """The workgroups of the org the user reads (module docstring)."""
-    found = connection.execute(
-        "SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
-        " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
-        " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL ORDER BY a.wg_id",
-        (org, user),
-    ).fetchall()
+    found = connection.execute(READABLE + " ORDER BY a.wg_id", (org, user)).fetchall()
     return [row[0] for row in found]
 
 

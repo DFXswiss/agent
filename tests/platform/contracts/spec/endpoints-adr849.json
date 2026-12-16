@@ -1,0 +1,43 @@
+{
+  "description": "Endpoints of ADR-849 step 3: the approval passkeys of deploy approvals (03-api.md section 4.1b, ADR-849 section 5), each a route of the caller on their own keys.",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/approval-passkeys",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1b"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/approval-passkeys/register/begin",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1b"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/approval-passkeys/register/finish",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1b"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/me/approval-passkeys/{credential_id}",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1b"
+    }
+  ]
+}

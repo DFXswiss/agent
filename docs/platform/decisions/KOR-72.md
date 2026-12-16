@@ -40,8 +40,8 @@ the interpretation [A19](../KONZEPT.md#a-19), this note and an internal inventor
 7. **A38 joins through the existing comment formats.**
    The guard stays a GitHub workflow; the guard and the A38
    author commands stay as a separate package for authors outside the platform.
-   In the mode the merge stays human,
-   unless a person also switched on auto-merge (ADR-695): then the platform merges into an allowed base.
+   In the mode the merge stays human where the platform does not merge:
+   since the owner decision of 2026-12-14 (ADR-695, merge by default) the platform merges into an allowed base unless a person set the link `off`, the opt-out.
 8. **Notifications are content-free**, replies are links back to the task (amends ADR-020; §5 and ADR-083 hold).
 9. **The merge lane follows A2** (merge commits); a rebasing train is the owner decision D9.
 10. **The legacy hub is retired without data migration** (CUTOVER §§7, 9) with two added preconditions; the team

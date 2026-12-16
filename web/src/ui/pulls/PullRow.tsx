@@ -14,20 +14,23 @@
 //   write access to the workgroup) apart in it, in the danger tone.
 //
 // The second line: the task it is linked to (the workgroup's pages), its responsible person and its age (`Person.tsx`,
-// PR-AGE-RESPONSIBLE: "Older than 24 h" where the hub says so), the migration check in one sentence (HOT-54,
-// ADR-504: "Not mergeable" or the new migrations), the task's newest review verdict with its head (marked when the head
-// has moved on since), the auto-merge line as the hub decided it (ADR-695, `AutoMerge.tsx`), the one-line conflict
-// auto-fix state as the hub decided it (ADR-1088, `AutoFix.tsx`), and "Details".
+// PR-AGE-RESPONSIBLE: "Older than 24 h" where the hub says so), the hub's reader of the repository when it is not
+// `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App - the row is its last read,
+// REVIEW.md E-88), the migration check in one sentence (HOT-54, ADR-386:
+// the commit status `agent/migrations` of the head from the hub's row - "Not mergeable" while it fails, else passed or
+// running), the task's newest review verdict with its head (marked when the head has moved on since), the auto-merge
+// line as the hub decided it (ADR-695, `AutoMerge.tsx`), the one-line conflict auto-fix state as the hub decided it
+// (ADR-1088, `AutoFix.tsx`), and "Details".
 //
 // "Details" (C6, closed until asked for): which GitHub account opened it ("Opened by <login>": the task owner's own
-// account or a company account, ADR-113, ADR-636), the migration check in full (what to rename, the new migrations,
-// late IDs, other pull requests taking the same number or ID), the responsible person by hand and the auto-merge
-// settings for writers, a blocked conflict auto-fix's reason and step and its switch for writers, and "Who worked on
-// it" (ADR-650, `Involved`).
+// account or a company account, ADR-113, ADR-636), the responsible person by hand and the auto-merge settings for
+// writers, a blocked conflict auto-fix's reason and step and its switch for writers, and "Who worked on it" (ADR-650,
+// `Involved`).
 //
 // What asks for a step stays in sight below the lines: "Conflicts fixed, branch updated" with the merge commit, the
-// sentence for a fork, "Connect GitHub" right in the row for a read the device refused with `github_not_connected`
-// (E-05, then it reads again), and the feedback of an action.
+// sentence for a fork, "Connect GitHub" right in the row for a read refused with `github_not_connected` (E-05, then it
+// reads again), and the feedback of an action. A read the hub cannot answer says why in the hub's words (`useFailure`:
+// a repository it does not keep, no row yet, GitHub's refusal of its App; `hubState.HUB_CODES`).
 //
 // On the task page while its head is the task at a glance, a row of a pull request the head lists leaves out its state
 // word and its conflict state, whose one place is then the head (`GlanceListed`, 06-web.md sections 5.1e and 5.6);
@@ -41,8 +44,10 @@ import { fixConflicts } from '../../core/pulls/fix';
 import { linkErrorCode, refreshCounts, unlinkPull } from '../../core/pulls/links';
 import { checkPulls } from '../../core/pulls/status';
 import { type Verdict, verdictApplies } from '../../core/pulls/verdict';
-import type { MigrationCheck } from '../../core/pulls/checks';
-import { canFix, endedOf, isMigrationId, migrationNumber, type PullDisplay, stateOf } from '../../core/pulls/view';
+import { formatClock, localTimeZone } from '../../core/i18n';
+import type { HubReader, MigrationStatus } from '../../core/pulls/checks';
+import { HUB_CODES } from '../../core/pulls/hubState';
+import { canFix, endedOf, type PullDisplay, stateOf } from '../../core/pulls/view';
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import { type Action as RowAction, ActionGroup } from '../calm/ActionGroup';
@@ -54,6 +59,7 @@ import { GithubConnect } from '../settings/sections/github/Connect';
 import { useGlanceLists } from '../screens/task/glance/context';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { useNow } from '../countdown/useNow';
 import { AutoFixBlock } from './AutoFix';
 import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
@@ -104,89 +110,46 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
   );
 }
 
-/** The text of a finding: `name` and `duplicate` have their own in an ID series - with a suggested ID, or without one
- * (`free` null, which a numbered series never sends for them); every other code has one text. */
-const findingText = (code: string, free: number | null): string => {
-  if (code !== 'name' && code !== 'duplicate') return code;
-  if (free === null) return `${code}-id-bare`;
-  return isMigrationId(free) ? `${code}-id` : code;
-};
-
-/** Whether the migration check of a pull request says anything: blocked, or new migrations. */
-const shownCheck = (check: MigrationCheck | null): check is MigrationCheck =>
-  check !== null && (check.blocked || check.added.length > 0);
-
-const numbersOf = (check: MigrationCheck): string =>
-  check.added.map((item) => `${item.series} ${migrationNumber(item.version)}`).join(', ');
-
-/** The migration check in one sentence on the row's second line: "not mergeable", or its new migrations. */
-function MigrationSummary({ check }: { readonly check: MigrationCheck }) {
+/** The words of a failed read: a failure of the hub's state (`hubState.HUB_CODES`) in the hub's words
+ * (`pulls.hub.<code>`: what the hub can and cannot read), every other code as a request failure or from the error
+ * catalog (`useReason`). */
+function useFailure(): (code: string) => string {
   const { t } = useI18n();
-  return check.blocked ? (
-    <span data-testid="pulls.migrations.summary" data-blocked="yes">
+  const reason = useReason();
+  return (code) => (HUB_CODES.includes(code) ? t(`pulls.hub.${code}`) : reason(code));
+}
+
+/** The migration check in one sentence on the row's second line (module comment): the commit status
+ * `agent/migrations` of the head - "not mergeable" while it fails, else passed or running. */
+function MigrationSummary({ status }: { readonly status: MigrationStatus }) {
+  const { t } = useI18n();
+  return status === 'failed' ? (
+    <span data-testid="pulls.migrations.summary" data-status={status}>
       <StateLabel label={t('pulls.migrations.blocked')} tone="bad" code="blocked" testId="pulls.migrations.state" />
     </span>
   ) : (
-    <span data-testid="pulls.migrations.summary" data-blocked="no">
-      {t('pulls.migrations.ok', { numbers: numbersOf(check) })}
+    <span data-testid="pulls.migrations.summary" data-status={status}>
+      {t(`pulls.migrations.${status}`)}
     </span>
   );
 }
 
-/** The migration check in full (HOT-54, ADR-504 section 6), in the row's details: "not mergeable" with the findings,
- * or its new migrations (a late one with the ID it applies after on existing databases), and the other pull requests
- * that take one of its numbers or IDs. A finding with a suggested ID and an overlap on an ID have their own texts. */
-function MigrationLines({ check }: { readonly check: MigrationCheck }) {
-  const { t } = useI18n();
-  const late = check.added.flatMap(({ series, version, late: after }) =>
-    after === undefined ? [] : [{ series, version, after }],
-  );
+/** The hub's reader of the repository when it is not `ok`, in one sentence on the row's second line (module comment):
+ * `throttled` with the time GitHub's budget returns, `not_configured`; the row is the hub's last read. */
+function ReaderLine({ reader }: { readonly reader: HubReader }) {
+  const { t, locale } = useI18n();
+  // read once: it only decides whether the time needs its date
+  const now = useNow(false);
+  const at = reader.state === 'throttled' && reader.reset_at !== null ? Date.parse(reader.reset_at) : Number.NaN;
+  const words = Number.isNaN(at)
+    ? t(`pulls.reader.${reader.state}`)
+    : t('pulls.reader.throttled_until', {
+        time: formatClock(at, { locale, timeZone: localTimeZone(), now }),
+      });
   return (
-    <div
-      className="flex flex-col gap-1 text-sm"
-      data-testid="pulls.migrations"
-      data-blocked={check.blocked ? 'yes' : 'no'}
-    >
-      <span className={check.blocked ? 'font-medium text-red-800' : 'text-gray-700'}>
-        {check.blocked ? t('pulls.migrations.blocked') : t('pulls.migrations.ok', { numbers: numbersOf(check) })}
-      </span>
-      {!check.blocked &&
-        late.map((item) => (
-          <p key={`late/${item.series}/${item.version}`} className="text-gray-700" data-testid="pulls.migrations.late">
-            {t('pulls.migrations.late', {
-              series: item.series,
-              version: migrationNumber(item.version),
-              after: migrationNumber(item.after),
-            })}
-          </p>
-        ))}
-      {check.findings.map((item) => (
-        <p
-          key={`${item.series}/${item.code}/${item.file}`}
-          className="break-words text-red-800"
-          data-testid="pulls.migrations.finding"
-        >
-          {t(`pulls.migrations.finding.${findingText(item.code, item.free)}`, {
-            series: item.series,
-            file: item.file,
-            free: item.free === null ? '' : migrationNumber(item.free),
-          })}
-        </p>
-      ))}
-      {check.overlaps.map((item) => (
-        <p
-          key={`${item.number}/${item.series}/${item.version}`}
-          className="text-yellow-800"
-          data-testid="pulls.migrations.overlap"
-        >
-          {t(isMigrationId(item.version) ? 'pulls.migrations.overlap-id' : 'pulls.migrations.overlap', {
-            number: String(item.number),
-            series: item.series,
-            version: migrationNumber(item.version),
-          })}
-        </p>
-      ))}
-    </div>
+    <span data-testid="pulls.reader" data-reader={reader.state}>
+      {words}
+    </span>
   );
 }
 
@@ -215,7 +178,7 @@ function VerdictLine({ verdict, applies }: { readonly verdict: Verdict; readonly
 /** The state in words with its tone (module comment); `data-at` is the hub's time of an outcome. */
 function StateWord({ display, hideOpen }: { readonly display: PullDisplay; readonly hideOpen: boolean }) {
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useFailure();
   const state = stateOf(display);
   return (
     <span
@@ -322,7 +285,7 @@ export function PullRow({
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
-  const reason = useReason();
+  const reason = useFailure();
   const { pull, wg, taskId: task } = link;
   const { display, fixed, verdict, head } = usePull({ org, wg, task }, pull, endedOf(link), link.watch ?? null);
   const [action, setAction] = useState<Action>({ kind: 'idle' });
@@ -393,7 +356,7 @@ export function PullRow({
       data-state={state}
       data-conflict={conflict ?? ''}
       data-glance={glanced ? 'yes' : 'no'}
-      data-source={display.kind === 'kept' ? 'platform' : display.kind === 'found' ? 'device' : ''}
+      data-source={display.kind === 'kept' ? 'platform' : display.kind === 'found' ? 'hub' : ''}
     >
       {/* the pull request and its title, then its state and what belongs to it; the actions at the right of both
           lines (on a phone a row with "Fix conflicts" takes them onto a line of their own) */}
@@ -435,11 +398,6 @@ export function PullRow({
               {t('pulls.state.failed', { reason: reason(display.failed) })}
             </span>
           )}
-          {display.kind === 'missing' && (
-            <span data-testid="pulls.missing" data-code={display.code}>
-              {t(`pulls.missing.${display.code}`)}
-            </span>
-          )}
           {pull === null && (
             <span data-testid="pulls.unavailable" data-code={link.code!}>
               {t(link.code === 'legacy' ? 'pulls.unavailable.legacy' : 'pulls.unavailable.body')}
@@ -448,7 +406,8 @@ export function PullRow({
           {showTask && <TaskLink org={org} task={task} />}
           <PersonLine org={org} link={link} />
           <AgeLine link={link} />
-          {shownCheck(migrations) && <MigrationSummary check={migrations} />}
+          {display.kind === 'found' && display.reader !== null && <ReaderLine reader={display.reader} />}
+          {migrations !== null && <MigrationSummary status={migrations} />}
           {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
           <AutoMergeBlock link={link} writer={writer} part="line" />
           <AutoFixBlock org={org} link={link} writer={writer} part="line" />
@@ -459,7 +418,6 @@ export function PullRow({
                   {t('pulls.opened-by', { login: display.openedBy })}
                 </p>
               )}
-              {shownCheck(migrations) && <MigrationLines check={migrations} />}
               {writer && <PersonChange org={org} link={link} />}
               <AutoMergeBlock link={link} writer={writer} part="settings" />
               <AutoFixBlock org={org} link={link} writer={writer} part="details" />

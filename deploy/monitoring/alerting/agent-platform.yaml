@@ -121,6 +121,12 @@
 # the core pull requests (agent_hub_pulls_read_seconds of agent_hub.prom, by
 # route) is above 100 ms (ADR-1137 section 7: every answer within 100 ms).
 #
+# agent-hub-pulls-read-failing (warning, 15m). The hub's pull reader had more
+# than 5 failed reads within 15 minutes (agent_hub_pulls_read_failures_total
+# of agent_hub.prom, by code; ADR-1316 P5, incident of 2026-12-15): auto-merge
+# of the core repositories waits read_throttled or read_failed meanwhile. The
+# repository's row (hub.core_repo.read_failure*) names GitHub's words.
+#
 # agent-hub-database-growth (warning, 60m). The hub database grew by more than
 # 2 GiB within 24 hours (agent_hub_database_bytes against its own value of 24
 # hours earlier: two samples, no state in the hub; task 01a2699c). After
@@ -319,6 +325,48 @@
 # answer (runner.sync hub_probe_failed) or the rebuilds did not help. On 2026-12-08 a runner failed every hub request with PoolTimeout
 # for over an hour while the hub answered other devices; five tasks showed no
 # event and their prompts did not arrive until the daemon was restarted.
+#
+# agent-hub-request-over-budget (warning, 0m). A request of a route took
+# longer than 100 ms within the last 15 minutes (rule E-87, ADR-1191 section 7:
+# an alarm for every single request over the bound). The condition is the
+# longest request of the window, max_over_time of
+# agent_hub_request_duration_seconds_max of agent_hub.prom: the hub keeps the
+# longest request of each interval between two files, so one request is
+# enough, also the first one of a route after a hub start, which increase() of
+# a new series would not count. One alert per route (server, method, route,
+# kind): it fires at the first evaluation after the file that holds the
+# request and stays firing while the route keeps breaking the bound, so a
+# route raises one alert, never one per request. Shown: B the worst duration
+# in seconds, E the requests over 100 ms of the window (increase of
+# agent_hub_requests_over_budget_total). The open calls of ADR-1191 section 5
+# (agent_hub_request_open_call, the frozen list of agent_hub.http.open_calls)
+# fire the next rule instead, so the two can be routed apart; none is silent.
+# The kind decides nothing: a stream, long poll or WebSocket that entered after
+# the snapshot has the full duty and fires this rule. No threshold above
+# 100 ms, no switch and no silence: a call over the bound fires, as the rule
+# asks.
+#
+# agent-hub-open-call-over-budget (warning, 0m). The same condition for the
+# open calls of ADR-1191 section 5 only (and on agent_hub_request_open_call):
+# open is not exempt, only the owner exempts a call. One alert per route.
+# What the hub measures there (agent_hub.http.timing): a stream to its
+# response start, a WebSocket to its accept or close, a long poll to the last
+# body message of its answer, so a long poll that holds on purpose (up to 20 s,
+# POST /v1/me/host/poll and POST /v1/device/host/request) fires on every hold
+# until the owner decides on those calls; a plain open call (a large body, a
+# chunk, a file, the log query) to the end of its answer.
+#
+# agent-hub-statement-over-budget (warning, 0m). A database statement of a
+# request took longer than 100 ms within the last 15 minutes (ADR-1191 section
+# 3: a statement over the bound breaks the rule also when its route answers in
+# time). Condition: max_over_time of agent_hub_statement_duration_seconds_max
+# of an owner that is a request (GET /v1/x, also "(late)" after its answer and
+# "(open)" in an open stream or WebSocket). One alert per statement shape and
+# owner, with the start of the shape's text (sql, from
+# agent_hub_statement_info). Shown: B the worst duration, E the statements
+# over 100 ms of the window. The statements of jobs, signal workers, threads
+# and tasks of the hub are no calls (section 3) and are only shown on the
+# dashboard agent-platform-hub; the hub log line hub.statement names each.
 
 apiVersion: 1
 
@@ -807,6 +855,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [0.1] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-pulls-read-failing
+        title: Agent hub's pull reader keeps failing
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 15m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub's reader of the core pull requests failed more than 5 times within 15 minutes
+          description: >-
+            agent_hub_pulls_read_failures_total grew by more than 5 within 15
+            minutes, for 15 minutes (ADR-1316 P5). Auto-merge of the core
+            repositories waits read_throttled or read_failed meanwhile; the
+            reason and GitHub's words stand on hub.core_repo.read_failure* and
+            on the link (pr show).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_hub_pulls_read_failures_total[15m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [5] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
@@ -2641,3 +2743,246 @@ groups:
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
                   type: query
+
+      - uid: agent-hub-request-over-budget
+        title: Agent hub request over 100 ms
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A request of a hub route took longer than 100 ms in the last 15 minutes
+          description: >-
+            The longest request of this route within 15 minutes is above 100 ms
+            (B, seconds); E is the number of its requests over 100 ms in that
+            time. Rule E-87: every API call of the hub answers within 100 ms, and
+            a call over the bound is a bug, repaired in its own pull request
+            (ADR-1191 section 6). The open calls of ADR-1191 section 5 fire
+            agent-hub-open-call-over-budget instead. The dashboard
+            agent-platform-hub gives the route's median, 95th percentile and
+            last time over the bound; the hub log lines hub.request with
+            budget=over name each request.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m]))
+                unless on (server, method, route) agent_hub_request_open_call
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.1] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+          - refId: D
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: D
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))
+                unless on (server, method, route) agent_hub_request_open_call
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: E
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: E
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: D
+              reducer: last
+
+      - uid: agent-hub-open-call-over-budget
+        title: Agent hub open call over 100 ms
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A request of an open call of the hub took longer than 100 ms in the last 15 minutes
+          description: >-
+            The longest request of this route within 15 minutes is above 100 ms
+            (B, seconds); E is the number of its requests over 100 ms in that
+            time. The route is an open call of ADR-1191 section 5: open until
+            the owner decides on it, not exempt. A stream is measured to its
+            response start, a WebSocket to its accept or close, a long poll to
+            the last body message of its answer, so a long poll that holds on
+            purpose fires on every hold until the owner decides on the call.
+            The dashboard agent-platform-hub lists the open calls apart.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m]))
+                and on (server, method, route) agent_hub_request_open_call
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.1] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+          - refId: D
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: D
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))
+                and on (server, method, route) agent_hub_request_open_call
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: E
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: E
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: D
+              reducer: last
+
+      - uid: agent-hub-statement-over-budget
+        title: Agent hub statement over 100 ms
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A database statement of a hub request took longer than 100 ms in the last 15 minutes
+          description: >-
+            The longest run of this statement shape under this owner (a request
+            of the hub) within 15 minutes is above 100 ms (B, seconds); E is the
+            number of its runs over 100 ms in that time, and sql is the start of
+            its text without values. ADR-1191 section 3: a statement over the
+            bound breaks rule E-87 also when its route answers in time. The
+            statements of jobs and other work of the hub are shown on the
+            dashboard agent-platform-hub; the hub log lines hub.statement name
+            each run.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, owner, statement) (max_over_time(
+                agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m]))
+                * on (server, statement) group_left (sql) max by (server, statement, sql) (agent_hub_statement_info)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.1] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+          - refId: D
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: D
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, owner, statement) (increase(
+                agent_hub_statements_over_budget_total{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m]))
+                * on (server, statement) group_left (sql) max by (server, statement, sql) (agent_hub_statement_info)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: E
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: E
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: D
+              reducer: last

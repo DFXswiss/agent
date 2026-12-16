@@ -39,7 +39,10 @@ _ARCHIVE_CLASS = {"outbox_receipt": "receipt-archive", "request_nonce": "nonce-a
 _EMPTIED = "once by 20261215011719_empty_six_archives"
 _ARCHIVE_REMOVAL = {
     "context_object": "never removed",
-    "context_chunk": f"removed only by hand by the class checkpoint-superseded (#1127), and {_EMPTIED}",
+    "context_chunk": (
+        "removed only by hand by the class checkpoint-superseded (#1127) and the classes checkpoint-oversized-archive"
+        f" and log-archive (owner decision of 2026-12-15), and {_EMPTIED}"
+    ),
     "attachment_object": "never removed",
     "attachment_chunk": f"removed only {_EMPTIED}; no class removes them",
     "metric_sample": (
@@ -76,12 +79,18 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " tool, file and run bodies capped at the source; the rest is the task's conversation",
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
+        "event_removed": (
+            "record",
+            "one placeholder per event the class event-contents-2026-12 removed (owner's decision of 2026-12-15), only"
+            " events stored before 2026-12-14: it never grows after that class ran",
+        ),
         "context_object": (
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
             " (storage.context_retention); uploads without a chunk for 6 h (contexts.expire); no log and no workspace"
-            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66);"
-            " live rows move to context_object_removed",
+            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66) except"
+            " what the classes checkpoint-oversized, checkpoint-oversized-idle and log-stored remove by hand (owner"
+            " decision of 2026-12-15); live rows move to context_object_removed",
         ),
         "context_chunk": (
             "retention",
@@ -155,6 +164,30 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " rollup pass, 20261215032233_runner_usage), kept by decision (E-66); every read is bounded by the caller's"
             " workgroups and a window of at most 90 days",
         ),
+        "runner_usage_hour": (
+            "record",
+            "one row per workgroup, UTC hour, person and kind: the core-seconds of their 5-minute rollups (monitoring"
+            " rollup pass, 20261215132200_runner_usage_hour), kept by decision (E-66); every read is bounded by the"
+            " caller's workgroups and a window of at most 90 days",
+        ),
+        "runner_usage_hour_kind": (
+            "record",
+            "one row per workgroup, UTC hour and kind: the sums of runner_usage_hour over its people (monitoring rollup"
+            " pass, 20261215132200_runner_usage_hour), kept by decision (E-66); every read is bounded by the caller's"
+            " workgroups and a window of at most 90 days",
+        ),
+        "runner_usage_person_day": (
+            "record",
+            "one row per workgroup, UTC day and person: the sums of runner_usage_hour over the day (monitoring rollup"
+            " pass, 20261215132200_runner_usage_hour), kept by decision (E-66); every read is bounded by the caller's"
+            " workgroups and a window of at most 90 days",
+        ),
+        "ci_vm": (
+            "entity",
+            "one row per CI VM and session the runtime items named (20261215132200_runner_usage_hour), kept by"
+            " decision (E-66); read by its key, one work VM and session at a time, and by the rollup pass through the"
+            " index ci_vm_recorded: the rows recorded since its last pass",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -218,6 +251,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row: how far the one-time fill of the membership spans reached, and the orgs it could not fill yet"
             " (at most the orgs of the hub)",
         ),
+        "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
@@ -296,6 +330,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "principal": ("entity", "one per user or device"),
         "user_identity": ("entity", "one per user"),
         "passkey": ("entity", "the passkeys of a user"),
+        "approval_passkey": (
+            "entity",
+            "the approval passkeys of a user (ADR-849), retired; deleted only with a released unaccepted registration",
+        ),
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
         "agent_profile": ("entity", "the rights profiles of an org"),
@@ -350,6 +388,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
         "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
         "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
+        "core_pull_facts": (
+            "entity",
+            "at most one per pull request of a core repository a candidate link names (ADR-1316 P5)",
+        ),
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
@@ -503,11 +545,30 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"
             " confirmation (ADR-538 section 6, step P2; the writer has no DELETE)",
         ),
+        "minted_handover": (
+            "record",
+            "one per minted GitHub token a runner device handed over and central executor it is sealed to, kept with"
+            " its confirmation (ADR-538 section 6, step P4; the writer has no DELETE)",
+        ),
+        "central_route": (
+            "record",
+            "one per central executor the hub named for an operation's pre-check, never deleted (ADR-538 section 4b)",
+        ),
+        "central_transfer": (
+            "record",
+            "one per value that came into the transfer relay, value taken and re-delivery asked of a handed-over"
+            " operation, metadata only, never deleted (ADR-538 section 4b)",
+        ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---
-        "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),
+        "audit": (
+            "record",
+            "the audit chain (ADR-063: repeats within 300 s are one row; shortened only once, by the legacy read rows"
+            " of the owner's decision of 2026-12-15 behind a signed anchor)",
+        ),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
+        "audit_anchor": ("record", "the signed anchor of the audit chain (ADR-063 addendum 2026-12-15; one row)"),
         "telegram_bot_use": (
             # not `record`: the row not removed is updated by every status report, so the table is not append-only;
             # an entity of the user's bot whose former rows are kept, marked removed (E-66) - it grows with each bot
@@ -555,6 +616,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " million per device and year, on the order of 150 MB per device and year with its index",
         ),
         "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
+        "prompt_route_start": (
+            "record",
+            "a start of the prompt routing per main session, again only when its fingerprint no longer holds (a prompt"
+            " or session added before it), append-only (ADR-1191)",
+        ),
         "operation_transition": ("record", "the state changes of an operation"),
         "access_observation": (
             "record",
@@ -565,6 +631,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per limit the hub made from the observations; ended by its time or a newer fact, never deleted (E-66,"
             " ADR-818 section 6)",
+        ),
+        "urgency_figure": (
+            "latest",
+            "one per organization and variant, the figure the hub last computed for the holds by urgency, replaced by a"
+            " newer computation (ADR-1148 section 6 point 5)",
+        ),
+        "urgency_hold": (
+            "record",
+            "one per hold of a main session by its task's urgency; ended by a mark, never deleted (E-66, ADR-1148"
+            " section 6)",
         ),
         "access_decision": (
             "record",

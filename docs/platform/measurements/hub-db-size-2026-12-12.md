@@ -182,6 +182,7 @@ Parts:
    Since the owner's decision of 2026-12-12 ("agent hub soll keine code kopieren speichern, das macht git") stored operations carry no file contents ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-12).
    `operation.params` and `operation.result` hold a stored form with contents by size and SHA-256 (`src/agent_runner/operations/pipeline.py:91-93`), and `workvm.run` and `test.run` carry no output, only its size.
    Only the events stored before 2026-12-12 still hold such contents; they are sealed and kept under E-66, and their share is part of `--measure`.
+   By the owner's decision of 2026-12-15 the class `event-contents-2026-12` removes, by hand, the `operation.result` and `workvm.run` events (with `session.tool` and `session.file`) stored before 2026-12-14 above 8192 sealed bytes, each leaving a placeholder ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents); `test.run` events stay.
 4. **Index candidates (owner decision g).**
    `event_received (received_at)` (`0001_hub.sql:311`): no query filters or sorts `hub.event` by `received_at` alone; decision g drops it if `idx_scan` is 0.
    `event_kind_ref (kind, ref)` (`0001_hub.sql:310`): every query passes a non-empty `ref`, while most rows are session events with an empty `ref`; making it partial (`WHERE ref <> ''`) is a later proposal, not part of the decisions.
@@ -204,11 +205,12 @@ Parts:
    Measured (section 1.1): `read.scope.events` and `audit.repeat` stay at about 43k rows a day in the workgroup DFX even on the quiet 2026-12-13, when all workgroups wrote only about 0.29 M rows.
    The fix amends ADR-063 section 3: #1128 (branch `fix/hub-audit-feed-position-not-a-read-key`), merged as `835d2cd31` after the owner decided d.
 2. **`event.append` for every stored event, including a duplicate for `platform.read` (bug, fixed).**
-   `src/agent_hub/events/store.py:471` writes one audit row per event unless its kind is summarised (`BATCHED_KINDS`, `src/agent_hub/audit/eventbatch.py:27`).
+   `append_events` (`src/agent_hub/events/store.py`) writes one audit row per event unless its kind is summarised (`BATCHED_KINDS`, `src/agent_hub/audit/eventbatch.py`).
    A platform read of a session wrote the event `platform.read` and the read row `read.session.<tool>`: two rows for one read.
    Fixed by #1020 (merged): `platform.read` is summarised in `event.append_batch`.
    Measured (section 1.1): 157k `event.append` rows in the workgroup DFX on 2026-12-12, mostly for `workvm.run` events of about 550 B of ciphertext each.
    Auditing `workvm.run`, `workvm.state`, `operation.params` and `operation.result` only in the per-minute summary is owner decision e.
+   Update of 2026-12-15: the owner decided e on 2026-12-15; #1294 implements it (ADR-063 section 4, addendum of 2026-12-15).
 3. **Read polls from the runner outbox outside the read window (bug, fixed).**
    Repeated `read.session.get_operation` and `read.session.get_subagent_result` rows bypassed the 300 s window that every read over HTTP gets (about 0.33 GB).
    Fixed by #1019 (merged).
@@ -270,6 +272,7 @@ The two are reconciled as follows:
 
 Decisions a to j as they were put to the owner on 2026-12-14, and decision k; the recommendation for each was yes.
 Update of 2026-12-14: a, b and c were overtaken by the decision of k, which dropped the archives whole; d is decided and merged (#1128).
+Update of 2026-12-15: e is decided on 2026-12-15 and implemented by #1294.
 
 - **a. Superseded checkpoints (overtaken).**
   Proposed: stop archiving the chunks of checkpoints that a newer complete checkpoint of the same session supersedes, keeping their metadata (#1129), and delete the existing ones after the dry run.
@@ -282,8 +285,9 @@ Update of 2026-12-14: a, b and c were overtaken by the decision of k, which drop
   Overtaken by the decision of 2026-12-14: #1133 drops the archives of raw samples and of rollups whole, with no rollup condition.
 - **d. Feed polls in the read audit (decided, merged).**
   Amend ADR-063 section 3: the positions of feed polls are not new read keys (#1128, merged as `835d2cd31`).
-- **e. Bulk events in the audit.**
+- **e. Bulk events in the audit (decided).**
   Audit `workvm.run`, `workvm.state`, `operation.params` and `operation.result` only in the per-minute summary.
+  Decided by the owner on 2026-12-15 and implemented by #1294 (ADR-063 section 4, addendum of 2026-12-15).
 - **f. Stored browser pictures.**
   Delete the stored `browser.action` pictures after the dry run; no new ones arrive since #1041.
 - **g. Unused indexes.**

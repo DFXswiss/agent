@@ -89,13 +89,13 @@
 - per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
   a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
   hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
-- per main session, only behind the gate `AGENT_HUB_CAPACITY_MOVE` - or, whatever the gate says, for a request of
-  the queue rule of ADR-953 (`agent_hub.capacity.marks.QUEUE_MARK_SQL`) - and while its mark `release_requested` is
-  open and unanswered: `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
+- per main session, while its mark `release_requested` is open and unanswered (ADR-631, ADR-953; no gate since
+  ADR-1284): `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
   moves to a device with room (ADR-631 section 3, `agent_hub.capacity.marks.listing`).
 - `pending_prompts` / `delivered_prompt_event_ids`: the prompt routing of `agent_hub.sessions.prompts` for the main
   sessions in `sessions` (pending only while the session is not `stopping` and the hub does not hold its prompts back
-  for a move, `agent_hub.capacity.marks.held`).
+  for a move, `agent_hub.capacity.marks.held`, nor for a device below the minimum runner version: KONZEPT E-89, a
+  session there that has started gets no new prompt and no open `child_prompts`, `runner_version.withheld`).
 - `prompt_queue` (KOR-46, ADR-083 sections 1 and 3), always sent: among `pending_prompts`, `via_agent` the prompts the
   hub received from their author's agent (the runner's sender line names it) and `withdrawn` those whose author asked
   to withdraw them and whose withdrawal the device has not confirmed yet (the runner withdraws a prompt that has not
@@ -106,12 +106,15 @@
 - per child whose parent runs on another device (ADR-631 section 7, `agent_hub.operations.remote.placed`):
   `parent_elsewhere: true`, while some are open `child_prompts`, its instructions the device has neither accepted nor
   refused yet while their operation is `accepted` or `executing` (never a `subagent.stop`, at most `LIST_MAX`), and
-  `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`).
+  `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`), and to a
+  device that announced `subagent.retry` `retry_of` of the hub's next attempt of a refused child
+  (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, cast
 
 from agent_hub import vm_size
@@ -120,6 +123,8 @@ from agent_hub.capacity import marks
 from agent_hub.central import relay
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import runner_version
+from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.models import access
 from agent_hub.operations import remote
@@ -155,15 +160,40 @@ BINDING_MODEL_OF = (
 """The `CASE` branches of the model of that `binding`, from the same session as `BINDING_OF`."""
 
 
-def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | None:
-    row = request.connection.execute(
-        "SELECT p.id, p.ended_at IS NOT NULL AND p.ended_at <= s.created_at"
-        " FROM hub.session s JOIN hub.session p ON p.task_id = s.task_id AND p.depth = 0"
-        " AND (p.created_at, p.id) < (s.created_at, s.id) WHERE s.id = %s AND s.task_id = %s"
-        f" AND NOT {ran_no_agent_sql('p')} ORDER BY p.created_at DESC, p.id DESC LIMIT 1",
-        (session_id, task_id),
-    ).fetchone()
-    return str(row[0]) if row is not None and row[1] else None
+RESUME_FROM_SQL = (
+    "SELECT s.id::text, p.id::text, p.ended_at IS NOT NULL AND p.ended_at <= s.created_at"
+    " FROM unnest(%s::uuid[], %s::uuid[]) AS w(id, task_id) JOIN hub.session s ON s.id = w.id AND s.task_id = w.task_id"
+    " CROSS JOIN LATERAL (SELECT p.id, p.ended_at FROM hub.session p WHERE p.task_id = s.task_id AND p.depth = 0"
+    f" AND (p.created_at, p.id) < (s.created_at, s.id) AND NOT {ran_no_agent_sql('p')}"
+    " ORDER BY p.created_at DESC, p.id DESC LIMIT 1) p"
+)
+"""`resume_from` of the main sessions (module docstring): per session the task's newest main session before it that
+did not end without an agent, named when it had ended by the time the session was created."""
+
+
+@dataclass(frozen=True)
+class _Mains:
+    """What the entries of the main sessions name, read for all of them at once (ADR-1191: one read per session and
+    field took about 40 ms for a device with 30 tasks)."""
+
+    kept: set[str]
+    """`orchestrator_kept`: the main sessions of a hosted orchestrator (`hosted.kept_on_suspend`)."""
+    resumed: dict[str, str]
+    """`resume_from` by session (`RESUME_FROM_SQL`)."""
+    overflowed: dict[str, list[str]]
+    """`overflowed_sessions` by task (`start_failures.overflowed_sessions_of`)."""
+
+
+def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
+    mains = [(str(row[0]), str(row[1])) for row in rows if row[6] == 0]
+    resumed = request.connection.execute(
+        RESUME_FROM_SQL, ([session for session, _task in mains], [task for _session, task in mains])
+    ).fetchall()
+    return _Mains(
+        kept=hosted.kept_on_suspend(request.connection, [session for session, _task in mains]),
+        resumed={str(row[0]): str(row[1]) for row in resumed if row[2]},
+        overflowed=start_failures.overflowed_sessions_of(request.connection, sorted({task for _s, task in mains})),
+    )
 
 
 def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
@@ -194,32 +224,47 @@ def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
             item["relay"] = grants[item["session_id"]]
 
 
-def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
-    """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring)."""
+def _placed(request: StateRequest, sessions: list[dict[str, Any]], below: bool) -> None:
+    """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring);
+    no `child_prompts` while they are withheld (`agent_hub.device.runner_version.withheld`)."""
     found = remote.placed(request.connection, [item["session_id"] for item in sessions if item["depth"] > 0])
     running = remote.with_jobs(request.connection, list(found))
+    chains = _chains(request, list(found))
     for item in sessions:
         prompts_of = found.get(item["session_id"])
         if prompts_of is None:
             continue
         item["parent_elsewhere"] = True
-        if prompts_of:
+        if prompts_of and not runner_version.withheld(below, item["state"]):
             item["child_prompts"] = prompts_of
         if item["session_id"] in running:
             item["jobs"] = True
+        if item["session_id"] in chains:
+            item["retry_of"] = chains[item["session_id"]]
+
+
+def _chains(request: StateRequest, children: list[str]) -> dict[str, str]:
+    """`retry_of` of each child placed here that is the hub's next attempt of a refused child
+    (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name; only to
+    a device that announced `subagent.retry` (an older runner refuses the field)."""
+    if not children or not announced(request.connection, request.device_id, SUBAGENT_RETRY):
+        return {}
+    rows = request.connection.execute(
+        "SELECT id::text, retry_of::text FROM hub.session WHERE id = ANY(%s::uuid[]) AND retry_of IS NOT NULL",
+        (children,),
+    ).fetchall()
+    return {str(row[0]): str(row[1]) for row in rows}
 
 
 def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
-    """`release` of each main session the hub asks to release (behind the gate; with the gate off only the move of a
-    task whose work VM start is stuck, ADR-953, `marks.QUEUE_MARK_SQL`), and the main
-    sessions whose prompts the hub holds back for a move (module docstring; with the gate off only one `stopping` for a
-    move, `marks.held`)."""
+    """`release` of each main session the hub asks to release, and the main sessions whose prompts the hub holds back
+    for a move (module docstring, `marks.held`)."""
     ids = [item["session_id"] for item in mains]
-    releases = marks.listing(request.connection, ids, gate=request.config.capacity_move)
+    releases = marks.listing(request.connection, ids)
     for item in mains:
         if item["session_id"] in releases:
             item["release"] = releases[item["session_id"]]
-    return marks.held(request.connection, ids, gate=request.config.capacity_move)
+    return marks.held(request.connection, ids)
 
 
 def _program(item: dict[str, Any], program: str | None, family: str | None, model: str | None) -> None:
@@ -234,7 +279,7 @@ def _program(item: dict[str, Any], program: str | None, family: str | None, mode
         item["model_required"] = True
 
 
-def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
+def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[str, Any]:
     """The entry of one session of `sessions` (module docstring) from a row of `provide`'s query."""
     item: dict[str, Any] = {
         "session_id": str(row[0]),
@@ -275,10 +320,10 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
     item.update({} if row[23] is None else {"agent_program": row[23]})
     _program(item, row[23], row[24], row[25])
     if row[6] == 0:
-        if hosted.keeps_on_suspend(request.connection, row[0]):
+        if item["session_id"] in mains.kept:
             # a suspend keeps its orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM
             item["orchestrator_kept"] = True
-        previous = _resume_from(request, item["task_id"], item["session_id"])
+        previous = mains.resumed.get(item["session_id"])
         if previous is not None:
             item["resume_from"] = previous
         checkpoint, refused = start_failures.offered(
@@ -288,7 +333,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
             item["context"] = checkpoint
         elif refused is not None:
             item["context_refused"] = refused
-        overflowed = start_failures.overflowed_sessions(request.connection, item["task_id"])
+        overflowed = mains.overflowed.get(item["task_id"], [])
         if overflowed:
             item["overflowed_sessions"] = overflowed  # whatever is offered or refused (ADR-064 section 1a)
     return item
@@ -322,19 +367,23 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " ORDER BY s.created_at, s.id",
         (LOGS_READ_OUTCOME, request.device_id),
     ).fetchall()
-    sessions = [_entry(request, row) for row in rows if request.view.reads_wg(row[3])]
-    _placed(request, sessions)
+    listed = [row for row in rows if request.view.reads_wg(row[3])]
+    mains_read = _mains(request, listed)
+    sessions = [_entry(request, row, mains_read) for row in listed]
+    below = runner_version.device_below(request.connection, request.device_id)
+    _placed(request, sessions, below)
     _interrupts(request, sessions)
     _orders(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     held = _moves(request, mains)
-    routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))
+    # only the main sessions and prompts of each task from its newest start of the routing on (ADR-1191, KONZEPT E-87)
+    routed = prompts.routing_of(request.connection, [item["session_id"] for item in mains])
     pending: list[dict[str, Any]] = []
     delivered: dict[str, list[str]] = {}
     for item in mains:
         found = routed[item["session_id"]]
         delivered[item["session_id"]] = [p.event_id for p in found.delivered[-prompts.DELIVERED_KEEP :]]
-        if item["state"] == STOPPING or item["session_id"] in held:
+        if item["state"] == STOPPING or item["session_id"] in held or runner_version.withheld(below, item["state"]):
             continue
         pending.extend(
             {
@@ -357,6 +406,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     )
     return {
         "vm_class": device_class[0],
+        # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
+        "default_cpus": vm_size.default_cpus(device_class[0]),
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -371,6 +422,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
 SECTION = Section(
     fields=(
         "vm_class",
+        "default_cpus",
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

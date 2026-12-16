@@ -7,6 +7,11 @@ threshold; the Prometheus rule `(A) > x` (or `< x`) selects exactly those series
 annotations. The alert name is the rule UID. A rule of another shape is refused instead of converted loosely.
 `promtool test rules` compares annotations too; `--without-annotations` leaves them out for that use.
 
+A rule may also show a second figure: query `D` on the Prometheus data source and `E` = reduce `last` of `D`, which
+no condition reads. Grafana evaluates it with the rule and shows its value next to `B` for the series of the same
+labels (the alarms of ADR-1191 section 7 show the count next to the worst duration); it decides nothing, so the
+Prometheus rule leaves it out, and its expression is checked by a `promql_expr_test` of the promtool test file.
+
     python -m agent_monitoring.rules [--without-annotations] --device NAME [--device NAME…] ALERT_FILE OUT_FILE
 """
 
@@ -28,16 +33,30 @@ def _by_ref(rule: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {item["refId"]: item for item in rule["data"]}
 
 
+def _check_query(uid: str, data: dict[str, dict[str, Any]], query: str, reduce: str) -> None:
+    """`query` is an instant query on the Prometheus data source and `reduce` keeps its last value."""
+    found, kept = data[query], data[reduce]["model"]
+    if found["datasourceUid"] != "prometheus" or not found["model"].get("instant"):
+        raise ValueError(f"{uid}: {query} must be an instant query on the prometheus data source")
+    if kept.get("type") != "reduce" or kept.get("reducer") != "last" or kept.get("expression") != query:
+        raise ValueError(f"{uid}: {reduce} must reduce {query} with `last`")
+
+
+def shown(rule: dict[str, Any]) -> str | None:
+    """The expression of the second figure a rule shows (query `D`, module docstring), None without one."""
+    data = _by_ref(rule)
+    return " ".join(data["D"]["model"]["expr"].split()) if "D" in data else None
+
+
 def convert_rule(rule: dict[str, Any], annotations: bool = True) -> dict[str, Any]:
     uid = rule["uid"]
     data = _by_ref(rule)
-    if rule.get("condition") != "C" or set(data) != {"A", "B", "C"}:
-        raise ValueError(f"{uid}: expected queries A, B, C with condition C")
-    query, reduce, threshold = data["A"], data["B"]["model"], data["C"]["model"]
-    if query["datasourceUid"] != "prometheus" or not query["model"].get("instant"):
-        raise ValueError(f"{uid}: A must be an instant query on the prometheus data source")
-    if reduce.get("type") != "reduce" or reduce.get("reducer") != "last" or reduce.get("expression") != "A":
-        raise ValueError(f"{uid}: B must reduce A with `last`")
+    if rule.get("condition") != "C" or set(data) not in ({"A", "B", "C"}, {"A", "B", "C", "D", "E"}):
+        raise ValueError(f"{uid}: expected queries A, B, C (and D, E) with condition C")
+    _check_query(uid, data, "A", "B")
+    if "D" in data:
+        _check_query(uid, data, "D", "E")
+    threshold = data["C"]["model"]
     conditions = threshold.get("conditions") or []
     if threshold.get("type") != "threshold" or threshold.get("expression") != "B" or len(conditions) != 1:
         raise ValueError(f"{uid}: C must be one threshold on B")
@@ -45,7 +64,7 @@ def convert_rule(rule: dict[str, Any], annotations: bool = True) -> dict[str, An
     operator = OPERATORS.get(evaluator["type"])
     if operator is None or len(evaluator["params"]) != 1:
         raise ValueError(f"{uid}: unsupported evaluator {evaluator['type']!r}")
-    expr = " ".join(query["model"]["expr"].split())
+    expr = " ".join(data["A"]["model"]["expr"].split())
     converted = {
         "alert": uid,
         "expr": f"({expr}) {operator} {evaluator['params'][0]}",

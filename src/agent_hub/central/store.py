@@ -33,11 +33,10 @@ deleted (E-66; the writer may only insert); a device that is no longer valid kee
   issues and serves, and stores the grants (`agent_hub.central.relay`);
 - `secrets` (`central.secrets`, ADR-538 sections 2 and 5): the operator's secrets sealed to the central executors
   (`agent_hub.central.secrets`) - the platform key, the management key of the DFX key issuer and the operator's pool;
-  a runner device of the platform stops issuing DFX keys and measuring the platform key's spend while it is named.
-
-The reader of the repository overview (`central.repo_overview`, ADR-1035) is chosen among the valid central executors
-by `agent_hub.repos.store.reader_of`; it is no function of the flag (every runner announces the feature, the hub
-assigns it only to a valid central executor).
+  a runner device of the platform stops issuing DFX keys and measuring the platform key's spend while it is named;
+- `revocation` (`central.revocation`, step P4, ADR-538 section 7 item 5): the runner devices of the platform hand the
+  GitHub tokens they minted (their hashes) to such executors, which revoke them at GitHub on a disconnect
+  (`agent_hub.central.minted`).
 
 The flag of the desired state (`agent_hub.central.device_state`) names the functions that run centrally now. Devices of
 an organization are the recorded exception of ADR-538 section 6 until open decision D-538-1: for them no function is
@@ -49,7 +48,8 @@ needs a credential (`github.*`, `mail.find`, `dfx.debug`, ADR-538 section 4; `we
 session on a platform device whose runner announced `central.handover` (it hands such operations over instead of
 executing them) goes to the online valid central executor with the smallest ID that announced `central.operations` and
 serves the session's workgroup (an active member of the organization assigned to the workgroup - it reads the
-parameters with the workgroup key, which it holds as every platform device that joined the organization, ADR-471).
+parameters with the workgroup key, which it holds as every platform device that joined the organization, ADR-471)
+and whose runner meets the minimum runner version (KONZEPT E-89, `agent_hub.device.runner_version`).
 Without one the session's device executes it as before; an older runner never announces `central.handover`, so its
 operations stay with it. For `web.request`, `telegram.find` and `telegram.send` the hub then refuses that device the
 vault item (`vault.store.session`, rule E-62), so the operation fails with the reason and nothing is read or sent;
@@ -70,6 +70,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
 from agent_hub.platformjoin.sql import self_joined
@@ -77,7 +78,7 @@ from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
 REQUESTS, OPERATIONS, PULL_OUTCOMES, MEASUREMENT = "requests", "operations", "pull_outcomes", "measurement"
-RELAY, SECRETS = "relay", "secrets"
+RELAY, SECRETS, REVOCATION = "relay", "secrets", "revocation"
 PLATFORM_KEYS = ("platform_management_key", "platform_model_key")
 """The kinds of central secret (`agent_hub.central.secretformat`) an executor must hold before the hub names `secrets`:
 the management key of the DFX key issuer and the platform key whose spend is measured."""
@@ -88,6 +89,7 @@ FEATURES = {
     MEASUREMENT: "central.measurement",
     RELAY: "central.relay",
     SECRETS: "central.secrets",
+    REVOCATION: "central.revocation",
 }
 """The functions a central executor takes and the feature its runner announces for each (module docstring)."""
 HANDOVER = "central.handover"
@@ -148,9 +150,24 @@ def _announced(connection: Connection, devices: Iterable[UUID], feature: str) ->
     return [cast(UUID, row[0]) for row in rows]
 
 
+def current(connection: Connection, devices: Iterable[UUID]) -> list[UUID]:
+    """Those of `devices` whose runner meets the minimum runner version (KONZEPT E-89,
+    `agent_hub.device.runner_version`), by ID: a central executor below it serves no function, as a device below it
+    gets no other work."""
+    wanted = sorted(set(devices))
+    if not wanted:
+        return []
+    rows = connection.execute(
+        f"SELECT d.id FROM hub.device d WHERE d.id = ANY(%s::uuid[]) AND {runner_version.meets_sql('d')} ORDER BY d.id",
+        ([str(device) for device in wanted],),
+    ).fetchall()
+    return [cast(UUID, row[0]) for row in rows]
+
+
 def serving(connection: Connection, root_key: bytes, function: str) -> list[UUID]:
-    """The valid central executors that take `function` (their runner announced its feature), by ID."""
-    return _announced(connection, executors(connection, root_key), FEATURES[function])
+    """The valid central executors that take `function` (their runner announced its feature and meets the minimum
+    runner version, `current`), by ID."""
+    return current(connection, _announced(connection, executors(connection, root_key), FEATURES[function]))
 
 
 def online(connection: Connection, devices: Iterable[UUID], *, now: datetime, online_seconds: int) -> list[UUID]:
@@ -159,10 +176,11 @@ def online(connection: Connection, devices: Iterable[UUID], *, now: datetime, on
     rule of `agent_hub.stream.presence.online_devices`. The one online check of the central executors: the routing of
     an operation (`route_operation`), the relay (`agent_hub.central.relay.serves`) and the function `secrets`
     (`functions`) - a crashed or disconnected executor keeps its certificate and its announced features, but takes
-    nothing (ADR-538 section 1: any executor answers, none strands work)."""
+    nothing (ADR-538 section 1: any executor answers, none strands work). An executor whose runner is below the minimum
+    runner version counts as not online (KONZEPT E-89, `current`): every function that asks this check follows it."""
     from agent_hub.stream import presence  # noqa: PLC0415 - the stream area imports the device areas
 
-    wanted = sorted(set(devices))
+    wanted = current(connection, devices)
     found = presence.online_devices(connection, wanted, now, online_seconds)
     return [device for device in wanted if device in found]
 
@@ -308,18 +326,39 @@ def route_operation(
         return None
     if not _announced(connection, [device], HANDOVER):
         return None
+    found = candidates(
+        connection, device=device, wg_id=wg_id, root_key=root_key, now=now, online_seconds=online_seconds
+    )
+    return found[0] if found else None
+
+
+def candidates(
+    connection: Connection, *, device: UUID, wg_id: UUID, root_key: bytes, now: datetime, online_seconds: int
+) -> list[UUID]:
+    """The central executors that may take an operation of a session of `wg_id` on `device`, by ID (module docstring,
+    "Routing of an operation"): online valid central executors that announced `central.operations`, other than
+    `device`, that serve the workgroup and meet the minimum runner version. The routing of a registration takes the
+    first (`route_operation`), and so does the route of a pre-check (`agent_hub.central.transfers.route`), which also
+    keeps a route it named while its executor is still among them."""
     serving_now = [found for found in serving(connection, root_key, OPERATIONS) if found != device]
-    candidates = online(connection, serving_now, now=now, online_seconds=online_seconds)
-    if not candidates:
-        return None
-    row = connection.execute(
+    present = online(connection, serving_now, now=now, online_seconds=online_seconds)
+    if not present:
+        return []
+    rows = connection.execute(candidates_sql(), (wg_id, [str(found) for found in present])).fetchall()
+    return [cast(UUID, row[0]) for row in rows]
+
+
+def candidates_sql() -> str:
+    """The statement of `candidates`: the executors among the present ones that serve the workgroup (by ID), with the
+    minimum runner version of now (`runner_version.meets_sql`)."""
+    return (
         "SELECT d.id FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
         " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND d.id = ANY(%s::uuid[])"
+        # KONZEPT E-89: an executor whose runner is below the minimum runner version is handed no operation
+        f" AND {runner_version.meets_sql('d')}"
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
         f" AND {self_joined('w.org_id', 'd.id')})"
-        " ORDER BY d.id LIMIT 1",
-        (wg_id, [str(found) for found in candidates]),
-    ).fetchone()
-    return None if row is None else cast(UUID, row[0])
+        " ORDER BY d.id"
+    )

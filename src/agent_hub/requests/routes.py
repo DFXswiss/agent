@@ -13,8 +13,9 @@
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
 purposes it can serve (`can`); with the query `purpose` (and `org`, `wg`, `task`) the hub orders the rows for that
 purpose and names the `preferred` device (`agent_hub.requests.purposes`, E-58: no client chooses a device itself). A
-malformed query is `400 request_invalid`, `org`, `wg` or `task` without `purpose` and `pull_status` without `wg`
-too; a task the caller cannot read is `404 not_found`. The rules of requests live in `agent_hub.requests.store`.
+malformed query is `400 request_invalid`, `org`, `wg` or `task` without `purpose` too (and the purpose
+`pull_status`, which no device serves any more: the hub keeps the state of pull requests itself, ADR-1137, ADR-1316); a
+task the caller cannot read is `404 not_found`. The rules of requests live in `agent_hub.requests.store`.
 After the commit a new request sends the hint `request {request_id}` to its device (after `reconcile {}` when it
 replaced an active request, so the runner drops the replaced flow), a new response the browser frame
 `device_response {request_id, seq}` to the user's browsers. Reads are read-logged by the pipeline. The picture of a
@@ -37,6 +38,7 @@ from agent_hub.agents.notify import account_change
 from agent_hub.central import store as central
 from agent_hub.credentials.eligibility import eligible_devices
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -96,6 +98,14 @@ def my_devices(connection: Any, user: UUID, now: Any, online_seconds: int) -> li
     announced = dict(
         connection.execute("SELECT id, features FROM hub.device WHERE id = ANY(%s::uuid[])", (ids,)).fetchall()
     )
+    # KONZEPT E-89: a device whose runner is below the minimum runner version serves no purpose (no new request)
+    current = {
+        row[0]
+        for row in connection.execute(
+            f"SELECT d.id FROM hub.device d WHERE d.id = ANY(%s::uuid[]) AND {runner_version.meets_sql('d')}",
+            (ids,),
+        ).fetchall()
+    }
     online_after = now - timedelta(seconds=online_seconds)
     return [
         {
@@ -108,7 +118,7 @@ def my_devices(connection: Any, user: UUID, now: Any, online_seconds: int) -> li
             and presence[item.device_id][0] > online_after,
             "last_seen_at": format_time(presence[item.device_id][0]) if item.device_id in presence else None,
             "features": sorted(announced.get(item.device_id, [])),
-            "can": purposes.can(announced.get(item.device_id, [])),
+            "can": purposes.can(announced.get(item.device_id, [])) if item.device_id in current else [],
         }
         for item in items
     ]
@@ -141,8 +151,6 @@ async def get_my_devices(
     org_id, wg_id, task_id = _query_id(org, "org"), _query_id(wg, "wg"), _query_id(task, "task")
     if purpose is None and (org_id, wg_id, task_id) != (None, None, None):
         raise HubError("request_invalid", detail={"pointers": ["/purpose"]})
-    if purpose == purposes.PULL_STATUS and wg_id is None:
-        raise HubError("request_invalid", detail={"pointers": ["/wg"]})
 
     def work(connection: Any) -> dict[str, Any]:
         items = my_devices(connection, user, now, window)

@@ -501,7 +501,9 @@
       "MAX_TIME_MS": "format"
     },
     "agent_runner.workvm.journal": {
-      "ANSWER_ATTEMPTS": "transport"
+      "ANSWER_ATTEMPTS": "transport",
+      "DEFAULT_WAIT_S": "transport",
+      "DELIVERY_S": "transport"
     },
     "agent_runner.workvm.manager": {
       "ANSWER_RESERVE": "transport",

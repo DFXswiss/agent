@@ -103,12 +103,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["passkey_id"],
     },
     "auth.passkey_add": {
-        "properties": {"passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}]},
+        "properties": {
+            "passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}],
+            "purpose": [{"type": "string", "enum": ["approval"]}],
+        },
         "required": ["passkey_id"],
     },
     "auth.passkey_bundle": {"properties": {}, "required": []},
     "auth.passkey_remove": {
-        "properties": {"passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}]},
+        "properties": {
+            "passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}],
+            "purpose": [{"type": "string", "enum": ["approval"]}],
+        },
         "required": ["passkey_id"],
     },
     "auth.recovery": {
@@ -222,6 +228,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_fixed",
                         "combination_unavailable",
                         "vm_size_invalid",
+                        "backup_unhealthy",
                     ],
                 }
             ],
@@ -572,7 +579,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claude.login",
                         "credential.check",
                         "mailbox.check",
-                        "github.pull_status",
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
@@ -581,6 +587,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.pull_status",
                     ],
                 }
             ],
@@ -598,7 +605,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claude.login",
                         "credential.check",
                         "mailbox.check",
-                        "github.pull_status",
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
@@ -607,6 +613,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.pull_status",
                     ],
                 }
             ],
@@ -624,7 +631,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claude.login",
                         "credential.check",
                         "mailbox.check",
-                        "github.pull_status",
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
@@ -633,6 +639,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.pull_status",
                     ],
                 }
             ],
@@ -650,7 +657,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claude.login",
                         "credential.check",
                         "mailbox.check",
-                        "github.pull_status",
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
@@ -659,6 +665,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.pull_status",
                     ],
                 }
             ],
@@ -676,7 +683,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claude.login",
                         "credential.check",
                         "mailbox.check",
-                        "github.pull_status",
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
@@ -685,6 +691,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.pull_status",
                     ],
                 }
             ],
@@ -1456,6 +1463,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["link", "task_id", "session_id"],
     },
+    "minted_handover.confirm": {
+        "properties": {
+            "owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "sender": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "outcome": [{"type": "string", "enum": ["kept", "refused"]}],
+        },
+        "required": ["owner", "sender", "outcome"],
+    },
+    "minted_handover.put": {
+        "properties": {
+            "owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "executors": [{"type": "integer", "minimum": 1, "maximum": 8}],
+        },
+        "required": ["owner", "executors"],
+    },
     "model.provider_outside_allowlist": {
         "properties": {
             "provider": [{"type": "string", "pattern": "^[ -~]+$", "minLength": 1, "maxLength": 64}],
@@ -1633,6 +1661,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -1701,6 +1731,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -1769,6 +1801,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -1837,6 +1871,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -1905,6 +1941,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -1973,6 +2011,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -2041,6 +2081,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -2109,6 +2151,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -2177,6 +2221,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label_forbidden",
                         "review_duplicate",
                         "vm_size_invalid",
+                        "merge_release_base",
+                        "runner_outdated",
                     ],
                 },
                 {"type": "null"},
@@ -2356,6 +2402,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_fixed",
                         "combination_unavailable",
                         "vm_size_invalid",
+                        "backup_unhealthy",
                     ],
                 }
             ],
@@ -2508,7 +2555,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "pr.auto_merge": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "event": [{"type": "string", "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting"]}],
+            "event": [
+                {
+                    "type": "string",
+                    "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting", "dispatched", "readied"],
+                }
+            ],
             "attempt": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
@@ -2519,7 +2571,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "enum": [
                         "workgroup_off",
                         "no_merge_account",
+                        "read_throttled",
+                        "read_failed",
+                        "not_tied",
+                        "not_core",
+                        "not_read_yet",
                         "unread",
+                        "not_eligible",
                         "closed",
                         "draft",
                         "fork",
@@ -2527,13 +2585,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "base_not_allowed",
                         "draft_hold",
                         "guard",
+                        "review1",
                         "review2",
                         "checks",
                         "migrations",
                         "not_mergeable",
                         "changes_requested",
+                        "pr_text",
                         "merge_criteria",
                         "protected_path",
+                        "merge_method",
                         "approvals",
                         "named_checks",
                         "quiet_time",
@@ -2551,6 +2612,29 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
                 {"type": "null"},
             ],
+            "read_source": [{"type": "string", "enum": ["hub", "device"]}],
+            "read_code": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}],
+            "read_status": [{"type": "integer", "minimum": 100, "maximum": 599}],
+            "read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "read_remaining": [{"type": "integer", "minimum": 0}],
+            "read_reset_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "read_reconcile_seconds": [{"type": "integer", "enum": [60, 300]}],
             "open": [{"type": "boolean"}],
             "draft": [{"type": "boolean"}],
             "fork": [{"type": "boolean"}],
@@ -2560,6 +2644,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "base_default": [{"type": "boolean"}],
             "base_excluded": [{"type": "boolean"}],
             "base_release_rule": [{"type": "boolean"}],
+            "head_release": [{"type": "boolean"}],
             "guard": [{"type": "string", "enum": ["success", "failure", "pending", "missing"]}],
             "review2": [{"type": "string", "enum": ["clean", "defects", "missing", "waived"]}],
             "checks": [{"type": "string", "enum": ["success", "failure", "pending", "none"]}],
@@ -2571,6 +2656,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "approvals": [{"type": "integer", "minimum": 0, "maximum": 100}],
             "named_checks": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "none"]}],
             "change_class": [{"type": "string", "enum": ["markdown", "tests", "none"]}],
+            "class_reason": [{"type": "string", "enum": ["unread", "no_class", "not_asked"]}],
+            "review1": [{"type": "string", "enum": ["clean", "defects", "missing"]}],
+            "guard_source": [{"type": "string", "enum": ["status", "approval"]}],
+            "migration_files": [{"type": "boolean"}],
+            "wording": [{"type": "boolean"}],
+            "light_missing": [{"type": "boolean"}],
+            "merge_method": [{"type": "string", "enum": ["merge", "squash"]}, {"type": "null"}],
         },
         "required": ["epoch", "event", "attempt", "reason", "code"],
     },
@@ -2683,6 +2775,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
+    "read.device.notices": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
@@ -2716,6 +2809,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
+    "read.me.approval_passkeys": {"properties": {}, "required": []},
     "read.me.attention.summary": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
@@ -2746,6 +2840,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.monitoring.capacity": {"properties": {}, "required": []},
     "read.monitoring.job": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
+    "read.monitoring.runner_hours": {"properties": {}, "required": []},
     "read.monitoring.runner_usage": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.monitors": {"properties": {}, "required": []},
@@ -2811,6 +2906,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.waiting": {"properties": {}, "required": []},
     "read.push.key": {"properties": {}, "required": []},
     "read.scope.events": {"properties": {}, "required": []},
+    "read.scope.removed_events": {"properties": {}, "required": []},
     "read.session.get_context": {
         "properties": {
             "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
@@ -3579,6 +3675,28 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "model_id": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
         },
         "required": ["reason", "model_access", "model_id"],
+    },
+    "session.urgency_held": {
+        "properties": {
+            "urgency": [{"type": "string", "enum": ["low", "normal", "high"]}],
+            "threshold": [{"type": "integer", "minimum": 1, "maximum": 100}],
+            "variant": [{"type": "string", "enum": ["general", "fable"]}],
+            "free_percent": [{"type": "string", "pattern": "^(100|[1-9]?[0-9])\\.[0-9]{2}$"}],
+        },
+        "required": ["urgency", "threshold", "variant", "free_percent"],
+    },
+    "session.urgency_released": {
+        "properties": {
+            "cause": [
+                {
+                    "type": "string",
+                    "enum": ["figure", "urgency", "no_figure", "switch_off", "access", "quota_wait", "ended"],
+                }
+            ],
+            "free_percent": [{"type": "string", "pattern": "^(100|[1-9]?[0-9])\\.[0-9]{2}$"}, {"type": "null"}],
+            "held_seconds": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["cause", "free_percent", "held_seconds"],
     },
     "session.vm_assigning": {
         "properties": {

@@ -1,0 +1,6 @@
+{
+  "summary": "The guest reports the guest error pending_unanswered when a read or work VM call got no answer within its tool's only wait and ends that call at once, instead of an hour later as pending_expired.",
+  "parts": [
+    "contracts/guest/journal/record.json"
+  ]
+}

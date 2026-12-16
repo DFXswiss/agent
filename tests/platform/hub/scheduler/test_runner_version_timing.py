@@ -1,0 +1,245 @@
+"""U-HUB-scheduler (timing, rule E-87, ADR-1191 sections 2 and 6): the calls and statements the minimum runner version
+(KONZEPT E-89, ADR-1299) adds or changes, measured each single one at a volume like production's; those the rule
+decides answer within 100 ms (`BOUNDED`).
+
+The estate: `DEVICES` devices of the scene's organization, all assigned to its workgroup and online, `TASKS` tasks and
+`SESSIONS` ended main sessions spread over the devices, and `RESTING` resting main sessions of which the old device
+holds its share. Measured (the slowest of `TRIES` calls each): the scheduler's candidates (`load.candidates`, its
+`_rows`), `GET /v1/orgs/{org}/devices` (`workgroups.read.org_devices`), `GET /v1/platform/fleet` (`fleet._devices`),
+the routing to a central executor (`central.store.route_operation`, its executor query reached), `GET /v1/me/devices`
+(`requests.routes.my_devices`), the check of a new device request (`requests.store._require_device`), the child
+placement's lookup (`placement.below_minimum`), the shared check of the central executors over every device
+(`central.store.current`), the monitor work of the old device's resting tasks (`failover.outdated.monitor_work`), the
+device state of the old device (`GET /v1/device/state`), a
+follow-up prompt to a resting main session on the old device (`POST /v1/tasks/{task}/prompts`) and the pass of the
+failover sweep that continues it (`failover.sweep.sweep` with `failover.outdated.sweep`).
+
+With `E87_BASE=1` the same estate is measured on a hub from before the rule (the figures "before" of the pull
+request): the parts the rule adds are left out there."""
+
+from __future__ import annotations
+
+import importlib
+import os
+import time
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.central import store as central
+from agent_hub.credentials.eligibility import eligible_device_ids
+from agent_hub.failover import sweep as failover_sweep
+from agent_hub.scheduler import load
+from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.orgs.support import World
+from tests.platform.hub.placement.test_placement import grant_operator
+from tests.platform.hub.tasks.support import Desk
+
+BASE = os.environ.get("E87_BASE") == "1"
+"""Measure a hub from before the rule (module docstring)."""
+BOUND = 0.1
+"""ADR-1191 section 1: every call within 100 ms, each single one."""
+TRIES = 20
+BOUNDED = frozenset(
+    {
+        "central.route_operation",
+        "requests.store device check",
+        "placement.below_minimum",
+        "failover.outdated.due",
+        "central.store.current",
+        "failover.outdated.monitor_work",
+        "GET /v1/me/devices",
+        "POST /v1/tasks/{task}/prompts",
+    }
+)
+"""The calls held to the bound here: those the rule adds or whose figure its change decides. The scheduler's
+candidates, `GET /v1/orgs/{org}/devices`, `GET /v1/platform/fleet` and the device state are over the bound at this
+volume on a hub from before the rule as well, by the same amount (their per-device and per-session reads, not the column
+the rule adds): measured for the record, their repair is a pull request of its own (ADR-1191 section 6)."""
+DEVICES = 300
+TASKS = 100_000
+SESSIONS = 500_000
+RESTING = 20_000
+
+V7 = (
+    "(lpad(to_hex((extract(epoch FROM clock_timestamp()) * 1000)::bigint), 12, '0') || '7'"
+    " || substr(md5(random()::text), 1, 3) || '8' || substr(md5(random()::text), 1, 15))::uuid"
+)
+"""SQL: a new UUIDv7 (the contracts take no other ID)."""
+_DEVICES = f"""
+WITH made AS (SELECT {V7} AS id FROM generate_series(1, %(count)s))
+, principals AS (INSERT INTO hub.principal (id, kind, created_at) SELECT id, 'device', now() FROM made RETURNING id)
+, devices AS (
+  INSERT INTO hub.device SELECT (jsonb_populate_record(d, jsonb_build_object('id', p.id,
+    'kem_pub', '\\x' || md5(random()::text) || md5(random()::text),
+    'sig_pub', '\\x' || md5(random()::text) || md5(random()::text)))).*
+  FROM principals p, hub.device d WHERE d.id = %(device)s RETURNING id)
+, members AS (
+  INSERT INTO hub.org_member SELECT (jsonb_populate_record(m, jsonb_build_object('principal_id', v.id))).*
+  FROM devices v, hub.org_member m WHERE m.principal_id = %(device)s RETURNING principal_id)
+INSERT INTO hub.wg_device SELECT (jsonb_populate_record(a, jsonb_build_object('device_id', n.principal_id))).*
+FROM members n, hub.wg_device a WHERE a.device_id = %(device)s
+"""
+_PRESENCE = """
+INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)
+SELECT d.id, 'test', %(now)s, %(now)s FROM hub.device d
+ON CONFLICT (device_id) DO UPDATE SET last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL
+"""
+_TASKS = """
+INSERT INTO hub.task (<columns>)
+SELECT <values>
+FROM hub.task x, generate_series(1, %(count)s) i WHERE x.id = %(task)s
+"""
+_TASK_VALUES = {"id": V7, "number": "x.number + i", "rank": "x.rank || lpad(i::text, 8, '0') || '1'"}
+_SESSIONS = """
+WITH t AS (SELECT array_agg(id) AS a FROM hub.task WHERE id <> %(task)s),
+  d AS (SELECT array_agg(id) AS a FROM hub.device)
+INSERT INTO hub.session (<columns>)
+SELECT <values>
+FROM hub.session x, t, d, generate_series(1, %(count)s) i
+WHERE x.id = %(session)s
+"""
+_SESSION_VALUES = {
+    "id": V7,
+    "task_id": "t.a[1 + i %% cardinality(t.a)]",
+    "device_id": "d.a[1 + i %% cardinality(d.a)]",
+    "state": "%(state)s::text",
+    "vm_id": "NULL",
+}
+"""The copies of the template row `x` with the values above, every other column as the template's. Each copy names
+its columns (`_copied`) instead of passing the whole row through `jsonb_populate_record(x, ...)`, the same values: that
+round trip of a row of about seventy columns took 0.24 ms per row, 135 s for the 500,000 ended sessions on a 4-CPU
+machine, most of the file's time."""
+
+
+def _copied(connection: Any, statement: str, table: str, values: dict[str, str]) -> str:
+    """`statement` with the column list of `hub.<table>` and, per column, its value in `values` or else the template
+    row's (`x.<column>`)."""
+    names = [
+        str(row[0])
+        for row in connection.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = %s"
+            " ORDER BY ordinal_position",
+            (table,),
+        ).fetchall()
+    ]
+    assert set(values) <= set(names), table
+    columns = ", ".join(f'"{name}"' for name in names)
+    copied = ", ".join(values.get(name, f'x."{name}"') for name in names)
+    return statement.replace("<columns>", columns).replace("<values>", copied)
+
+
+def _slowest(call: Callable[[], object]) -> float:
+    """The slowest of `TRIES` calls, each measured on its own (ADR-1191 section 2: every single call)."""
+    slowest = 0.0
+    for _ in range(TRIES):
+        started = time.perf_counter()
+        call()
+        slowest = max(slowest, time.perf_counter() - started)
+    return slowest
+
+
+def _ok(response: Any) -> None:
+    assert response.status_code == 200, response.text
+
+
+def _estate(desk: Desk) -> tuple[str, str]:
+    """The volume of the module docstring; a task whose main session rests on the scene's device, and its ID."""
+    desk.online(desk.scene.device)
+    desk.online(desk.scene.other_device)
+    task, session = desk.started()
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working", "idle")
+    values: dict[str, Any] = {"device": desk.scene.device.id, "task": task, "session": session, "now": desk.hub.clock()}
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_DEVICES, {**values, "count": DEVICES})
+        connection.execute(_PRESENCE, values)
+        tasks = _copied(connection, _TASKS, "task", _TASK_VALUES)
+        sessions = _copied(connection, _SESSIONS, "session", _SESSION_VALUES)
+        connection.execute(tasks, {**values, "count": TASKS})
+        connection.execute(sessions, {**values, "count": SESSIONS, "state": "stopped"})
+        connection.execute(sessions, {**values, "count": RESTING, "state": "idle"})
+        connection.execute("ANALYZE hub.device, hub.session, hub.task, hub.wg_device, hub.org_member")
+    return task, session
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = Desk(org_device_scene(world))
+    scene, hub = desk.scene, desk.hub
+    task, _session = _estate(desk)
+    grant_operator(desk, fleet, scene.writer)
+    device, executor = UUID(scene.device.id), UUID(scene.other_device.id)
+    desk.execute("UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", central.HANDOVER, device)
+    desk.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", executor)
+    monkeypatch.setattr(central, "serving", lambda _connection, _root, _function: [executor])
+    monkeypatch.setattr(central, "online", lambda _connection, devices, **_options: list(devices))
+    if not BASE:
+        # the old device: the scene's device, whose runner named no version
+        desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", device)
+    now, online = hub.clock(), hub.config.device_online_seconds
+    figures: dict[str, float] = {}
+    with hub.pool.connection() as connection:
+        figures["load.candidates (_rows)"] = _slowest(lambda: load.candidates(connection, desk.wg, now, online))
+        figures["central.route_operation"] = _slowest(
+            lambda: central.route_operation(
+                connection,
+                device=device,
+                wg_id=UUID(desk.wg),
+                operation_type="github.comment",
+                root_key=hub.config.platform_root_key,
+                now=now,
+                online_seconds=online,
+            )
+        )
+        user = UUID(scene.writer.id)
+        if BASE:
+            figures["requests.store device check"] = _slowest(lambda: device in eligible_device_ids(connection, user))
+        else:
+            store = importlib.import_module("agent_hub.requests.store")
+            placement = importlib.import_module("agent_hub.operations.placement")
+            figures["requests.store device check"] = _slowest(
+                lambda: store._require_device(connection, user, executor, follows=False)
+            )
+            figures["placement.below_minimum"] = _slowest(lambda: placement.below_minimum(connection, device))
+            outdated = importlib.import_module("agent_hub.failover.outdated")
+            figures["failover.outdated.due"] = _slowest(lambda: outdated.due(connection, {str(device)}, now))
+            # the shared check of the central executors over every device of the estate (`serving`, `online`)
+            every = [UUID(str(row[0])) for row in connection.execute("SELECT id FROM hub.device").fetchall()]
+            figures["central.store.current"] = _slowest(lambda: central.current(connection, every))
+            # the monitor work of every task with a resting main session on the old device (`due`, `_pending`)
+            resting = [
+                UUID(str(row[0]))
+                for row in connection.execute(
+                    "SELECT DISTINCT task_id FROM hub.session WHERE device_id = %s AND depth = 0"
+                    " AND state IN ('idle', 'suspended')",
+                    (device,),
+                ).fetchall()
+            ]
+            figures["failover.outdated.monitor_work"] = _slowest(
+                lambda: outdated.monitor_work(connection, resting, now)
+            )
+    browser = scene.writer.browser
+    figures["GET /v1/orgs/{org}/devices"] = _slowest(lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices")))
+    figures["GET /v1/platform/fleet"] = _slowest(lambda: _ok(browser.get("/v1/platform/fleet")))
+    figures["GET /v1/me/devices"] = _slowest(lambda: _ok(browser.get("/v1/me/devices")))
+    figures["GET /v1/device/state (old device)"] = _slowest(
+        lambda: _ok(fleet.client(scene.device).get("/v1/device/state"))
+    )
+
+    def prompted() -> None:
+        hub.clock.advance(1)
+        _ok(desk.prompt(scene.writer, task))
+
+    figures["POST /v1/tasks/{task}/prompts"] = _slowest(prompted)
+    started = time.perf_counter()
+    failover_sweep.sweep(hub.app.state.hub)
+    figures["failover sweep pass (job)"] = time.perf_counter() - started
+    label = "E-87 before" if BASE else "E-87"
+    print("\n".join(f"{label} {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
+    calls = {name: seconds for name, seconds in figures.items() if name in BOUNDED}
+    assert all(seconds < BOUND for seconds in calls.values()), figures

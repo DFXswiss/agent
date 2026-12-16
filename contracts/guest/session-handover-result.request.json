@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-handover-result.request.json",
+  "title": "guest POST /v1/sessions/{id}/handover/{operation_id}/result request",
+  "description": "The result the central executor sealed to the boot key (04-crypto.md section 4.15f), whose signature the runner verified; its b64u text at most the relay's bound of 256 KiB.",
+  "type": "object",
+  "properties": {
+    "sealed": {
+      "type": "string",
+      "$ref": "../common.json#/$defs/b64u",
+      "maxLength": 262144
+    }
+  },
+  "required": [
+    "sealed"
+  ],
+  "additionalProperties": false
+}

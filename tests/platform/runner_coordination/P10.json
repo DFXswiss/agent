@@ -1,0 +1,10 @@
+{
+  "ceiling": 3,
+  "tasks": {
+    "github_approval_gate": "P10"
+  },
+  "github": {
+    "agent_cli.a38_guard": "P10",
+    "agent_runner.github.approval_gate": "P10"
+  }
+}

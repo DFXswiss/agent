@@ -11,12 +11,13 @@ import { prLinkBodyKey, sealPrLink } from '../../src/core/crypto/context';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
-import { createI18n } from '../../src/core/i18n';
+import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
 import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type PullRef, pullKey } from '../../src/core/pulls/address';
 import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import type { PullState } from '../../src/core/pulls/checks';
+import { HUB_CODES } from '../../src/core/pulls/hubState';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import pullsDe from '../../src/core/i18n/lazy/pulls.de.json';
 import pullsEn from '../../src/core/i18n/lazy/pulls.en.json';
@@ -30,6 +31,7 @@ import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
 import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { PullsObligationsScreen } from '../../src/ui/screens/pulls/PullsObligationsScreen';
+import { PullsPeopleScreen } from '../../src/ui/screens/pulls/PullsPeopleScreen';
 import { PullsScreen } from '../../src/ui/screens/pulls/PullsScreen';
 import { routes } from '../../src/ui/screens/pulls/routes';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -114,6 +116,8 @@ const SCREEN = [
   { path: '/o/:org/w/:wg/pulls', element: <PullsScreen /> },
   { path: '/o/:org/pulls/all', element: <PullsAllScreen /> },
   { path: '/o/:org/w/:wg/pulls/all', element: <PullsAllScreen /> },
+  { path: '/o/:org/pulls/people', element: <PullsPeopleScreen /> },
+  { path: '/o/:org/w/:wg/pulls/people', element: <PullsPeopleScreen /> },
   { path: '/o/:org/pulls/obligations', element: <PullsObligationsScreen /> },
   { path: '/o/:org/w/:wg/pulls/obligations', element: <PullsObligationsScreen /> },
   { path: '/o/:org/t/:task', element: <p data-testid="task-page">task</p> },
@@ -159,6 +163,10 @@ async function prompts(t: TaskWorld): Promise<string[]> {
   );
 }
 
+/** The reads of the hub's state of pull requests (ADR-1316: the summary of the organization, then each row). */
+const hubReads = (t: { client: { calls: readonly { target: string }[] } }): readonly unknown[] =>
+  t.client.calls.filter((call) => call.target.endsWith('/pulls/summary'));
+
 describe('registration', () => {
   it('adds the view, its navigation entry and the task tab', () => {
     expect(routes.map((route) => route.path)).toEqual([
@@ -166,6 +174,8 @@ describe('registration', () => {
       '/o/:org/w/:wg/pulls',
       '/o/:org/pulls/all',
       '/o/:org/w/:wg/pulls/all',
+      '/o/:org/pulls/people',
+      '/o/:org/w/:wg/pulls/people',
       '/o/:org/pulls/obligations',
       '/o/:org/w/:wg/pulls/obligations',
     ]);
@@ -180,6 +190,8 @@ describe('registration', () => {
           '/o/:org/w/:wg/pulls',
           '/o/:org/pulls/all',
           '/o/:org/w/:wg/pulls/all',
+          '/o/:org/pulls/people',
+          '/o/:org/w/:wg/pulls/people',
           '/o/:org/pulls/obligations',
           '/o/:org/w/:wg/pulls/obligations',
         ],
@@ -396,13 +408,13 @@ describe('row variants', () => {
     return t;
   }
 
-  it('shows forks, drafts, closed, missing and unreadable pull requests', async () => {
+  it('shows forks, drafts, closed and unreadable pull requests', async () => {
     const refs = [1, 2, 3, 4, 5].map((number) => ({ repo: 'o/r', number }));
     await rows([
       [refs[0]!, ready(refs[0]!, { head_repo: 'someone/r' })],
       [refs[1]!, ready(refs[1]!, { draft: true, mergeable_state: 'draft' })],
       [refs[2]!, ready(refs[2]!, { state: 'closed' })],
-      [refs[3]!, { status: 'ready', at: 1, state: { repo: 'o/r', number: 4, found: false, code: 'repo_not_allowed' } }],
+      [refs[3]!, { status: 'failed', code: 'not_kept' }],
       [refs[4]!, { status: 'checking' }],
     ]);
     const fork = item(refs[0]!);
@@ -412,7 +424,7 @@ describe('row variants', () => {
     expect(item(refs[1]!)).toHaveAttribute('data-state', 'draft');
     expect(within(item(refs[1]!)).getByTestId('pulls.fix')).toBeInTheDocument();
     expect(item(refs[2]!)).toHaveAttribute('data-state', 'closed');
-    expect(within(item(refs[3]!)).getByTestId('pulls.missing')).toHaveAttribute('data-code', 'repo_not_allowed');
+    expect(item(refs[3]!)).toHaveAttribute('data-state', 'failed');
     expect(within(item(refs[3]!)).queryByTestId('pulls.github')).toBeNull();
     expect(item(refs[4]!)).toHaveAttribute('data-state', 'checking');
     // while a read runs nothing is offered: no "Check again", no menu at all (a device's link is never unlinked)
@@ -436,11 +448,11 @@ describe('row variants', () => {
     expect(within(merged).getByTestId('pulls.state')).toHaveTextContent('Merged');
     expect(within(merged).getByTestId('pulls.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/7');
     expect(item(B)).toHaveAttribute('data-state', 'closed');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     menu(merged);
     fireEvent.click(within(merged).getByTestId('pulls.recheck'));
-    // the device is asked; its failed read does not hide what the hub knows
-    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    // the hub's row is read; its failed read does not hide the outcome of the link
+    await waitFor(() => expect(hubReads(t).length).toBeGreaterThan(0));
     await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'merged'));
     expect(within(item(A)).getByTestId('pulls.state')).toHaveAttribute('data-at', ENDED_AT);
   });
@@ -489,9 +501,9 @@ describe('row variants', () => {
     await waitFor(() => expect(marked(B, 'pulls.connect')).toBe(true));
     expect(within(item(B)).getByTestId('pulls.kept-failed')).toHaveAttribute('data-code', 'github_not_connected');
     expect(shown(B)).toEqual(['open', 'clean', 'platform']);
-    // the device's answer replaces the kept state in the row, live
+    // the read of the hub's row replaces the kept state in the row, live
     act(() => statuses(t, [[B, ready(B, { mergeable: false })]]));
-    await waitFor(() => expect(shown(B)).toEqual(['open', 'conflict', 'device']));
+    await waitFor(() => expect(shown(B)).toEqual(['open', 'conflict', 'hub']));
     expect(shown(A)).toEqual(['open', 'clean', 'platform']);
   });
 
@@ -503,7 +515,7 @@ describe('row variants', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch: kept }], next_cursor: null }));
     mount(t, SCREEN, `/o/${t.org}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-conflict', 'clean'));
-    const reads = t.client.of('GET /v1/me/devices').length;
+    const reads = hubReads(t).length;
     // the device's watch report found a conflict: the hub's frame reaches the open page through the live channel
     const watch = { ...kept, state: 'conflict', conflict_since: ENDED_AT };
     act(() => {
@@ -522,7 +534,7 @@ describe('row variants', () => {
     });
     expect(reads).toBe(0); // the page loaded without asking a device
     // a state the hub no longer calls current is read again in the background; the kept state stays meanwhile
-    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    await waitFor(() => expect(hubReads(t).length).toBeGreaterThan(0));
     expect(item(A)).toHaveAttribute('data-conflict', 'conflict');
   });
 
@@ -536,7 +548,7 @@ describe('row variants', () => {
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     // a device answered: a conflict
     act(() => statuses(t, [[A, ready(A, { mergeable: false })]]));
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     expect(item(A)).toHaveAttribute('data-conflict', 'conflict');
     const frame = (watch: Record<string, unknown>) =>
       act(() => {
@@ -544,18 +556,18 @@ describe('row variants', () => {
       });
     // the same kept state again changes nothing: the device's answer is newer
     frame(kept);
-    expect(item(A)).toHaveAttribute('data-source', 'device');
+    expect(item(A)).toHaveAttribute('data-source', 'hub');
     // the conflict was solved and the platform's newer read says clean: the row shows it, without a device read
     frame({ ...kept, checked_at: '2026-11-25T09:00:00.000Z' });
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     expect(item(A)).toHaveAttribute('data-conflict', 'clean');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     // the device's state stays as the last checked one (the fix feedback reads its head branch)
     const status = pullStatus(t.store.getState().pulls, t.wg, pullKey(A));
     expect(status).toMatchObject({ status: 'ready', superseded: true, state: { head_ref: 'feature' } });
     // a newer kept state the hub does not call current is read again in the background, as an unread row is
     frame({ ...kept, state: 'merged', checked_at: '2026-11-25T10:00:00.000Z', current: false });
-    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    await waitFor(() => expect(hubReads(t).length).toBeGreaterThan(0));
     expect(item(A)).toHaveAttribute('data-state', 'merged');
   });
 
@@ -569,125 +581,94 @@ describe('row variants', () => {
     // the device answered for the kept conflict before the page was opened again
     statuses(t, [[A, ready(A, { mergeable: false })]]);
     mount(t, SCREEN, `/o/${t.org}/pulls`);
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     // the list again with the same kept state: the device's answer stays
     cleanup();
     mount(t, SCREEN, `/o/${t.org}/pulls`);
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     // the list again with a newer kept state: merged in the meantime
     watch = { ...kept, state: 'merged', checked_at: '2026-11-25T09:00:00.000Z' };
     cleanup();
     mount(t, SCREEN, `/o/${t.org}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     expect(item(A)).toHaveAttribute('data-state', 'merged');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
   });
 
-  it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {
-    const refs = [1, 2, 3].map((number) => ({ repo: 'o/r', number }));
-    const blocked = {
-      blocked: true,
-      findings: [
-        { series: 'runner', code: 'taken', file: '0049_quota.sql', free: 50 },
-        { series: 'hub', code: 'changed', file: '0001_hub.sql', free: null },
-      ],
-      added: [{ series: 'runner', version: 49 }],
-      overlaps: [],
-    };
-    const fine = {
-      blocked: false,
-      findings: [],
-      added: [{ series: 'runner', version: 50 }],
-      overlaps: [{ number: 3, series: 'runner', version: 50 }],
-    };
-    const none = { blocked: false, findings: [], added: [], overlaps: [] };
+  it('shows the migration check: the commit status agent/migrations of the head (HOT-54, ADR-1316)', async () => {
+    const refs = [1, 2, 3, 4].map((number) => ({ repo: 'o/r', number }));
     await rows([
-      [refs[0]!, ready(refs[0]!, { migrations: blocked })],
-      [refs[1]!, ready(refs[1]!, { migrations: fine })],
-      [refs[2]!, ready(refs[2]!, { migrations: none })],
+      [refs[0]!, ready(refs[0]!, { migrations: 'failed' })],
+      [refs[1]!, ready(refs[1]!, { migrations: 'passed' })],
+      [refs[2]!, ready(refs[2]!, { migrations: 'pending' })],
+      [refs[3]!, ready(refs[3]!)],
     ]);
-    // the check in one sentence on the row, in full in its details (calm pages WP-6)
+    // the check in one sentence on the row (calm pages WP-6)
     const summary = within(item(refs[0]!)).getByTestId('pulls.migrations.summary');
-    expect(summary).toHaveAttribute('data-blocked', 'yes');
-    expect(summary).toHaveTextContent('Not mergeable: migration numbers or IDs');
-    expect(within(item(refs[1]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migrations: runner 0050');
-    expect(within(item(refs[2]!)).queryByTestId('pulls.migrations.summary')).toBeNull();
-    expect(within(item(refs[0]!)).queryByTestId('pulls.migrations.finding')).toBeNull();
-    for (const ref of refs) details(item(ref));
-    const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
-    expect(first).toHaveAttribute('data-blocked', 'yes');
-    expect(first).toHaveTextContent('Not mergeable: migration numbers or IDs');
-    const findings = within(first).getAllByTestId('pulls.migrations.finding');
-    expect(findings[0]).toHaveTextContent(
-      'runner: the number of 0049_quota.sql is taken on the base branch; use 0050.',
-    );
-    expect(findings[1]).toHaveTextContent('hub: 0001_hub.sql is on the base branch already and must not change.');
-    const second = within(item(refs[1]!)).getByTestId('pulls.migrations');
-    expect(second).toHaveAttribute('data-blocked', 'no');
-    expect(second).toHaveTextContent('Migrations: runner 0050');
-    expect(within(second).getByTestId('pulls.migrations.overlap')).toHaveTextContent(
-      '#3 takes runner 0050 as well – whichever is merged second takes the next number.',
-    );
-    expect(within(item(refs[2]!)).queryByTestId('pulls.migrations')).toBeNull();
+    expect(summary).toHaveAttribute('data-status', 'failed');
+    expect(summary).toHaveTextContent('Not mergeable: the migration check agent/migrations fails');
+    expect(within(summary).getByTestId('pulls.migrations.state')).toBeInTheDocument();
+    expect(within(item(refs[1]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migration check passed');
+    expect(within(item(refs[2]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migration check running');
+    expect(within(item(refs[3]!)).queryByTestId('pulls.migrations.summary')).toBeNull();
   });
 
-  it('shows the migration check of a series with IDs: suggested IDs, requirements, late IDs (ADR-504)', async () => {
-    const refs = [1, 2].map((number) => ({ repo: 'o/r', number }));
-    const blocked = {
-      blocked: true,
-      findings: [
-        { series: 'runner', code: 'name', file: '0066_quota.sql', free: 20261203130001 },
-        { series: 'runner', code: 'duplicate', file: '20261203130000_x.sql', free: 20261203130002 },
-        { series: 'hub', code: 'requires', file: '20261203130000_y.sql', free: null },
-        // a code that has one text keeps it, also with an ID
-        { series: 'hub', code: 'gap', file: '0009_z.sql', free: 20261203130003 },
-        // a numbered series keeps its texts for name and duplicate
-        { series: 'hub', code: 'name', file: 'bad.sql', free: 50 },
-        // an ID series without a suggestion (no ID exists yet)
-        { series: 'hub', code: 'name', file: '0010_y.sql', free: null },
-        { series: 'hub', code: 'duplicate', file: '20261203130000_w.sql', free: null },
-      ],
-      added: [{ series: 'runner', version: 20261203130000 }],
-      overlaps: [{ number: 4, series: 'runner', version: 20261203130000 }],
-    };
-    const late = {
-      blocked: false,
-      findings: [],
-      added: [
-        { series: 'hub', version: 20261203110000, late: 20261203120000 },
-        { series: 'hub', version: 20261203130000 },
-      ],
-      overlaps: [],
-    };
+  it.each([
+    ['not_kept', 'The hub does not keep this repository yet: so far it reads only the core repositories'],
+    ['no_row', 'The hub keeps this repository but holds no pull request of this number yet.'],
+    ['no_row_throttled', "The hub holds no pull request of this number yet: GitHub's budget of its reader is used up"],
+    ['no_row_not_configured', 'The hub holds no pull request of this number: it has no GitHub App to read with'],
+    ['read_not_installed', "The hub's GitHub App is not installed on this repository"],
+    ['read_forbidden', "GitHub refuses the hub's GitHub App this repository"],
+    ['read_alias_unmapped', "The hub cannot map this repository's alias to a repository on GitHub"],
+    ['response_invalid', 'The hub answered the state of this pull request in another form.'],
+  ])("says in the hub's words why it cannot show the state: %s (ADR-1316)", async (code, words) => {
+    await rows([[A, { status: 'failed', code }]]);
+    expect(within(item(A)).getByTestId('pulls.state')).toHaveTextContent(words);
+  });
+
+  it("names the hub's reader when it is not ok: the row is its last read (REVIEW.md E-88, ADR-1316)", async () => {
+    const refs = [1, 2, 3, 4].map((number) => ({ repo: 'o/r', number }));
+    const until = Date.parse('2026-11-24T15:30:00Z');
     await rows([
-      [refs[0]!, ready(refs[0]!, { migrations: blocked })],
-      [refs[1]!, ready(refs[1]!, { migrations: late })],
+      [refs[0]!, ready(refs[0]!, { reader: { state: 'throttled', reset_at: '2026-11-24T15:30:00Z' } })],
+      [refs[1]!, ready(refs[1]!, { reader: { state: 'throttled', reset_at: null } })],
+      [refs[2]!, ready(refs[2]!, { reader: { state: 'not_configured' } })],
+      [refs[3]!, ready(refs[3]!)],
     ]);
-    for (const ref of refs) details(item(ref));
-    const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
-    const findings = within(first).getAllByTestId('pulls.migrations.finding');
-    expect(findings[0]).toHaveTextContent(
-      'runner: 0066_quota.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py, --convert for a numbered one), for example 20261203130001.',
+    const line = (ref: PullRef) => within(item(ref)).getByTestId('pulls.reader');
+    expect(line(refs[0]!)).toHaveAttribute('data-reader', 'throttled');
+    const time = formatClock(until, { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
+    expect(line(refs[0]!)).toHaveTextContent(
+      `GitHub's budget of the hub's reader is used up until ${time}: this is the hub's last read.`,
     );
-    expect(findings[1]).toHaveTextContent('runner: the ID of 20261203130000_x.sql is not unique');
-    expect(findings[1]).toHaveTextContent('for example 20261203130002.');
-    expect(findings[2]).toHaveTextContent('hub: 20261203130000_y.sql requires a migration that is missing');
-    expect(findings[3]).toHaveTextContent('hub: 0009_z.sql leaves a gap; use 20261203130003.');
-    expect(findings[4]).toHaveTextContent('hub: bad.sql is not named NNNN_<name>.sql; use 0050.');
-    expect(findings[5]).toHaveTextContent(
-      'hub: 0010_y.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py, --convert for a numbered one).',
+    expect(line(refs[1]!)).toHaveTextContent(
+      "GitHub's budget of the hub's reader is used up: this is the hub's last read.",
     );
-    expect(findings[6]).toHaveTextContent('give it a new ID (scripts/new_migration.py --restamp).');
-    expect(within(first).getByTestId('pulls.migrations.overlap')).toHaveTextContent(
-      '#4 adds runner 20261203130000 as well – the pull request with the lower number keeps the ID',
-    );
-    expect(within(first).queryByTestId('pulls.migrations.late')).toBeNull();
-    const second = within(item(refs[1]!)).getByTestId('pulls.migrations');
-    expect(second).toHaveTextContent('Migrations: hub 20261203110000, hub 20261203130000');
-    expect(within(second).getAllByTestId('pulls.migrations.late')).toHaveLength(1);
-    expect(within(second).getByTestId('pulls.migrations.late')).toHaveTextContent(
-      'hub 20261203110000 applies after 20261203120000 on existing databases.',
-    );
+    expect(line(refs[2]!)).toHaveAttribute('data-reader', 'not_configured');
+    expect(line(refs[2]!)).toHaveTextContent("The hub has no GitHub App to read with: this is the hub's last read.");
+    expect(within(item(refs[3]!)).queryByTestId('pulls.reader')).toBeNull();
+    // the row's state is the hub's, never a device's
+    expect(item(refs[3]!)).toHaveAttribute('data-source', 'hub');
+  });
+
+  it("has German words for the hub's reader (ADR-1316)", () => {
+    const german = pullsDe as Record<string, string>;
+    const english = pullsEn as Record<string, string>;
+    for (const key of ['reader.throttled', 'reader.throttled_until', 'reader.not_configured']) {
+      expect(german[key], key).toMatch(/Hub/);
+      expect(german[key]).not.toBe(english[key]);
+    }
+    expect(german['reader.throttled_until']).toContain('{time}');
+  });
+
+  it("has German words for every failure of the hub's state (ADR-1316)", () => {
+    const german = pullsDe as Record<string, string>;
+    const english = pullsEn as Record<string, string>;
+    for (const code of HUB_CODES) {
+      expect(german[`hub.${code}`], code).toMatch(/Hub/);
+      expect(german[`hub.${code}`]).not.toBe(english[`hub.${code}`]);
+    }
   });
 
   it('offers "Connect GitHub" when the device has no usable GitHub account', async () => {
@@ -718,10 +699,10 @@ describe('row variants', () => {
         ...op('p1', 'github.push', { repo: A.repo }, { branch: 'feature', sha: merge }, 20),
       ]),
     );
-    // the fresh read (no device here: it fails with its reason); the feedback stays
+    // the fresh read (the hub keeps no row here: it fails with its reason); the feedback stays
     await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'failed'));
     expect(within(item(A)).getByTestId('pulls.fixed')).toHaveTextContent('merge commit ccccccc');
-    expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0);
+    expect(hubReads(t).length).toBeGreaterThan(0);
   });
 
   it("shows the task's review verdict and marks it when the head has moved on", async () => {
@@ -1186,7 +1167,7 @@ describe('situation view line', () => {
     act(() => putTasks(t.store, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 0 }) as TaskRow]));
     await waitFor(() => expect(screen.getByTestId('attention.pull')).toHaveAttribute('data-state', 'merged'));
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(2);
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
   });
 
   it('shows a link the hub knows as merged without a device read', async () => {
@@ -1199,7 +1180,7 @@ describe('situation view line', () => {
     expect(entry).toHaveAttribute('data-state', 'merged');
     expect(entry).toHaveAttribute('data-at', ENDED_AT);
     expect(entry).toHaveTextContent('Merged');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     expect(screen.queryByTestId('attention.fix-conflicts')).toBeNull();
   });
 });
@@ -1298,7 +1279,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     // one read for both answers: no read per tag of the workgroup, no device
     expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(1);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`)).toHaveLength(0);
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     // a person that cannot be resolved is said in words with the request to report it - never as a code (C8)
     for (const [extra, code, words] of [
       [{ assignee_id: null }, 'opener_unresolved', 'Who opened the task could not be determined. Please report this.'],
@@ -2063,6 +2044,180 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(asked.at(-1)).toContain('limit=1');
   });
 
+  it('names who is responsible for the pull requests older than 24 h, each a way to exactly their rows', async () => {
+    // PR-STALE-BY-PERSON: the hub's numbers per person in its order, adding up to the figure; the rows carry the
+    // hub's person of each link, so the filtered full list holds exactly the counted ones
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, assignee_id: t.me.id }) as TaskRow]);
+    const items = (await twelve(t)).map((row, index) => ({
+      ...row,
+      person_id: index < 6 ? SOMEONE : t.me.id,
+      stale: index < 3 || index === 6,
+    }));
+    const counts = { open: 12, conflict: 1, untold: 1, waiting: 1, stale: 4 };
+    const twoPeople = [
+      { person_id: SOMEONE, count: 3 },
+      { person_id: t.me.id, count: 1 },
+    ];
+    let answer: Record<string, unknown> | Error = { items, next_cursor: null, counts, stale_people: twoPeople };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const block = await screen.findByTestId('pulls.stale.people');
+    // closed until asked for (C6); the address opens it, so a link leads to it
+    expect(block).toHaveAttribute('data-open', 'false');
+    expect(block).toHaveTextContent('By responsible person');
+    expect(within(block).queryByTestId('pulls.stale.people.table')).toBeNull();
+    fireEvent.click(within(block).getByTestId('pulls.stale.people.toggle'));
+    expect(router.state.location.search).toBe('?people=1');
+    const rows = within(block).getAllByTestId('pulls.stale.people.table.row');
+    expect(rows.map((row) => within(row).getByTestId('pulls.stale.people.link').dataset.person)).toEqual([
+      SOMEONE,
+      t.me.id,
+    ]);
+    expect(rows.map((row) => row.querySelector('[data-column="count"]')!.textContent)).toEqual(['3', '1']);
+    // named as the rows name them, never by the ID (C9)
+    expect(block).not.toHaveTextContent(SOMEONE);
+    const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
+    const link = within(rows[0]!).getByTestId('pulls.stale.people.link');
+    expect(link).toHaveAttribute('href', `${all}?age=stale&person=${SOMEONE}`);
+    // the calm overview block (`Overview`) holds the table; "Show all {n}" only beyond ten
+    expect(within(block).getByTestId('pulls.stale.people.overview')).toContainElement(rows[0]!);
+    expect(within(block).queryByTestId('pulls.stale.people.overview.show-all')).toBeNull();
+    fireEvent.click(link);
+    expect(await screen.findByTestId('pulls.all')).toBeInTheDocument();
+    expect(router.state.location.search).toBe(`?age=stale&person=${SOMEONE}`);
+    await waitFor(() => expect(shown().sort()).toEqual(['o/r#1', 'o/r#2', 'o/r#3']));
+    await act(() => router.navigate(`${all}?age=stale&person=${t.me.id}`));
+    await waitFor(() => expect(shown()).toEqual(['o/r#7']));
+    // more than ten persons: the first ten and "Show all 23" to the sub-page of every person (C3, C4)
+    const many = Array.from({ length: 23 }, (_, index) => ({
+      person_id: index === 22 ? t.me.id : `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`,
+      count: 30 - index,
+    }));
+    answer = { items, next_cursor: null, counts: { ...counts, open: 1000, stale: 465 }, stale_people: many };
+    await act(() => router.navigate(`/o/${t.org}/pulls?people=1`));
+    const tableRows = () =>
+      within(screen.getByTestId('pulls.stale.people')).getAllByTestId('pulls.stale.people.table.row');
+    await waitFor(() => expect(tableRows()).toHaveLength(10));
+    const every = screen.getByTestId('pulls.stale.people.overview.show-all');
+    expect(every).toHaveTextContent('23');
+    expect(every).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls/people`);
+    fireEvent.click(every);
+    // the sub-page: every person of the hub's answer in its order, with its number, each a way to their rows
+    expect(await screen.findByTestId('pulls.people.title')).toHaveTextContent('older than 24 h by responsible person');
+    const people = () => screen.getAllByTestId('pulls.people.row');
+    await waitFor(() => expect(people()).toHaveLength(23));
+    expect(people().map((row) => row.dataset.person)).toEqual(many.map((entry) => entry.person_id));
+    expect(within(people()[0]!).getByTestId('pulls.people.number')).toHaveTextContent('30');
+    expect(within(people()[22]!).getByTestId('pulls.people.link')).toHaveAttribute(
+      'href',
+      `${all}?age=stale&person=${t.me.id}`,
+    );
+    expect(screen.getByTestId('pulls.people.count')).toHaveAttribute('data-count', '23');
+    expect(screen.getByTestId('pulls.people.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
+    // "By name" orders by the names the rows show: the named member, last in the hub's order, before the 22 persons
+    // whose name is not known
+    act(() => names(t as never, { [t.me.id]: 'Aaron' }, {}));
+    fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'name' } });
+    expect(router.state.location.search).toBe('?sort=name');
+    await waitFor(() => expect(people()[0]!.dataset.person).toBe(t.me.id));
+    expect(within(people()[0]!).getByTestId('pulls.people.link')).toHaveTextContent('Aaron');
+    // the search matches the names
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'Aaron' } });
+    await waitFor(() => expect(people().map((row) => row.dataset.person)).toEqual([t.me.id]));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'nobody by this name' } });
+    expect(await screen.findByTestId('pulls.people.none')).toBeInTheDocument();
+    // no pull request older than 24 hours (an empty breakdown): no person has one
+    answer = { items, next_cursor: null, counts: { ...counts, stale: 0 }, stale_people: [] };
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/pulls/people`));
+    expect(await screen.findByTestId('pulls.people.empty')).toHaveTextContent('No person has an open pull request');
+    expect(screen.queryByTestId('pulls.people.unavailable')).toBeNull();
+    // a hub with the feature off (or an older one) sends no breakdown although 4 are old: the page says it has none
+    // and leads back - it never claims that no person has one
+    answer = { items, next_cursor: null, counts };
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/pulls/people`));
+    const unavailable = await screen.findByTestId('pulls.people.unavailable');
+    expect(unavailable).toHaveTextContent('The breakdown by responsible person is not available here.');
+    expect(screen.queryByTestId('pulls.people.empty')).toBeNull();
+    expect(within(unavailable).getByTestId('pulls.people.unavailable.back')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/w/${t.wg}/pulls`,
+    );
+    // a failed read is said with "Try again", never as "no person"
+    answer = new HubError('unavailable', 503);
+    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/pulls/people`));
+    expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('pulls.people.empty')).toBeNull();
+    expect(screen.queryByTestId('pulls.people.unavailable')).toBeNull();
+    // none older than 24 hours, or a hub with the feature off: no table, the page as before
+    const reopen = async (next: Record<string, unknown>) => {
+      answer = next;
+      await act(() => router.navigate(`${all}`));
+      await act(() => router.navigate(`/o/${t.org}/pulls`));
+    };
+    for (const next of [
+      { items, next_cursor: null, counts: { ...counts, stale: 0 }, stale_people: [] },
+      { items, next_cursor: null, counts },
+    ]) {
+      await reopen({ items, next_cursor: null, counts, stale_people: twoPeople });
+      expect(await screen.findByTestId('pulls.stale.people')).toBeInTheDocument();
+      await reopen(next);
+      await waitFor(() => expect(screen.queryByTestId('pulls.stale.people')).toBeNull());
+      expect(screen.getAllByTestId('pulls.item')).toHaveLength(10);
+    }
+    // a malformed breakdown refuses the answer
+    await reopen({ items, next_cursor: null, counts, stale_people: [{ person_id: SOMEONE, count: 0 }] });
+    expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it('offers no "nobody" while the hub names the person of every row (PR-STALE-BY-PERSON)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = (await twelve(t)).map((row) => ({ ...row, person_id: t.me.id }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    const feature = (on: boolean) =>
+      act(() =>
+        t.store.update('config', (config) => ({
+          ...config,
+          config: { ...config.config, features: { pulls_stale_by_person: on } } as never,
+        })),
+      );
+    const select = () => screen.queryAllByTestId('calm.filter.select').find((node) => node.dataset.key === 'person');
+    const choices = () => [...select()!.querySelectorAll('option')].map((option) => option.value);
+    feature(true);
+    mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    if (select() === undefined) fireEvent.click(screen.getByTestId('calm.filter.more'));
+    expect(choices()).toContain('mine');
+    expect(choices()).not.toContain('nobody');
+    feature(false);
+    await waitFor(() => expect(choices()).toContain('nobody'));
+  });
+
+  it('takes an older address with "nobody" as no filter while the hub names the person of every row', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = (await twelve(t)).map((row) => ({ ...row, person_id: t.me.id }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    act(() =>
+      t.store.update('config', (config) => ({
+        ...config,
+        config: { ...config.config, features: { pulls_stale_by_person: true } } as never,
+      })),
+    );
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/all?person=nobody&sort=newest`);
+    // the value leaves the address, the other keys stay; every row shows and no chip stands without a choice
+    await waitFor(() => expect(router.state.location.search).toBe('?sort=newest'));
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    expect(screen.queryAllByTestId('calm.filter.chip')).toHaveLength(0);
+  });
+
   it('refuses a list answer with malformed figures', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
@@ -2257,6 +2412,13 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(screen.getByTestId('unlocking')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.all.count')).toBeNull();
     expect(screen.queryByTestId('pulls.item')).toBeNull();
+    // and so does the sub-page of every person of the old ones (PR-STALE-BY-PERSON)
+    act(() => void router.navigate(`/o/${t.org}/pulls/people`));
+    expect(await screen.findByTestId('pulls.people.title')).toBeInTheDocument();
+    expect(screen.getByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.people.count')).toBeNull();
+    act(() => void router.navigate(`/o/${t.org}/pulls/all`));
+    expect(await screen.findByTestId('pulls.all.title')).toBeInTheDocument();
     // nothing is read without the key: no body could be opened (Review 2, defect 1)
     expect(reads()).toBe(0);
     // with the key the list is read, its rows open, and the control comes
