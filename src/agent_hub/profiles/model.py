@@ -192,8 +192,9 @@ one until it is named here - writes or runs code and stays refused, and so
 does the right `browser.input`."""
 
 DEPLOYS = frozenset({"cloudflare.pages_deploy", "cloudflare.pages_rollback"})
-"""The deploys of the class `merge`: an orchestrator session merges under the merge rule but deploys nothing (ADR-1012
-section 2; the order names merges, not deploys)."""
+"""The deploys of the class `merge`: an orchestrator session deploys nothing (ADR-1012 section 2). It keeps the type
+`github.merge` of that class, but the hub refuses every session's merge (ADR-1433, check H3d of
+`agent_hub.operations.register`): the hub merges, else a person."""
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 SCOPE_BUILTIN, SCOPE_ORG, SCOPE_WG = "builtin", "org", "wg"

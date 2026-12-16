@@ -205,9 +205,10 @@ def wg_merge_orders(
         return {"wg_id": wg, "order": _order(account.call("POST", target, body))}
     answer = account.call("GET", target)
     found = answer.get("orders") if isinstance(answer, dict) else None
-    if not isinstance(found, list) or set(answer) != {"orders"}:
+    if not isinstance(found, list) or set(answer) != {"orders", "cut"} or not isinstance(answer["cut"], bool):
         raise unverified("response_invalid")
-    return {"wg_id": wg, "orders": [_order(entry) for entry in found]}
+    # `cut`: the hub left out older ended orders (it answers every open one and the newest ended ones)
+    return {"wg_id": wg, "orders": [_order(entry) for entry in found], "cut": answer["cut"]}
 
 
 def _orders(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:

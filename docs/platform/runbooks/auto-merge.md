@@ -131,7 +131,7 @@ An admin of the organization sets a merge order centrally: merge every pull requ
 
 ```sh
 agent-platform wg merge-orders --wg <workgroup> --person <user id> --repo <owner>/<name> [--until <time>]
-agent-platform wg merge-orders --wg <workgroup>                # every order, open and ended
+agent-platform wg merge-orders --wg <workgroup>                # every open order and the newest ended ones
 agent-platform wg merge-orders --wg <workgroup> --end <order>  # end one; it stays listed
 ```
 

@@ -4535,7 +4535,7 @@
    "/properties/events/maxItems": "page"
   },
   "contracts/api/workgroup-merge-orders.response.json": {
-   "/properties/orders/maxItems": "answer"
+   "/properties/orders/maxItems": "page"
   }
  }
 }

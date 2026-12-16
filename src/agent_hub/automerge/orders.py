@@ -16,7 +16,8 @@ arbeit" - and, the same evening, "der hub hat keine inteligenz, der kann nicht d
   judges no kind of change: the order alone lifts `not_eligible` (`conditions.Conditions.merge_order`); every other
   condition of auto-merge holds as for every link, `off` on the link still wins, and the hub merges as it merges every
   candidate (`agent_hub.automerge.store`).
-- **Shown**: `list_orders` answers every order of the workgroup, newest first, open and ended; the link's `auto_merge`
+- **Shown**: `list_orders` answers every open order of the workgroup and its newest ended ones (`ENDED_SHOWN`),
+  newest first, with `cut` when older ended orders were left out - a bounded answer; the link's `auto_merge`
   names the order that covers it (`store.view`, `merge_order`), and every `pr.auto_merge` row of a covered link names it
   in place of the class (`store._audit`).
 """
@@ -71,13 +72,25 @@ def _view(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
+ENDED_SHOWN = 100
+"""The newest ended orders `list_orders` answers beside every open one (at most `MAX_OPEN`): the answer is bounded,
+and `cut` says when older ended orders were left out (they stay, E-66)."""
+_LIST = (
+    f"(SELECT {_COLUMNS} FROM hub.auto_merge_order WHERE wg_id = %(wg)s AND ended_at IS NULL)"
+    f" UNION ALL (SELECT {_COLUMNS} FROM hub.auto_merge_order WHERE wg_id = %(wg)s AND ended_at IS NOT NULL"
+    " ORDER BY set_at DESC, id DESC LIMIT %(ended)s) ORDER BY set_at DESC, id DESC"
+)
+
+
 def list_orders(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
-    """`GET /v1/workgroups/{wg}/merge-orders` (`wg:read`): every order of the workgroup, newest first."""
+    """`GET /v1/workgroups/{wg}/merge-orders` (`wg:read`): every open order of the workgroup and its newest ended ones
+    (`ENDED_SHOWN`), newest first; `cut` when older ended orders exist."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
-    rows = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.auto_merge_order WHERE wg_id = %s ORDER BY set_at DESC, id DESC", (wg,)
-    ).fetchall()
-    return {"orders": [_view(row) for row in rows]}
+    rows = connection.execute(_LIST, {"wg": wg, "ended": ENDED_SHOWN + 1}).fetchall()
+    ended = [row for row in rows if row[-1] is not None]
+    cut = len(ended) > ENDED_SHOWN
+    dropped = ended[-1] if cut else None
+    return {"orders": [_view(row) for row in rows if row is not dropped], "cut": cut}
 
 
 def _admin(connection: Connection, user: UUID, wg: UUID, *, session: bool) -> UUID:

@@ -393,10 +393,10 @@ def test_wg_merge_orders_lists_sets_and_ends(tool: Tool, hub: HubFake, account: 
     path = f"/v1/workgroups/{wg}/merge-orders"
     stored = _order()
     ended = {**stored, "ended_by": account.id, "ended_at": "2026-12-16T21:00:00.000Z"}
-    hub.hooks[("GET", path)] = lambda body, request: (200, {"orders": [stored]})
+    hub.hooks[("GET", path)] = lambda body, request: (200, {"orders": [stored], "cut": True})
     hub.hooks[("POST", path)] = lambda body, request: (200, stored)
     hub.hooks[("POST", f"{path}/{stored['id']}/end")] = lambda body, request: (200, ended)
-    assert tool.run("wg", "merge-orders", "--wg", wg)[1] == {"ok": True, "wg_id": wg, "orders": [stored]}
+    assert tool.run("wg", "merge-orders", "--wg", wg)[1] == {"ok": True, "wg_id": wg, "orders": [stored], "cut": True}
     person = str(stored["person_id"])
     found = tool.run("wg", "merge-orders", "--wg", wg, "--person", person, "--repo", "Octo/Repo")[1]
     assert found == {"ok": True, "wg_id": wg, "order": stored}
@@ -433,11 +433,13 @@ def test_wg_merge_orders_refusals(tool: Tool, hub: HubFake, account: User) -> No
     assert (refused["error"], refused["hub_error"]) == ("hub_refused", "mode_needs_instruction")
     answers: tuple[Any, ...] = (
         [],
-        {"orders": "x"},
-        {"orders": [], "more": 1},
-        {"orders": [{"id": "x"}]},
-        {"orders": [_order(repo=1)]},
-        {"orders": [_order(until=1)]},
+        {"orders": "x", "cut": False},
+        {"orders": [], "cut": False, "more": 1},
+        {"orders": []},
+        {"orders": [], "cut": 1},
+        {"orders": [{"id": "x"}], "cut": False},
+        {"orders": [_order(repo=1)], "cut": False},
+        {"orders": [_order(until=1)], "cut": False},
     )
     for answer in answers:
 

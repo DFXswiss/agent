@@ -195,7 +195,7 @@ def test_only_an_admin_sets_and_ends_an_order_and_never_a_session(checkpoints: C
     assert (status, ended["ended_by"]) == (200, scene_.admin.id)
     assert end(checkpoints, first["id"]) == (200, ended)
     status, listed = error(scene_.reader.browser.get(orders_path(checkpoints)))
-    assert (status, listed) == (200, {"orders": [ended]})
+    assert (status, listed) == (200, {"orders": [ended], "cut": False})
     assert len(audit_rows(desk, orders.AUDIT_SET)) == 1
     assert len(audit_rows(desk, orders.AUDIT_END)) == 1
     kept = history(desk.hub.pool, "auto_merge_order")
@@ -209,6 +209,49 @@ def test_only_an_admin_sets_and_ends_an_order_and_never_a_session(checkpoints: C
     )
     desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", scene_.wg)
     assert order(checkpoints, person_id=person, repo="invented-org/archived")[0] == 403
+
+
+def test_the_list_is_bounded_every_open_order_and_the_newest_ended_ones(checkpoints: Checkpoints) -> None:
+    """`GET .../merge-orders` answers every open order and the newest `ENDED_SHOWN` ended ones, newest first, and
+    says `cut` when older ended orders were left out; nothing is deleted (E-66)."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    scene(checkpoints)
+    person = scene_.writer.id
+    status, kept = order(checkpoints, person_id=person, repo="invented-org/open")
+    assert status == 200
+    for index in range(orders.ENDED_SHOWN):
+        desk.execute(
+            "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, set_by, set_at, ended_by,"
+            " ended_at) VALUES (%s, %s, %s, %s, %s, 'develop', %s, now() - make_interval(secs => %s), %s, now())",
+            uuid7(),
+            scene_.org,
+            scene_.wg,
+            person,
+            f"invented-org/ended-{index}",
+            scene_.admin.id,
+            index + 10,
+            scene_.admin.id,
+        )
+    status, listed = error(scene_.reader.browser.get(orders_path(checkpoints)))
+    assert (status, listed["cut"], len(listed["orders"])) == (200, False, orders.ENDED_SHOWN + 1)
+    # one more ended order, older than every other: it is left out and the answer says so
+    desk.execute(
+        "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, set_by, set_at, ended_by,"
+        " ended_at) VALUES (%s, %s, %s, %s, 'invented-org/oldest', 'develop', %s, now() - interval '1 day', %s,"
+        " now())",
+        uuid7(),
+        scene_.org,
+        scene_.wg,
+        person,
+        scene_.admin.id,
+        scene_.admin.id,
+    )
+    status, listed = error(scene_.reader.browser.get(orders_path(checkpoints)))
+    assert (status, listed["cut"], len(listed["orders"])) == (200, True, orders.ENDED_SHOWN + 1)
+    repos = [found["repo"] for found in listed["orders"]]
+    assert "invented-org/oldest" not in repos
+    assert kept["id"] in [found["id"] for found in listed["orders"]]
+    assert desk.rows("SELECT count(*) FROM hub.auto_merge_order") == [(orders.ENDED_SHOWN + 2,)]
 
 
 def test_an_order_lifts_only_the_class() -> None:

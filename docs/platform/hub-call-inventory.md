@@ -507,19 +507,19 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M32
 
-- Call: `GET /v1/workgroups/{wg}/merge-orders` (every order of the workgroup, 2,000 rows): 200 requests, median 14.8 ms, p99 20.5 ms, slowest 20.9 ms; 0 of 200 over 100 ms.
+- Call: `GET /v1/workgroups/{wg}/merge-orders` (the 49 open orders and the newest 100 of 1,951 ended ones, `cut`): 200 requests, median 4.5 ms, p99 9.4 ms, slowest 10.5 ms; 0 of 200 over 100 ms.
 - Volume: the core pull requests' timing scene (50 repositories with 1,000 pull requests each, about 303,000 task links) and 100,000 merge orders, 98,000 of other workgroups, 1,951 ended and 49 open ones of the measured workgroup (production holds a handful).
 - Measured: 2026-12-16 by #1433 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/automerge/test_merge_orders_timing.py` on a work VM with 4 cores.
-- The same test measured the pr-watch report and assignment of a candidate link, which read the covering order with every link (`orders.COVERING`): `POST /v1/device/pr-watch` slowest 14.6 ms, `GET /v1/device/pr-watch` slowest 9.5 ms.
+- The same test measured the pr-watch report and assignment of a candidate link, which read the covering order with every link (`orders.COVERING`): `POST /v1/device/pr-watch` slowest 12.6 ms, `GET /v1/device/pr-watch` slowest 7.3 ms.
 
 ### M33
 
-- Call: `POST /v1/workgroups/{wg}/merge-orders`: a new order (with its audit row) 200 requests, median 7.3 ms, p99 24.1 ms, slowest 30.4 ms; the same open order again 200 requests, median 4.5 ms, slowest 7.3 ms; 0 over 100 ms.
+- Call: `POST /v1/workgroups/{wg}/merge-orders`: a new order (with its audit row) 200 requests, median 5.7 ms, p99 7.3 ms, slowest 7.5 ms; the same open order again 200 requests, median 3.9 ms, slowest 6.2 ms; 0 over 100 ms.
 - Volume and measurement: as M32.
 
 ### M34
 
-- Call: `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (with its audit row): 200 requests, median 6.6 ms, p99 9.9 ms, slowest 10.8 ms; 0 of 200 over 100 ms.
+- Call: `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (with its audit row): 200 requests, median 5.4 ms, p99 9.1 ms, slowest 9.2 ms; 0 of 200 over 100 ms.
 - Volume and measurement: as M32.
 
 ## Partly measured

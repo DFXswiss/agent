@@ -455,19 +455,12 @@ Operation types and parameter examples:
   `{"type": "review.verdict", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "outcome": "passed", "summary": "The change is correct and the tests pass.", "evidence": [{"kind": "test_run", "ref": "tr-0123456789ab"}]}}`
 - `security.report` – report the structured result of a security scan you ran with `test.run` (kind `security`):
   `{"type": "security.report", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "tool": "semgrep", "passed": true, "findings": {"critical": 0, "high": 0, "medium": 1, "low": 2, "info": 0}, "run_id": "tr-0123456789ab"}}`
-- `github.merge` – merge a pull request at exactly `head_sha` when your instruction asks for it; the workgroup may
-  require verdicts of review sessions, green checks or GitHub approvals first, and the refusal names what is missing.
-  Whatever the workgroup requires, a base with A38 reviews needs a Review 1 and a Review 2 without any defect that both
-  name exactly that head (refused with `review_rule=<code>`; a Review 2 of an older head carried over a merge of the
-  base does not count), and every head needs its light checks passed in their newest run on exactly that head (refused
-  with `checks_rule=<code>`).
-  `method` (`merge`, the default, `squash` or `rebase`) names the merge method; a base branch that allows only some of
-  them (for example squash only) is refused by GitHub, and the refusal names the methods it allows - request it again
-  with one of them, never with `merge_method`.
-  A release is never merged by the platform: a pull request into `staging` or `main`, or one from `develop`,
-  `staging` or `main` of the same repository, is refused with `merge_release_base` - a person merges releases; never
-  look for another way to merge it:
-  `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "method": "squash"}}`
+- `github.merge` – no session merges (ADR-1433): the hub refuses every `github.merge` of a session with
+  `rights_denied`, whatever its profile.
+  The hub merges a finished pull request itself - by its class, or under a person's merge order set centrally on
+  the hub - and a person merges everything else; a release (`staging`, `main`) only a person merges.
+  Never look for another way to merge, and never ask for a merge the hub may do:
+  `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"}}`
 - `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
   sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
   `wait_seconds` (up to 300) the platform waits for a new mail for you.
@@ -699,9 +692,9 @@ of the subagent ended.
 `mcp__platform__get_context` tells you your name and handle (a main agent `#42`, its subagents `#42.1`, `#42.2`), your
 main agent and your helpers (your own subagents with their handles and states).
 
-To keep work, review and release apart, start one subagent per role: one with `profile` `development` writes and
-pushes, one with `profile` `review` reads the pull request and gives `review.verdict`, one with `profile` `merge`
-requests `github.merge`.
+To keep work and review apart, start one subagent per role: one with `profile` `development` writes and
+pushes, one with `profile` `review` reads the pull request and gives `review.verdict`; the merge is the hub's
+(ADR-1433), never a session's.
 A session works with the rights of its profile; when the platform refuses an operation for
 the profile, ask the session that started you or the person – never look for another way.
 
@@ -1091,7 +1084,8 @@ The platform - not you and not a model - merges a pull request of this task into
 every condition holds on exactly its current head: the guard's status `success` (in a repository without the guard,
 the approval gate's `agent/approval`), Review 1 and a Review 2 without any
 defect, every required check green, no conflict, no protected path changed.
-Never request `github.merge` for it, never ask a person to merge a pull request the platform may merge (one in a class),
+Never request `github.merge` for it, never ask a person to merge a pull request the platform may merge (one in a class
+or one a person's merge order covers),
 and never switch auto-merge on for another task or pull request.
 A release pull request, a
 pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
@@ -1281,8 +1275,8 @@ You read code with
    Their findings go back to the executing subagent; you never fix them yourself.
 4. Post review comments and give `review.verdict` as the repository's rules say; comment, set titles, labels and the
    draft state of a pull request and re-run its checks with the operations your profile allows.
-5. Merge only under the repository's merge rule and only when your instruction asks for it (`github.merge`, or a
-   subagent with `profile` `merge`); with the working mode `auto_merge` the platform merges, never you.
+5. Never merge and never have a subagent merge: no session merges (ADR-1433); the hub merges a finished pull request,
+   by its class or under a person's merge order, and a person merges everything else.
 6. Ask the person with `human.question` or `human.approval` when only a person can decide, as the section "When only a
    person can decide" says.
 7. A refused operation or tool is no defect: give the work to a subagent instead, never look for a way around it.
