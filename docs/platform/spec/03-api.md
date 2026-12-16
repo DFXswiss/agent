@@ -5163,7 +5163,7 @@ ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 20
 for a second run also `blocks_merge`; a Review 2 with `blocks_merge` false clears an older blocking one) or an unknown
 `defects`, or (after H5) another accepted operation that has not failed holds the same pull request, head, kind and result (`hub.review_claim`); H3c a release (ADR-695 addendum of 2026-12-14): a `github.merge` is
 `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `rights_denied`) when its registration names no `merge_release` (`{base_release,head_release}`, sent only
-to a hub with `limits.api` 5) and with `merge_release_base` when either fact is not `false`; H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
+to a hub with `limits.api` 5) and with `merge_release_base` when either fact is not `false`; H3d sessions never merge (ADR-1433): every other `github.merge` is `denied` with `rights_denied`, whatever the session's profile; H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
 `dedupe_slot` (`wg_id`,`epoch`,`tag`) held by an operation in `accepted|executing|succeeded` whose slot has not
 expired → `duplicate`; H6 accept: take the slot with `expires_at = now + window`.
 `local_check:"rejected"` is
@@ -5656,6 +5656,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.
     A fact that could not be read refuses as well, and a merge without `merge_release` is refused with `runner_outdated`, which a device that did not announce `code.runner_outdated` reads as `rights_denied`.
     Right before the merge call the executor merges only while base and head are the branches the pre-check read (`merge_outdated` otherwise).
+  - Hub check H3d (ADR-1433): sessions never merge; every `github.merge` that passes H3c is `denied` with `rights_denied`, whatever the session's profile (also `merge` and the orchestrator session's), before anything reaches a device.
+    The hub merges a finished pull request itself (auto-merge, under a person's merge order or by its class), else a person merges it; the formal checks and the result below describe the executor for a registration an older hub accepted.
   - Dedupe fields: repo, number, head_sha
   - Window: 24 h
   - Result: `{merged:true,sha,number}`; `PUT …/pulls/{n}/merge` with `sha` = `head_sha` and `method` (default `merge`; the device chooses none, KONZEPT E-76; a squash takes the pull request's title with ` (#<n>)` and `* ` with each commit's message, without skip markers);

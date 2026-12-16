@@ -190,6 +190,46 @@ def test_the_commit_control_route_refuses_what_it_cannot_apply(start_github: Cal
     assert head(gh, "main") == sha
 
 
+def test_a_person_merges_an_open_pull_request_through_the_control_route(start_github: Callable[..., Any]) -> None:
+    """``POST /_double/merges`` (ADR-1433): a person merges on GitHub, outside the API - a merge commit of the head into
+    the base, the pull request closed and merged; what cannot be merged is refused."""
+    gh = start_github(seed())
+    for body, error in (
+        ([], "merge request must be an object"),
+        ({"repo": "octo-org/hello", "number": 1, "login": "octo-user", "x": 1}, "merge request: unknown keys ['x']"),
+        ({"repo": "octo-org/none", "number": 1, "login": "octo-user"}, "repository 'octo-org/none' is not seeded"),
+        ({"repo": "octo-org/hello", "number": 9, "login": "octo-user"}, "pull request 9 does not exist"),
+        ({"repo": "octo-org/hello", "number": True, "login": "octo-user"}, "pull request True does not exist"),
+        ({"repo": "octo-org/hello", "number": 1, "login": "nobody"}, ""),
+    ):
+        refused = gh.control("POST", "merges", body)
+        assert (refused.status, refused.json()["error"][: len(error)]) == (400, error)
+    assert gh.control("GET", "merges").status == 405
+    base, tip = head(gh, "main"), head(gh, "feature")
+    answer = gh.control("POST", "merges", {"repo": "OCTO-ORG/hello", "number": 1, "login": "octo-user"})
+    assert answer.status == 200, answer.body
+    sha = answer.json()["sha"]
+    assert answer.json()["merged"] is True
+    commit = gh.get(f"{REPO}/git/commits/{sha}")
+    assert [p["sha"] for p in commit["parents"]] == [base, tip]
+    assert head(gh, "main") == sha
+    pull = gh.get(f"{REPO}/pulls/1")
+    assert (pull["state"], pull["merged"]) == ("closed", True)
+    again = gh.control("POST", "merges", {"repo": "octo-org/hello", "number": 1, "login": "octo-user"})
+    assert (again.status, again.json()["error"]) == (400, "pull request 1 is not mergeable")
+
+
+def test_a_draft_or_conflicting_pull_request_is_not_merged_by_the_control_route(
+    start_github: Callable[..., Any],
+) -> None:
+    gh = start_github(seed(draft=True))
+    body = {"repo": "octo-org/hello", "number": 1, "login": "octo-user"}
+    assert gh.control("POST", "merges", body).json()["error"] == "pull request 1 is not mergeable"
+    gh = start_github(seed())
+    advance(gh, "main", {"src/app.py": "x = 3\n"})
+    assert gh.control("POST", "merges", body).json()["error"] == "pull request 1 is not mergeable"
+
+
 def test_merge_commits_serve_compare_trees_blobs_tarballs_and_fast_forward(start_github: Callable[..., Any]) -> None:
     """The flow of `github.merge_base`, `github.commit` with `merge: true` and `github.push` against the double."""
     gh = start_github(seed())

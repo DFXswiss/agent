@@ -139,6 +139,7 @@ agent-platform wg merge-orders --wg <workgroup> --end <order>  # end one; it sta
 - The hub judges no kind of change for an order; a covered pull request shows the order on its link (`merge_order`), and every `pr.auto_merge` row of it names the order in place of the class.
 - A pull request set `off` is never merged, and the workgroup switch stays the emergency stop.
 - `staging` and `main` are never the base of an order.
+- An order covers only pull requests the hub keeps itself (a repository its reader reads, ADR-1137); an order for another repository is accepted but covers nothing.
 - A session never sets or ends an order (`403 mode_needs_instruction`), and the hub refuses every `github.merge` of a session with `rights_denied`.
 - Until decision D-1 of ADR-1316 gives the hub a write credential, the watching device carries out the hub's merge order with the merge account (steps 1 to 5).
 

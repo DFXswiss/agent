@@ -5,9 +5,9 @@
 //    page shows it open with the reason that it has nothing to reach yet (`empty`).
 // 3. The pull request is added by its address (the link row of the task), a checklist item is added and ticked: the
 //    milestone is open, one pull request still open (reason `prs_open`), "1 of 1 checklist items done".
-// 4. A second instruction lets the same session merge the pull request in the GitHub double (`github.merge` at the
-//    pushed head); the platform learns the merge from what it keeps for the link (the device's outcome or the merge
-//    watch, ADR-608), and the hub's job turns the milestone reached.
+// 4. A person merges the pull request on GitHub (the double's control route; no session merges, ADR-1433); the
+//    platform learns the merge from what it keeps for the link (the merge watch, ADR-608), and the hub's job turns
+//    the milestone reached.
 // 5. Exactly one notification "reached" reaches the responsible person, its sentence names the sealed title, and the
 //    overview no longer lists the milestone among the open ones: the full list shows it among the ended ones.
 // 6. Zero knowledge: the title, the goal and the checklist text never reach the hub side (plaintext scan).
@@ -32,9 +32,7 @@ const REPO = `${OWNER}/kz75-app-q2w6`;
 const BRANCH = 'kz75-goal-v3n1';
 const NAME = 'Ada kz75-name-x9b2';
 const PROMPT = `E2E75-PR kz75-prompt-h5k7: open a pull request in ${REPO}`;
-const MERGE = `E2E75-MERGE kz75-merge-r8d4: merge pull request #1 of ${REPO}`;
 const OPENED = 'Pull request #1 is open kz75-answer-c6j2.';
-const MERGED = 'Pull request #1 is merged kz75-merged-p1z9.';
 const TITLE = 'Staff login kz75-title-w7e3';
 const GOAL = 'Only hardware keys sign in kz75-goal-u2y5';
 const ITEM = 'Rotate the old keys kz75-item-g4s8';
@@ -45,9 +43,7 @@ const CANARIES = [
   BRANCH,
   'kz75-name-x9b2',
   'kz75-prompt-h5k7',
-  'kz75-merge-r8d4',
   'kz75-answer-c6j2',
-  'kz75-merged-p1z9',
   'kz75-title-w7e3',
   'kz75-goal-u2y5',
   'kz75-item-g4s8',
@@ -61,12 +57,12 @@ const operation = (type: string, params: Record<string, unknown>) => ({
   input: { type, params },
 });
 
-/** The model double's script: turn 1 opens pull request #1, turn 2 merges it at the pushed head. */
+/** The model double's script: one turn opens pull request #1; a person merges it on GitHub (ADR-1433). */
 const scenario = {
   name: 'e2e-75-milestones',
   description:
-    'E2E-75 (ADR-1049): turn 1 checks the repository out, branches, writes NOTES.md, commits, pushes and opens pull ' +
-    'request #1; turn 2 merges it with github.merge at the pushed head. Canary texts for the plaintext scan.',
+    'E2E-75 (ADR-1049): one turn checks the repository out, branches, writes NOTES.md, commits, pushes and opens pull ' +
+    'request #1; no session merges (ADR-1433). Canary texts for the plaintext scan.',
   steps: [
     {
       id: 'checkout',
@@ -122,16 +118,6 @@ const scenario = {
       id: 'opened',
       expect: { tool_result_contains: `"url":"https://github.example/${REPO}/pull/1"` },
       reply: { content: [{ type: 'text', text: OPENED }] },
-    },
-    {
-      id: 'merge',
-      expect: { user_text_contains: 'E2E75-MERGE', has_tool_result: false },
-      reply: { content: [operation('github.merge', { repo: REPO, number: 1, head_sha: '${commit}' })] },
-    },
-    {
-      id: 'merged',
-      expect: { tool_result_contains: '"status":"succeeded"' },
-      reply: { content: [{ type: 'text', text: MERGED }] },
     },
   ],
   side: [{ id: 'title', expect: { has_tools: false }, reply: { content: [{ type: 'text', text: 'Notes' }] } }],
@@ -214,19 +200,18 @@ test('@E2E-75 @needs-vm a milestone is reached when its pull request is merged a
   // open from the start (an empty milestone is open, reason `empty`): one transition, no notification
   expect(rows.map((row) => row.state)).toEqual(['open']);
 
-  // 4. The same session merges the pull request; the hub learns it and the milestone is reached.
-  await navigate(page, `/o/${org}/t/${task}`);
-  await page.getByTestId('task.tabs.chat').click();
-  await page.getByTestId('chat.composer.prompt').fill(MERGE);
-  await page.getByTestId('chat.composer.send').click();
-  await expectAnswerInChat(page, MERGED);
+  // 4. A person merges the pull request on GitHub (no session merges, ADR-1433); the hub learns it and the milestone
+  //    is reached.
+  const merged = await orchestrator.doubleRequest('github', 'POST', '/_double/merges', {
+    repo: REPO,
+    number: 1,
+    login: LOGIN,
+  });
+  expect(merged.status).toBe(200);
   expect((await githubRepo(orchestrator, REPO)).pulls.map((pull) => [pull.number, pull.state])).toEqual([
     [1, 'closed'],
   ]);
-  expect((await hubOperations(orchestrator, task)).map((op) => [op.type, op.state]).at(-1)).toEqual([
-    'github.merge',
-    'succeeded',
-  ]);
+  expect((await hubOperations(orchestrator, task)).map((op) => op.type)).not.toContain('github.merge');
   await expect
     .poll(
       async () =>
