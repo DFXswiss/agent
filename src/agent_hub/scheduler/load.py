@@ -304,10 +304,9 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
-    # ADR-1452: every device's active and reserved work across every organization, read without a lock: the candidates
-    # are read before the row locks on some paths (`agent_hub.capacity.rebalance.prepare`); the decision reads them
-    # again after the placement lock (`refreshed`)
-    units = occupancy.counts(connection, [str(row[0]) for row in found], locked=False)
+    # ADR-1452: the occupancy is not read here (every candidate counts 0): the decision reads it once, after the
+    # placement lock (`refreshed`), and a plan made without a lock reads it unlocked (`refreshed(locked=False)`), so a
+    # placement runs the count once
     return [
         Candidate(
             device_id=str(row[0]),
@@ -322,19 +321,19 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             load=stored_load(row[10], row[11]),
             start_failures=failed.get(str(row[0]), 0),
             below_minimum=not row[12],
-            occupancy=units.get(str(row[0]), 0),
             cores=occupancy.cores(row[1]),
         )
         for row in found
     ]
 
 
-def refreshed(connection: Connection, found: list[Candidate]) -> list[Candidate]:
-    """`found` with the occupancy of every candidate read again after the placement lock (ADR-1452,
+def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = True) -> list[Candidate]:
+    """`found` with the occupancy of every candidate read after the placement lock (ADR-1452,
     `agent_hub.scheduler.occupancy.lock`): every automatic decision calls it right before it chooses, after the row
     locks of its work, so the work placed meanwhile by any path - also in an earlier transaction of the same round
-    (`agent_hub.scheduler.reschedule`) - counts."""
-    units = occupancy.counts(connection, [item.device_id for item in found])
+    (`agent_hub.scheduler.reschedule`) - counts. `locked` false: a plan made before the row locks
+    (`agent_hub.capacity.room.plan`), which orders its candidates by it and decides nothing yet."""
+    units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
     return [replace(item, occupancy=units.get(item.device_id, 0)) for item in found]
 
 

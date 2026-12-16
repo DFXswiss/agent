@@ -300,7 +300,9 @@ def plan(connection: Connection, task: Any, source: Device, now: datetime, onlin
         model=model,
     )
     need = need_mib(connection, task.id, now)
-    ordered = [(item, fit) for item, fit in eligible(found.candidates, now) if has_room(item, need, 0)]
+    # ADR-1452: the targets in the occupancy order, read without a lock (this plan is made before the row locks)
+    counted = load.refreshed(connection, found.candidates, locked=False)
+    ordered = [(item, fit) for item, fit in eligible(counted, now) if has_room(item, need, 0)]
     return Plan(
         str(task.id),
         source.device_id,
