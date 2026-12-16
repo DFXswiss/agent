@@ -42,7 +42,7 @@ def test_a_day_a_duration_and_a_function_of_the_reader_s_day(desk: Desk) -> None
     plain = capture(desk)
 
     def selected(where: dict[str, Any], **params: str) -> set[str]:
-        return set(_ids(ok(_listed(desk, {"where": where}, **params))))
+        return set(_ids(ok(_listed(desk, {"where": where}, None, **params))))
 
     assert selected({"field": "due", "op": "=", "value": "2026-11-21"}) == {tasks["2026-11-21"]}
     assert selected({"field": "due", "op": "<", "value": {"fn": "startOfDay"}}) == {tasks["2026-11-20"]}

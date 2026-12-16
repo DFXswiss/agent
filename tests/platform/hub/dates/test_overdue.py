@@ -41,7 +41,7 @@ def _answering_routes() -> list[tuple[str, str]]:
 
 def _overdue_of(body: dict[str, Any], task: str) -> bool:
     found = [body["reader"]] if "reader" in body else body["readers"]
-    return {item["task_id"]: item["overdue"] for item in found}[task]
+    return bool({item["task_id"]: item["overdue"] for item in found}[task])
 
 
 def test_the_routes_that_answer_readers_take_the_time_zone_in_their_contract() -> None:

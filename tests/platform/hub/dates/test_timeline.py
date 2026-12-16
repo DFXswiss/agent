@@ -77,14 +77,14 @@ def test_the_epics_by_rank_with_their_spans_readers_and_links(desk: Desk) -> Non
     assert [item["task_id"] for item in body["readers"]] == _ids(body)
     assert [item["overdue"] for item in body["readers"]] == [False, False, False, False]
     assert body["readers"][2]["children"] == {"total": 3, "todo": 3, "inProgress": 0, "completed": 0}
-    assert sorted(body["links"], key=lambda item: item["link_id"]) == sorted(
+    assert sorted(body["links"], key=lambda item: str(item["link_id"])) == sorted(
         [
             {"link_id": late, "from_task_id": own, "to_task_id": single, "late": False},
             {"link_id": blocked, "from_task_id": from_children, "to_task_id": single, "late": True},
         ],
-        key=lambda item: item["link_id"],
+        key=lambda item: str(item["link_id"]),
     )
-    assert body["links"] == sorted(body["links"], key=lambda item: item["link_id"])
+    assert body["links"] == sorted(body["links"], key=lambda item: str(item["link_id"]))
     # the window: the 91 days from the reader's day; due in it: the two epics with a due date (11-30, 12-10) and two
     # children of the third (12-20, 2027-01-15); the plain task of the topic is neither an epic nor an epic's child
     assert body["window"] == {"from": "2026-11-21", "to": "2027-02-19"}
@@ -184,7 +184,7 @@ def test_pages_follow_the_rank_with_cursors_that_name_a_row(desk: Desk) -> None:
         ({"tz": "Mars/Base"}, "/tz"),
     ],
 )
-def test_a_window_out_of_form_is_refused(desk: Desk, params: dict[str, str], pointer: str) -> None:
+def test_a_window_out_of_form_is_refused(desk: Desk, params: dict[str, Any], pointer: str) -> None:
     topic_id = topic(desk)
     assert refusal(_get(desk, topic_id, **params, **OFF)) == (400, "request_invalid", {"pointers": [pointer]})
 
@@ -193,9 +193,11 @@ def test_the_window_is_counted_with_its_last_day_and_at_most_731_days(desk: Desk
     topic_id = topic(desk)
     epic_in(desk, topic_id, due_date="2026-12-31")
     epic_in(desk, topic_id, due_date="2027-01-01")
-    body = ok(_get(desk, topic_id, **{"from": "2026-12-01", "to": "2026-12-31"}))
-    assert (body["window"], body["summary"]["due_in_window"]) == ({"from": "2026-12-01", "to": "2026-12-31"}, 1)
-    assert ok(_get(desk, topic_id, **{"from": "2026-01-01", "to": "2027-12-31"}))["summary"]["due_in_window"] == 2
+    december: dict[str, Any] = {"from": "2026-12-01", "to": "2026-12-31"}
+    body = ok(_get(desk, topic_id, **december))
+    assert (body["window"], body["summary"]["due_in_window"]) == (december, 1)
+    longest: dict[str, Any] = {"from": "2026-01-01", "to": "2027-12-31"}
+    assert ok(_get(desk, topic_id, **longest))["summary"]["due_in_window"] == 2
     # the default window follows the reader's zone: on Kiritimati it is already the next day
     set_clock(desk, "2026-11-21T12:00:00.123Z")
     assert ok(_get(desk, topic_id, tz="Pacific/Kiritimati"))["window"]["from"] == "2026-11-22"
@@ -266,11 +268,12 @@ def _unseen(world: World, k: int) -> dict[str, Any]:
         link(desk, hidden, first, actor=admin)
         link(desk, second if index % 2 else third, hidden, actor=admin)
     found: dict[str, Any] = {}
-    for name, params in (
+    reads: tuple[tuple[str, dict[str, Any]], ...] = (
         ("default", {}),
         ("window", {"from": "2026-11-01", "to": "2027-04-30", "tz": "Europe/Zurich"}),
         ("children", {"parent": second}),
-    ):
+    )
+    for name, params in reads:
         pages = []
         cursor = None
         for _ in range(10):
