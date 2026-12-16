@@ -155,7 +155,12 @@ CALLS = (
     Call("M7", "GET", "/v1/workgroups/{wg}/tasks", Bench.workgroup_tasks),
     Call("P3", "GET", "/v1/me/host", Bench.host),
 )
-KNOWN_OVER: dict[str, str] = {}
+KNOWN_OVER: dict[str, str] = {
+    "GET /v1/device/state": (
+        "V1: the device state of a large batch (30 tasks, 420 main sessions); measured here on 2026-12-16 warm and on"
+        " fresh connections over 100 ms in every request, one statement of the prompts' read over it as well"
+    ),
+}
 """The calls of `CALLS` that break the bound in this scene, each with its inventory entry (module docstring)."""
 
 
@@ -276,7 +281,8 @@ def test_every_call_holds_100_ms_at_production_volume(
     report = [
         f"machine: {machine()}; scene: {found} (production: {scene.PRODUCTION}); built in"
         f" {sum(built.values()):.0f} s ({ {k: round(v) for k, v in built.items()} })",
-        "uncertain: the page cache of the operating system was warm (no cell restarts PostgreSQL)",
+        "uncertain: the page cache of the operating system was warm (no cell restarts PostgreSQL), PostgreSQL ran"
+        " with this machine's configuration, not production's, and no other request ran beside the measured one",
         *(
             f"{call.entry} {call.name} {'cold' if cold else 'warm'}: {cells[(call.name, cold)].line()}"
             for call in CALLS

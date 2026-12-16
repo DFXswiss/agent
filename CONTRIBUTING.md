@@ -390,6 +390,10 @@ coverage erase && coverage run -m pytest -m "not timing" && coverage combine && 
 pytest -m timing
 ```
 
+The test marked `volume` (`tests/platform/hub/volume`) is the test ADR-1191 section 7 requires: every call of its table at a volume like production's, judged by the hub's own recording of each request and statement (`agent_hub.http.timing`) against 100 ms, with its known violations in one list that only shrinks.
+It builds millions of rows and needs the machine alone, so it is heavy and runs only where `-m` names it: by hand with `make platform-volume`, never in a shard, a `timing` part or `make platform-ci` (`tests/platform/conftest.py`, `deselect_volume`).
+No workflow runs it yet; until one does, a person runs it before a merge that changes a call of its table.
+
 ## Heavy test suites (manual start only)
 
 Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`), on a push to develop, staging or main,
