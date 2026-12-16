@@ -101,6 +101,7 @@
   "status.check_needed": "Prüfung nötig",
   "status.renewing": "Anmeldung wird erneuert",
   "status.unverifiable": "nicht prüfbar ({code})",
+  "status.unverifiable_hub": "nicht prüfbar",
   "unverifiable.name": "Abo (nicht prüfbar)",
   "unverifiable.count": "{n} nicht prüfbar",
   "status.measured": "gemessen",

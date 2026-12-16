@@ -615,6 +615,45 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     expect(within(row(PROGRAM)).getByTestId('subscriptions.row.free')).toHaveTextContent('netto 48 % frei');
   });
 
+  it('shows a login the hub does not verify as "not verifiable" on the full list, without a code or an error', async () => {
+    // the hub's verdict (the rule of the first program's records) gives no code: no empty bracket, no catalog reason
+    const t = await programWorld({
+      verdict: 'unverifiable',
+      state: null,
+      figure: null,
+      measured_at: null,
+      factors: [],
+    });
+    mount(t, PAGES, '/subscriptions/all');
+    await opened();
+    const workspace = () =>
+      screen.getAllByTestId('subscriptions.section').find((found) => found.dataset.category === 'workspace')!;
+    const programRow = () =>
+      screen.queryAllByTestId('subscriptions.account').find((found) => found.dataset.key === PROGRAM);
+    // the category, then each provider's group in it (a category with a line per provider), once the page is loaded
+    await waitFor(() => {
+      for (const button of workspace().querySelectorAll<HTMLButtonElement>('[aria-expanded="false"]'))
+        fireEvent.click(button);
+      expect(programRow()).toBeDefined();
+    });
+    const shown = programRow()!;
+    const details = shown.querySelector<HTMLButtonElement>('[aria-expanded]')!;
+    if (details.getAttribute('aria-expanded') !== 'true') fireEvent.click(details);
+    expect(shown).toHaveTextContent('Subscription (not verifiable)');
+    expect(within(shown).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not verifiable$/);
+    expect(within(shown).getByTestId('subscriptions.unverifiable')).not.toHaveAttribute('data-code');
+    expect(within(shown).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
+      /^Not verifiable – not counted as usable, no session uses it$/,
+    );
+    // the (i) of the category names it among the ones left out, with the same word
+    fireEvent.click(within(workspace()).getByTestId('subscriptions.section.why'));
+    for (const text of [shown.textContent!, document.body.textContent!]) {
+      expect(text).not.toContain('()');
+      expect(text).not.toMatch(/error code/i);
+    }
+    expect(document.body).toHaveTextContent('Subscription (not verifiable) – not verifiable: never usable');
+  });
+
   it('shows no such row while the hub names none (the switch off)', async () => {
     const t = await programWorld(null);
     mount(t, PAGES, '/subscriptions?list=1');
