@@ -325,6 +325,105 @@ def test_a_header_names_a_kind_of_its_direction_within_its_bound() -> None:
             handover.check_header(bad)
 
 
+# -- the header travels only inside a seal ---------------------------------------------------------------------------
+
+
+def test_a_large_git_metadata_answer_names_its_descriptor_inside_the_seal() -> None:
+    device = X25519PrivateKey.generate()
+    public = device.public_key().public_bytes_raw()
+    fields = handover.answer_fields(**IDS)
+    plaintext = b"the git metadata of a session, above the relay's bound in use"
+    found = header(plaintext, kind="gitstate")
+    key = handover.new_key()
+    sealed_key = handover.seal_key(public, found, DEVICE, key)
+    large: Json = {"large": {name: found[name] for name in ("bytes", "parts", "sha256")}}
+    answer = handover.open_answer(device, "gitstate", fields, handover.seal_answer(public, "gitstate", fields, large))
+    assert answer == large
+    args: Json = {"direction": "down", "kind": "gitstate", "operation_id": OPERATION, "session_id": SESSION}
+    assert handover.open_described_key(device, answer["large"], sealed_key, recipient=DEVICE, **args) == (found, key)
+    other: Json = {**cast(Json, answer["large"]), "sha256": handover.digest(b"other")}
+    with refused("decrypt_failed"):
+        handover.open_described_key(device, other, sealed_key, recipient=DEVICE, **args)
+    with refused("header_invalid"):
+        handover.open_described_key(device, {**other, "kind": "gitstate"}, sealed_key, recipient=DEVICE, **args)
+    bad_bodies: list[Json] = [{"large": {"bytes": 0, "parts": 1, "sha256": other["sha256"]}}, {"large": 1}]
+    for bad in bad_bodies:
+        with refused("header_invalid"):
+            handover.seal_answer(public, "gitstate", fields, bad)
+    with refused("header_invalid"):
+        handover.seal_answer(public, "check", fields, large)
+
+
+def test_an_upward_envelope_carries_descriptor_kind_and_key_item() -> None:
+    executor = X25519PrivateKey.generate()
+    public = executor.public_key().public_bytes_raw()
+    plaintext = b"path\x00blob\x00mode\n" * 4
+    found = header(plaintext, kind="workspace_listing", direction="up")
+    key = handover.new_key()
+    sealed_key = handover.seal_key(public, found, EXECUTOR, key)
+    wrapped = handover.envelope(found, sealed_key)
+    assert wrapped == {
+        "bytes": len(plaintext),
+        "key": b64u_encode(sealed_key),
+        "kind": "workspace_listing",
+        "parts": 2,
+        "sha256": handover.digest(plaintext),
+    }
+    ids: Json = {"operation_id": OPERATION, "session_id": SESSION}
+    assert handover.check_envelope(wrapped, **ids) == found
+    assert handover.open_envelope(executor, wrapped, executor=EXECUTOR, **ids) == (found, key)
+    with refused("decrypt_failed"):
+        handover.open_envelope(executor, {**wrapped, "bytes": len(plaintext) + 1}, executor=EXECUTOR, **ids)
+    with refused("decrypt_failed"):
+        handover.open_envelope(executor, {**wrapped, "kind": "commit_snapshot"}, executor=EXECUTOR, **ids)
+    with refused("header_invalid"):
+        handover.envelope(header(plaintext), sealed_key)  # a downward header has no envelope
+    for bad in (
+        {**wrapped, "key": "="},
+        {**wrapped, "kind": "checkout"},
+        {name: value for name, value in wrapped.items() if name != "key"},
+        {**wrapped, "extra": 1},
+    ):
+        with refused("header_invalid"):
+            handover.check_envelope(bad, **ids)
+
+
+def test_an_item_names_an_upward_transfer_of_its_kind_only() -> None:
+    executor = identity()
+    named: Json = {"operation_id": OPERATION, "session_id": SESSION, "executor": EXECUTOR, "seq": 7}
+    public = executor.kem_public()
+
+    def wrapped(kind: str) -> Json:
+        found = header(b"some bytes", kind=kind, direction="up")
+        return handover.envelope(found, handover.seal_key(public, found, EXECUTOR, handover.new_key()))
+
+    params = handover.item_fields(kind="params", operation_id=OPERATION, session_id=SESSION)
+    gitstate = handover.item_fields(kind="gitstate", operation_id=OPERATION, session_id=SESSION)
+    taken: list[tuple[Json, Json]] = [
+        (params, {"params": {}, "transfer": wrapped("commit_snapshot")}),
+        (params, {"params": {}, "transfer": wrapped("keeper_export")}),
+        (gitstate, {"transfer": wrapped("gitstate")}),
+    ]
+    for item_fields, body in taken:
+        sealed = handover.seal_item(public, item_fields, body, executor=EXECUTOR, seq=7)
+        assert handover.open_item(executor.kem, sealed, **named) == (item_fields["kind"], body)
+    refused_bodies: list[tuple[Json, Json]] = [
+        (params, {"params": {}, "transfer": wrapped("gitstate")}),
+        (params, {"transfer": wrapped("commit_snapshot")}),
+        (gitstate, {"transfer": wrapped("commit_snapshot")}),
+        (gitstate, {"base_sha": None, "transfer": wrapped("gitstate")}),
+        (gitstate, {"transfer": {"kind": "gitstate"}}),
+    ]
+    for item_fields, body in refused_bodies:
+        with refused("header_invalid"):
+            handover.seal_item(public, item_fields, body, executor=EXECUTOR, seq=7)
+    aad = P + b"central-item\x00" + canonical(params)
+    no_dict = handover.seal_item(public, params, {"params": {}}, executor=EXECUTOR, seq=7, key=bytes(32))
+    no_dict["content"] = b64u_encode(aead.seal_blob(bytes(32), body_json([1]), aad))
+    with refused("header_invalid"):
+        handover.open_item(executor.kem, no_dict, **named)
+
+
 # -- the item sealed to the central executor -------------------------------------------------------------------------
 
 
@@ -462,13 +561,23 @@ def test_the_result_vectors_open_and_verify() -> None:
             == answer["body"]
         )
     large_gitstate = found["large_gitstate"]
-    key = handover.open_key(
-        private(device["kem_private"]),
-        large_gitstate["header"],
-        ids["device_id"],
-        b64u_decode(large_gitstate["key_items"][0]["sealed"]),
+    # the runner learns the header only from the descriptor inside the answer sealed to its device key
+    answer = handover.open_answer(
+        private(device["kem_private"]), "gitstate", found["gitstate"]["fields"], b64u_decode(large_gitstate["sealed"])
     )
-    plaintext = handover.open_parts(key, large_gitstate["header"], [b64u_decode(p) for p in large_gitstate["parts"]])
+    assert answer == large_gitstate["body"]
+    header, key = handover.open_described_key(
+        private(device["kem_private"]),
+        answer["large"],
+        b64u_decode(large_gitstate["key_items"][0]["sealed"]),
+        direction="down",
+        kind="gitstate",
+        operation_id=ids["operation_id"],
+        session_id=ids["session_id"],
+        recipient=ids["device_id"],
+    )
+    assert header == large_gitstate["header"]
+    plaintext = handover.open_parts(key, header, [b64u_decode(p) for p in large_gitstate["parts"]])
     assert json.loads(plaintext) == found["gitstate"]["body"]
     for transfer in ("archive", "large_result"):
         item_ = found[transfer]
@@ -476,7 +585,19 @@ def test_the_result_vectors_open_and_verify() -> None:
         body = cast(Json, opened_body)
         assert body == item_["result"]
         descriptor = body["archive"] if transfer == "archive" else body["large"]
-        assert {name: item_["header"][name] for name in ("bytes", "parts", "sha256")} == descriptor
+        kind = "checkout" if transfer == "archive" else "result"
+        described, key = handover.open_described_key(
+            boot,
+            descriptor,
+            b64u_decode(item_["key_items"][0]["sealed"]),
+            direction="down",
+            kind=kind,
+            operation_id=ids["operation_id"],
+            session_id=ids["session_id"],
+            recipient=handover.BOOT,
+        )
+        assert described == item_["header"]
+        assert key == b64u_decode(item_["key"])
         for entry, holder in zip(item_["key_items"], (boot, private(executor["kem_private"])), strict=True):
             assert handover.open_key(
                 holder, item_["header"], entry["recipient"], b64u_decode(entry["sealed"])
@@ -514,16 +635,20 @@ def test_every_refused_case_fails_with_its_error(name: str) -> None:
 def test_the_item_vectors_open_at_the_first_executor() -> None:
     found = load("central-item")
     first = found["executors"][0]
-    for kind, entry in found["items"].items():
-        opened = handover.open_item(
-            private(first["kem_private"]),
-            entry["item"],
-            operation_id=found["ids"]["operation_id"],
-            session_id=found["ids"]["session_id"],
-            executor=first["device"],
-            seq=first["seq"],
-        )
-        assert opened == (kind, entry["body"])
+    ids = {"operation_id": found["ids"]["operation_id"], "session_id": found["ids"]["session_id"]}
+    executor = private(first["kem_private"])
+    for name, entry in found["items"].items():
+        opened = handover.open_item(executor, entry["item"], executor=first["device"], seq=first["seq"], **ids)
+        assert opened == (entry["kind"], entry["body"])
+        if name not in found["transfers"]:
+            continue
+        # the executor learns the transfer's header only from the envelope inside the item
+        transfer = found["transfers"][name]
+        header, key = handover.open_envelope(executor, opened[1]["transfer"], executor=first["device"], **ids)
+        assert header == transfer["header"]
+        parts = [b64u_decode(part) for part in transfer["parts"]]
+        assert handover.open_parts(key, header, parts) == b64u_decode(transfer["plaintext"])
+    assert sorted(found["transfers"]) == ["large_gitstate", "params_with_snapshot"]
 
 
 def test_the_generator_refuses_a_case_whose_error_differs() -> None:

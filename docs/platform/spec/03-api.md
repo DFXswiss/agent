@@ -3574,13 +3574,14 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{operation_id, items}` (`items` of 04-crypto.md §4.15g, kinds `params` and `gitstate`, each with one key entry, for the executor the route named; the body within the default limit of 1 MiB) → `{}`: the pre-check request of a handed-over session.
     An item whose key entry names another device or certification is `400 params_invalid` and nothing is kept; otherwise the hub records the request's metadata without its items, keeps the items in the transfer relay and hints `reconcile` to the executor.
     The archive of a `github.commit` (`commit_snapshot`) or a `github.merge_base` (`workspace_listing`) goes up with the request over the archive channel (below), sealed to the same executor, never in this body.
-    A `gitstate` item above 256 KiB (`merge_prep.changed` has no bound) goes up the same way, in the chunked form of 04-crypto.md §4.15f with kind `gitstate`; the body then carries only its key item.
+    A `gitstate` item above 256 KiB (`merge_prep.changed` has no bound) goes up the same way, in the chunked form of 04-crypto.md §4.15f with kind `gitstate`; the body then carries a `gitstate` item whose content is only the envelope of that transfer (descriptor, kind and key item, 04-crypto.md §4.15g).
+    The archive of a `github.commit` or `github.merge_base` is named by such an envelope inside its `params` item.
     When the named executor goes offline or loses its certificate before it answered, the device's `peek` of the answer is `{lost: "check_lost"}`: nothing ran, and the device fails the pre-check retryable; a new attempt starts with a new route.
 - Method and path: `POST /v1/device/central-transfers/answer` **(Target of ADR-538 §4b, step P4, not built)**
   - Auth, right: device (the central executor the pre-check request or the operation is routed to, else `404 not_found`)
   - Answer: body `{operation_id, kind, sealed?, key?, sig}` (at most 256 KiB) → `{}`, with `kind` one of:
     - `check`: the pre-check answer of 04-crypto.md §4.15f, sealed to the session device's key;
-    - `gitstate`: the git metadata answer of §4.15f, sealed to the session device's key, posted before the result event and again with every re-delivery, only for `github.checkout`, `github.merge_base` and `github.commit` (none for any other operation); above 256 KiB only its key item, its parts over the archive channel;
+    - `gitstate`: the git metadata answer of §4.15f, sealed to the session device's key, posted before the result event and again with every re-delivery, only for `github.checkout`, `github.merge_base` and `github.commit` (none for any other operation); above 256 KiB the seal of `{"large": {"bytes", "parts", "sha256"}}` with its key item as `key`, parts over the archive channel;
     - `result`: the result sealed to the boot key (§4.15f), also a re-delivered one, with `key` the key item of a data key when it has one;
     - `result_gone`: no `sealed`, the answer to a re-delivery whose own copy the executor no longer holds.
   - Signature: `sig` (and a signature per `key`) is the executor's `central-answer-sig` of 04-crypto.md §4.15f; the hub hands it on unchanged, and the session's runner takes no value whose signature does not verify against the executor's device key.

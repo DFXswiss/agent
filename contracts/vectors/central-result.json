@@ -108,6 +108,13 @@
     "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
   },
   "large_gitstate": {
+    "body": {
+      "large": {
+        "bytes": 224,
+        "parts": 2,
+        "sha256": "qhiEYxWLz8KEGW7LGjO_RxhLDd_FQ_M4D1mh8F4tMqg"
+      }
+    },
     "header": {
       "bytes": 224,
       "direction": "down",
@@ -133,7 +140,8 @@
       "KuhrOF6y9fup7KLnO9qLXcZ5mkESXDnVJ0gy-EWp35egs___x9uOfv4sy2MrlUsIqqZS7S3bpN_8mQB3bu_b2YrxwiiQwfswZLQC2w-OP-k3VWcMfgGr5gk0k8SozBF1fzetM-JbNq2YaarSNplxTM_Kr_yNk_7uYEEL5K3QlvYlWg5QQWzfGoScfFc",
       "Ke9garvG33QaGybKMQmN6YeQoczt2gLyHvmlFJRmDY6UXl7yPQgXu1umikMT0P5GpN1bqHSglydlIFTU5jv9W_bUMIKvaF2B5MJWX5M3MGnfK8OHbBgw9dPpwxfO3AspIf5k1DkOE6J5pmJJmYsfK2XfHu6njJVRLz5yzt4WzBiS5YgJLITHg3-vJpc"
     ],
-    "plaintext": "eyJiYXNlX3NoYSI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJtZXJnZV9wcmVwIjp7ImNoYW5nZWQiOlsiUkVBRE1FLm1kIl0sIm1hcmtlcnMiOlsiPDw8PDw8PCBwdWxsIHJlcXVlc3QgKGZlYXR1cmUveCkiXX0sIm1vZGVzX2tlcHQiOnRydWUsIndvcmtzcGFjZV9kaWdlc3QiOiJVQ0VXcmlpMTd5N2hrUDRLRmxscVpWRURHVzJURVN2akNqSnFaY2NlMjM0In0"
+    "plaintext": "eyJiYXNlX3NoYSI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJtZXJnZV9wcmVwIjp7ImNoYW5nZWQiOlsiUkVBRE1FLm1kIl0sIm1hcmtlcnMiOlsiPDw8PDw8PCBwdWxsIHJlcXVlc3QgKGZlYXR1cmUveCkiXX0sIm1vZGVzX2tlcHQiOnRydWUsIndvcmtzcGFjZV9kaWdlc3QiOiJVQ0VXcmlpMTd5N2hrUDRLRmxscVpWRURHVzJURVN2akNqSnFaY2NlMjM0In0",
+    "sealed": "TDpjqtckiwKqUy0L2g25pVCYpvRbiXZ63OFjh2Xz81Tl9ajPInMgekcfvkEQYdsOCo16GGV91YnAjQxLuqASoawrZzYsYO6IapkXBX1BmzdaxpZ1iCWvPc4NdjTIfZZg7onUKYJIlteho8GKF3rPUfa_sOG3ty5kZRpAIVHga-Qu9u9VDyFk1w"
   },
   "large_result": {
     "header": {
@@ -289,6 +297,25 @@
       "case": "key_item_for_another_recipient",
       "error": "decrypt_failed",
       "op": "open_key"
+    },
+    {
+      "args": {
+        "descriptor": {
+          "bytes": 42,
+          "parts": 2,
+          "sha256": "8edtZ9dCIK0X7zrnLxdPViN7Er7pDTB7-_FDi40p_lk"
+        },
+        "direction": "down",
+        "kind": "gitstate",
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "BWCi0d-AQgm91sY8NP6T-eQCMn8tx64CRd3PRIzvp2I",
+        "recipient": "01a1ee56-5e00-792c-b8b8-ef01b7459859",
+        "sealed": "Ca-HddxIM3ee5XpOn3VJN5Qk9R-U7Nifo9y217c-N0j6ZoZOoYaO4teWsNWOjzQPyxADJWYyh1eZvjRX7pJiRBzjwt6iGLkOA5dmXUhnScg",
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "descriptor_does_not_match_key_item",
+      "error": "decrypt_failed",
+      "op": "open_described_key"
     },
     {
       "args": {

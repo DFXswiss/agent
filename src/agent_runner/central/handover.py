@@ -23,6 +23,12 @@ Nothing calls it for an operation yet: the routes, the relay and the archive cha
   and parts `nonce(12) || AES-256-GCM(K, part, AAD = P || "transfer-part\\0" || canonical(header + {"part": i}))` of
   at most 1 MiB each; the receiver takes the plaintext only when every part opened in order and the whole matches
   `bytes` and `sha256`.
+- **The header never travels in clear** (`header_of`, `open_described_key`, `envelope`, `open_envelope`): its
+  `bytes`, `parts` and `sha256` travel inside the seal that names the transfer, the key item of `K` next to them.
+  Downwards that is the result sealed to the boot key (`{"archive": ...}` or `{"large": ...}`) or the git metadata
+  answer sealed to the runner's device key (`{"large": ...}`); upwards the item sealed to the named executor, whose
+  body carries `transfer` = `{"bytes", "key", "kind", "parts", "sha256"}`, the descriptor with its kind and the key
+  item. A descriptor that does not belong to its key item does not open it (`decrypt_failed`).
 - **An item sealed to the central executor** (`seal_item`, `open_item`): the content once under a fresh data key,
   `nonce(12) || AES-256-GCM(K, body, AAD = P || "central-item\\0" || canonical(fields))`, and `K` to the named
   executor's device key under `info = P || "central-item-key\\0" || canonical(fields + {"executor"})`.
@@ -88,6 +94,20 @@ HEADER_KEYS = frozenset({"bytes", "direction", "kind", "operation_id", "parts", 
 ITEM_KINDS = {"params": "guest", "gitstate": "runner"}
 """The kinds of an item sealed to the central executor and the sender each names."""
 ITEM_BODY_KEYS = {"params": frozenset({"params"}), "gitstate": ANSWER_KEYS["gitstate"]}
+ITEM_BODY_FORMS = {
+    "params": (ITEM_BODY_KEYS["params"], ITEM_BODY_KEYS["params"] | {"transfer"}),
+    "gitstate": (ITEM_BODY_KEYS["gitstate"], frozenset({"transfer"})),
+}
+"""The key sets an item body may have: with `transfer`, the envelope of an upward transfer."""
+LARGE_KEYS = frozenset({"large"})
+"""The body of a git metadata answer above the relay's bound: its descriptor only."""
+ENVELOPE_KEYS = frozenset({"bytes", "key", "kind", "parts", "sha256"})
+"""The envelope of an upward transfer inside an item: its descriptor with its kind, and the key item of `K`."""
+ITEM_TRANSFER_KINDS = {
+    "params": frozenset({"commit_snapshot", "workspace_listing", "keeper_export"}),
+    "gitstate": frozenset({"gitstate"}),
+}
+"""The upward transfers each item kind names in its envelope (`transfer`)."""
 ITEM_FIELD_KEYS = frozenset({"kind", "operation_id", "sender", "session_id", "v"})
 ITEM_KEYS = frozenset({"content", "fields", "keys"})
 ITEM_KEY_ENTRY_KEYS = frozenset({"device", "sealed", "seq"})
@@ -222,7 +242,16 @@ def seal_answer(
     """`enc || ct` of a pre-check answer (`kind` `check`) or a git metadata answer (`gitstate`) to the device key of
     the session's runner (`header_invalid` for another kind or body)."""
     info = _answer_info(kind, answer_fields_)
-    return hpke.seal(device_public, info, body_json(require_keys(body, ANSWER_KEYS[kind])), ephemeral)
+    return hpke.seal(device_public, info, body_json(_answer_body(kind, body)), ephemeral)
+
+
+def _answer_body(kind: str, body: object) -> dict[str, object]:
+    """A pre-check answer `{"data", "outcome"}`; a git metadata answer of the four values, or `{"large": {"bytes",
+    "parts", "sha256"}}` for one above the relay's bound, whose key item travels next to the seal (`header_invalid`)."""
+    if kind == "gitstate" and isinstance(body, dict) and set(body) == LARGE_KEYS:
+        descriptor(body["large"], RESULT_BYTES)
+        return body
+    return require_keys(body, ANSWER_KEYS[kind])
 
 
 def open_answer(
@@ -230,7 +259,7 @@ def open_answer(
 ) -> dict[str, object]:
     """The body of an answer sealed to this device (`hpke_short`, `decrypt_failed`, `header_invalid`)."""
     info = _answer_info(kind, answer_fields_)
-    return require_keys(parse_json(hpke.open_(device, info, sealed)), ANSWER_KEYS[kind])
+    return _answer_body(kind, parse_json(hpke.open_(device, info, sealed)))
 
 
 # -- the executor's signatures ---------------------------------------------------------------------------------------
@@ -377,6 +406,74 @@ def open_key(recipient_key: X25519PrivateKey, header: dict[str, object], recipie
     return require_bytes(hpke.open_(recipient_key, _key_info(header, recipient), sealed), DATA_KEY_BYTES)
 
 
+def header_of(value: object, *, direction: str, kind: str, operation_id: str, session_id: str) -> dict[str, object]:
+    """The header of a transfer from the descriptor `{"bytes", "parts", "sha256"}` a seal names it with
+    (`header_invalid` for another form): the header never travels in clear."""
+    found = require_keys(value, DESCRIPTOR_KEYS)
+    return transfer_header(
+        direction=direction,
+        kind=kind,
+        operation_id=operation_id,
+        session_id=session_id,
+        size=cast(int, found["bytes"]),
+        parts=cast(int, found["parts"]),
+        sha256=cast(str, found["sha256"]),
+    )
+
+
+def open_described_key(
+    recipient_key: X25519PrivateKey,
+    value: object,
+    sealed_key: bytes,
+    *,
+    direction: str,
+    kind: str,
+    operation_id: str,
+    session_id: str,
+    recipient: str,
+) -> tuple[dict[str, object], bytes]:
+    """`(header, K)` of a transfer whose descriptor a seal names and whose key item travels next to it: an archive or a
+    large result named in a result, a large git metadata answer (`decrypt_failed` when descriptor and key item do not
+    belong together)."""
+    header = header_of(value, direction=direction, kind=kind, operation_id=operation_id, session_id=session_id)
+    return header, open_key(recipient_key, header, recipient, sealed_key)
+
+
+def envelope(header: dict[str, object], sealed_key: bytes) -> dict[str, object]:
+    """`{"bytes", "key", "kind", "parts", "sha256"}`: an upward transfer's descriptor with its kind and the key item of
+    `K`, carried inside the item sealed to the named executor (`transfer` of the body; `header_invalid` for a header
+    that is not upward)."""
+    checked = check_header(header)
+    if checked["direction"] != "up":
+        fail("header_invalid")
+    return {
+        "bytes": checked["bytes"],
+        "key": b64u_encode(sealed_key),
+        "kind": checked["kind"],
+        "parts": checked["parts"],
+        "sha256": checked["sha256"],
+    }
+
+
+def check_envelope(value: object, *, operation_id: str, session_id: str) -> dict[str, object]:
+    """The header an envelope names for this operation and session (`header_invalid` for another form)."""
+    found = require_keys(value, ENVELOPE_KEYS)
+    b64u_decode(found["key"])
+    named = {name: found[name] for name in DESCRIPTOR_KEYS}
+    kind = cast(str, found["kind"])
+    return header_of(named, direction="up", kind=kind, operation_id=operation_id, session_id=session_id)
+
+
+def open_envelope(
+    executor_key: X25519PrivateKey, value: object, *, operation_id: str, session_id: str, executor: str
+) -> tuple[dict[str, object], bytes]:
+    """`(header, K)` of an upward transfer at the executor it is sealed to (`header_invalid` for another form,
+    `decrypt_failed` when the descriptor does not belong to the key item)."""
+    header = check_envelope(value, operation_id=operation_id, session_id=session_id)
+    sealed_key = b64u_decode(cast(dict[str, object], value)["key"])
+    return header, open_key(executor_key, header, executor, sealed_key)
+
+
 def _part_aad(header: dict[str, object], index: int) -> bytes:
     return P + LABEL_TRANSFER_PART + canonical({**header, "part": index})
 
@@ -453,6 +550,24 @@ def check_item_fields(value: object) -> dict[str, object]:
     return checked
 
 
+def _item_body(item_fields_: dict[str, object], body: object) -> dict[str, object]:
+    """The body of an item of its kind (`header_invalid` otherwise): `params` `{"params"}`, with `transfer` the envelope
+    of its archive (`commit_snapshot`, `workspace_listing`, `keeper_export`); `gitstate` the four values, or only
+    `transfer`, the envelope of a git metadata item above the relay's bound."""
+    kind = cast(str, item_fields_["kind"])
+    if not isinstance(body, dict) or frozenset(body) not in ITEM_BODY_FORMS[kind]:
+        fail("header_invalid")
+    if "transfer" in body:
+        header = check_envelope(
+            body["transfer"],
+            operation_id=cast(str, item_fields_["operation_id"]),
+            session_id=cast(str, item_fields_["session_id"]),
+        )
+        if header["kind"] not in ITEM_TRANSFER_KINDS[kind]:
+            fail("header_invalid")
+    return body
+
+
 def _item_key_info(item_fields_: dict[str, object], executor: str) -> bytes:
     return P + LABEL_ITEM_KEY + canonical({**item_fields_, "executor": fields.uuid(executor)})
 
@@ -471,7 +586,7 @@ def seal_item(
     """`{"fields", "content", "keys"}` with one key entry, the named executor of certification `seq` (`key`, `nonce`
     and `ephemeral` only for the vectors; `size_exceeded` above `RELAY_BYTES` of content)."""
     checked = check_item_fields(item_fields_)
-    plaintext = body_json(require_keys(body, ITEM_BODY_KEYS[cast(str, checked["kind"])]))
+    plaintext = body_json(_item_body(checked, body))
     data_key = new_key() if key is None else require_bytes(key, DATA_KEY_BYTES)
     content = aead.seal_blob(data_key, plaintext, P + LABEL_ITEM + canonical(checked), nonce)
     if len(content) > RELAY_BYTES:
@@ -513,5 +628,4 @@ def open_item(
     if len(content) > RELAY_BYTES:
         fail("size_exceeded")
     body = aead.open_blob(require_bytes(data_key, DATA_KEY_BYTES), content, P + LABEL_ITEM + canonical(checked))
-    kind = cast(str, checked["kind"])
-    return kind, require_keys(parse_json(body), ITEM_BODY_KEYS[kind])
+    return cast(str, checked["kind"]), _item_body(checked, parse_json(body))

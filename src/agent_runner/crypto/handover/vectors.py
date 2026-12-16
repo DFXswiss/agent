@@ -7,8 +7,11 @@ boot key of a restarted guest), a pre-check answer, a git metadata answer and a 
 two parts with its key items, a large result of two parts, and the executor's key with a signed value of each kind
 (`check`, `gitstate`, `result`, `key`) under `central-answer-sig` and a signed archive part under `archive-channel`.
 
-`central-item.json` (section 4.15g): two executor keys, an item of each kind sealed to the first, and the cases the
-first refuses.
+`central-item.json` (section 4.15g): two executor keys, an item of each kind sealed to the first, a params item with
+the envelope of a commit snapshot and a git metadata item with only the envelope of its large form (descriptor, kind
+and key item inside the item), and the cases the first refuses. The header of a transfer never travels in clear: the
+large git metadata answer of `central-result.json` names it inside its seal as well, and a descriptor that does not
+belong to its key item is refused in both files.
 
 Every input is fixed (`fixed(label)`: keys, HPKE ephemeral keys, data keys and nonces), so the bytes are reproducible.
 The parts of the vectors hold a few bytes each; a real part holds up to 1 MiB (`handover.PART_BYTES`), which the format
@@ -105,6 +108,23 @@ OPS: dict[str, Callable[[Json], object]] = {
         part=_b(a["part"]),
         sig=a["sig"],
     ),
+    "open_described_key": lambda a: handover.open_described_key(
+        keys.x25519_private(_b(a["private"])),
+        a["descriptor"],
+        _b(a["sealed"]),
+        direction=a["direction"],
+        kind=a["kind"],
+        operation_id=a["operation_id"],
+        session_id=a["session_id"],
+        recipient=a["recipient"],
+    ),
+    "open_envelope": lambda a: handover.open_envelope(
+        keys.x25519_private(_b(a["private"])),
+        a["envelope"],
+        operation_id=a["operation_id"],
+        session_id=a["session_id"],
+        executor=a["executor"],
+    ),
     "open_item": lambda a: handover.open_item(
         keys.x25519_private(_b(a["private"])),
         a["item"],
@@ -172,6 +192,10 @@ def _transfer(
     }
 
 
+def _descriptor(header: Json) -> Json:
+    return {name: header[name] for name in ("bytes", "parts", "sha256")}
+
+
 def build_result() -> Json:
     """The section `central-result` (module docstring)."""
     device, executor = _identity("device"), _identity("executor")
@@ -213,6 +237,14 @@ def build_result() -> Json:
         plaintext=body_json(gitstate_body),
         label="large-gitstate",
         recipients=[(DEVICE, device.kem_public()), (EXECUTOR, executor.kem_public())],
+    )
+    # the descriptor travels inside the answer sealed to the runner's device key, the key item next to it
+    large_gitstate_body: Json = {"large": _descriptor(large_gitstate["header"])}
+    large_gitstate["body"] = large_gitstate_body
+    large_gitstate["sealed"] = b64u_encode(
+        handover.seal_answer(
+            device.kem_public(), "gitstate", answer_ids, large_gitstate_body, ephemeral=_x25519("eph/large-gitstate")
+        )
     )
     archive = _transfer(
         kind="checkout",
@@ -345,6 +377,21 @@ def build_result() -> Json:
                 "decrypt_failed",
             ),
             refused(
+                "descriptor_does_not_match_key_item",
+                "open_described_key",
+                {
+                    "private": _private(device)["kem_private"],
+                    "descriptor": _descriptor(archive["header"]),
+                    "sealed": large_gitstate["key_items"][0]["sealed"],
+                    "direction": "down",
+                    "kind": "gitstate",
+                    "operation_id": OPERATION,
+                    "session_id": SESSION,
+                    "recipient": DEVICE,
+                },
+                "decrypt_failed",
+            ),
+            refused(
                 "part_missing",
                 "open_parts",
                 {"key": archive["key"], "header": archive["header"], "parts": parts[:1]},
@@ -425,6 +472,28 @@ def build_item() -> Json:
 
     params = seal("params", params_fields, params_body)
     gitstate = seal("gitstate", gitstate_fields, gitstate_body)
+    # upward transfers: the descriptor with its kind and the key item travel inside the item (`transfer`)
+    snapshot = _transfer(
+        kind="commit_snapshot",
+        direction="up",
+        plaintext="the bytes of the tar of one commit snapshot - Grüsse".encode(),
+        label="snapshot",
+        recipients=[(EXECUTOR, first.kem_public())],
+    )
+    large_gitstate = _transfer(
+        kind="gitstate",
+        direction="up",
+        plaintext=body_json(gitstate_body),
+        label="large-gitstate-item",
+        recipients=[(EXECUTOR, first.kem_public())],
+    )
+    snapshot_envelope = handover.envelope(snapshot["header"], _b(snapshot["key_items"][0]["sealed"]))
+    large_envelope = handover.envelope(large_gitstate["header"], _b(large_gitstate["key_items"][0]["sealed"]))
+    snapshot_body = {**params_body, "transfer": snapshot_envelope}
+    large_body = {"transfer": large_envelope}
+    with_snapshot = seal("with-snapshot", params_fields, snapshot_body)
+    large_item = seal("large-gitstate", gitstate_fields, large_body)
+    mismatch = {**snapshot_envelope, "sha256": large_envelope["sha256"]}
     other = seal(
         "other",
         handover.item_fields(kind="params", operation_id=OTHER_OPERATION, session_id=SESSION),
@@ -449,10 +518,25 @@ def build_item() -> Json:
             {"device": EXECUTOR_2, "seq": SEQ_2, **_private(second)},
         ],
         "items": {
-            "params": {"body": params_body, "item": params},
-            "gitstate": {"body": gitstate_body, "item": gitstate},
+            "params": {"kind": "params", "body": params_body, "item": params},
+            "gitstate": {"kind": "gitstate", "body": gitstate_body, "item": gitstate},
+            "params_with_snapshot": {"kind": "params", "body": snapshot_body, "item": with_snapshot},
+            "large_gitstate": {"kind": "gitstate", "body": large_body, "item": large_item},
         },
+        "transfers": {"params_with_snapshot": snapshot, "large_gitstate": large_gitstate},
         "refused": [
+            refused(
+                "envelope_descriptor_does_not_match_key_item",
+                "open_envelope",
+                {
+                    "private": _private(first)["kem_private"],
+                    "envelope": mismatch,
+                    "operation_id": OPERATION,
+                    "session_id": SESSION,
+                    "executor": EXECUTOR,
+                },
+                "decrypt_failed",
+            ),
             refused("item_of_another_operation", "open_item", {**opener, **named, "item": other}, "params_invalid"),
             refused(
                 "item_for_another_executor",

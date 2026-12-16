@@ -1358,7 +1358,8 @@ The formats of this section are built in `agent_runner.central.handover` (seal, 
   They are never part of the stored form of the result event, so no marker line, which is a file line, reaches an event or a hub table (E-67).
   The executor posts this answer before it reports the result event, keeps it with its own copy of the result for the same time, and seals it anew to the device `kem` of the requesting device with every re-delivery, signed as below.
   It posts one only for `github.checkout`, `github.merge_base` and `github.commit`, the operations that change a session's git state, and none for any other operation.
-  An answer above 256 KiB (`merge_prep.changed` has no bound) takes the chunked form below with `kind` `gitstate` and `direction` `down`, its key sealed to the runner's device `kem`; the relay then holds only that key item.
+  An answer above 256 KiB (`merge_prep.changed` has no bound) takes the chunked form below with `kind` `gitstate` and `direction` `down`, its key sealed to the runner's device `kem`.
+  The relay then holds the answer sealed to that `kem` with the body `{"large": {"bytes", "parts", "sha256"}}` and the key item next to it, both ciphertext, as the result does for the boot key.
 - **The executor's signature.**
   Every value the executor gives the session's device - the sealed result, each key item of a data key, the pre-check answer, the git metadata answer - carries `sig = Ed25519_executor(P‖"central-answer-sig\0"‖canonical({"executor", "kind", "operation_id", "session_id", "sha256", "v": 1}))`, `sha256` the b64u SHA-256 of the sealed bytes and `kind` the relay's kind or `key`.
   Every answer of the archive channel (03-api.md §4.16a) is signed the same way under `P‖"archive-channel\0"`, with `kind` the transfer's kind and `part` added, `sha256` over the part's bytes.
@@ -1373,6 +1374,7 @@ The formats of this section are built in `agent_runner.central.handover` (seal, 
   `recipient` is `"boot"` for the guest, the device ID of the session's runner for a downward `gitstate`, and the device ID of the central executor for `up` and for the executor's own copy of a key.
   Part `i` (from 0) is `nonce(12) ‖ AES-256-GCM(K, nonce, part plaintext, AAD = P‖"transfer-part\0"‖canonical(header + {"part": i}))`, each part's plaintext at most 1 MiB.
   The receiver writes nothing before every part opened in order and the whole plaintext matches `bytes` and `sha256`.
+  The header never travels in clear: its `bytes`, `parts` and `sha256` travel only inside the seal that names the transfer, next to the key item of `K` - the result to the boot key (`archive`, `large`), the git metadata answer to the runner's `kem` (`large`), upwards the item of §4.15g (`transfer`); a descriptor that does not belong to its key item does not open it (`decrypt_failed`).
 - **Transport.**
   Small items pass the hub's transfer relay (03-api.md §4.16a); the chunked form travels over the archive channel between the session's runner and the central executor (03-api.md §4.16a, D-538-6 decided as option (a), ADR-538 §9), which carries the parts as they are.
 - **Not authenticated by the seal**, as §4.15b says for every item sealed to the boot key: what a result means is decided by the hub's registration of the operation, never by the fact that it opens; its origin is shown by the executor's signature above, which the runner checks.
@@ -1381,12 +1383,13 @@ The formats of this section are built in `agent_runner.central.handover` (seal, 
   It holds a boot key, a device key with a `boot_sig` and one over another operation, a sealed result and its body, a re-delivered result, a pre-check answer, a git metadata answer and a large one of two parts, an archive of two parts with its key items and a large result of two parts.
   It holds an executor key with a signed value of each kind (`check`, `gitstate`, `result`, `key`) under `central-answer-sig` and a signed archive part under `archive-channel`.
   Its negative vectors are a result under another operation's `info`, a changed byte, a missing and a reordered part, and a changed byte under each signature (`central-answer-sig` of each kind, `archive-channel`), each with its error (`signature_invalid`, the value counted as lost).
+  The large git metadata answer names its descriptor inside its seal, and a descriptor that does not belong to its key item is refused with `decrypt_failed`.
   The parts of the vectors hold a few bytes each; the format bounds a part at 1 MiB and does not require it to be full.
 
 ### 4.15g Item sealed by the guest to the central executor **(ADR-538 §4b, step P4: the format built, its use not yet; rule E-62)**
 
 Content a handed-over operation needs and the stored form leaves out, sealed to the one central executor the hub named for the operation (03-api.md §4.16a, `central-checks/route`): before P5 to its device `kem`; from P5 to the central platform key.
-The format is built in `agent_runner.central.handover` (`seal_item`, `check_item`, `open_item`); no route takes such an item yet, and the guest's seal comes with the guest change `ADR-538-P4-transfer`.
+The format is built in `agent_runner.central.handover` (`seal_item`, `check_item`, `open_item`, `envelope`, `open_envelope`); no route takes such an item yet, and the guest's seal comes with the guest change `ADR-538-P4-transfer`.
 This narrows "sealed to the central executor" of ADR-538 §1 (one entry per valid executor) for the content of one operation, which is never stored at the hub; only the named executor keeps it, sealed to its device key, for the execution and at least 30 minutes after the operation ended (ADR-538 §4b point 2).
 The guest seals the parameters; the session's runner seals with the same form the git metadata it keeps itself.
 The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`, `workspace_listing`, `keeper_export`), never as such an item.
@@ -1398,7 +1401,8 @@ The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`,
   `fields = {"kind", "operation_id", "sender", "session_id", "v": 1}`: `kind` `params` (the whole parameters, `sender` `guest`) or `gitstate` (the session's git metadata of ADR-538 §4b point 4, `sender` `runner`).
 - **Body.**
   Body JSON: `params` `{"params"}`; `gitstate` `{"base_sha", "merge_prep", "modes_kept", "workspace_digest"}`, each null when the runner holds none.
-  A `gitstate` item above 256 KiB (`merge_prep.changed` has no bound) goes up in the chunked form of §4.15f (kind `gitstate`, `direction` `up`, its key sealed to the named executor) over the archive channel; the request then carries only its key item.
+  A `gitstate` item above 256 KiB (`merge_prep.changed` has no bound) goes up in the chunked form of §4.15f (kind `gitstate`, `direction` `up`, its key sealed to the named executor) over the archive channel; the request then carries a `gitstate` item whose body is only `{"transfer"}`, the envelope below.
+  The descriptor of an upward transfer travels inside the item, never in clear: a `params` item whose operation sends a `commit_snapshot`, `workspace_listing` or `keeper_export`, and a large `gitstate` item, carry `transfer = {"bytes", "key", "kind", "parts", "sha256"}`, the transfer's descriptor with its kind next to `key`, the key item of its `K` sealed to the named executor (§4.15f).
 - **Sealing: the content once, the key to the recipient.**
   The sender draws a data key `K` of 32 random bytes for one item and never uses it for another.
   `content = nonce(12) ‖ AES-256-GCM(K, nonce, body, AAD = P‖"central-item\0"‖canonical(fields))`, at most 256 KiB.
@@ -1410,6 +1414,7 @@ The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`,
 - **Vectors.**
   `contracts/vectors/central-item.json` (the runner's section `agent_runner.crypto.handover.vectors`): two executor keys, an item of each kind sealed to the first, and an item of another operation, a key entry under the second executor's `info` and a changed byte of the content and of a key, each with its error.
   It also holds an item whose key entry names the second executor, which the first refuses with `params_invalid` as the hub refuses it.
+  It holds a `params` item with the envelope of a commit snapshot and a `gitstate` item with only the envelope of its large form, each with its two parts, and an envelope whose descriptor does not belong to its key item (`decrypt_failed`).
 
 ### 4.15h A minted GitHub token handed to a central executor **(new, ADR-538 §6 and §7 item 5, step P4, rule E-62)**
 
