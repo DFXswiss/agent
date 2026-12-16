@@ -207,7 +207,8 @@ function Summary({
       <h2 id={id} className="font-semibold">
         {t('task.details.heading')}
       </h2>
-      <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+      {/* in the narrow detail column of two columns, one value below the other */}
+      <dl className={work ? 'grid grid-cols-1 gap-2 text-sm' : 'grid grid-cols-1 gap-2 text-sm sm:grid-cols-2'}>
         {!glance && (
           <>
             <Item label={t('task.details.number')} testId="task.details.number">

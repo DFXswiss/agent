@@ -77,7 +77,6 @@
   "page.parent.label": "Parent",
   "page.parent.none": "No parent",
   "page.parent.epic": "An epic has no parent.",
-  "page.parent.unreadable": "A task you cannot read",
   "page.parent.change": "Change the parent",
   "page.parent.search": "Find the parent by key, number or title",
   "page.parent.placeholder": "PAY-1, 12 or a word of the title",

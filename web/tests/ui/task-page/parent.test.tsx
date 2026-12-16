@@ -1,0 +1,298 @@
+// U-WEB-task-parent (ADR-906 section 2; WM-08): the parent of a task and its picker - only tasks one level above in
+// the task's workgroup that the hub answers, found by key (through the hub's resolution), number (the hub's query) or a
+// word of the title (over the bounded pages read), the hub's refusal in words, the focus on "Change the parent" after
+// every outcome.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { PARENT_PAGES } from '../../../src/core/work/parents';
+import type { WorkRow } from '../../../src/core/work/naming';
+import { ParentField } from '../../../src/ui/screens/task/work/ParentField';
+import { TOPIC } from '../../core/work/fixtures';
+import { taskRow } from '../../core/tasks/world';
+import { mountWork, workWorld, type WorkWorld } from '../work/world';
+import { held, named, stored, TASK, titled } from './kit';
+
+afterEach(cleanup);
+
+const E1 = '0190f000-0000-7000-8000-00000000e0e1';
+const E2 = '0190f000-0000-7000-8000-00000000e0e2';
+const S1 = '0190f000-0000-7000-8000-00000000e0f1';
+
+function task(t: WorkWorld, id: string, fields: Record<string, unknown>, title: string): TaskRow {
+  const row = taskRow(t, { task_id: id, ...fields }) as TaskRow;
+  putTasks(t.store, [row]);
+  titled(t, id, title);
+  return row;
+}
+
+async function world(fields: Record<string, unknown> = {}) {
+  const t = await workWorld();
+  named(t);
+  const row = stored(t, { issue_type: 'story', topic_id: TOPIC, ...fields }) as WorkRow;
+  const epic1 = task(t, E1, { issue_type: 'epic', number: 21, key: { topic_id: TOPIC, number: 21 } }, 'Payments');
+  const epic2 = task(t, E2, { issue_type: 'epic', number: 22 }, 'Onboarding');
+  t.client.on(`GET /v1/orgs/${t.org}/issue-types`, () => ({ types: [] }));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+    const query = JSON.parse(new URL(target, 'https://x').searchParams.get('query')!) as {
+      where: { and: { field?: string; value?: unknown }[] };
+    };
+    const number = query.where.and.find((clause) => clause.field === 'number')?.value;
+    if (number === 21) return { tasks: [epic1], next_before: null };
+    if (number !== undefined) return { tasks: [], next_before: null };
+    return { tasks: [epic1, epic2], next_before: null };
+  });
+  return { t, row, epic1, epic2 };
+}
+
+const change = () => screen.getByTestId('task.parent.change');
+const candidates = () => screen.queryAllByTestId('task.parent.candidate');
+const search = () => screen.getByTestId('task.parent.search');
+
+async function openPicker() {
+  fireEvent.click(change());
+  await waitFor(() => expect(candidates().length).toBeGreaterThan(0));
+}
+
+describe('the parent of a task', () => {
+  it('says an epic has none', async () => {
+    const { t, row } = await world({ issue_type: 'epic' });
+    mountWork(t, <ParentField row={row} writer />);
+    expect(screen.getByTestId('task.parent')).toHaveTextContent('An epic has no parent.');
+    expect(screen.queryByTestId('task.parent.change')).toBeNull();
+  });
+
+  it('names the parent by its key and title as a link, reads a parent the store does not hold', async () => {
+    const { t, row } = await world({ parent_id: E1 });
+    const view = mountWork(t, <ParentField row={row} writer={false} />);
+    const link = screen.getByTestId('task.parent.link');
+    expect(link).toHaveTextContent('SEC-21 Payments');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/t/${E1}`);
+    expect(screen.queryByTestId('task.parent.change')).toBeNull();
+    view.unmount();
+    const unknown = '0190f000-0000-7000-8000-00000000e0e9';
+    t.client.on(`GET /v1/tasks/${unknown}`, () => ({ task: taskRow(t, { task_id: unknown }), sessions: [] }));
+    mountWork(t, <ParentField row={{ ...row, parent_id: unknown }} writer={false} />);
+    expect(screen.getByTestId('task.parent.unread')).toHaveTextContent('Loading title …');
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${unknown}`)).toHaveLength(1));
+    expect(await screen.findByTestId('task.parent.link')).toBeInTheDocument();
+  });
+
+  it('says no parent', async () => {
+    const { t, row } = await world();
+    mountWork(t, <ParentField row={row} writer={false} />);
+    expect(screen.getByTestId('task.parent.none')).toHaveTextContent('No parent');
+  });
+});
+
+describe('the parent picker', () => {
+  it('offers the tasks one level above from the hub, filters them by a word of the title and chooses one', async () => {
+    const { t, row } = await world();
+    const answer = held<unknown>();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => answer.promise);
+    mountWork(t, <ParentField row={row} writer />);
+    expect(change()).toHaveAttribute('aria-expanded', 'false');
+    await openPicker();
+    expect(change()).toHaveAttribute('aria-expanded', 'true');
+    expect(search()).toHaveFocus();
+    // the hub was asked for the epics of the workgroup but the task itself
+    const asked = new URL(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)[0]!.target, 'https://x');
+    expect(JSON.parse(asked.searchParams.get('query')!).where.and[1]).toEqual({
+      field: 'type',
+      op: 'in',
+      values: ['epic'],
+    });
+    expect(candidates().map((item) => item.textContent)).toEqual(['SEC-21 Payments', '#22 Onboarding']);
+    expect(screen.getByTestId('task.parent.candidates')).toHaveAccessibleName(
+      'Tasks that can be the parent of #9 Fix the login',
+    );
+    expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('Every task one level above was searched.');
+    fireEvent.change(search(), { target: { value: 'onboard' } });
+    expect(candidates().map((item) => item.textContent)).toEqual(['#22 Onboarding']);
+    fireEvent.change(search(), { target: { value: 'nothing like it' } });
+    expect(candidates()).toHaveLength(0);
+    expect(screen.getByTestId('task.parent.status')).toHaveTextContent('No task one level above matches.');
+    fireEvent.change(search(), { target: { value: '' } });
+    fireEvent.click(candidates()[1]!);
+    expect(screen.queryByTestId('task.parent.picker')).toBeNull();
+    expect(change()).toHaveFocus();
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({ parent_id: E2 });
+    expect(screen.getByTestId('task.parent.pending')).toBeInTheDocument();
+    expect(change()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(change());
+    expect(screen.queryByTestId('task.parent.picker')).toBeNull();
+    await act(async () => answer.resolve({ task: { ...row, parent_id: E2 } }));
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.live')).toHaveTextContent(
+        '#22 Onboarding is now the parent of #9 Fix the login.',
+      ),
+    );
+    expect(change()).toHaveFocus();
+  });
+
+  it('finds the parent by number through the hub', async () => {
+    const { t, row } = await world();
+    mountWork(t, <ParentField row={row} writer />);
+    await openPicker();
+    fireEvent.change(search(), { target: { value: '#21' } });
+    expect(screen.getByTestId('task.parent.status')).toHaveTextContent('Searching …');
+    await waitFor(() => expect(candidates().map((item) => item.textContent)).toEqual(['SEC-21 Payments']));
+    fireEvent.change(search(), { target: { value: '5' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.status')).toHaveTextContent('No task one level above matches.'),
+    );
+  });
+
+  it('finds the parent by its key through the hub, and says a key of no task, of another level or a former one', async () => {
+    const { t, row } = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/21`, () => ({ task_id: E1, current: true }));
+    t.client.on(`GET /v1/tasks/${E1}`, () => ({ task: t.store.getState().tasks.tasks[E1], sessions: [] }));
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/9`, () => ({ task_id: TASK, current: false }));
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
+    mountWork(t, <ParentField row={row} writer />);
+    await openPicker();
+    fireEvent.change(search(), { target: { value: 'sec-21' } });
+    expect(screen.getByTestId('task.parent.status')).toHaveTextContent('Searching …');
+    await waitFor(() => expect(candidates().map((item) => item.textContent)).toEqual(['SEC-21 Payments']));
+    fireEvent.change(search(), { target: { value: 'SEC-404' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.status')).toHaveTextContent('SEC-404 names no task you can read.'),
+    );
+    fireEvent.change(search(), { target: { value: 'NOPE-1' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.status')).toHaveTextContent('NOPE-1 names no task you can read.'),
+    );
+    // the task itself, by a former key: no candidate, and it says why
+    fireEvent.change(search(), { target: { value: 'OPS-9' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.status')).toHaveTextContent(
+        'OPS-9 is not one level above this task in its workgroup.',
+      ),
+    );
+    expect(candidates()).toHaveLength(0);
+  });
+
+  it('says a former key of a task that can be the parent', async () => {
+    const { t, row } = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/21`, () => ({ task_id: E1, current: false }));
+    t.client.on(`GET /v1/tasks/${E1}`, () => ({ task: t.store.getState().tasks.tasks[E1], sessions: [] }));
+    mountWork(t, <ParentField row={row} writer />);
+    await openPicker();
+    fireEvent.change(search(), { target: { value: 'SEC-21' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.status')).toHaveTextContent('SEC-21 is a former key of this task.'),
+    );
+    expect(candidates()).toHaveLength(1);
+    // a key whose task cannot be read after it resolved
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/22`, () => ({ task_id: E2, current: true }));
+    t.client.on(`GET /v1/tasks/${E2}`, () => {
+      throw new HubError('not_found', 404);
+    });
+    fireEvent.change(search(), { target: { value: 'SEC-022' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.status')).toHaveTextContent('SEC-22 names no task you can read.'),
+    );
+  });
+
+  it('reads further pages on request, bounded, and says a failed read', async () => {
+    const { t, row, epic1 } = await world();
+    let page = 0;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+      page += 1;
+      if (page === 2) throw new HubError('unavailable', 503);
+      return { tasks: [{ ...epic1, task_id: `e-${page}` }], next_before: `c${page}` };
+    });
+    mountWork(t, <ParentField row={row} writer />);
+    fireEvent.click(change());
+    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('1 tasks one level above'));
+    fireEvent.click(screen.getByTestId('task.parent.further'));
+    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('could not be read'));
+    fireEvent.click(screen.getByTestId('task.parent.further'));
+    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('2 tasks one level above'));
+    // the cursor of the page before
+    expect(new URL(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target, 'https://x').searchParams.get('before')).toBe('c1');
+    for (let more = 2; more < PARENT_PAGES; more += 1) {
+      fireEvent.click(screen.getByTestId('task.parent.further'));
+      await waitFor(() =>
+        expect(screen.getByTestId('task.parent.scan')).toHaveTextContent(`${more + 1} tasks one level above`),
+      );
+    }
+    // the bound: no further page
+    expect(screen.queryByTestId('task.parent.further')).toBeNull();
+  });
+
+  it('removes the parent of a standard task, never of a sub-task, and closes on Escape and Cancel', async () => {
+    const { t, row } = await world({ parent_id: E1 });
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      throw new HubError('conflict', 409, { reason: 'hierarchy' });
+    });
+    const view = mountWork(t, <ParentField row={row} writer />);
+    await openPicker();
+    fireEvent.keyDown(screen.getByTestId('task.parent.picker'), { key: 'a' });
+    fireEvent.keyDown(screen.getByTestId('task.parent.picker'), { key: 'Escape' });
+    expect(screen.queryByTestId('task.parent.picker')).toBeNull();
+    expect(change()).toHaveFocus();
+    await openPicker();
+    fireEvent.click(screen.getByTestId('task.parent.cancel'));
+    expect(change()).toHaveFocus();
+    await openPicker();
+    fireEvent.click(screen.getByTestId('task.parent.remove'));
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({ parent_id: null });
+    const refused = await screen.findByTestId('task.parent.refused');
+    expect(refused).toHaveTextContent('The parent of #9 Fix the login was not removed: a sub-task always has a parent.');
+    fireEvent.click(within(refused).getByTestId('task.parent.refused.dismiss'));
+    expect(change()).toHaveFocus();
+    view.unmount();
+    // a sub-task: its parents are standard tasks, and it never loses its parent
+    const sub = { ...row, issue_type: 'subtask', parent_id: S1 } as WorkRow;
+    task(t, S1, { issue_type: 'story', number: 31 }, 'Checkout');
+    mountWork(t, <ParentField row={sub} writer />);
+    await openPicker();
+    expect(screen.queryByTestId('task.parent.remove')).toBeNull();
+    const asked = new URL(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target, 'https://x');
+    expect(JSON.parse(asked.searchParams.get('query')!).where.and[1].values).toEqual(['story', 'task', 'bug']);
+  });
+
+  it('says the hub refusal of a parent in words', async () => {
+    const { t, row } = await world();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      throw new HubError('conflict', 409, { reason: 'hierarchy' });
+    });
+    mountWork(t, <ParentField row={row} writer />);
+    await openPicker();
+    fireEvent.click(candidates()[0]!);
+    expect(await screen.findByTestId('task.parent.refused')).toHaveTextContent(
+      'The parent of #9 Fix the login was not changed: SEC-21 Payments is not one level above it in the same workgroup.',
+    );
+    expect(change()).toHaveFocus();
+  });
+
+  it('reads the own types of the organization for the levels and names the task by its handle without a key', async () => {
+    const { t, row } = await world({ issue_type: 'custom', type_id: 'own-sub' });
+    t.client.on(`GET /v1/orgs/${t.org}/issue-types`, () => ({
+      types: [
+        { type_id: 'own-sub', level: 'subtask', icon: 'chore', color: null, archived_at: null },
+        { type_id: 'own-std', level: 'standard', icon: 'spike', color: null, archived_at: null },
+      ],
+    }));
+    mountWork(t, <ParentField row={row} writer />);
+    fireEvent.click(change());
+    await waitFor(() => {
+      const last = t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1);
+      expect(last && JSON.parse(new URL(last.target, 'https://x').searchParams.get('query')!).where.and[1]).toEqual({
+        or: [
+          { field: 'type', op: 'in', values: ['story', 'task', 'bug'] },
+          {
+            and: [
+              { field: 'type', op: '=', value: 'custom' },
+              { field: 'own_type', op: 'in', values: ['own-std'] },
+            ],
+          },
+        ],
+      });
+    });
+    expect(change()).toHaveAccessibleName('Change the parent – #9');
+  });
+});

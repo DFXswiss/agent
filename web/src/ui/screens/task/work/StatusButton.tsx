@@ -221,9 +221,10 @@ export function StatusButton({
       live = false;
     };
   }, [app, row.task_id, writer, version, round]);
+  // the opened menu takes the focus: its first item, again once the moves are read
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  }, [open]);
+  }, [open, read]);
   const moves = useMemo(() => (read.status === 'ready' ? read.moves.moves : []), [read]);
   const close = (focus: boolean) => {
     setOpen(false);

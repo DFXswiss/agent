@@ -366,8 +366,9 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
           {t('work.page.parent.none')}
         </span>
       ) : parent === null ? (
+        // the parent's row is read (`pullTaskRows`): a tree lives in one workgroup, so its reader reads it
         <span className="text-theme-text-muted" data-testid="task.parent.unread">
-          {t('work.page.parent.unreadable')}
+          {t('tasks.title.loading')}
         </span>
       ) : (
         <ParentLink parent={parent} />

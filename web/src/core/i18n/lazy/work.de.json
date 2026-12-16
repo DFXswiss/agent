@@ -77,7 +77,6 @@
   "page.parent.label": "Eltern-Task",
   "page.parent.none": "Kein Eltern-Task",
   "page.parent.epic": "Ein Epic hat keinen Eltern-Task.",
-  "page.parent.unreadable": "Ein Task, den du nicht lesen kannst",
   "page.parent.change": "Eltern-Task ändern",
   "page.parent.search": "Eltern-Task nach Schlüssel, Nummer oder Titel suchen",
   "page.parent.placeholder": "PAY-1, 12 oder ein Wort des Titels",

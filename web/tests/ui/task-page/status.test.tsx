@@ -1,0 +1,418 @@
+// U-WEB-task-status (ADR-906 sections 1 and 10; WM-08): the status button of the task page - the lozenge for a reader,
+// the hub's moves for a writer, a move pending until the hub answers, the hub's refusals in words, a resolution asked
+// for where the hub requires one, the focus on the button after every outcome, one announcement per event.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it } from 'vitest';
+import { HubError } from '../../../src/core/net/signedFetch';
+import type { TaskRow } from '../../../src/core/store/slices/tasks';
+import { StatusButton } from '../../../src/ui/screens/task/work/StatusButton';
+import { putSealed, sealed, STATUS, WORKFLOW } from '../../core/work/fixtures';
+import { mountWork, workWorld } from '../work/world';
+import { held, named, stored, TASK, withoutOrgKey } from './kit';
+
+afterEach(cleanup);
+
+const DONE = '0190f000-0000-7000-8000-00000000f103';
+const TR_REVIEW = '0190f000-0000-7000-8000-00000000f201';
+
+const moves = (over: Record<string, unknown> = {}) => ({
+  task_id: TASK,
+  workflow_id: WORKFLOW,
+  category: 'todo',
+  status_id: null,
+  transitions: [
+    { transition_id: TR_REVIEW, to_status_id: STATUS, category: 'inProgress', blocked_by: [] },
+    { transition_id: 't-begun', to_status_id: null, category: 'inProgress', blocked_by: [] },
+    {
+      transition_id: 't-done',
+      to_status_id: DONE,
+      category: 'completed',
+      blocked_by: [{ condition: 'assignee_required', field: 'assignee_id' }],
+    },
+    {
+      transition_id: 't-shipped',
+      to_status_id: null,
+      category: 'completed',
+      blocked_by: [{ condition: 'resolution_required', field: 'resolution_id' }],
+    },
+  ],
+  ...over,
+});
+
+/** The world with the names, a task and the hub's moves; the transition "Send to review" has a name of its own. */
+async function world(on: boolean | null = true) {
+  const t = await workWorld(on);
+  named(t);
+  putSealed(t.store, t.org, [
+    sealed(t.org, 220, 'workflow.profile', WORKFLOW, {
+      name: 'Review flow',
+      statuses: { [STATUS]: 'In review', [DONE]: 'Done' },
+      transitions: { [TR_REVIEW]: 'Send to review' },
+    }),
+  ]);
+  const row = stored(t);
+  t.client.on(`GET /v1/tasks/${TASK}/transitions`, () => moves());
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  return { t, row };
+}
+
+const button = () => screen.getByTestId('task.status.button');
+const live = () => screen.getByTestId('task.status.live');
+const items = () => screen.getAllByTestId('task.status.move');
+
+async function openMenu() {
+  fireEvent.click(button());
+  await screen.findByRole('menu');
+  await waitFor(() => expect(items().length).toBeGreaterThan(0));
+}
+
+describe('the status of a reader', () => {
+  it('is the lozenge with its spoken label, and nothing is read', async () => {
+    const { t } = await world();
+    mountWork(t, <StatusButton row={t.store.getState().tasks.tasks[TASK]!} writer={false} beside={<i>working</i>} />);
+    expect(screen.getByTestId('task.status.lozenge')).toHaveTextContent('Status: To do');
+    expect(screen.queryByTestId('task.status.button')).toBeNull();
+    expect(screen.getByText('working')).toBeInTheDocument();
+    expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(0);
+  });
+
+  it('shows an own status by its name, and by its category to a reader without the organization key', async () => {
+    const { t } = await world();
+    const row = stored(t, { status: 'inProgress', status_id: STATUS });
+    const view = mountWork(t, <StatusButton row={row} writer={false} />);
+    expect(screen.getByTestId('task.status.lozenge')).toHaveTextContent('In review');
+    view.unmount();
+    withoutOrgKey(t);
+    mountWork(t, <StatusButton row={row} writer={false} />);
+    expect(screen.getByTestId('task.status.lozenge')).toHaveTextContent('Begun');
+  });
+});
+
+describe('the status button of a writer', () => {
+  it('reads the moves once and offers them by the transition name, else by the target status', async () => {
+    const { t, row } = await world();
+    mountWork(t, <StatusButton row={row} writer />);
+    expect(button()).toHaveAccessibleName('Status: To do – change');
+    expect(button()).toHaveAttribute('aria-expanded', 'false');
+    await openMenu();
+    expect(button()).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('menu')).toHaveAccessibleName('Move #9 Fix the login to');
+    expect(items().map((item) => item.textContent)).toEqual([
+      'Send to review',
+      'Begun',
+      'Done – needs a person',
+      'Completed',
+    ]);
+    // the move that still needs a person is shown and cannot be chosen
+    expect(items()[2]).toHaveAttribute('aria-disabled', 'true');
+    expect(items()[3]).not.toHaveAttribute('aria-disabled');
+    // the first move has the focus
+    expect(items()[0]).toHaveFocus();
+    expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(1);
+  });
+
+  it('moves through the menu with the keyboard and closes it with Escape, the focus back on the button', async () => {
+    const { t, row } = await world();
+    mountWork(t, <StatusButton row={row} writer />);
+    await openMenu();
+    const menu = screen.getByRole('menu');
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(items()[1]).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'End' });
+    expect(items()[3]).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(items()[0]).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'ArrowUp' });
+    expect(items()[3]).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'Home' });
+    expect(items()[0]).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'a' });
+    expect(items()[0]).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(button()).toHaveFocus();
+    // Tab leaves the menu and closes it without taking the focus back
+    await openMenu();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Tab' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    // the button closes the menu it opened; the focus going to the button keeps it open until the click
+    await openMenu();
+    fireEvent.blur(screen.getByRole('menu'), { relatedTarget: button() });
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.click(button());
+    expect(screen.queryByRole('menu')).toBeNull();
+    // the focus leaving to elsewhere closes it
+    await openMenu();
+    fireEvent.blur(screen.getByRole('menu'), { relatedTarget: document.body });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('keeps a move pending until the hub answers, then shows the hub status and reads the moves again', async () => {
+    const { t, row } = await world();
+    const answer = held<unknown>();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => answer.promise);
+    mountWork(t, <StatusButton row={row} writer />);
+    await openMenu();
+    fireEvent.click(items()[0]!);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(button()).toHaveFocus();
+    expect(screen.getByTestId('task.status.pending')).toHaveTextContent('Waiting for confirmation');
+    expect(button()).toHaveAttribute('aria-disabled', 'true');
+    expect(live()).toHaveTextContent('#9 Fix the login moved to Send to review, waiting for confirmation.');
+    // nothing the hub has not answered: the lozenge keeps the status the hub holds
+    expect(screen.getByTestId('task.status.lozenge')).toHaveTextContent('To do');
+    // while it waits, the button opens nothing
+    fireEvent.click(button());
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({ status_id: STATUS });
+    await act(async () => answer.resolve({ task: { ...row, status: 'inProgress', status_id: STATUS } }));
+    await waitFor(() => expect(screen.queryByTestId('task.status.pending')).toBeNull());
+    expect(live()).toHaveTextContent('#9 Fix the login is now in Send to review.');
+    expect(button()).toHaveFocus();
+    expect(t.store.getState().tasks.tasks[TASK]).toMatchObject({ status_id: STATUS });
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(2));
+  });
+
+  it('writes the default status of a category by the category alone', async () => {
+    const { t, row } = await world();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => ({ task: { ...row, status: 'inProgress' } }));
+    mountWork(t, <StatusButton row={row} writer />);
+    await openMenu();
+    fireEvent.click(items()[1]!);
+    await waitFor(() => expect(live()).toHaveTextContent('is now in Begun.'));
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({ status: 'inProgress' });
+  });
+
+  it('says the hub refusal in words, keeps the status, and gives the focus back on dismissal', async () => {
+    const { t, row } = await world();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      throw new HubError('conflict', 409, { reason: 'condition', conditions: ['children_done'] });
+    });
+    mountWork(t, <StatusButton row={row} writer />);
+    await openMenu();
+    fireEvent.click(items()[0]!);
+    const refused = await screen.findByTestId('task.status.refused');
+    expect(refused).toHaveAttribute('data-reason', 'condition');
+    expect(refused).toHaveTextContent(
+      '#9 Fix the login was not moved to Send to review: it first needs all children completed.',
+    );
+    // said once: by the live region, not by an alert as well
+    expect(live()).toHaveTextContent('it first needs all children completed.');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('task.status.lozenge')).toHaveTextContent('To do');
+    expect(button()).toHaveFocus();
+    fireEvent.click(within(refused).getByTestId('task.status.refused.dismiss'));
+    expect(screen.queryByTestId('task.status.refused')).toBeNull();
+    expect(button()).toHaveFocus();
+  });
+
+  it('says every other refusal of a move in words', async () => {
+    const cases: [HubError | Error, string][] = [
+      [new HubError('conflict', 409, { reason: 'transition' }), 'the workflow has no move to Send to review.'],
+      [new HubError('conflict', 409, { reason: 'moving' }), 'the workflow of its topic is changing.'],
+      [new HubError('conflict', 409, { reason: 'hierarchy' }), 'break the hierarchy'],
+      [new HubError('request_invalid', 400), 'the hub did not take the value.'],
+      [new HubError('quota_exceeded', 413), 'the parent holds the most children it can take.'],
+      [new HubError('forbidden', 403), 'you may not change it.'],
+      [new Error('network'), 'the change could not be saved.'],
+    ];
+    for (const [error, words] of cases) {
+      const { t, row } = await world();
+      t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+        throw error;
+      });
+      mountWork(t, <StatusButton row={row} writer />);
+      await openMenu();
+      fireEvent.click(items()[0]!);
+      expect(await screen.findByTestId('task.status.refused')).toHaveTextContent(words);
+      cleanup();
+    }
+  });
+
+  it('does nothing for a move that still needs what the button cannot give', async () => {
+    const { t, row } = await world();
+    mountWork(t, <StatusButton row={row} writer />);
+    await openMenu();
+    fireEvent.click(items()[2]!);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)).toHaveLength(0);
+  });
+
+  it('names an unknown condition as one of the workflow', async () => {
+    const { t, row } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/transitions`, () =>
+      moves({
+        transitions: [
+          {
+            transition_id: 'x',
+            to_status_id: null,
+            category: 'completed',
+            blocked_by: [{ condition: 'points_given', field: null }],
+          },
+        ],
+      }),
+    );
+    mountWork(t, <StatusButton row={row} writer />);
+    await openMenu();
+    expect(items()[0]).toHaveTextContent('Completed – needs a condition of the workflow');
+  });
+});
+
+describe('a move that needs a resolution', () => {
+  async function asked(resolutions: () => unknown) {
+    const { t, row } = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/resolutions`, resolutions);
+    putSealed(t.store, t.org, [sealed(t.org, 230, 'resolution.profile', 'r1', { name: "Won't do" })]);
+    mountWork(t, <StatusButton row={row} writer />);
+    await openMenu();
+    fireEvent.click(items()[3]!);
+    return { t, row };
+  }
+
+  it('asks for one of the organization resolutions, by name or a neutral label, and moves with it', async () => {
+    const { t, row } = await asked(() => ({
+      resolutions: [{ resolution_id: 'r1' }, { resolution_id: 'r2' }],
+    }));
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => ({ task: { ...row, status: 'completed' } }));
+    const step = screen.getByTestId('task.status.resolution');
+    expect(within(step).getByText('Resolution for Completed')).toBeInTheDocument();
+    expect(screen.getByTestId('task.status.resolution.loading')).toBeInTheDocument();
+    const options = await screen.findAllByTestId('task.status.resolution.option');
+    expect(options.map((item) => item.closest('label')!.textContent)).toEqual(["Won't do", 'Resolution 2']);
+    expect(options[0]).toHaveFocus();
+    expect(screen.getByTestId('task.status.resolution.move')).toBeDisabled();
+    fireEvent.click(options[0]!);
+    fireEvent.click(screen.getByTestId('task.status.resolution.move'));
+    await waitFor(() => expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)).toHaveLength(1));
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({
+      status: 'completed',
+      resolution_id: 'r1',
+    });
+    expect(screen.queryByTestId('task.status.resolution')).toBeNull();
+    await waitFor(() => expect(button()).toHaveFocus());
+    // the names of the resolutions are pulled for a reader of the organization's names
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`).some((call) => call.target.includes('resolution'))).toBe(
+      true,
+    );
+  });
+
+  it('closes on Cancel and on Escape, the focus back on the button', async () => {
+    await asked(() => ({ resolutions: [{ resolution_id: 'r1' }] }));
+    await screen.findAllByTestId('task.status.resolution.option');
+    fireEvent.click(screen.getByTestId('task.status.resolution.cancel'));
+    expect(screen.queryByTestId('task.status.resolution')).toBeNull();
+    expect(button()).toHaveFocus();
+    await openMenu();
+    fireEvent.click(items()[3]!);
+    fireEvent.keyDown(screen.getByTestId('task.status.resolution'), { key: 'a' });
+    expect(screen.getByTestId('task.status.resolution')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByTestId('task.status.resolution'), { key: 'Escape' });
+    expect(screen.queryByTestId('task.status.resolution')).toBeNull();
+    expect(button()).toHaveFocus();
+    // submitting without a choice moves nothing
+    await openMenu();
+    fireEvent.click(items()[3]!);
+    fireEvent.submit(screen.getByTestId('task.status.resolution'));
+    expect(screen.getByTestId('task.status.resolution')).toBeInTheDocument();
+  });
+
+  it('says when the resolutions cannot be read and reads them again', async () => {
+    let fail = true;
+    const { t } = await asked(() => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { resolutions: [{ resolution_id: 'r1' }] };
+    });
+    expect(await screen.findByText(/The resolutions could not be read/)).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.status.resolution.retry'));
+    expect(await screen.findAllByTestId('task.status.resolution.option')).toHaveLength(1);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/resolutions`)).toHaveLength(2);
+  });
+
+  it('names a resolution neutrally for a reader without the organization key, and pulls no names', async () => {
+    const { t, row } = await world();
+    withoutOrgKey(t);
+    t.client.on(`GET /v1/orgs/${t.org}/resolutions`, () => ({ resolutions: [{ resolution_id: 'r1' }] }));
+    mountWork(t, <StatusButton row={row} writer />);
+    await openMenu();
+    fireEvent.click(items()[3]!);
+    const [option] = await screen.findAllByTestId('task.status.resolution.option');
+    expect(option!.closest('label')).toHaveTextContent('Resolution 1');
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)).toHaveLength(0);
+  });
+});
+
+describe('the moves as the hub answers them', () => {
+  it('says while they are read, when there is none, and when they cannot be read - then reads them again', async () => {
+    const { t, row } = await world();
+    const first = held<unknown>();
+    t.client.on(`GET /v1/tasks/${TASK}/transitions`, () => first.promise);
+    mountWork(t, <StatusButton row={row} writer />);
+    fireEvent.click(button());
+    expect(within(screen.getByRole('menu')).getByText('Loading the moves …')).toBeInTheDocument();
+    expect(screen.getByRole('menu')).toHaveAttribute('aria-busy', 'true');
+    await act(async () => first.reject(new HubError('unavailable', 503)));
+    expect(await screen.findByTestId('task.status.load-failed')).toHaveTextContent('The moves could not be read');
+    t.client.on(`GET /v1/tasks/${TASK}/transitions`, () => moves({ transitions: [] }));
+    fireEvent.click(screen.getByTestId('task.status.retry'));
+    expect(await within(screen.getByRole('menu')).findByText('The workflow offers no move from here.')).toBeVisible();
+  });
+
+  it('reads the moves again when the button opens the menu after a failed read', async () => {
+    const { t, row } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/transitions`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mountWork(t, <StatusButton row={row} writer />);
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(1));
+    t.client.on(`GET /v1/tasks/${TASK}/transitions`, () => moves());
+    fireEvent.click(button());
+    await waitFor(() => expect(items()).toHaveLength(4));
+    expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(2);
+    expect(items()[0]).toHaveFocus();
+  });
+
+  it('reads them again when the task changes, and drops an answer for the task as it was', async () => {
+    const { t, row } = await world();
+    const slow = held<unknown>();
+    t.client.on(`GET /v1/tasks/${TASK}/transitions`, () => slow.promise);
+    const view = mountWork(t, <StatusButton row={row} writer />);
+    t.client.on(`GET /v1/tasks/${TASK}/transitions`, () => moves({ transitions: [] }));
+    view.update(<StatusButton row={{ ...row, status: 'inProgress' } as TaskRow} writer />);
+    // the earlier answer arrives last and is dropped
+    await act(async () => slow.resolve(moves()));
+    fireEvent.click(button());
+    expect(await within(screen.getByRole('menu')).findByText('The workflow offers no move from here.')).toBeVisible();
+  });
+
+  it('keeps the focus where the person moved it while the hub answers', async () => {
+    const { t, row } = await world();
+    const answer = held<unknown>();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => answer.promise);
+    mountWork(
+      t,
+      <>
+        <StatusButton row={row} writer />
+        <input data-testid="elsewhere" />
+      </>,
+    );
+    await openMenu();
+    fireEvent.click(items()[0]!);
+    screen.getByTestId('elsewhere').focus();
+    await act(async () => answer.resolve({ task: row }));
+    expect(screen.getByTestId('elsewhere')).toHaveFocus();
+  });
+
+  it('works with a real pointer and keyboard', async () => {
+    const { t, row } = await world();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => ({ task: { ...row, status: 'inProgress' } }));
+    mountWork(t, <StatusButton row={row} writer />);
+    const user = userEvent.setup();
+    await user.click(button());
+    await waitFor(() => expect(items()[0]).toHaveFocus());
+    await user.keyboard('{ArrowDown}{Enter}');
+    await waitFor(() => expect(live()).toHaveTextContent('is now in Begun.'));
+    expect(button()).toHaveFocus();
+  });
+});

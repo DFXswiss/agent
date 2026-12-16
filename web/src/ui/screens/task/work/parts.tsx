@@ -9,6 +9,8 @@ import { useI18n } from '../../../i18n';
 import { refusalText } from '../../../work/DragDrop';
 import { useTaskLabel } from '../../../work/TaskName';
 import { useTitle } from '../../tasks/hooks';
+import '../../../../core/i18n/lazy/tasks';
+import '../../../../core/i18n/lazy/tickets';
 import '../../../../core/i18n/lazy/work';
 
 /** `row` in words: its key (or handle) before its title. */

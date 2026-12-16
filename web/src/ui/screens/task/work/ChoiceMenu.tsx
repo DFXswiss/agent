@@ -37,11 +37,13 @@ export function ChoiceMenu({
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const menu = useRef<HTMLUListElement>(null);
+  // the opened menu takes the focus: the choice the field holds, else the first one - again once the choices are read
+  const count = 'list' in choices ? choices.list.length : -1;
   useEffect(() => {
     if (!open) return;
     const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])];
     (items.find((item) => item.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
-  }, [open]);
+  }, [open, count]);
   const close = (focus: boolean) => {
     setOpen(false);
     if (focus) buttonRef.current?.focus();
