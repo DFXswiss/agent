@@ -231,6 +231,27 @@ describe('removed events', () => {
     expect(store.getState().removed.byTask[TASK]!.map((entry) => entry.scopeSeq)).toEqual([60, 55, 40, 7]);
   });
 
+  it('skips a read that waited in the queue across a sign-out: no request, no write', async () => {
+    const store = createStore();
+    let answerFirst!: (answer: unknown) => void;
+    const first = new Promise((resolve) => {
+      answerFirst = resolve;
+    });
+    const request = vi.fn(() => first);
+    const context = { store, client: { request } } as unknown as TasksContext;
+    setRemoved(store, TASK, [placeholder(60)]);
+    const opened = loadRemoved(context, WG, TASK, 50);
+    const earlier = loadRemovedBelow(context, WG, TASK, 50, 0);
+    const again = loadRemoved(context, WG, TASK, 0);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    // the sign-out comes while the first read runs and the other two wait in the queue
+    store.reset();
+    answerFirst({ removed: [wire(60), wire(55)], next_before: null });
+    await Promise.all([opened, earlier, again]);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(store.getState().removed.byTask[TASK]).toBeUndefined();
+  });
+
   it('drops the entry when the added range fails, and writes nothing over a dropped entry or a sign-out', async () => {
     const store = createStore();
     setRemoved(store, TASK, [placeholder(9)]);

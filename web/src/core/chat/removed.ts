@@ -56,16 +56,16 @@ export function nextBefore(answer: unknown, before: number | null): number | nul
 }
 
 /** The placeholders of `task` below `from` (null: from the newest) down to `floor`, newest page first; a page is read
- *  only while the hub's `next_before` lies above the floor (older placeholders are below it). Null when the store was
- *  reset (sign-out) meanwhile; a failed page throws. */
+ *  only while the hub's `next_before` lies above the floor (older placeholders are below it). Null when the store left
+ *  `generation` (a sign-out) meanwhile; a failed page throws. */
 async function readRange(
   context: TasksContext,
+  generation: number,
   wg: string,
   task: string,
   from: number | null,
   floor: number,
 ): Promise<RemovedEntry[] | null> {
-  const generation = context.store.generation;
   const entries: RemovedEntry[] = [];
   let before = from;
   do {
@@ -85,11 +85,15 @@ async function readRange(
 const chains = new WeakMap<object, Map<string, Promise<void>>>();
 
 /** Runs the placeholder reads of one task one after another (per store): a read started for a higher floor never
- *  writes after the range "Earlier" added below it, so no shown placeholder is lost (`work` never rejects). */
-function serial(context: TasksContext, task: string, work: () => Promise<void>): Promise<void> {
+ *  writes after the range "Earlier" added below it, so no shown placeholder is lost (`work` never rejects). A read
+ *  whose store left `generation` (the one of its call) while it waited is skipped: it sends nothing and writes nothing
+ *  (`Store.reset` keeps the store object). */
+function serial(context: TasksContext, task: string, generation: number, work: () => Promise<void>): Promise<void> {
   const map = chains.get(context.store) ?? new Map<string, Promise<void>>();
   chains.set(context.store, map);
-  const run = (map.get(task) ?? Promise.resolve()).then(work);
+  const run = (map.get(task) ?? Promise.resolve()).then(() =>
+    context.store.generation === generation ? work() : undefined,
+  );
   map.set(task, run);
   void run.then(() => {
     if (map.get(task) === run) map.delete(task);
@@ -98,10 +102,15 @@ function serial(context: TasksContext, task: string, work: () => Promise<void>):
 }
 
 /** Replaces the slice's entry of `task` with the placeholders at or above `floor`. */
-async function replace(context: TasksContext, wg: string, task: string, floor: number): Promise<void> {
-  const generation = context.store.generation;
+async function replace(
+  context: TasksContext,
+  generation: number,
+  wg: string,
+  task: string,
+  floor: number,
+): Promise<void> {
   try {
-    const entries = await readRange(context, wg, task, null, floor);
+    const entries = await readRange(context, generation, wg, task, null, floor);
     if (entries !== null) setRemoved(context.store, task, entries);
   } catch {
     if (context.store.generation === generation) clearRemoved(context.store, task);
@@ -109,11 +118,19 @@ async function replace(context: TasksContext, wg: string, task: string, floor: n
 }
 
 /** Adds the placeholders below `above` down to `floor` to the slice's entry of `task` (without one: `replace`). */
-async function add(context: TasksContext, wg: string, task: string, above: number, floor: number): Promise<void> {
-  if (context.store.getState().removed.byTask[task] === undefined) return replace(context, wg, task, floor);
-  const generation = context.store.generation;
+async function add(
+  context: TasksContext,
+  generation: number,
+  wg: string,
+  task: string,
+  above: number,
+  floor: number,
+): Promise<void> {
+  if (context.store.getState().removed.byTask[task] === undefined) {
+    return replace(context, generation, wg, task, floor);
+  }
   try {
-    const entries = await readRange(context, wg, task, above, floor);
+    const entries = await readRange(context, generation, wg, task, above, floor);
     const known = context.store.getState().removed.byTask[task];
     // an entry dropped meanwhile (a sign-out) is not rebuilt from this range alone
     if (entries !== null && known !== undefined) setRemoved(context.store, task, [...known, ...entries]);
@@ -126,7 +143,8 @@ async function add(context: TasksContext, wg: string, task: string, above: numbe
  *  every event) into the slice `removed`, replacing what it held (module comment), after the task's earlier reads. A
  *  page that fails drops the task's entry; a store that was reset (sign-out) meanwhile gets nothing. */
 export function loadRemoved(context: TasksContext, wg: string, task: string, floor = 0): Promise<void> {
-  return serial(context, task, () => replace(context, wg, task, floor));
+  const generation = context.store.generation;
+  return serial(context, task, generation, () => replace(context, generation, wg, task, floor));
 }
 
 /** "Earlier" lowered the chat's floor from `above` to `floor`: after the task's earlier reads, reads the placeholders of
@@ -140,5 +158,6 @@ export function loadRemovedBelow(
   floor: number,
 ): Promise<void> {
   if (floor >= above) return Promise.resolve();
-  return serial(context, task, () => add(context, wg, task, above, floor));
+  const generation = context.store.generation;
+  return serial(context, task, generation, () => add(context, generation, wg, task, above, floor));
 }
