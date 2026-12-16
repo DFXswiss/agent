@@ -34,23 +34,27 @@ def _plan() -> ModuleType:
 
 
 def lost_timing_tests(items: Sequence[pytest.Item], root: Path) -> list[str]:
-    """The node IDs of the collected tests that carry the marker `timing` - however it was set - in a file that
-    `timing_files` does not name for the repository `root` (a test outside `tests/platform` is lost as well)."""
+    """The node IDs of the collected tests that carry the marker `timing` - however it was set - in a file the plan
+    of the job `timing` does not name for the repository `root`: the plan's own answer for the whole suite,
+    `timing_files(root, [TESTS])` as `plan` calls it for a manual run, never a question about one file (a file target is
+    taken as it is, the whole suite only by the names its search finds, so a `*_test.py` that pytest collects would
+    pass a question about itself and still run in no part). A test outside `tests/platform` is lost as well."""
     marked: dict[Path, list[str]] = {}
     for item in items:
         if item.get_closest_marker("timing") is not None:
             marked.setdefault(item.path, []).append(item.nodeid)
     if not marked:
         return []
-    names: dict[Path, str | None] = {}
-    for path in marked:
+    planned = set(_plan().timing_files(root, [TESTS]))
+    lost: list[str] = []
+    for path, ids in marked.items():
         try:
-            names[path] = path.resolve().relative_to(root / TESTS).as_posix()
+            name: str | None = path.resolve().relative_to(root / TESTS).as_posix()
         except ValueError:
-            names[path] = None
-    found = [name for name in names.values() if name is not None]
-    planned = set(_plan().timing_files(root, [f"{TESTS}/{name}" for name in found])) if found else set()
-    return sorted(nodeid for path, ids in marked.items() if names[path] not in planned for nodeid in ids)
+            name = None
+        if name not in planned:
+            lost.extend(ids)
+    return sorted(lost)
 
 
 def check(config: pytest.Config, items: Sequence[pytest.Item]) -> None:

@@ -436,9 +436,12 @@ MISSED_FORMS = {
     ),
     "test_alias.py": "import pytest\n\nslow = pytest.mark.timing\n\n\n@slow\ndef test_c():\n    pass\n",
     "test_added.py": "def test_d():\n    pass\n",
+    "timed_test.py": "import pytest\n\n\n@pytest.mark.timing\ndef test_e():\n    pass\n",
 }
-"""Tests marked `timing` in forms the text of the mark (`TIMING_MARK`) misses; `test_added.py` gets its mark from the
-tree's conftest (`add_marker`)."""
+"""Tests marked `timing` that the plan of the job `timing` misses: in forms the text of the mark (`TIMING_MARK`) misses
+- `test_added.py` gets its mark from the tree's conftest (`add_marker`) - and, with a mark the text finds, in a file
+`timed_test.py`, which pytest collects (`*_test.py`, a default of `python_files`) but the plan's search for test files
+(`test_*.py`) does not."""
 
 
 FOUND_FORM = "import pytest\n\n\n@pytest.mark.timing\ndef test_a():\n    pass\n"
@@ -484,7 +487,13 @@ def test_a_timing_test_whose_mark_the_plan_misses_stops_the_collection(tmp_path:
     )
     missed = _collect(_guarded_tree(tmp_path / "missed", MISSED_FORMS, added))
     assert missed.returncode == pytest.ExitCode.USAGE_ERROR, missed.stdout + missed.stderr
-    lost = ("test_from_import.py::test_a", "test_param.py::test_b[1]", "test_alias.py::test_c", "test_added.py::test_d")
+    lost = (
+        "test_from_import.py::test_a",
+        "test_param.py::test_b[1]",
+        "test_alias.py::test_c",
+        "test_added.py::test_d",
+        "timed_test.py::test_e",
+    )
     for test in lost:
         assert test in missed.stderr, missed.stderr
 
