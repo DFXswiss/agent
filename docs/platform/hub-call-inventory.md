@@ -24,9 +24,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
+- Measured per request: 19 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 that held in every measured cell.
 - Partly measured: 7 rows.
-- Not measured: 373 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -170,6 +170,13 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
 - Measured by #1300 (merged 2026-12-15).
+
+### M8
+
+- Call: `PUT /v1/device/tasks/{task}/modes/{mode}/driver`, beside 202,000 ended main sessions, 220,000 delivered monitor notices and 2,000 hosted orchestrators of other users (`tests/platform/hub/modes/test_driver_timing.py`).
+- Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base 5f61542 (its merge base) and head, four rounds, 400 warm requests per path and side; p50, p95, p99 and slowest in ms; 0 of 3,200 over 100 ms.
+- A mode with a device driver (the report kept): base 13.4, 16.6, 23.8, 28.4; head 12.4, 15.1, 19.0, 69.8.
+- A mode without one (`auto_merge`): base, where it was kept, 13.5, 16.9, 31.0, 64.9; head, where it is refused `404` before any database statement (ADR-1417), 8.0, 9.0, 9.3, 12.6.
 
 ## Partly measured
 
@@ -502,7 +509,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | PUT | `/v1/device/subscriptions/{id}` | device | plain | not measured |
 | GET | `/v1/device/tasks/{task}` | device | plain | not measured |
 | PUT | `/v1/device/tasks/{task}/modes/{mode}` | device | plain | not measured |
-| PUT | `/v1/device/tasks/{task}/modes/{mode}/driver` | device | plain | not measured |
+| PUT | `/v1/device/tasks/{task}/modes/{mode}/driver` | device | plain | holds [M8](#m8) |
 | PUT | `/v1/device/tasks/{task}/monitor/check` | device | plain | not measured |
 | GET | `/v1/device/tasks/{task}/monitor/check/{version}` | device | plain | not measured |
 | PUT | `/v1/device/tasks/{task}/monitor/interval` | device | plain | not measured |
