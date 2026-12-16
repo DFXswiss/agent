@@ -2377,7 +2377,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, retry-policy, local-state
-  - Where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110); `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
+  - Where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110); `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53); `src/agent_runner/quota/program_quota.py` `ProgramQuotaPoller.tick`, `ProgramQuotaPoller._due` (the second program's login, the schedule of `subscription`)
   - Decides: every 900 s per owner, record or key; 24 h silence after `401`/`403`; at least 300 s after `429`; early retries of a new version; all schedules in memory.
   - Package: WP-24
 - ID: MQ-49
@@ -5896,6 +5896,8 @@ covers that.
   - Items: MQ-48
 - Module: `src/agent_runner/quota/parsers.py`
   - Items: none - parsing only
+- Module: `src/agent_runner/quota/program_quota.py`
+  - Items: MQ-47
 - Module: `src/agent_runner/quota/program_renewal.py`
   - Items: MQ-51
 - Module: `src/agent_runner/quota/reader.py`

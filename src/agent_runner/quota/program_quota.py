@@ -1,0 +1,212 @@
+"""Quota polling of the second agent program's subscription login (`openai_subscription`; owner decision of 2026-12-14:
+its credentials are handled exactly like the first program's, so its quota is read like the first program's,
+`quota.subscription`).
+
+`ProgramQuotaPoller.tick(desired, now)` (task `quota`, beside `subscription.SubscriptionPoller` and after the renewal
+of the same logins, `program_renewal.ProgramRenewer`) reads the usage endpoint `config.PROGRAM_USAGE_URL` for every
+owner that is due:
+
+- **who**: the owners named in `quota_poll_owners` of the last desired state (the hub's one election of the device that
+  measures and renews an owner's subscriptions, `agent_hub.usage.polling`) whose `openai_subscription` record this
+  device holds; an owner whose record is not cached here is fetched from the hub at most once per `POLL_S`;
+- **towards which hub**: only one that accepts the item's `family` (`subscriptions.api >= FAMILY_API`); an older hub
+  would refuse the item form, so nothing is read for it;
+- **when**: as the first program's subscription, every `POLL_S` per owner; after `429` not before `max(Retry-After,
+  300 s)`; after a `401`/`403` the record version is not read again for `UNAVAILABLE_S` (a new login is read at once);
+- **how**: `GET` with `Authorization: Bearer <access token>`, `ChatGPT-Account-Id: <account>` (the record's account,
+  `provision.owner_account`) and `Accept: application/json`, 8 s timeout, no redirects - the request the pinned
+  program reads its windows with (`config.PROGRAM_USAGE_URL`). The record is opened for this request only
+  (`credentials.cache.opened`); the token and the account are never logged, stored or put into an error or an item;
+- **result**: `200` with a valid document -> `parsers.program_windows` -> one outbox item `quota {owner_id, family:
+  "openai", windows, fetched_at}` (none when the document names no window); `401`/`403` -> `quota {owner_id, family,
+  unavailable: true, fetched_at}`; a malformed document, another status or a transport error is logged (status or
+  error type only) and read again after the interval.
+- **no limits** (KONZEPT E-73, ADR-818 section 6): a reading marks nothing on this device; the hub keeps the readings
+  under the family's own key (`own:<family>:<owner>`, `agent_hub.models.limits.own_key`) and decides from them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from agent_runner.config import PROGRAM_USAGE_URL
+from agent_runner.credentials import cache
+from agent_runner.model import provision
+from agent_runner.orgs.db import session as store_session
+from agent_runner.quota.further import owners
+from agent_runner.quota.parsers import UsageInvalid, program_windows
+from agent_runner.quota.reader import ClientFactory, backoff, default_client
+from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S, OwnerState
+from agent_runner.sessions.records import time_text
+from agent_runner.sync.runtime import runtime
+
+KIND = provision.CREDENTIAL_KINDS[provision.OPENAI]["subscription"]
+FAMILY = provision.OPENAI
+FAMILY_API = 8
+"""`subscriptions.api` from which the hub accepts `quota.family` (`contracts/api/device-state.response.json`,
+`agent_hub.subscriptions.device_state`)."""
+ACCOUNT_HEADER = "ChatGPT-Account-Id"
+"""The header name the pinned client sends the account with (`codex_http_client::CHATGPT_ACCOUNT_ID_HEADER`); HTTP
+header names compare without case, so it is the gateway's `provision.ACCOUNT_HEADER`."""
+ATTRIBUTE = "quota_program_poller"
+
+
+def accepted(desired: Mapping[str, Any] | None) -> bool:
+    """The hub accepts `quota.family` (`subscriptions.api >= FAMILY_API`, module docstring)."""
+    found = None if desired is None else desired.get("subscriptions")
+    version = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(version, int) and not isinstance(version, bool) and version >= FAMILY_API
+
+
+@dataclass(frozen=True, repr=False)
+class Login:
+    """What one read sends: the access token and the account; memory only, never shown."""
+
+    token: str
+    account: str
+
+    def __repr__(self) -> str:
+        return "Login(<redacted>)"
+
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}", ACCOUNT_HEADER: self.account, "Accept": "application/json"}
+
+
+@dataclass
+class ProgramQuotaPoller:
+    context: Any
+    url: str = PROGRAM_USAGE_URL
+    client: ClientFactory = default_client
+    owners: dict[str, OwnerState] = field(default_factory=dict)
+    fetched: dict[str, float] = field(default_factory=dict)
+    """Owner -> the last fetch of a named owner's record that was not cached (the `now` of `tick`)."""
+
+    def line(self, text: str) -> None:
+        self.context.log.write(f"runner.quota {text}\n")
+        self.context.log.flush()
+
+    async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
+        if not accepted(desired):
+            self.owners.clear()
+            return
+        named = owners(desired)
+        for owner in [name for name in self.fetched if name not in named]:
+            del self.fetched[owner]
+        for owner in [name for name in self.owners if name not in named]:
+            del self.owners[owner]
+        for owner in named:
+            try:
+                version = await self._version(owner, now)
+                if version is not None:
+                    await self._due(owner, version, now)
+            except Exception as exc:  # one owner never stops the others
+                self.line(f"program_poll_failed owner={owner} error={type(exc).__name__}")
+
+    async def _version(self, owner: str, now: float) -> int | None:
+        """The version of the owner's cached record, fetched from the hub at most once per `POLL_S` when it is not
+        cached here (module docstring); None without one."""
+        async with store_session(self.context.pool) as conn:
+            current = await cache.cached(conn, owner, KIND)
+        if current is None and now - self.fetched.get(owner, -POLL_S) >= POLL_S:
+            self.fetched[owner] = now
+            try:
+                if await cache.fetch(self.context, owner, KIND) is not None:
+                    async with store_session(self.context.pool) as conn:
+                        current = await cache.cached(conn, owner, KIND)
+            except Exception as exc:
+                self.line(f"program_credential_fetch_failed owner={owner} error={type(exc).__name__}")
+        return None if current is None else int(current[0])
+
+    async def _due(self, owner: str, version: int, now: float) -> None:
+        state = self.owners.setdefault(owner, OwnerState())
+        if state.unavailable_version is not None:
+            if state.unavailable_version == version and now < state.unavailable_until:
+                return
+            # a new login (record version) or the 24 h are over: read again now
+        elif now < state.next_at:
+            return
+        await self.poll(owner, state, now, version)
+
+    async def _login(self, owner: str) -> Login | None:
+        """The owner's access token and account, opened for this read only; None when the record does not open or is
+        no login that can be read (no token or no account)."""
+        try:
+            async with cache.opened(self.context, owner, KIND) as body:
+                token = provision.owner_secret(KIND, body)
+                account = provision.owner_account(KIND, body)
+        except cache.CredentialUnavailable as exc:
+            self.line(f"program_credential_unusable owner={owner} reason={exc.reason}")
+            return None
+        if token is None or account is None:
+            self.line(f"program_login_unreadable owner={owner}")
+            return None
+        return Login(token, account)
+
+    async def poll(self, owner: str, state: OwnerState, now: float, version: int) -> None:
+        state.next_at = now + POLL_S
+        state.unavailable_version = None
+        login = await self._login(owner)
+        if login is None:
+            return
+        try:
+            async with self.client() as client:
+                response = await client.get(self.url, headers=login.headers())
+        except httpx.HTTPError as exc:
+            self.line(f"program_poll_failed owner={owner} error={type(exc).__name__}")
+            return
+        await self.answer(owner, state, response, now, version)
+
+    async def answer(self, owner: str, state: OwnerState, response: httpx.Response, now: float, version: int) -> None:
+        """Act on the endpoint's answer (module docstring); `version` is the record version whose token was sent."""
+        status = response.status_code
+        if status in (401, 403):
+            state.unavailable_version = version
+            state.unavailable_until = now + UNAVAILABLE_S
+            state.settled_at = now
+            self.line(f"program_quota_unavailable owner={owner} status={status}")
+            await self.enqueue({"owner_id": owner, "family": FAMILY, "unavailable": True, "fetched_at": time_text(now)})
+            return
+        if status == 429:
+            state.next_at = state.limited_until = now + backoff(response, now)
+            self.line(f"program_rate_limited owner={owner}")
+            return
+        if status != 200:
+            self.line(f"program_poll_failed owner={owner} status={status}")
+            return
+        try:
+            windows = program_windows(response.json())
+        except (UsageInvalid, ValueError) as exc:
+            detail = exc.field if isinstance(exc, UsageInvalid) else "json"
+            self.line(f"program_usage_invalid owner={owner} field={detail}")
+            return
+        state.settled_at = now
+        if not windows:
+            self.line(f"program_no_windows owner={owner}")
+            return
+        item = {"owner_id": owner, "family": FAMILY, "windows": windows, "fetched_at": time_text(now)}
+        if await self.enqueue(item):
+            self.line(f"program_reported owner={owner} windows={len(windows)}")
+
+    async def enqueue(self, item: dict[str, Any]) -> bool:
+        """One `quota` outbox item; False without a sync runtime (not enrolled)."""
+        sync = runtime(self.context)
+        if sync is None:
+            return False
+        async with store_session(self.context.pool) as conn, conn.transaction():
+            await sync.enqueue(conn, "quota", item)
+        sync.pusher.notify()
+        return True
+
+
+def poller(context: Any) -> ProgramQuotaPoller:
+    """The poller of this daemon (one per context)."""
+    found = getattr(context, ATTRIBUTE, None)
+    if isinstance(found, ProgramQuotaPoller):
+        return found
+    created = ProgramQuotaPoller(context=context)
+    setattr(context, ATTRIBUTE, created)
+    return created

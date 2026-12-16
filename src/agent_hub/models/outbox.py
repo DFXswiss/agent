@@ -209,10 +209,14 @@ def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
 
 def quota_read(item: ItemContext, body: QuotaBody) -> None:
     """After the usage area stored a reading of a subscription (module docstring): the limits and the sessions on
-    it."""
+    it - for a reading of a further program's own login (`family`) under that family's own key
+    (`limits.own_key(owner, family)`, `own:<family>:<owner>`), never the first program's."""
     if body.unavailable:
         return
-    key = body.subscription_id or limits.own_key(body.owner_id)
+    if body.family is not None:
+        key = limits.own_key(body.owner_id, body.family)
+    else:
+        key = body.subscription_id or limits.own_key(body.owner_id)
     _read(item, [(key, [entry.model_dump() for entry in body.windows], moment(body.fetched_at))])
 
 

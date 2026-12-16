@@ -149,7 +149,7 @@ def test_with_multi_agent_on_the_second_programs_owner_is_measured_and_renewal_a
     writer, reader = _second_program_owner(meter)
     state = meter.state(meter.low)
     assert state["quota_poll_owners"] == sorted([writer, reader])
-    assert state["subscriptions"]["api"] == 7
+    assert state["subscriptions"]["api"] == 8
     assert meter.quota(writer, window("five_hour", 10), device=meter.low) == ("ok", None)
 
 
