@@ -35,6 +35,7 @@ import {
 import {
   account,
   answer,
+  asked,
   assertHubAnswer,
   entry,
   factor,
@@ -288,6 +289,8 @@ describe('the answer', () => {
       ],
       uncounted: [{ window: 'weekly:opus', usedPercent: 70, resetsAt: null }],
       entry: null,
+      // only the second agent program's own login carries one
+      program: null,
       byFile: false,
     });
     expect(general.accounts[1]).toMatchObject({
@@ -742,6 +745,87 @@ describe('what the page shows', () => {
       [id(1), 'logged_in'],
       ['operator:x', 'login_needed'],
     ]);
+  });
+
+  // the user's own login of the second agent program, as the hub names it while `multi_agent` is on
+  const PROGRAM = id(40);
+  const refused = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 60_000) };
+  const programAccount = (need: unknown = null, overrides: Record<string, unknown> = {}) =>
+    account(PROGRAM, {
+      source: 'program',
+      provider: 'openai',
+      measured_at: iso(NOW - 60_000),
+      state: 'usable',
+      figure: figure(48, true, NOW + 3600_000),
+      program: { need },
+      ...overrides,
+    });
+
+  it("joins the second program's login from the summary itself, as a token file from its entry", () => {
+    const found = parseSummary(answer(NOW, variant(NOW, [account(id(1)), programAccount()])));
+    const [, program] = found.general!.accounts;
+    expect(program).toMatchObject({
+      key: PROGRAM,
+      source: 'program',
+      provider: 'openai',
+      entry: null,
+      program: { key: PROGRAM, provider: 'openai', measuredAt: NOW - 60_000, unreadable: false, need: null },
+    });
+    // a record has no `program`
+    expect(found.general!.accounts[0]!.program).toBeNull();
+    const joined = entries([row(id(1))], found.general!);
+    expect([...joined.keys()]).toEqual([id(1), PROGRAM]);
+    // its row is the summary's: its own subscription, by its provider, nothing only a record holds
+    expect(joined.get(PROGRAM)!.row).toEqual({
+      key: PROGRAM,
+      provider: 'openai',
+      source: 'program',
+      primary: false,
+      name: null,
+      note: null,
+      email: null,
+      status: 'measured',
+      code: null,
+      use: 'own',
+      state: null,
+      reading: { fetchedAt: NOW - 60_000, deviceId: null, unreadable: false, windows: [] },
+      changedAt: null,
+      need: null,
+      mailbox: false,
+    });
+    // before its first reading it has none
+    const unread = parseSummary(
+      answer(NOW, variant(NOW, [programAccount(null, { measured_at: null, state: null, figure: null })])),
+    );
+    expect(entries([], unread.general!).get(PROGRAM)!.row.reading).toBeNull();
+  });
+
+  it('asks for the second program\'s login by the hub\'s need, also on "Needs your decision"', () => {
+    const summary = parseSummary(
+      asked(
+        NOW,
+        [PROGRAM],
+        variant(NOW, [account(id(1)), programAccount(refused, { state: 'exhausted', figure: figure(0, false) })]),
+      ),
+    );
+    const found = withFiles([row(id(1))], summary);
+    expect(found.map((item) => [item.key, item.source, item.status])).toEqual([
+      [id(1), 'record', 'logged_in'],
+      [PROGRAM, 'program', 'login_needed'],
+    ]);
+    expect(found[1]!.need).toEqual({ cause: 'provider_refused', blocker: 'manual', since: NOW - 60_000 });
+  });
+
+  it('leaves a malformed login of the second program out, and a `program` of any other subscription', () => {
+    const parse = (value: unknown) => parseAccount(value);
+    expect(parse(programAccount())).not.toBeNull();
+    // without its `program`, or with a need the hub never names
+    expect(parse({ ...programAccount(), program: undefined })).toBeNull();
+    expect(parse(programAccount(undefined, { program: 'x' }))).toBeNull();
+    expect(parse(programAccount(undefined, { program: {} }))).toBeNull();
+    expect(parse(programAccount({ cause: 'weather', blocker: 'manual', since: iso(NOW) }))).toBeNull();
+    // a record or a token file never carries one
+    expect(parse(account(id(1), { program: { need: null } }))).toBeNull();
   });
 
   it('continues the course by the preview on the same time axis', () => {

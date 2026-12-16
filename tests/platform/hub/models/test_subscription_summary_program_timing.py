@@ -1,0 +1,154 @@
+"""U-HUB-subscriptions (timing, rule E-87, ADR-1191 section 6): the routes this change touches answer within 100 ms each
+at a volume like production's - `GET /v1/me/subscriptions/summary` (without a course, and with the page's course of
+24 hours in its variant) and `GET /v1/me/attention/summary` (the tile "Needs a decision"), both of which read the
+caller's own subscription login of the second agent program while `multi_agent` is on
+(`agent_hub.subscriptions.summary.program_rows`) - and so do that read's own statements (`store.family_records`, one
+joined read of the records and their readings, and `program_rows` with the limits of the family's key).
+
+The volume is the one of `test_program_limits_timing.volume` (many sessions of many owners, most of them ended, a long
+log of decisions, limits and observations, the history under the writer's keys of both programs) plus stored records of
+other owners of both programs (`hub.credential`), a reading kept for each of them (`hub.subscription_quota`) and the
+writer's own records of both programs with their readings. It is an estimate of production's: no production row was
+read.
+
+The "before" figures of ADR-1191 section 6 are taken by this same test on `develop`'s source: a worktree of `develop`
+with this file, `test_subscription_summary_program.py`, `test_subscription_summary.py`, `test_program_limits.py` and
+`test_program_limits_timing.py` copied in, run with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`) - the same volume, `TRIES`,
+client and bound. The writer's reading of the second program is written into `hub.subscription_quota` directly, so the
+volume is the same on a source without the stored reading of the second program; the statements of this change's own
+calls are left out there (`_after_only`). CI never sets the variable."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.models import limits
+from agent_hub.monitoring.rollup import bucket_start
+from agent_hub.scheduler import settings
+from agent_hub.subscriptions import store, summary
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_program_limits import FAMILY, _pinned
+from tests.platform.hub.models.test_program_limits_timing import (
+    _RECORD,
+    BEFORE,
+    BOUND,
+    _slowest,
+    clone,
+    volume,
+)
+from tests.platform.hub.models.test_subscription_summary import PRIMARY, _record
+from tests.platform.hub.models.test_subscription_summary_program import PROGRAM, _program_record
+from tests.platform.hub.usage.support import window
+
+CREDENTIALS = 100_000
+"""Stored records (`hub.credential`) of other owners, of both programs and both access kinds."""
+_READINGS = """
+INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)
+SELECT c.id, c.owner_id, %(windows)s, false, %(now)s - (abs(hashtext(c.id::text)) %% 3600) * interval '1 second',
+  %(device)s
+FROM hub.credential c WHERE c.kind IN ('claude_subscription', 'openai_subscription') AND c.owner_id <> %(writer)s
+ON CONFLICT (credential_id) DO NOTHING
+"""
+"""A reading kept for every subscription record of the other owners: the table the joined read probes."""
+_WRITER_READING = """
+INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)
+VALUES (%(id)s, %(writer)s, %(windows)s, false, %(now)s, %(device)s)
+"""
+"""The writer's reading of the second program's login, written as `store_family_reading` keeps it."""
+SUMMARY = "/v1/me/subscriptions/summary"
+ATTENTION = "/v1/me/attention/summary"
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
+
+
+def _windows(keys: Keys) -> Any:
+    clock = keys.hub.clock()
+    return Jsonb(
+        [
+            window("five_hour", 40, format_time(clock + timedelta(hours=2))),
+            window("seven_day", 20, format_time(clock + timedelta(hours=72))),
+        ]
+    )
+
+
+def _estate(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+    """The writer's records of both programs with their readings, and the volume around them (module docstring)."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    _record(meter, writer, PRIMARY, primary=True)
+    clock = keys.hub.clock()
+    later, week = (format_time(clock + timedelta(hours=hours)) for hours in (2, 72))
+    assert meter.quota(writer.id, window("five_hour", 10, later), window("seven_day", 30, week)) == ("ok", None)
+    _program_record(keys)
+    values = {"id": PROGRAM, "writer": writer.id, "windows": _windows(keys), "now": clock, "device": keys.device.id}
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_WRITER_READING, values)
+    session = _pinned(keys, "subscription")
+    # the history under the writer's keys of both programs
+    volume(keys.hub, owner, session, sorted({limits.own_key(writer.id), limits.own_key(writer.id, FAMILY)}))
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        clone(connection, "credential", PROGRAM, CREDENTIALS, _RECORD)
+        connection.execute(_READINGS, values)
+    owner.execute("ANALYZE hub.credential, hub.subscription_quota")
+
+
+def _get(actor: Any, path: str, **params: str) -> Any:
+    response = actor.browser.get(path, params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms_at_production_volume(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    _estate(keys, owner)
+    writer = keys.bill.meter.scene.writer
+    start = bucket_start(keys.hub.clock())
+    course = {
+        "since": format_time(start - timedelta(hours=24)),
+        "until": format_time(start + timedelta(minutes=5)),
+        "step": "300",
+        "ahead": "86400",
+        "variant": "general",
+    }
+    found = _get(writer, SUMMARY)
+    keys_of = [item["key"] for item in found["general"]["subscriptions"]]
+    # the second program's login is a row only where the source reads it
+    assert keys_of == ([PRIMARY] if BEFORE else [PRIMARY, PROGRAM]), keys_of
+    figures = {
+        f"GET {SUMMARY}": _slowest(lambda: _get(writer, SUMMARY)),
+        f"GET {SUMMARY} (24 h course, variant general)": _slowest(lambda: _get(writer, SUMMARY, **course)),
+        f"GET {ATTENTION}": _slowest(lambda: _get(writer, ATTENTION)),
+    }
+    if not BEFORE:  # this change's own statements (module docstring)
+        figures.update(_after_only(keys))
+    # one line per timed call, each at the start of a line (pytest's progress may stand before the first print)
+    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
+    assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+def _after_only(keys: Keys) -> dict[str, float]:
+    """The figures of this change's own statements: the joined read of the records and readings and the rows."""
+    writer = UUID(keys.bill.scene.writer.id)
+    now = keys.hub.clock()
+    with keys.hub.pool.connection() as connection:
+        assert [str(item.identity.id) for item in store.family_records(connection, writer)] == [PROGRAM]
+        return {
+            "store.family_records": _slowest(lambda: store.family_records(connection, writer)),
+            "summary.program_rows": _slowest(lambda: summary.program_rows(connection, writer, now)),
+        }

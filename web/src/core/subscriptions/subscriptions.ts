@@ -139,8 +139,9 @@ export interface SubscriptionRow {
   /** The record ID, or `operator:<label>` for an operator subscription of a token file. */
   readonly key: string;
   readonly provider: string;
-  /** `shared`: a subscription of another owner the user's sessions may use (ADR-703). */
-  readonly source: 'record' | 'operator' | 'shared';
+  /** `shared`: a subscription of another owner the user's sessions may use (ADR-703); `program`: the user's own
+   *  subscription login of the second agent program, while the hub has `multi_agent` on (`programRow`). */
+  readonly source: 'record' | 'operator' | 'shared' | 'program';
   /** The record that serves the user's own sessions. */
   readonly primary: boolean;
   readonly name: string | null;
@@ -477,6 +478,48 @@ export function operatorRow(sub: OperatorSubscription): SubscriptionRow {
   };
 }
 
+/** What the summary names of the user's own subscription login of the second agent program besides its figures (the
+ *  hub's `program` of a subscription of source `program`, `summary.ts`). */
+export interface ProgramLogin {
+  /** The record ID. */
+  readonly key: string;
+  /** Its provider family. */
+  readonly provider: string;
+  /** Unix ms of its newest reading, null before the first one. */
+  readonly measuredAt: number | null;
+  readonly unreadable: boolean;
+  /** What it needs (the hub's `need`), null when nothing. */
+  readonly need: Need | null;
+}
+
+/** The row of the user's own subscription login of the second agent program (shown only while the hub has
+ *  `multi_agent` on: the hub names it only then), from the summary as a token file's row comes from its entry
+ *  (`operatorRow`): its own subscription like the first program's primary record - used by the user's own sessions
+ *  only, its status from the hub's need -; its figures are the summary's. Its record is sealed to the central executor,
+ *  so the browser opens nothing of it: no name, no address. */
+export function programRow(login: ProgramLogin): SubscriptionRow {
+  return {
+    key: login.key,
+    provider: login.provider,
+    source: 'program',
+    primary: false,
+    name: null,
+    note: null,
+    email: null,
+    status: login.need !== null ? needStatus(login.need) : 'measured',
+    code: null,
+    use: 'own',
+    state: null,
+    reading:
+      login.measuredAt === null
+        ? null
+        : { fetchedAt: login.measuredAt, deviceId: null, unreadable: login.unreadable, windows: [] },
+    changedAt: null,
+    need: login.need,
+    mailbox: false,
+  };
+}
+
 export type LoadContext = RequestsContext & { readonly refreshLog: (org: string) => Promise<boolean> };
 
 /** What "alphabetical" sorts a subscription by: a token file its label, a record its own sealed name; a record that
@@ -684,7 +727,8 @@ export const LOGIN_PARAM = 'login';
  *  (ADR-642), a token file's page. */
 export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
   if (row.source === 'operator') return '/subscriptions';
-  if (row.primary) return '/subscriptions/access#settings-credentials';
+  // the second program's login is logged in on the same page as the own subscription (its section "Model access")
+  if (row.primary || row.source === 'program') return '/subscriptions/access#settings-credentials';
   return `/subscriptions?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }
 

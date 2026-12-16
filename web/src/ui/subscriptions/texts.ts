@@ -6,6 +6,7 @@ import {
   ageParts,
   emailUnknown,
   FULLEST,
+  providerName,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
@@ -64,12 +65,16 @@ export function useTexts() {
     const owner = owners.get(row.key);
     return owner === undefined ? t('subscriptions.shared.name') : t('subusage.foreign', { name: owner });
   };
+  // the second agent program's own login is sealed to the central executor: the page names it by its provider
+  // ("Your ChatGPT subscription"), never by what only the record holds
   const rowName = (row: SubscriptionRow): string =>
     unverifiable(row)
       ? t('subscriptions.unverifiable.name')
       : row.source === 'shared'
         ? `${sharedText(row)} (${t('names.id.value', { id: row.key })})`
-        : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
+        : row.source === 'program'
+          ? t('subscriptions.program.name', { program: providerName(row.provider) })
+          : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
   /** The name of a row as a page shows it (ADR-796, C9: no ID in the visible text): `rowName`, a row of another
    *  owner's subscription by its sentence alone – its ID is handed out by the copy control beside it (`NameWithId`).
    *  `rowName` stays the accessible name of its bars, which tells several shared ones apart for a screen reader. */

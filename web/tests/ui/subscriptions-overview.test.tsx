@@ -540,3 +540,87 @@ describe('My subscriptions: the landing page', () => {
     expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
   });
 });
+
+// The user's own subscription login of the second agent program: the hub names it in the summary only while its
+// switch `multi_agent` is on (source `program`, `agent_hub.subscriptions.summary.program_rows`), so the page shows
+// its row only then - with the components of every other row, its name by its provider.
+describe("My subscriptions: the second agent program's own subscription", () => {
+  const PROGRAM = id(60);
+  const refused = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 13 * H) };
+  const program = (overrides: Record<string, unknown> = {}) =>
+    sub(PROGRAM, {
+      source: 'program',
+      provider: 'openai',
+      measured_at: iso(FRESH),
+      state: 'usable',
+      figure: figure(48, true, NOW + 2 * H),
+      factors: [factor('five_hour', 40, NOW + 2 * H, 60), factor('seven_day', 20, NOW + 72 * H, 80)],
+      program: { need: null },
+      ...overrides,
+    });
+
+  /** One own subscription of the first program and, with `second`, the second program's login. */
+  async function programWorld(second: Record<string, unknown> | null, asking: readonly string[] = []) {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: read() })] }));
+    await serve(t, 1, 'Seat');
+    const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });
+    const subs = second === null ? [first] : [first, program(second)];
+    t.client.on(SUMMARY, () => asked(NOW, asking, variant(NOW, subs)));
+    await assertServedPair(t.client);
+    return t;
+  }
+
+  it('shows it as a row of its own with its figure, beside the first one', async () => {
+    const t = await programWorld({});
+    mount(t, PAGES, '/subscriptions?list=1');
+    await screen.findByTestId('subscriptions.list');
+    await opened();
+    expect(keys()).toEqual(expect.arrayContaining([id(1), PROGRAM]));
+    const own = row(PROGRAM);
+    expect(own).toHaveTextContent('Your ChatGPT subscription');
+    expect(within(own).getByTestId('subscriptions.row.state')).toHaveTextContent(/^usable$/);
+    expect(within(own).getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'good');
+    expect(within(own).getByTestId('subscriptions.row.free')).toHaveTextContent('net 48% free');
+    expect(within(own).getByTestId('subscriptions.row.when')).toHaveTextContent('Reset in 2 hr');
+    // nothing to do: no login
+    expect(within(own).queryByTestId('subscriptions.row.login')).toBeNull();
+    expect(figureOf('usable')).toHaveTextContent('2 of 2');
+  });
+
+  it('asks for its login like the own subscription and leads to "Model access"', async () => {
+    const t = await programWorld({ state: 'exhausted', figure: figure(0, false), program: { need: refused } }, [
+      PROGRAM,
+    ]);
+    const { router } = mount(t, PAGES, '/subscriptions');
+    const acting = await screen.findByTestId('subscriptions.acting');
+    expect(keys('subscriptions.acting.list')).toEqual([PROGRAM]);
+    const own = within(acting).getByText('Your ChatGPT subscription').closest<HTMLElement>('[data-key]')!;
+    expect(within(own).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Login needed$/);
+    expect(within(own).getByTestId('subscriptions.row.when')).toHaveTextContent(
+      /^the provider refused the subscription$/,
+    );
+    expect(figureOf('asking')).toHaveTextContent('Action needed1');
+    fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
+    expect(await screen.findByTestId('settings')).toBeInTheDocument();
+    expect(address(router)).toBe('/subscriptions/access');
+  });
+
+  it('names it in German', async () => {
+    const t = await programWorld({});
+    mount(t, PAGES, '/subscriptions?list=1', 'de');
+    await screen.findByTestId('subscriptions.list');
+    await opened();
+    expect(row(PROGRAM)).toHaveTextContent('Dein ChatGPT-Abo');
+    expect(within(row(PROGRAM)).getByTestId('subscriptions.row.free')).toHaveTextContent('netto 48 % frei');
+  });
+
+  it('shows no such row while the hub names none (the switch off)', async () => {
+    const t = await programWorld(null);
+    mount(t, PAGES, '/subscriptions?list=1');
+    await screen.findByTestId('subscriptions.list');
+    await opened();
+    expect(keys()).toEqual([id(1)]);
+    expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
+  });
+});

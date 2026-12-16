@@ -143,8 +143,9 @@ export function NeedLine({
   if (need === null) return null;
   const action = row.status === 'check_needed' ? 'check' : 'login';
   const label = t(`subscriptions.action.${action}`);
-  // a token file is replaced by the operator on the device: no login here
-  const asking = asksOwner(row.status) && row.source === 'record';
+  // a token file is replaced by the operator on the device: no login here (a record and the second agent program's
+  // own login log in, `loginPath`)
+  const asking = asksOwner(row.status) && (row.source === 'record' || row.source === 'program');
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
       <span>
@@ -496,15 +497,15 @@ function Account({
                 {t('subscriptions.mine.link')}
               </Link>
             )}
-            {row.source === 'record' && (
+            {(row.source === 'record' || row.source === 'program') && (
               <Link
-                // the own subscription where its login lives (`loginPath`), a further one on the page "Manage
-                // subscriptions" of the category (ADR-642)
-                to={row.primary ? loginPath(row) : '/subscriptions/manage'}
+                // the own subscription and the second agent program's own login where their login lives
+                // (`loginPath`), a further one on the page "Manage subscriptions" of the category (ADR-642)
+                to={row.primary || row.source === 'program' ? loginPath(row) : '/subscriptions/manage'}
                 className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
                 data-testid="subscriptions.account.manage"
               >
-                {t(row.primary ? 'subscriptions.manage.own' : 'subscriptions.manage')}
+                {t(row.primary || row.source === 'program' ? 'subscriptions.manage.own' : 'subscriptions.manage')}
               </Link>
             )}
             {row.source === 'record' && (

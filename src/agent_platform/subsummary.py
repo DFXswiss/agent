@@ -80,11 +80,15 @@ ROUTE = "/v1/me/subscriptions/summary"
 OPERATOR = "operator"
 SHARED = "shared"
 """The source of a subscription of another owner the user's sessions may use (ADR-703)."""
+PROGRAM = "program"
+"""The source of the user's own subscription login of the second agent program (while the hub has `multi_agent` on)."""
 SORTS = ("name", "least-free", "usable-again")
 """The choices of "Sorted by" (2026-12-04), the page's default first."""
 HUB_ORDER = {"least-free": "least_free", "usable-again": "usable_again"}
 CATEGORY_NAMES = {"workspace": "DFX Workspace", "view": "View only"}
-PROVIDER_NAMES = {"claude": "Claude"}
+PROVIDER_NAMES = {"claude": "Claude", "openai": "ChatGPT"}
+"""A provider by ID: its name (`PROVIDERS` of `web/src/core/subscriptions/subscriptions.ts`); unknown IDs name
+themselves."""
 RANGES = {
     "1h": (3_600, 300),
     "5h": (18_000, 300),
@@ -174,11 +178,14 @@ def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def _name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
     """The name of a subscription as the page names it: a token file by its label, a record by its name, one that does
     not verify never by what it claims, one of another owner (ADR-703) by its label of `subscriptions list`, never
-    by its owner."""
+    by its owner, the user's own login of the second agent program by its provider (its record is sealed to the
+    central executor, `rowName` of the page)."""
     if item["source"] == "operator":
         return str(item["key"]).removeprefix("operator:")
     if item["source"] == SHARED:
         return shared_label(str(item["key"]))
+    if item["source"] == PROGRAM:
+        return f"Your {PROVIDER_NAMES.get(item['provider'], item['provider'])} subscription"
     entry = entries.get(item["key"], {})
     if item["verdict"] == "unverifiable" or entry.get("status") == "unverifiable":
         return "not verifiable"

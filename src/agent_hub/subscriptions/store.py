@@ -35,12 +35,16 @@ and delete it. Further records are created without the mark and never get it.
 - `store_family_reading(connection, ...)` / `family_reading(...)`: the `quota` item with `family` (the owner's own
   subscription login of the second agent program, owner decision of 2026-12-14), kept in `subscription_quota` with
   that record, and read back for the decision of the family's own step (`agent_hub.models.access.program_step`).
+- `family_records(connection, owner)`: the owner's own subscription logins of the further programs' families with
+  their newest readings in one read, the rows of "My subscriptions" of the second agent program
+  (`agent_hub.subscriptions.summary.program_rows`).
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -327,6 +331,51 @@ def family_reading(connection: Connection, owner: UUID | str, family: str) -> di
     if row is None:
         return None
     return {"windows": [] if row[0] is None else list(row[0]), "unreadable": row[1], "fetched_at": row[2]}
+
+
+@dataclass(frozen=True)
+class FamilyRecord:
+    """The owner's own subscription login of a further program's family (`family_records`): the family, the stored
+    record and its newest reading as `rows_for` names a reading (None before the first one)."""
+
+    family: str
+    identity: Identity
+    reading: dict[str, Any] | None
+
+
+FAMILY_RECORDS = (
+    "SELECT "
+    + ", ".join(f"c.{column.strip()}" for column in IDENTITY_COLUMNS.split(","))
+    + ", q.windows, q.unreadable, q.fetched_at, q.device_id FROM hub.credential c"
+    " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
+    " WHERE c.owner_id = %s AND c.kind = ANY(%s) AND c.is_primary ORDER BY c.kind"
+)
+"""Every own subscription login of a further program's family of the owner with its newest reading, in one read
+(`family_records`): one record per kind and owner (`credential_owner_primary`)."""
+
+
+def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
+    """The owner's own subscription logins of the further programs' families (`FAMILY_KINDS`), by kind, each with its
+    newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`, `windows`): the rows of
+    "My subscriptions" of the second agent program (`agent_hub.subscriptions.summary.program_rows`)."""
+    families = {kind: family for family, kind in FAMILY_KINDS.items()}
+    width = len(IDENTITY_COLUMNS.split(","))
+    found = []
+    for row in connection.execute(FAMILY_RECORDS, (owner, list(families))).fetchall():
+        identity = identity_of(row[:width])
+        windows, unreadable, fetched, device = row[width:]
+        reading = (
+            None
+            if fetched is None
+            else {
+                "fetched_at": format_time(fetched),
+                "device_id": str(device),
+                "unreadable": unreadable,
+                "windows": [] if windows is None else list(windows),
+            }
+        )
+        found.append(FamilyRecord(families[identity.kind], identity, reading))
+    return found
 
 
 def set_use(

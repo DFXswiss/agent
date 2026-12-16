@@ -1,0 +1,236 @@
+"""U-HUB-subscriptions (summary of the second agent program, owner decision of 2026-12-14): `GET
+/v1/me/subscriptions/summary` and the tile "Needs a decision" (`GET /v1/me/attention/summary`) through the running hub
+with a real PostgreSQL, for an owner with the first program's own subscription and the second program's own
+subscription login (`openai_subscription`).
+
+While the switch `multi_agent` is on (the test hub's own state) the second program's login is a row of its own
+(`agent_hub.subscriptions.summary.program_rows`, source `program`): by its record's ID, provider its family, with the
+newest reading the hub keeps of it (`quota` with `family`, `hub.subscription_quota`) and the state and block of the
+family's own key (`own:<family>:<owner>`); its figure stays in a line and a group of its own. Switched off it is not
+read and nothing of it shows, also not in the tile.
+
+The answer of the scene with both programs is the shared fixture
+`contracts/fixtures/api/subscriptions-summary.response/valid/second-program.json` (the web test reads every valid
+fixture whole); `AGENT_WRITE_FIXTURES=1` writes it again.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.attention import routes as attention_routes
+from agent_hub.crypto.encoding import format_time
+from agent_hub.models import limits
+from agent_hub.scheduler import settings
+from agent_hub.subscriptions import routes as subscription_routes
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_program_limits import FAMILY
+from tests.platform.hub.models.test_subscription_summary import FIXTURES, PRIMARY, _fixture, _limit, _record
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.usage.support import window
+
+PROGRAM = "0193002d-0000-7000-8000-0000000000b1"
+"""The writer's own subscription login of the second program."""
+OFF = "multi_agent_switched_off"
+"""A switch no hub has: `enabled` answers false for it, as for `multi_agent` switched off."""
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    """The configuration the outbox handlers of the readings need, bound."""
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
+
+
+def _program_record(keys: Keys) -> None:
+    """The writer's own subscription login of the second program, stored now (the central form is not opened here)."""
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, true)",
+        PROGRAM,
+        keys.bill.scene.writer.id,
+        f"{FAMILY}_subscription",
+        b"ct",
+        bytes(64),
+        keys.hub.clock(),
+        keys.hub.clock(),
+    )
+
+
+def _program_reading(keys: Keys, *windows: Json, unavailable: bool = False) -> str:
+    """The writer's reading of the second program's login from the device that polls the writer, a minute ago: its
+    `fetched_at`."""
+    meter = keys.bill.meter
+    fetched = meter.time(-60)
+    body: dict[str, Any] = {"owner_id": meter.scene.writer.id, "family": FAMILY, "fetched_at": fetched}
+    if unavailable:
+        body["unavailable"] = True
+    else:
+        body["windows"] = list(windows)
+    meter.desk.online(meter.low)
+    assert meter.status("quota", body, meter.low) == ("ok", None)
+    return str(fetched)
+
+
+def _scene(keys: Keys, *, reading: bool = True) -> dict[str, str]:
+    """The writer's first program's own subscription (the primary record) read at 10 % and 30 %, and the second
+    program's login read at 40 % and 20 % (`reading`), each reset in the future: the time of that reading
+    (`fetched`) and of the reset of the 5 hours (`later`)."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    _record(meter, writer, PRIMARY, primary=True)
+    _program_record(keys)
+    clock = keys.hub.clock()
+    later, week = (format_time(clock + timedelta(hours=hours)) for hours in (2, 72))
+    assert meter.quota(writer.id, window("five_hour", 10, later), window("seven_day", 30, week)) == ("ok", None)
+    fetched = _program_reading(keys, window("five_hour", 40, later), window("seven_day", 20, week)) if reading else ""
+    return {"fetched": fetched, "later": later}
+
+
+def _answer(actor: Actor) -> Any:
+    response = actor.browser.get("/v1/me/subscriptions/summary")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _requests(actor: Actor) -> int:
+    """`subscription_requests` of `GET /v1/me/attention/summary` (the tile "Needs a decision")."""
+    response = actor.browser.get("/v1/me/attention/summary")
+    assert response.status_code == 200, response.text
+    return int(response.json()["subscription_requests"])
+
+
+def _rows(answer: Json, variant: str = "general") -> dict[str, Json]:
+    return {item["key"]: item for item in answer[variant]["subscriptions"]}
+
+
+def _line(answer: Json, provider: str, part: str = "preview") -> Json:
+    [found] = [line for line in answer["general"][part]["lines"] if line["provider"] == provider]
+    return dict(found)
+
+
+def test_the_second_programs_subscription_is_a_row_of_its_own_beside_the_first_programs(keys: Keys) -> None:
+    writer = keys.bill.meter.scene.writer
+    times = _scene(keys)
+    answer = _answer(writer)
+    for variant in ("general", "fable"):
+        rows = _rows(answer, variant)
+        # the first program's own record, then the second program's login (`subscription_rows`)
+        assert list(rows) == [PRIMARY, PROGRAM]
+        program = rows[PROGRAM]
+        assert (program["source"], program["provider"], program["category"], program["verdict"]) == (
+            "program",
+            FAMILY,
+            "workspace",
+            "verified",
+        )
+        # shaped as the first program's row: its reading's time, its state and its one figure from its windows
+        assert program["measured_at"] == times["fetched"]
+        assert (program["state"], program["unreadable"], program["by_file"]) == ("usable", False, False)
+        # the reset of its 5 hours, the tightest window
+        assert program["figure"] == {"free_percent": pytest.approx(60 * 80 / 100), "usable": True, "at": times["later"]}
+        assert [factor["window"] for factor in program["factors"]] == ["five_hour", "seven_day"]
+        assert program["program"] == {"need": None}
+        assert "program" not in rows[PRIMARY]
+        assert rows[PRIMARY]["provider"] == "claude"
+        assert rows[PRIMARY]["figure"]["free_percent"] == pytest.approx(90 * 70 / 100)
+    general = answer["general"]
+    # one group per provider: the second program's figure never mixes into the line of Claude
+    [workspace] = general["sections"]
+    assert [(group["provider"], group["counted"], group["usable"]) for group in workspace["groups"]] == [
+        ("claude", 1, 1),
+        (FAMILY, 1, 1),
+    ]
+    assert [group["headline"]["free_percent"] for group in workspace["groups"]] == pytest.approx([63.0, 48.0])
+    assert (workspace["counted"], workspace["usable"]) == (2, 2)
+    assert [(line["category"], line["provider"]) for line in general["preview"]["lines"]] == [
+        ("workspace", "claude"),
+        ("workspace", FAMILY),
+    ]
+    assert [_line(answer, "claude")["values"][0], _line(answer, FAMILY)["values"][0]] == pytest.approx([63.0, 48.0])
+    assert _line(answer, FAMILY)["values"][-1] == 100.0
+    assert answer["owner_requests"] == {"count": 0, "subscriptions": []}
+    assert _requests(writer) == 0
+    _fixture(FIXTURES / "valid" / "second-program.json", answer)
+
+
+def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_its_owner(keys: Keys) -> None:
+    """A block of `own:<family>:<owner>` (the provider refused the login, `401`/`403`) makes the second program's row
+    not usable without a known end, names its need (a login by its owner, since the block), holds it in the preview of
+    its own line and counts it in the tile - the first program's row stays as it is. A block of the first program's
+    own key never touches the second program's row."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    _scene(keys)
+    clock = keys.hub.clock()
+    blocked = clock - timedelta(minutes=3)
+    _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", blocked)
+    answer = _answer(writer)
+    rows = _rows(answer)
+    refused = {"free_percent": 0.0, "usable": False, "at": None}
+    assert (rows[PROGRAM]["state"], rows[PROGRAM]["figure"]) == ("exhausted", refused)
+    assert rows[PROGRAM]["program"] == {
+        "need": {"cause": "provider_refused", "blocker": "manual", "since": format_time(blocked)}
+    }
+    assert rows[PRIMARY]["state"] == "usable"
+    assert _line(answer, FAMILY)["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [PROGRAM]}]
+    assert _line(answer, "claude")["held"] == []
+    assert answer["owner_requests"] == {"count": 1, "subscriptions": [PROGRAM]}
+    assert _requests(writer) == 1
+    # the first program's own key blocked as well: each row by its own key
+    _limit(keys, limits.own_key(writer.id), "blocked", blocked)
+    answer = _answer(writer)
+    assert _line(answer, "claude")["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
+    assert _line(answer, FAMILY)["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [PROGRAM]}]
+    # both ask their owner, in the order of the rows
+    assert answer["owner_requests"] == {"count": 2, "subscriptions": [PRIMARY, PROGRAM]}
+    assert _requests(writer) == 2
+
+
+def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(keys: Keys) -> None:
+    """Before the first reading the row has no figure and is left out of its headline (`unmeasured`), and nothing
+    asks; an unreadable reading (`unavailable`, the usage endpoint refused the token) asks its owner for a login
+    since that reading, as a record of the first program does."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    _scene(keys, reading=False)
+    rows = _rows(_answer(writer))
+    assert (rows[PROGRAM]["measured_at"], rows[PROGRAM]["state"], rows[PROGRAM]["figure"]) == (None, None, None)
+    assert rows[PROGRAM]["program"] == {"need": None}
+    [workspace] = _answer(writer)["general"]["sections"]
+    assert [part for part in workspace["subscriptions"] if part["key"] == PROGRAM] == [
+        {"key": PROGRAM, "free_percent": None, "left": "unmeasured"}
+    ]
+    fetched = _program_reading(keys, unavailable=True)
+    answer = _answer(writer)
+    program = _rows(answer)[PROGRAM]
+    assert (program["unreadable"], program["figure"]) == (True, None)
+    assert program["program"] == {"need": {"cause": "unreadable", "blocker": "manual", "since": fetched}}
+    assert answer["owner_requests"] == {"count": 1, "subscriptions": [PROGRAM]}
+    assert _requests(writer) == 1
+
+
+def test_with_multi_agent_off_nothing_of_the_second_program_shows(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Condition 3 of the owner decision of 2026-12-14: while `multi_agent` is off the second program's login is not
+    read - no row, no group, no line, nothing in the tile, also while its key is blocked - and the first program's
+    rows are as before."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    _scene(keys)
+    _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", keys.hub.clock())
+    monkeypatch.setattr(subscription_routes, "MULTI_AGENT", OFF)
+    monkeypatch.setattr(attention_routes, "MULTI_AGENT", OFF)
+    answer = _answer(writer)
+    for variant in ("general", "fable"):
+        assert list(_rows(answer, variant)) == [PRIMARY]
+        [workspace] = answer[variant]["sections"]
+        assert [group["provider"] for group in workspace["groups"]] == ["claude"]
+        assert [line["provider"] for line in answer[variant]["preview"]["lines"]] == ["claude"]
+    assert answer["owner_requests"] == {"count": 0, "subscriptions": []}
+    assert _requests(writer) == 0
