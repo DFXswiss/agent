@@ -4,12 +4,16 @@ at a volume like production's - `GET /v1/me/subscriptions/summary` (without a co
 caller's own subscription login of the second agent program while `multi_agent` is on
 (`agent_hub.subscriptions.summary.program_rows`) - and so do that read's own statements (`store.family_records`, one
 joined read of the records and their readings, the hub's verdict of the record, `verdict.verdicts`, and `program_rows`
-with that verdict and the limits of the family's key).
+with that verdict and the limits of the family's key). Also the course's read of the caller's samples
+(`history.own_rows`, which now reads the samples of both programs' kinds) and the device's push of a reading of the
+second program's login (`POST /v1/device/outbox`, `quota` with `family`, with windows and `unavailable`), which with
+this change keeps a sample of it (`history.record_family_reading`, timed on its own as well).
 
 The volume is the one of `test_program_limits_timing.volume` (many sessions of many owners, most of them ended, a long
 log of decisions, limits and observations, the history under the writer's keys of both programs) plus stored records of
-other owners of both programs (`hub.credential`), a reading kept for each of them (`hub.subscription_quota`) and the
-writer's own records of both programs with their readings. It is an estimate of production's: no production row was
+other owners of both programs (`hub.credential`), a reading kept for each of them (`hub.subscription_quota`), the
+samples of `SAMPLED` of them over `SAMPLE_DAYS` days and the writer's own records of both programs with their readings
+and 90 days of samples (`hub.subscription_sample`). It is an estimate of production's: no production row was
 read.
 
 The "before" figures of ADR-1191 section 6 are taken by this same test on the source of the pull request's base (the
@@ -35,7 +39,7 @@ from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
-from agent_hub.subscriptions import store, summary
+from agent_hub.subscriptions import history, store, summary
 from agent_hub.subscriptions import verdict as verdict_rule
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_program_limits import FAMILY, _pinned
@@ -66,6 +70,21 @@ INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable
 VALUES (%(id)s, %(writer)s, %(windows)s, false, %(now)s, %(device)s)
 """
 """The writer's reading of the second program's login, written as `store_family_reading` keeps it."""
+SAMPLED = 1_000
+"""Subscription records of other owners with a course (`hub.subscription_sample`)."""
+SAMPLE_DAYS = 10
+"""Their samples: one per 5-minute bucket over this many days (2,880 each, 2.88 million rows)."""
+WRITER_DAYS = 90
+"""The writer's own records of both programs: one sample per 15 minutes over the retention of 90 days (8,640 each)."""
+_SAMPLES = """
+INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)
+SELECT c.id, c.owner_id, b.bucket, b.bucket, %(reading)s, %(state)s, %(state)s
+FROM (SELECT id, owner_id FROM hub.credential WHERE kind = ANY(%(kinds)s) AND {which} ORDER BY id LIMIT %(records)s) c
+CROSS JOIN LATERAL (SELECT %(start)s - i * make_interval(secs => %(every)s) AS bucket
+  FROM generate_series(1, %(count)s) i) b
+ON CONFLICT DO NOTHING
+"""
+"""Samples of `records` records (`which`) of both programs, `count` of them `every` seconds apart before `start`."""
 SUMMARY = "/v1/me/subscriptions/summary"
 ATTENTION = "/v1/me/attention/summary"
 
@@ -105,7 +124,33 @@ def _estate(keys: Keys, owner: psycopg.Connection[Any]) -> None:
     with keys.hub.pool.connection() as connection, connection.transaction():
         clone(connection, "credential", PROGRAM, CREDENTIALS, _RECORD)
         connection.execute(_READINGS, values)
-    owner.execute("ANALYZE hub.credential, hub.subscription_quota")
+        newest = bucket_start(clock) - timedelta(minutes=5)
+        sample: dict[str, Any] = {
+            "reading": Jsonb(
+                {
+                    "fetched_at": format_time(clock),
+                    "device_id": keys.device.id,
+                    "unreadable": False,
+                    "windows": list(_windows(keys).obj),
+                }
+            ),
+            "state": Jsonb({"usable": True, "binding": "five_hour", "release": None}),
+            "kinds": ["claude_subscription", "openai_subscription"],
+            "start": newest,
+        }
+        others = {**sample, "records": SAMPLED, "every": 300, "count": SAMPLE_DAYS * 288, "writer": writer.id}
+        connection.execute(_SAMPLES.format(which="owner_id <> %(writer)s"), others)
+        # the writer's own course ends before the bucket of the readings the test pushes (`_pushes`)
+        own = {
+            **sample,
+            "start": newest - timedelta(minutes=10),
+            "records": 2,
+            "every": 900,
+            "count": WRITER_DAYS * 96,
+            "writer": writer.id,
+        }
+        connection.execute(_SAMPLES.format(which="owner_id = %(writer)s"), own)
+    owner.execute("ANALYZE hub.credential, hub.subscription_quota, hub.subscription_sample")
 
 
 def _get(actor: Any, path: str, **params: str) -> Any:
@@ -138,11 +183,56 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
         f"GET {SUMMARY} (24 h course, variant general)": _slowest(lambda: _get(writer, SUMMARY, **course)),
         f"GET {ATTENTION}": _slowest(lambda: _get(writer, ATTENTION)),
     }
+    span = history.checked(course["since"], course["until"], course["step"], keys.hub.clock())
+    with keys.hub.pool.connection() as connection:
+        assert history.own_rows(connection, UUID(writer.id), span)
+        figures["history.own_rows (24 h span)"] = _slowest(lambda: history.own_rows(connection, UUID(writer.id), span))
+    figures.update(_pushes(keys))
     if not BEFORE:  # this change's own statements (module docstring)
         figures.update(_after_only(keys))
     # one line per timed call, each at the start of a line (pytest's progress may stand before the first print)
     print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+def _samples(keys: Keys) -> int:
+    """The samples of the writer's second program's record."""
+    [(count,)] = keys.rows("SELECT count(*) FROM hub.subscription_sample WHERE credential_id = %s", PROGRAM)
+    return int(count)
+
+
+def _pushes(keys: Keys) -> dict[str, float]:
+    """`POST /v1/device/outbox` with a `quota` item with `family` from the device that polls the writer, `TRIES` times
+    each form - windows, and `unavailable` - through the hub's application; each item a newer reading (`fetched_at`
+    one millisecond later, all within the last minute). With this change each push also writes the record's sample
+    (`history.record_family_reading`); the base keeps none."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer.id
+    meter.desk.online(meter.low)
+    start = keys.hub.clock() - timedelta(minutes=1)
+    later = format_time(keys.hub.clock() + timedelta(hours=2))
+    sent = iter(range(1, 1_000))
+
+    def push(unavailable: bool) -> None:
+        body: dict[str, Any] = {
+            "owner_id": writer,
+            "family": FAMILY,
+            "fetched_at": format_time(start + timedelta(milliseconds=next(sent))),
+        }
+        if unavailable:
+            body["unavailable"] = True
+        else:
+            body["windows"] = [window("five_hour", 40, later)]
+        assert meter.status("quota", body, meter.low) == ("ok", None)
+
+    made = _samples(keys)
+    figures = {
+        "POST /v1/device/outbox (quota with family, windows)": _slowest(lambda: push(False)),
+        "POST /v1/device/outbox (quota with family, unavailable)": _slowest(lambda: push(True)),
+    }
+    # the readings of one minute share one bucket: this change keeps one sample of them, the base none
+    assert _samples(keys) - made == (0 if BEFORE else 1), _samples(keys) - made
+    return figures
 
 
 def _after_only(keys: Keys) -> dict[str, float]:
@@ -165,4 +255,7 @@ def _after_only(keys: Keys) -> dict[str, float]:
                 lambda: verdict_rule.verdicts(connection, writer, identities, platform)
             ),
             "summary.program_rows": _slowest(lambda: summary.program_rows(connection, writer, now, platform)),
+            "history.record_family_reading (UPSERT_SAMPLE)": _slowest(
+                lambda: history.record_family_reading(connection, writer, FAMILY)
+            ),
         }

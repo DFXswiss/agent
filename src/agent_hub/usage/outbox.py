@@ -39,8 +39,9 @@ With `family` (the owner's own subscription login of the second agent program, o
 from a runner told `subscriptions.api >= 8`) the reading belongs to that record of the owner: it is kept in
 `hub.subscription_quota` with the record (`agent_hub.subscriptions.store.store_family_reading`; the newer fetch wins,
 an owner without such a record drops it silently) - windows, or `unreadable` for `unavailable: true` - and touches
-neither the first program's windows, its limit nor the samples of "My subscriptions". The hub decides from it under
-the family's own key (`agent_hub.models.outbox.quota_read`, `agent_hub.models.access.program_step`).
+neither the first program's windows, its limit nor its samples. It keeps its own sample for the course of "My
+subscriptions", under that record (`agent_hub.subscriptions.history.record_family_reading`). The hub decides from it
+under the family's own key (`agent_hub.models.outbox.quota_read`, `agent_hub.models.access.program_step`).
 
 Either form then keeps the sample of the measured subscription - the further one, or the owner's primary record - for
 the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-091 section 3c).
@@ -195,6 +196,8 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
             fetched_at=fetched,
             device=item.device,
         )
+        # its sample for the course of "My subscriptions", under the family's own record (`record_family_reading`)
+        history.record_family_reading(item.connection, UUID(body.owner_id), body.family)
         return
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
     if body.account_ref is not None:

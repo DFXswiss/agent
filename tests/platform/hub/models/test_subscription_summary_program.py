@@ -28,6 +28,7 @@ from agent_hub.credentials.records import SUBSCRIPTION
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.models import limits
+from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import routes as subscription_routes
 from agent_hub.subscriptions import verdict
@@ -233,6 +234,35 @@ def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(ke
     assert program["program"] == {"need": {"cause": "unreadable", "blocker": "manual", "since": fetched}}
     assert answer["owner_requests"] == {"count": 1, "subscriptions": [PROGRAM]}
     assert _requests(writer) == 1
+
+
+def test_the_course_line_of_the_second_program_carries_its_figure_from_its_own_samples(keys: Keys) -> None:
+    """A reading of the second program's login (`quota` with `family`) keeps a sample of it, as the first program's
+    reading does (`history.record_family_reading`): under its own record, with the state of the family's own key, so the
+    course of "My subscriptions" has a line of its provider with its figure - apart from the first program's line."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    _scene(keys)
+    samples = keys.rows(
+        "SELECT credential_id::text, count(*) FROM hub.subscription_sample WHERE owner_id = %s GROUP BY 1 ORDER BY 1",
+        writer.id,
+    )
+    # one sample of each program, each under its own record
+    assert samples == [(PRIMARY, 1), (PROGRAM, 1)]
+    [(state,)] = keys.rows("SELECT state FROM hub.subscription_sample WHERE credential_id = %s", PROGRAM)
+    assert state["usable"] is True
+    since = bucket_start(keys.hub.clock()) - timedelta(hours=1)
+    query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1, minutes=30)), "step": "1800"}
+    response = writer.browser.get("/v1/me/subscriptions/summary", params=query)
+    assert response.status_code == 200, response.text
+    for variant in ("general", "fable"):
+        lines = {line["provider"]: line["values"] for line in response.json()[variant]["history"]["lines"]}
+        assert set(lines) == {"claude", FAMILY}
+        measured = [value for value in lines[FAMILY] if value is not None]
+        assert measured, lines
+        assert measured == pytest.approx([60 * 80 / 100] * len(measured))
+        first = [value for value in lines["claude"] if value is not None]
+        assert first == pytest.approx([90 * 70 / 100] * len(first))
 
 
 def test_a_record_of_the_second_program_that_does_not_verify_is_in_no_figure_and_never_usable(keys: Keys) -> None:

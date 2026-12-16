@@ -98,7 +98,7 @@ export function useTexts() {
    *  the bracket ("not verifiable"). */
   const statusText = (row: SubscriptionRow): string =>
     row.status === 'unverifiable' && row.code === null
-      ? t('subscriptions.status.unverifiable_hub')
+      ? t('subscriptions.row.unverifiable')
       : t(`subscriptions.status.${row.status}`, { code: row.code ?? '' });
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });

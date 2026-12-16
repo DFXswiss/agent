@@ -101,7 +101,6 @@
   "status.check_needed": "Check needed",
   "status.renewing": "Login being renewed",
   "status.unverifiable": "not verifiable ({code})",
-  "status.unverifiable_hub": "not verifiable",
   "unverifiable.name": "Subscription (not verifiable)",
   "unverifiable.count": "{n} not verifiable",
   "status.measured": "measured",

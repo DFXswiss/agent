@@ -18,6 +18,11 @@ sample stored before holds `usable` there. Its figure is 0 % free under both sta
   `agent_hub.models.quotas`, the primary record with its latest limit; a limit without a known end keeps it used up
   for an unknown time, so its states name no release, as the list's do once the windows' resets have passed). Nothing
   without a record or a reading; a record of another owner or of the other kind (primary or not) gets no row.
+- `record_family_reading(connection, owner, family)`: after a `quota` item with `family` the sample of the owner's
+  own subscription login of that family (the second agent program, kept in `subscription_quota`): its reading and
+  its states by the rule of a further subscription with the limit of the family's own key (`own:<family>:<owner>`),
+  under that record's ID - never mixed into a sample of the first program's records. The summary reads it as the
+  course of that row (`own_rows`, `RECORD_BEFORE` with `SAMPLED_KINDS`).
 - `record_operator(connection, device, snapshot, at)`: after an `operator_quota` item whose snapshot the hub keeps
   (`agent_hub.models.outbox`; an older snapshot changes no sample) the sample of every token file of the snapshot: its
   snapshot entry with its windows, at its `fetched_at` (the snapshot's `at` for a file never read).
@@ -66,7 +71,7 @@ from agent_hub.errors import HubError
 from agent_hub.models import limits
 from agent_hub.models.quotas import OPERATOR_DEVICES, further_usage, operator_entry, own_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
-from agent_hub.subscriptions.store import reading_of
+from agent_hub.subscriptions.store import FAMILY_KINDS, family_records, reading_of
 
 Connection = psycopg.Connection[Any]
 SAMPLE_SECONDS = BUCKET_SECONDS
@@ -79,7 +84,7 @@ STEP_RE = re.compile(r"^[1-9][0-9]{0,7}$")
 UPSERT_SAMPLE = (
     "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
     " SELECT c.id, c.owner_id, %(bucket)s, %(at)s, %(reading)s, %(state)s, %(fable)s FROM hub.credential c"
-    " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = 'claude_subscription' AND c.is_primary = %(primary)s"
+    " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary = %(primary)s"
     " ON CONFLICT (credential_id, bucket) DO UPDATE SET at = EXCLUDED.at, reading = EXCLUDED.reading,"
     " state = EXCLUDED.state, fable_state = EXCLUDED.fable_state WHERE hub.subscription_sample.at <= EXCLUDED.at"
 )
@@ -140,10 +145,13 @@ RECORD_BEFORE = (
     "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM hub.credential c CROSS JOIN LATERAL ("
     "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = c.id"
     " AND s.bucket <= %(since)s AND s.at < %(since)s ORDER BY s.bucket DESC LIMIT 1) b"
-    " WHERE {which} AND c.kind = 'claude_subscription' ORDER BY c.id"
+    " WHERE {which} AND c.kind = ANY(%(kinds)s) ORDER BY c.id"
 )
-"""Per record (`which`, as `RECORD_SAMPLES`) its newest sample before the span (through the primary key, one row
-each)."""
+"""Per record (`which`, as `RECORD_SAMPLES`) of a kind with samples (`SAMPLED_KINDS`) its newest sample before the span
+(through the primary key, one row each)."""
+SAMPLED_KINDS = [SUBSCRIPTION, *FAMILY_KINDS.values()]
+"""The kinds of the records whose readings have samples: the first program's subscriptions and the owner's own
+subscription login of each further program's family (`record_family_reading`)."""
 OWN_BEFORE = RECORD_BEFORE.replace("{which}", "c.owner_id = %(user)s")
 SHARED_BEFORE = RECORD_BEFORE.replace("{which}", "c.id = ANY(%(ids)s::uuid[])")
 OPERATOR_BEFORE = (
@@ -189,12 +197,43 @@ def record_reading(connection: Connection, owner: UUID, subscription: UUID | Non
         {
             "id": subscription,
             "owner": owner,
+            "kind": SUBSCRIPTION,
             "primary": primary,
             "bucket": bucket_start(at),
             "at": at,
             "reading": Jsonb(reading),
             "state": Jsonb(state),
             "fable": Jsonb(fable),
+        },
+    )
+
+
+def record_family_reading(connection: Connection, owner: UUID, family: str) -> None:
+    """The sample of the owner's own subscription login of a further program's `family` after a `quota` item with
+    `family` (module docstring): its newest reading as `store.family_records` gives it, with the states by the rule of
+    a further subscription (`further_usage`) and the limit the hub keeps under the family's own key at the reading's
+    time (`limits.own_key(owner, family)`, `own:<family>:<owner>`) - the state the summary's row of it shows
+    (`agent_hub.subscriptions.summary.program_rows`). Kept with that record's ID, never with a record of the first
+    program; nothing without the record or a reading."""
+    found = next((item for item in family_records(connection, owner) if item.family == family), None)
+    if found is None or found.reading is None:
+        return
+    reading = found.reading
+    at = parse_time(reading["fetched_at"])
+    windows = reading["windows"]
+    limit = limits.of(connection, limits.own_key(owner, family), at)
+    connection.execute(
+        UPSERT_SAMPLE,
+        {
+            "id": found.identity.id,
+            "owner": owner,
+            "kind": FAMILY_KINDS[family],
+            "primary": True,
+            "bucket": bucket_start(at),
+            "at": at,
+            "reading": Jsonb(reading),
+            "state": Jsonb(further_usage(windows, at, limit)),
+            "fable": Jsonb(further_usage(windows, at, limit, fable=True)),
         },
     )
 
@@ -257,7 +296,14 @@ def checked(since: str | None, until: str | None, step: str | None, now: datetim
 
 
 def _params(query: Query, **more: Any) -> dict[str, Any]:
-    return {"since": query.since, "until": query.until, "step": query.step, "sample": SAMPLE_SECONDS, **more}
+    return {
+        "since": query.since,
+        "until": query.until,
+        "step": query.step,
+        "sample": SAMPLE_SECONDS,
+        "kinds": SAMPLED_KINDS,
+        **more,
+    }
 
 
 def own_rows(connection: Connection, user: UUID, query: Query) -> list[tuple[Any, ...]]:
