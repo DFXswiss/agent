@@ -221,9 +221,13 @@ test('the status button moves through the hub by keyboard: pending, accepted, re
   const resolutions = `**/v1/orgs/${seed.org}/resolutions`;
   let resume: () => void = () => undefined;
   const slow = new Promise<void>((resolve) => (resume = resolve));
+  let through: () => void = () => undefined;
+  const passed = new Promise<void>((resolve) => (through = resolve));
   await page.route(resolutions, async (route) => {
     await slow;
-    await route.continue();
+    // the step was cancelled meanwhile: the page may have dropped the request
+    await route.continue().catch(() => undefined);
+    through();
   });
   await button.focus();
   await page.keyboard.press('Enter');
@@ -234,7 +238,9 @@ test('the status button moves through the hub by keyboard: pending, accepted, re
   await page.keyboard.press('Escape');
   await expect(step).toHaveCount(0);
   expect(await focused(page)).toBe('task.status.button');
+  // the held read goes on to the hub before the next is failed
   resume();
+  await passed;
   await page.unroute(resolutions);
   await page.route(resolutions, (route) => route.abort());
   await page.keyboard.press('Enter');

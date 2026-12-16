@@ -76,6 +76,9 @@ describe('the children on the task page', () => {
     expect(screen.getByTestId('task.children.loading')).toHaveTextContent('Loading the children …');
     // the space of the three rows the hub counted is kept while they are read (the page below does not jump)
     expect(screen.getAllByTestId('task.children.skeleton.row')).toHaveLength(3);
+    // each row wraps as a child's row does: a reader's row has no arrows, so its parts are narrower than a writer's
+    expect(screen.getAllByTestId('task.children.skeleton.row')[0]).toHaveClass('flex-wrap');
+    expect(screen.getAllByTestId('task.children.skeleton.parts')[0]).toHaveClass('w-36');
     expect(screen.getByTestId('task.children.loading')).toHaveClass('sr-only');
     await waitFor(() => expect(items()).toHaveLength(3));
     expect(screen.queryByTestId('task.children.skeleton')).toBeNull();
@@ -166,6 +169,8 @@ describe('a move of a child by anchor', () => {
     const answer = held<unknown>();
     t.client.on('POST /v1/tasks/rank', () => answer.promise);
     mountWork(t, <TaskChildren row={row} writer directory={EMPTY_DIRECTORY} />);
+    // a writer's rows have the arrows: their space while read is wider
+    expect(screen.getAllByTestId('task.children.skeleton.parts')[0]).toHaveClass('w-64');
     await waitFor(() => expect(items()).toHaveLength(3));
     const ups = screen.getAllByTestId('task.children.up');
     const downs = screen.getAllByTestId('task.children.down');

@@ -229,15 +229,26 @@ export function TaskChildren({
         </p>
       )}
       {read.status === 'loading' && expected > 0 && (
-        // the space of the rows the hub counted, kept while they are read, so the page below does not jump (calm pages)
+        // the space of the rows the hub counted, kept while they are read, so the page below does not jump (calm pages):
+        // each row wraps as a child's row does - its type, its title of at least 12rem, then its status and the rest
+        // (wider for a writer, with the arrows) - so it takes two lines where a narrow column wraps the child's row
         <ol
           className="flex min-w-0 flex-col divide-y divide-theme-border"
           aria-hidden="true"
           data-testid="task.children.skeleton"
         >
           {Array.from({ length: expected }, (_, at) => (
-            <li key={at} className="flex min-w-0 items-center py-1" data-testid="task.children.skeleton.row">
-              <span className="block h-11 w-full rounded bg-theme-surface-sunken" />
+            <li
+              key={at}
+              className="flex min-w-0 flex-wrap items-center gap-x-2 py-1"
+              data-testid="task.children.skeleton.row"
+            >
+              <span className="h-4 w-4 shrink-0 rounded bg-theme-surface-sunken" />
+              <span className="min-h-11 grow basis-48 rounded bg-theme-surface-sunken" />
+              <span
+                className={`h-11 shrink-0 rounded bg-theme-surface-sunken ${writer ? 'w-64' : 'w-36'}`}
+                data-testid="task.children.skeleton.parts"
+              />
             </li>
           ))}
         </ol>
