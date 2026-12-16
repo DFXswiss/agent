@@ -2717,9 +2717,10 @@ NOT_COPIED = ("outbox_receipt", "request_nonce")
 20261214164822_narrow_archives); their archives stay with the rows copied before."""
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
-OWNER_WRITTEN = ("audit_anchor",)
-"""[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15): the
-writer may read them, nothing else."""
+OWNER_WRITTEN = ("audit_anchor", "event_removed")
+"""[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15; the
+placeholders of removed event contents only through the owner's function `hub.prune_event_contents`, migration
+20261215135002_event_contents_cleanup): the writer may read them, nothing else."""
 
 UNLOGGED = ("browser_watch", "browser_live", "request_picture")
 """Live state only: the browser's watch leases and live frame (KOR-44) and the relayed picture of a check for humans

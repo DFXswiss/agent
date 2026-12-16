@@ -41,4 +41,9 @@ def test_the_export_restores_after_the_cleanup(estate: Estate, target: HubDataba
     assert run(target, [estate.export()]).startswith("restored ")
     with target.admin() as admin:
         rows = admin.execute("SELECT kind, reason FROM hub.event_removed ORDER BY scope_seq").fetchall()
-    assert rows == [("operation.result", "cleanup-2026-12"), ("workvm.run", "cleanup-2026-12")]
+    # the estate's own placeholder (`Estate._stored_content`) first, then the two of this test
+    assert rows == [
+        ("operation.result", "cleanup-2026-12"),
+        ("operation.result", "cleanup-2026-12"),
+        ("workvm.run", "cleanup-2026-12"),
+    ]
