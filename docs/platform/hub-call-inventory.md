@@ -45,6 +45,9 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Measured: 2026-12-16, by #1341 at its final code (head 517dbfd); KONZEPT part D, row "Die Routen des Routings der Prompts nach Pull Request #1190".
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 105 to 155 ms, 0 of 370 in one run and 6 of 370 in the next (slowest 154.7 ms); the request runs about 106 statements, their sum and single stalls of one of them (a read of context objects 88.7 ms) make the violation.
 - Measured: 2026-12-16 by #1382 (head ae7052b), with the volume test `tests/platform/hub/volume/test_hub_calls_at_volume.py`, two runs on one work VM.
+- The same scene on head 8286b60, run 2 of two on one work VM with 8 CPUs: warm 5 of 370 (slowest 148.7 ms, 100 statements 62.3 ms in all), on fresh connections 0 of 5 (slowest 94.3 ms).
+- Run 1 on that head, on a machine slow overall (every statement slower, the request's 30 reads of context objects 84.3 ms in all against 7.4 ms in run 2): warm 32 of 370 (slowest 252.2 ms), on fresh connections 5 of 5 (slowest 154.0 ms).
+- Measured: 2026-12-16 by #1382 (head 8286b60).
 - Repair: none yet; #1341 (merged 2026-12-16) repaired the warm cell (296 ms before).
 
 ### V2
@@ -95,6 +98,8 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 1 of 370 in one run and 3 of 370 in the next (slowest 200.0 ms), from single stalls of one statement (a read of credentials and their pool 105.8 ms).
 - Measured: 2026-12-16 by #1382 (head ae7052b), as V1.
+- The same scene on head 8286b60, the two runs of V1: run 2 warm 4 of 370 (slowest 123.5 ms, 124 statements 104.7 ms in all), on fresh connections 0 of 5 (slowest 94.6 ms); run 1, on a machine slow overall, warm 51 of 370 (slowest 267.5 ms) and on fresh connections 5 of 5 (slowest 120.6 ms).
+- Measured: 2026-12-16 by #1382 (head 8286b60).
 - Repair: none yet.
 
 ### V8
