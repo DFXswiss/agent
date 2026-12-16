@@ -24,9 +24,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 20 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 9 that held in every measured cell.
+- Measured per request: 21 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 10 that held in every measured cell.
 - Partly measured: 5 rows.
-- Not measured: 373 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -171,14 +171,19 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 ### M8
 
-- Call: `GET /v1/platform/build-rules` (the newest version of every build rule): 100 requests, median 7.5 ms, p99 10.6 ms, slowest 11.9 ms; 0 of 100 over 100 ms.
-- Volume: 201 rules in 2,100 versions (production holds a handful), 100,000 tasks, 1,000,000 audit rows.
+- Call: `GET /v1/platform/build-rules` (the newest version of every build rule): 100 requests, median 8.5 ms, p99 12.8 ms, slowest 14.3 ms; 0 of 100 over 100 ms.
+- Volume: 201 rules in 2,100 versions (production holds a handful), 200 central secrets in 2,000 versions, 100,000 tasks, 1,000,000 audit rows.
 - Measured: 2026-12-16 by #1397 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/central/test_build_rules_timing.py` on a work VM with 4 cores.
 
 ### M9
 
-- Call: `POST /v1/platform/build-rules` with one new version of a rule (stored, with its audit row): 100 requests, median 11.7 ms, p99 30.8 ms, slowest 31.2 ms; 0 of 100 over 100 ms.
+- Call: `POST /v1/platform/build-rules` with one new version of a rule (stored, with its audit row): 100 requests, median 13.0 ms, p99 18.3 ms, slowest 23.4 ms; 0 of 100 over 100 ms.
 - Volume and measurement: as M8; the reads of a label's versions use the index `build_rule_label`, those of an ID's versions the primary key.
+
+### M10
+
+- Call: `POST /v1/platform/central-secrets` with one new version of a `registry_token` (stored, with its audit row): 100 requests, median 10.5 ms, p99 16.0 ms, slowest 18.1 ms; 0 of 100 over 100 ms.
+- Volume and measurement: as M8.
 
 ## Partly measured
 
@@ -693,7 +698,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/platform/build-rules` | root | plain | holds [M8](#m8) |
 | POST | `/v1/platform/build-rules` | root | plain | holds [M9](#m9) |
 | GET | `/v1/platform/central-secrets` | root | plain | not measured |
-| POST | `/v1/platform/central-secrets` | root | plain | not measured |
+| POST | `/v1/platform/central-secrets` | root | plain | holds [M10](#m10) |
 | PUT | `/v1/platform/devices/{device}/pause` | browser | plain | not measured |
 | POST | `/v1/platform/devices/{device}/retire` | browser | plain | not measured |
 | PUT | `/v1/platform/devices/{device}/vm-class` | browser | plain | not measured |

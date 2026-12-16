@@ -778,8 +778,9 @@ def put_build_rule(operator: Operator, args: argparse.Namespace, out: TextIO) ->
         raise Refused("name_invalid")
     rule = rule_of(args)
     known = list(operator.request("GET", "/v1/platform/build-rules")["rules"])
-    # the ID that held the label at its highest version: a removal ends the rule in force, a new version renews it
-    own = max((item for item in known if item["label"] == args.label), key=lambda item: item["version"], default=None)
+    # the one ID of the label (the hub gives a label to one ID for good): a new version renews or ends its rule, also
+    # one that comes back after its removal
+    own = next((item for item in known if item["label"] == args.label), None)
     if rule is not None:
         others = [item["rule"] for item in known if item["label"] != args.label and item["rule"] is not None]
         refusal = buildrule.rule_refusal(rule, vm_size.ALL_SIZES) or buildrule.conflict(rule, others)

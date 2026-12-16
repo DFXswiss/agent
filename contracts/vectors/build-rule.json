@@ -4,7 +4,7 @@
       "code": null,
       "others": [
         {
-          "app": "agent-ci",
+          "app": "example-builds",
           "branch": "develop",
           "cpus": 4,
           "image": "example-org/example-api",
@@ -17,7 +17,7 @@
         }
       ],
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "staging",
         "cpus": 4,
         "image": "example-org/example-api",
@@ -33,7 +33,7 @@
       "code": "build_rule_conflict",
       "others": [
         {
-          "app": "agent-ci",
+          "app": "example-builds",
           "branch": "develop",
           "cpus": 4,
           "image": "example-org/example-api",
@@ -46,7 +46,7 @@
         }
       ],
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "staging",
         "cpus": 4,
         "image": "example-org/example-api",
@@ -62,7 +62,7 @@
       "code": "build_rule_conflict",
       "others": [
         {
-          "app": "agent-ci",
+          "app": "example-builds",
           "branch": "develop",
           "cpus": 4,
           "image": "example-org/example-api",
@@ -75,7 +75,7 @@
         }
       ],
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "staging",
         "cpus": 4,
         "image": "example-org/example-api",
@@ -91,7 +91,7 @@
       "code": "build_rule_conflict",
       "others": [
         {
-          "app": "agent-ci",
+          "app": "example-builds",
           "branch": "develop",
           "cpus": 4,
           "image": "example-org/example-api",
@@ -104,7 +104,7 @@
         }
       ],
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "develop",
         "cpus": 4,
         "image": "example-org/web",
@@ -125,7 +125,7 @@
       "label": "example-api-beta",
       "removed": false,
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "develop",
         "cpus": 4,
         "image": "example-org/example-api",
@@ -136,7 +136,7 @@
         "task": "01a27e33-0000-7000-8000-0000000000e1",
         "timeout_seconds": 3600
       },
-      "sig": "DWAT_KdMZ9Pgwb5-msGowBQECBm-9RKjUUeAuzfs0qeDV4M7QX-U9mF4N5a2ScTf5mC-r-NbAv1VdfBtNb5lBw",
+      "sig": "IESaqSpE6HtS-dqISPLPnlBjfDwZqU0LMMzUnOWg81cEUOd5rXLFohuu_AAgW9lCQVhrd6e8R9fS3JcfqI36Bg",
       "version": 1
     },
     {
@@ -153,7 +153,7 @@
     {
       "code": "build_branch_production",
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "main",
         "cpus": 4,
         "image": "example-org/example-api",
@@ -168,7 +168,7 @@
     {
       "code": "build_branch_production",
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "refs/heads/develop",
         "cpus": 4,
         "image": "example-org/example-api",
@@ -183,7 +183,7 @@
     {
       "code": "build_branch_production",
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "HEAD",
         "cpus": 4,
         "image": "example-org/example-api",
@@ -198,7 +198,7 @@
     {
       "code": "build_tag_reserved",
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "develop",
         "cpus": 4,
         "image": "example-org/example-api",
@@ -213,7 +213,7 @@
     {
       "code": "build_tag_reserved",
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "develop",
         "cpus": 4,
         "image": "example-org/example-api",
@@ -228,7 +228,7 @@
     {
       "code": "vm_size_invalid",
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "develop",
         "cpus": 3,
         "image": "example-org/example-api",
@@ -243,7 +243,7 @@
     {
       "code": "build_rule_invalid",
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "develop",
         "cpus": 4,
         "image": "example-org/example-api",
@@ -258,7 +258,7 @@
     {
       "code": "build_rule_invalid",
       "rule": {
-        "app": "agent-ci",
+        "app": "example-builds",
         "branch": "develop",
         "cpus": 4,
         "image": "Example/Api",

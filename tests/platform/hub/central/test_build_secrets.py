@@ -101,7 +101,7 @@ def test_a_key_in_pem_form() -> None:
 def test_the_names_of_the_two_kinds() -> None:
     kem = X25519PrivateKey.generate().public_key().public_bytes_raw()
     root = root_private_key()
-    for kind, name in ((secretformat.REGISTRY_TOKEN, REGISTRY), (secretformat.GITHUB_APP, "agent-ci")):
+    for kind, name in ((secretformat.REGISTRY_TOKEN, REGISTRY), (secretformat.GITHUB_APP, "example-builds")):
         item = secretformat.seal(root, fields(kind, name), kem, {"secret": None})
         assert secretformat.verify(root_public(), item)["name"] == name
     for kind, name in ((secretformat.REGISTRY_TOKEN, "not_a_host"), ("build_rule", "api-beta")):
@@ -123,7 +123,7 @@ def test_the_hub_stores_the_two_kinds_and_hands_them_to_the_executor(desk: Desk)
     items = [
         secretformat.seal(root, {**fields(kind, name, device=executor.id), "id": secret_id}, kem, body)
         for kind, name, secret_id, body in (
-            (secretformat.GITHUB_APP, "agent-ci", "01a269d0-0000-7000-8000-0000000000b2", {"secret": PEM, "app_id": 1}),
+            (secretformat.GITHUB_APP, "example-builds", "01a269d0-0000-7000-8000-0000000000b2", {"secret": PEM, "app_id": 1}),
             (secretformat.REGISTRY_TOKEN, REGISTRY, "01a269d0-0000-7000-8000-0000000000b3", TOKEN),
         )
     ]
@@ -132,7 +132,7 @@ def test_the_hub_stores_the_two_kinds_and_hands_them_to_the_executor(desk: Desk)
     assert [entry["result"] for entry in answer.json()["results"]] == ["stored"] * 2
     listing = desk.hub.root.get("/v1/platform/central-secrets").json()["secrets"]
     assert sorted((entry["kind"], entry["name"]) for entry in listing) == [
-        ("github_app", "agent-ci"),
+        ("github_app", "example-builds"),
         ("registry_token", REGISTRY),
     ]
     got = desk.client(executor).get("/v1/device/central-secrets").json()["secrets"]
@@ -200,12 +200,12 @@ def test_the_operator_seals_the_key_of_the_app_from_a_file_or_standard_input(
     key = tmp_path / "app.pem"
     key.write_text(PEM.replace("\n", "\r\n") + "\n")
     operator, kem, device = sealing()
-    cli.put_secret(operator, args(kind="github-app", name="agent-ci", file=str(key), app_id=12345), io.StringIO())
+    cli.put_secret(operator, args(kind="github-app", name="example-builds", file=str(key), app_id=12345), io.StringIO())
     opened = _opened(operator, kem, device)
     assert (opened.value, opened.app_id) == (PEM, 12345)
     from_stdin, _kem, _device = sealing()
     _stdin(monkeypatch, PEM.encode())
-    cli.put_secret(from_stdin, args(kind="github-app", name="agent-ci", file="-", app_id=7), io.StringIO())
+    cli.put_secret(from_stdin, args(kind="github-app", name="example-builds", file="-", app_id=7), io.StringIO())
     assert _opened(from_stdin, kem, device).app_id == 7
 
 
@@ -219,9 +219,9 @@ def test_the_operator_command_refuses_what_does_not_fit(
         args(kind="platform-key", name="x", file="x"),  # no name for a fixed kind
         args(name=REGISTRY, file="-"),  # the account and the token host
         args(name=REGISTRY, remove=True, username="u"),  # nothing but the name with --remove
-        args(kind="github-app", name="agent-ci", file="-", username="u", app_id=1),  # an option of another kind
+        args(kind="github-app", name="example-builds", file="-", username="u", app_id=1),  # an option of another kind
         args(name=REGISTRY, file="-", remove=True),  # exactly one of --file and --remove
-        args(kind="github-app", name="agent-ci", file="-"),  # the App's ID
+        args(kind="github-app", name="example-builds", file="-"),  # the App's ID
     )
     for given in usage:
         with pytest.raises(cli.UsageError):
@@ -234,7 +234,7 @@ def test_the_operator_command_refuses_what_does_not_fit(
     assert refused.value.code == "name_invalid"
     _stdin(monkeypatch, b"not a key")
     with pytest.raises(cli.Refused) as refused:
-        cli.put_secret(operator, args(kind="github-app", name="agent-ci", file="-", app_id=1), io.StringIO())
+        cli.put_secret(operator, args(kind="github-app", name="example-builds", file="-", app_id=1), io.StringIO())
     assert refused.value.code == "secret_invalid"
     _stdin(monkeypatch, b"x" * (cli.MAX_KEY_BYTES + 1))
     with pytest.raises(cli.Refused):
@@ -297,14 +297,14 @@ def test_the_executor_holds_the_secrets_of_the_builds() -> None:
     held.take(
         [
             _item(kem, "registry_token", REGISTRY, TOKEN),
-            _item(kem, "github_app", "agent-ci", {"secret": PEM, "app_id": 12345}),
+            _item(kem, "github_app", "example-builds", {"secret": PEM, "app_id": 12345}),
             _item(kem, "github_app", "removed-app", {"secret": None}),
         ]
     )
     registry = held.registry_token(REGISTRY)
     assert registry is not None
     assert (registry.value, registry.username, registry.token_host) == tuple(TOKEN.values())
-    app = held.github_app("agent-ci")
+    app = held.github_app("example-builds")
     assert app is not None
     assert (app.value, app.app_id) == (PEM, 12345)
     assert held.github_app("removed-app") is None
@@ -319,7 +319,7 @@ def test_the_executor_refuses_a_body_or_name_that_does_not_fit() -> None:
     kem = X25519PrivateKey.generate()
     for kind, name, body in (
         ("registry_token", REGISTRY, {**TOKEN, "secret": "x y"}),
-        ("github_app", "agent-ci", {"secret": PEM}),
+        ("github_app", "example-builds", {"secret": PEM}),
     ):
         with pytest.raises(executor_secrets.Refused) as refused:
             executor_secrets.verify_open(root_public(), DEVICE, kem, _item(kem, kind, name, body))

@@ -72,7 +72,7 @@ RULE = {
     "task": "01a27e33-0000-7000-8000-0000000000e1",
     "repo": "example-org/example-api",
     "branch": "develop",
-    "app": "agent-ci",
+    "app": "example-builds",
     "registry": "registry-1.docker.io",
     "image": "example-org/example-api",
     "tag": "beta",
@@ -97,7 +97,12 @@ def build_kinds() -> dict[str, Any]:
             "01a27e33-0000-7000-8000-0000000000c1",
             {"secret": "test-registry-token-not-real", "username": "example-org", "token_host": "auth.docker.io"},
         ),
-        (GITHUB_APP, "agent-ci", "01a27e33-0000-7000-8000-0000000000c2", {"secret": KEY_PLACEHOLDER, "app_id": 1}),
+        (
+            GITHUB_APP,
+            "example-builds",
+            "01a27e33-0000-7000-8000-0000000000c2",
+            {"secret": KEY_PLACEHOLDER, "app_id": 1},
+        ),
     )
     kem = executor.public_key().public_bytes_raw()
     items = []

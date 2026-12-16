@@ -8,13 +8,13 @@ platform root signs every version, so the hub cannot name what is built or where
   (`params_invalid` otherwise). A version below the newest stored version of the same rule is `stale`; the same item
   again changes nothing (`kept`); another item for a stored version is `conflict`. A rule the content check refuses
   (`buildrule.rule_refusal`) or that conflicts with another rule in force (`buildrule.conflict`, one image and tag
-  once, one image from one repository only, one branch of a repository once), or a label another rule in force
-  holds (`label_taken`), or whose fixed task the hub does not know (`task_unknown`), is `refused` with its
-  `reason`. A label stays with its rule: a version that renames its ID's rule is `refused` (`label_changed`), and so
-  is a version, also a removal, of another ID than the one that held its label at an equal or higher version
-  (`label_taken`), so the order of a label's versions is the order of the root's signatures. Rows are appended and
-  never changed or deleted (E-66); the newest version of a rule counts, and a version with `removed` (its `rule`
-  null) ends it. One store at a time takes the hub's lock of the build rules (`LOCK`), so
+  once, one image from one repository only, one branch of a repository once), or whose fixed task the hub does not
+  know (`task_unknown`), is `refused` with its `reason`. A label belongs to one ID for good: a version, also a
+  removal, whose label another ID's version ever carried is `refused` (`label_taken`), and a version that renames its
+  ID's rule is `refused` (`label_changed`), so a rule that comes back after its removal continues its ID with a higher
+  version and the order of a label's versions is the order of the root's signatures. Rows are appended and never
+  changed or deleted (E-66); the newest version of a rule counts, and a version with `removed` (its `rule` null) ends
+  it. One store at a time takes the hub's lock of the build rules (`LOCK`), so
   two operators' writes cannot both pass the check across the rules.
 - **Listing** (`listing`, `GET /v1/platform/build-rules`, root): the newest version of every rule, removed ones
   included, as the signed items, so the operator CLI renews a rule under its ID and checks across the rules before it
@@ -43,8 +43,8 @@ STORED, KEPT, STALE, CONFLICT, REFUSED = "stored", "kept", "stale", "conflict", 
 LABEL_TAKEN, LABEL_CHANGED, TASK_UNKNOWN = "label_taken", "label_changed", "task_unknown"
 LABELS = "SELECT DISTINCT label FROM hub.build_rule WHERE id = %s"
 """The labels the versions of a rule's ID carry (one: a rule keeps its label, `LABEL_CHANGED` otherwise)."""
-HELD = "SELECT max(version) FROM hub.build_rule WHERE label = %s AND id <> %s"
-"""The highest version another ID held the label at (`LABEL_TAKEN` for a version not above it)."""
+HELD = "SELECT 1 FROM hub.build_rule WHERE label = %s AND id <> %s LIMIT 1"
+"""Another ID's version ever carried the label (`LABEL_TAKEN`)."""
 TASK = "SELECT 1 FROM hub.task WHERE id = %s"
 """The rule's fixed task exists (`TASK_UNKNOWN` otherwise)."""
 LOCK = 538_0004
@@ -91,16 +91,13 @@ def _refusal(connection: Connection, checked: Mapping[str, Any], newest: list[di
     """Why a version cannot be stored (module docstring), None when it may."""
     if any(row[0] != checked["label"] for row in connection.execute(LABELS, (checked["id"],)).fetchall()):
         return LABEL_CHANGED
-    held = connection.execute(HELD, (checked["label"], checked["id"])).fetchone()
-    if held is not None and held[0] is not None and held[0] >= checked["version"]:
+    if connection.execute(HELD, (checked["label"], checked["id"])).fetchone() is not None:
         return LABEL_TAKEN
     if checked["removed"]:
         return None
     rule = checked["rule"]
     reason = buildrule.rule_refusal(rule, vm_size.ALL_SIZES)
     others = [item for item in newest if item["id"] != checked["id"] and not item["removed"]]
-    if reason is None and any(item["label"] == checked["label"] for item in others):
-        reason = LABEL_TAKEN
     if reason is None and connection.execute(TASK, (rule["task"],)).fetchone() is None:
         reason = TASK_UNKNOWN
     return reason or buildrule.conflict(rule, [item["rule"] for item in others])

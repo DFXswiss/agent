@@ -1468,7 +1468,7 @@ A build rule of the image builds of branch heads, signed by the platform root an
   - any other field out of form, a `timeout_seconds` outside 60 to 21600 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
 - **Across the rules.**
   The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`).
-  The hub also refuses a label another rule in force holds or another ID held at an equal or higher version (`label_taken`), a version that renames its rule (`label_changed`) and a fixed task it does not know (`task_unknown`).
+  The hub also refuses a label a version of another ID ever carried (`label_taken`: a label belongs to one ID for good, so a removed rule comes back under its own ID), a version that renames its rule (`label_changed`) and a fixed task it does not know (`task_unknown`).
 - **Defaults.**
   The operator CLI writes `timeout_seconds` 3600 and `max_bytes` 8 GiB when the operator names none.
 - **Vectors.**

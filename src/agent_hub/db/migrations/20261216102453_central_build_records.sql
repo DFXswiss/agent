@@ -33,7 +33,7 @@ CREATE TABLE hub.build_rule (
   PRIMARY KEY (id, version),
   CHECK (removed = (rule IS NULL))
 );
--- the versions of a label across the IDs (`agent_hub.central.build_rules.HELD`)
+-- the IDs whose versions carried a label (a label belongs to one ID for good, `agent_hub.central.build_rules.HELD`)
 CREATE INDEX build_rule_label ON hub.build_rule (label, version DESC);
 
 REVOKE ALL ON hub.build_rule FROM PUBLIC;

@@ -299,7 +299,7 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
   - `vm_size_invalid`: `--cpus` is no size of `contracts/vm/packages.json`;
   - `build_rule_invalid`: a field out of form;
   - `build_rule_conflict`: another rule in force names the image and tag, the image from another repository, or the same branch of the same repository;
-  - `label_taken` (the hub only): another rule in force holds the label, or another rule's ID held it at an equal or higher version;
+  - `label_taken` (the hub only): a version of another rule's ID carried the label once, so a label belongs to one rule for good and a removed rule comes back under its own ID;
   - `label_changed` (the hub only): the version renames its rule (a label stays with its rule);
   - `task_unknown` (the hub only): the hub knows no task `--task`, the repository's fixed task the build VM belongs to and is billed to.
 - Defaults: `--timeout-seconds` 3600, `--max-bytes` 8 GiB.

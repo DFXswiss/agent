@@ -65,7 +65,7 @@ permission: nothing of it is set up on a device anew or extended.
   - Examples (by kind): container image builds and publishing
   - Runs in: Linux CI VM, trust class T (§5)
   - Reason: Needs Docker/Buildx and short-lived registry credentials only.
-    As built (ADR-865, §18.8): the VM gets no credential and only writes an OCI archive; the CI controller checks it and pushes it with the registry token it keeps; the VM is of kind `ci` in the shared pool, no layer cache
+    As decided (ADR-865, ADR-538 section 4c, §18.8): the VM gets no credential and only writes an OCI archive; the central executor checks it and pushes it with the registry token, a central secret only it opens - not built yet, part B; the CI controller on a pool device builds nothing and keeps no registry token; the VM is of kind `ci` in the shared pool, no layer cache
 - Class: macOS
   - Examples (by kind): iOS/macOS app builds, iOS simulator, golden (pixel) tests, script tests that need real macOS tools
   - Runs in: macOS CI VM (§8), at most 2 per device

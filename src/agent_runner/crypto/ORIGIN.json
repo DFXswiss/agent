@@ -76,7 +76,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/centralsecrets/vectors.py",
-      "sha256": "16df2d790843e375f8935337ce3d391ff349125a528a5e7c4351f6061d5e206e",
+      "sha256": "fe4d34246e449757c3fb99b22b017f062dc135fec52ba797f1f67db15839a297",
       "source": "src/agent_hub/central/vectors.py"
     },
     {
