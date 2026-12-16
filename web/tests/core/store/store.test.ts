@@ -91,6 +91,31 @@ describe('store', () => {
     expect(calls).toBe(1);
   });
 
+  it('queues work per key one after another, and a reset starts every key afresh', async () => {
+    const store = createStore();
+    const order: string[] = [];
+    let finishFirst!: () => void;
+    const first = store.queue('k', () =>
+      new Promise<void>((resolve) => (finishFirst = resolve)).then(() => {
+        order.push('first');
+      }),
+    );
+    const second = store.queue('k', () => Promise.resolve().then(() => void order.push('second')));
+    const other = store.queue('other', () => Promise.resolve().then(() => void order.push('other')));
+    await other;
+    expect(order).toEqual(['other']);
+    finishFirst();
+    await Promise.all([first, second]);
+    expect(order).toEqual(['other', 'first', 'second']);
+    // after a reset a new key's work does not wait for work queued before it
+    let hold!: () => void;
+    void store.queue('k', () => new Promise<void>((resolve) => (hold = resolve)));
+    store.reset();
+    await store.queue('k', () => Promise.resolve().then(() => void order.push('fresh')));
+    expect(order).toEqual(['other', 'first', 'second', 'fresh']);
+    hold();
+  });
+
   it('subscribe(selector) fires only when the selected value changes', () => {
     const store = createStore();
     const seen: [boolean, boolean][] = [];

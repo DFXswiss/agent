@@ -26,6 +26,8 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from agent_hub.audit import prune
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.checkpoint import write_checkpoint
 from agent_hub.audit.eventbatch import summarise
 from agent_hub.backup.export import line, signed_text, write_export
@@ -33,7 +35,8 @@ from agent_hub.crypto import aead
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_encode, body_json, format_time
 from agent_hub.http.nonces import insert_nonce
-from agent_hub.storage import terminal
+from agent_hub.storage import contents, terminal
+from agent_hub.storage.counts import Pruned
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.billing.support import PRICES
 from tests.platform.hub.conftest import (
@@ -53,6 +56,8 @@ Json = dict[str, Any]
 CANARIES = ("canary-prompt-7f3a", "canary-whiteboard-91bc", "canary-credential-0d2e", "canary-community-5c1d")
 DIRECT_MESSAGE = "01930028-0000-7000-8000-0000000000d1"
 """The ID of the estate's direct message (ADR-1050)."""
+CONTENT_SIZE = contents.CAP_BYTES + 1
+"""The size of the estate's event content above the cap that the cleanup class removes (`Estate._stored_content`)."""
 
 
 @dataclass
@@ -136,9 +141,23 @@ class Estate:
         with hub.pool.connection() as connection:
             summarise(connection, hub.clock())  # the audit job's summary of the session's events (ADR-063)
         assert terminal.prune_all(hub.pool, hub.clock()).events == 2
+        # the cleanup class of the owner's decision of 2026-12-15 removes the oversized content: its placeholder
+        assert contents.prune_all(hub.pool, hub.clock()) == Pruned(1, CONTENT_SIZE)
         with hub.pool.connection() as connection:
             write_checkpoint(connection, hub.config.signer(), hub.clock())
+        estate._anchored()
         return estate
+
+    def _anchored(self) -> None:
+        """The legacy read rows of the owner's decision of 2026-12-15 leave the audit behind a signed anchor (ADR-063
+        addendum; the scene's clock lies before both cut-offs): a row in `audit_anchor` and gaps in the chain, which
+        the restore verifies from the anchor."""
+        with self.hub.pool.connection() as connection:
+            for action in ("read.device.pull", "read.me"):
+                append_audit(connection, AuditRow(at=self.hub.clock(), actor_kind="hub", action=action, result="ok"))
+            database = connection.info.dbname
+        with psycopg.connect(**{**admin_params(), "dbname": database}, autocommit=True) as admin:
+            assert prune.apply(admin, self.hub.config.signer(), self.hub.clock()).created
 
     def _sealed(self, author: Actor, kind: str, plaintext: str, **extra: Any) -> Json:
         draft, wg = self.scene.draft, self.scene.wg
@@ -169,6 +188,26 @@ class Estate:
         board.posted(scene.writer, board.event(scene.writer, "whiteboard.delete", written[0]["header"]["ref"]))
         scene.append(scene.device, scene.session_event(scene.device, self.session), origin_seqs=[1])
         self._stored_terminal(2)
+        self._stored_content()
+
+    def _stored_content(self) -> None:
+        """An `operation.result` an older runner stored before 2026-12-14 with a sealed content above the cap, which the
+        cleanup class `event-contents-2026-12` removes before the export (migration
+        20261215135002_event_contents_cleanup): a row in `event_removed`, the placeholder whose backup the export
+        proves. The next seq of the session's scope, its header facts those of the session's newest event."""
+        with self.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "WITH newest AS (SELECT * FROM hub.event WHERE session_id = %(session)s"
+                " ORDER BY scope_seq DESC LIMIT 1),"
+                " head AS (UPDATE hub.scope_head h SET seq = h.seq + 1 FROM newest n WHERE h.scope_id = n.scope_id"
+                " RETURNING h.seq)"
+                " INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id,"
+                " author_kind, kind, ref, epoch, ts, lh, header_text, ct, sig, size, received_at)"
+                " SELECT n.scope_id, head.seq, %(id)s, n.scope, n.org_id, n.wg_id, n.task_id, n.session_id,"
+                " n.author_id, n.author_kind, 'operation.result', n.ref, n.epoch, n.ts, n.lh, n.header_text, %(ct)s,"
+                " n.sig, %(size)s, n.received_at FROM newest n, head",
+                {"session": self.session, "id": new_id(), "ct": bytes(CONTENT_SIZE), "size": CONTENT_SIZE},
+            )
 
     def _stored_terminal(self, count: int) -> None:
         """Terminal output an older hub stored before E-46 refused the kind, which the cleanup prunes before the export
@@ -274,6 +313,12 @@ class Estate:
                     now,
                 ),
             ),
+            # an approval passkey of deploy approvals (ADR-849 section 5)
+            (
+                "INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)"
+                " VALUES (%s, %s, %s, 0, %s)",
+                (secrets.token_bytes(16), writer.id, b"\x04" + secrets.token_bytes(64), now),
+            ),
             (
                 "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at)"
                 " VALUES (%s, 'login', %s, %s, %s)",
@@ -283,6 +328,13 @@ class Estate:
                 "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
                 " VALUES (%s, 'hub-1', %s, %s)",
                 (device.id, now, now),
+            ),
+            (
+                # the enrollment of the org's own device (the platform's enrollment is in every org's file), so a rule
+                # of `device_enrollment` that selected too much shows in the other org's file
+                "INSERT INTO hub.device_enrollment (invite_id, device_id, request, created_at, certified_at)"
+                " VALUES ('estate-org-device', %s, %s, %s, %s)",
+                (device.id, Jsonb({"kind": "org"}), now, now),
             ),
             (
                 "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id)"
@@ -451,6 +503,13 @@ class Estate:
                 "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
                 " author, at, read_at) VALUES (%s, %s, %s, 7, 12, 1, %s, 'no_defect', 0, 'someone', %s, %s)",
                 (new_id(), org, core_repo, "b" * 40, now, now),
+            ),
+            (
+                # the hub's build of the facts of auto-merge of that pull request (ADR-1316 P5)
+                "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+                " merge_sha, built_at, source_read_at) VALUES (%s, 7, %s, %s, 'develop', '{\"open\": true}', true, %s,"
+                " %s, %s)",
+                (core_repo, org, "b" * 40, "c" * 40, now, now),
             ),
             (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
@@ -946,6 +1005,18 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, %s, %s)",
                 (new_id(), self.session, device.id, bytes(range(32)), secrets.token_bytes(96), now),
             ),
+            # the route of a handed-over operation of the org's session and a request for its re-delivery, metadata
+            # of the transfer relay (ADR-538 section 4b)
+            (
+                "INSERT INTO hub.central_route (operation_id, session_id, device_id, type, executor_id, executor_seq,"
+                " routed_at) VALUES (%s, %s, %s, 'github.commit', %s, 2, %s)",
+                (new_id(), self.session, device.id, device.id, now),
+            ),
+            (
+                "INSERT INTO hub.central_transfer (operation_id, session_id, step, kind, device_id, executor_id,"
+                " boot_key, boot_sig, at) VALUES (%s, %s, 'redeliver', NULL, %s, %s, %s, %s, %s)",
+                (new_id(), self.session, device.id, device.id, bytes(range(32)), secrets.token_bytes(64), now),
+            ),
             # a pending renewal handed to a central executor (ADR-538 section 6): hub-wide like the certificates
             (
                 "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
@@ -956,6 +1027,21 @@ class Estate:
                     device.id,
                     new_id(),
                     writer.id,
+                    secrets.token_bytes(80),
+                    secrets.token_bytes(64),
+                    now,
+                ),
+            ),
+            # a minted GitHub token handed to a central executor (ADR-538 section 6, step P4): alike
+            (
+                "INSERT INTO hub.minted_handover (id, device_id, executor_id, executor_seq, owner_id, ref, sealed, sig,"
+                " created_at) VALUES (%s, %s, %s, 2, %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    device.id,
+                    device.id,
+                    writer.id,
+                    secrets.token_hex(32),
                     secrets.token_bytes(80),
                     secrets.token_bytes(64),
                     now,

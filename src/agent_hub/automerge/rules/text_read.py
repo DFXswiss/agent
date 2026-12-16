@@ -1,0 +1,76 @@
+"""The fact `wording` of auto-merge, read through the backbone (ADR-1316 P5, piece 4): the hub's copy of
+`agent_runner.github.automerge.text_keeps` with the reads of `agent_runner.github.pull_text` (`contributing`,
+`markdown_only`, `facts_of`) over the backbone's `read.GitHubRead`; the backbone calls it as `text.keeps`.
+
+The pull request's title and text are the backbone's `pull` (`GET /repos/{repo}/pulls/{number}`), judged under the rule
+of the `CONTRIBUTING.md` of its base (`pull_text.rule_with_digest`, the first of `pull_text.CONTRIBUTING` that exists)
+and, where the rule requires sections and it is no release pull request, its file list (Markdown-only). The title, the
+text and the file are held only while they are judged and never stored (KONZEPT E-67). `keeps` is true when nothing is
+broken; a read that fails or an answer out of form is false, as the device's `text_keeps` took it, except a
+`read.HOLDING` code, which is re-raised. `tests/platform/hub/automerge/rules/test_text_read_parity.py` compares it with
+the device's `text_keeps` on the same answers of GitHub.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from collections.abc import Mapping
+from typing import Any
+
+from agent_hub.automerge.rules import pull_text
+from agent_hub.automerge.rules.read import GitHubRead, is_holding
+from agent_hub.pulls.github_app import GitHubAppError
+
+
+async def contributing(read: GitHubRead, repo: str, ref: str | None) -> tuple[str, str] | None:
+    """The text and path of the repository's `CONTRIBUTING.md` at `ref` (`pull_text.contributing`), None when it has
+    none or its answer is no file."""
+    params = {} if ref is None else {"ref": ref}
+    for path in pull_text.CONTRIBUTING:
+        try:
+            data = await read.get(f"/repos/{repo}/contents/{path}", params)
+        except GitHubAppError as error:
+            if error.code == "not_found":
+                continue
+            raise
+        content = data.get("content") if isinstance(data, dict) else None
+        if not isinstance(content, str):
+            return None
+        try:
+            return base64.b64decode("".join(content.split())).decode("utf-8", errors="replace"), path
+        except (binascii.Error, ValueError):
+            return None
+    return None
+
+
+async def files(read: GitHubRead, repo: str, number: int, changed: object) -> list[Any] | None:
+    """The pull request's file list for `pull_text.markdown_only` (the device's `pull_text.markdown_only` reads it
+    only for a count of changed files below the ceiling); None for a list cut at `pull_text.FILE_PAGES`."""
+    if not isinstance(changed, int) or isinstance(changed, bool) or pull_text.over_ceiling(changed):
+        return None
+    try:
+        return await read.items(f"/repos/{repo}/pulls/{number}/files", max_pages=pull_text.FILE_PAGES)
+    except GitHubAppError as error:
+        if error.code == "invalid_answer" and error.status is None:
+            return None  # more pages than `changed_files` said: the list is cut
+        raise
+
+
+async def keeps(read: GitHubRead, repo: str, number: int, pull: Mapping[str, Any]) -> bool:
+    """Whether the pull request's title and text keep the binding rule of its repository (module docstring)."""
+    try:
+        base = pull_text._part(pull, "base").get("ref")
+        ref = base if isinstance(base, str) and base else None
+        rule, _digest = pull_text.rule_with_digest(await contributing(read, repo, ref), repo, ref)
+        release = pull_text.release_of(pull, repo)
+        entries = None
+        if pull_text.needs_files(rule, release):
+            entries = await files(read, repo, number, pull.get("changed_files"))
+        return not pull_text.judged(pull, pull_text.facts_of(pull, repo, rule, entries))
+    except GitHubAppError as error:
+        if is_holding(error):
+            raise
+        return False
+    except pull_text.Invalid:
+        return False

@@ -296,7 +296,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 **(new, KOR-33)**; `platform-key-cert\0`, `platform-wrap\0` and `platform-cred\0` **(new, ADR-470, §4.15)**;
 `platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**; `relay-grant\0` **(new, ADR-538 §3a, §4.15d)**; `central-secret\0` and `central-secret-sig\0` **(new, ADR-538 §5,
 §4.15e)**;
-`central-result\0`, `central-check\0`, `central-gitstate\0`, `central-answer-sig\0`, `archive-channel\0`, `handover-boot\0`, `transfer-key\0` and `transfer-part\0` **(Target of ADR-538 §4b, step P4, not built; §4.15f)**; `central-item\0` and `central-item-key\0` **(Target of ADR-538 §4b, step P4, not built; §4.15g)**;
+`central-result\0`, `central-check\0`, `central-gitstate\0`, `central-answer-sig\0`, `archive-channel\0`, `handover-boot\0`, `transfer-key\0` and `transfer-part\0` **(new, ADR-538 §4b, step P4; §4.15f)**; `central-item\0` and `central-item-key\0` **(new, ADR-538 §4b, step P4; §4.15g)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
@@ -591,7 +591,7 @@ The Python reference and its runner copy are also tested by
 
 ### 4.5 Device request and response **(new)**
 
-Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the fresh read of pull-request states `github.pull_status` of ADR-084 §2, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code):
+Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code):
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
@@ -1320,10 +1320,12 @@ until P6.
   `contracts/vectors/central-secret.json` (the section `agent_hub.central.vectors`, copied to the runner as
   `agent_runner.crypto.centralsecrets.vectors`): one item with fixed keys, its opened body, and the refused cases.
 
-### 4.15f Operation result sealed to the boot key **(Target of ADR-538 §4b, step P4, not built; rule E-62)**
+### 4.15f Operation result sealed to the boot key **(ADR-538 §4b, step P4: the formats built, carried by the hub's relay; runner and guest not yet; rule E-62)**
 
 The whole result of an operation a central executor ran for a handed-over session, sealed to the guest's boot key (§4.15b) and carried by the hub's transfer relay and the session's runner, neither of which can open it (03-api.md §4.16a).
 The same section defines the pre-check answer and the git metadata answer for the session's runner, the executor's signatures over every value it gives that runner, and the chunked form of a large archive, result or git metadata in both directions.
+The formats of this section are built in `agent_runner.central.handover` (seal, open, sign, verify, the chunked form and `boot_sig`).
+The hub's routes and transfer relay carry these values and check their form and size (`agent_hub.central.transfers`, 03-api.md §4.16a); the session's runner and the guest do not use them yet, and the guest's part comes with the guest change `ADR-538-P4-transfer`.
 
 - **Fields.**
   `fields = {"executor", "operation_id", "recipient", "session_id", "v": 1}`: the executing central executor, the operation and its session (UUIDv7 each), and `recipient` `"boot"` for the guest or the executor's own device ID for the copy it keeps.
@@ -1331,6 +1333,8 @@ The same section defines the pre-check answer and the git metadata answer for th
   Body JSON (§1) `{"result", "type"}`: the operation's type and its whole result as the guest answers the session (03-api.md §9), with every field the stored form leaves out (03-api.md §10).
   A result with a large archive names it as `{"archive": {"bytes", "parts", "sha256"}}` in place of the content and sends the archive in the chunked form below.
   A sealed result above 256 KiB, the bound of the transfer relay, that carries no archive (for example `github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies) is sent whole in the chunked form below with `kind` `result`; a result is at most 64 MiB.
+  The relay's bound of 256 KiB is measured on the value as it travels, the b64u text of its seal, never on the raw content: a result or git metadata answer whose encoded seal would exceed it takes the chunked form, while a pre-check answer and a `params` item of §4.15g have no chunked path yet (the pre-check pull request decides).
+  The sender refuses such a value above the bound with `size_exceeded`, and the relay refuses an oversized value with `400 params_invalid` (03-api.md §4.16a).
   Its descriptor travels inside this seal to the boot key, as an archive is named: the body is `{"result": {"large": {"bytes", "parts", "sha256"}}, "type"}`, and next to the seal the relay holds only the key item of `K` (ciphertext as well).
   So nothing the relay or the hub holds names the size or the `sha256` of the plaintext, and the hub cannot confirm a guess of the content.
 - **The boot key, signed by the session's runner.**
@@ -1357,9 +1361,11 @@ The same section defines the pre-check answer and the git metadata answer for th
   They are never part of the stored form of the result event, so no marker line, which is a file line, reaches an event or a hub table (E-67).
   The executor posts this answer before it reports the result event, keeps it with its own copy of the result for the same time, and seals it anew to the device `kem` of the requesting device with every re-delivery, signed as below.
   It posts one only for `github.checkout`, `github.merge_base` and `github.commit`, the operations that change a session's git state, and none for any other operation.
-  An answer above 256 KiB (`merge_prep.changed` has no bound) takes the chunked form below with `kind` `gitstate` and `direction` `down`, its key sealed to the runner's device `kem`; the relay then holds only that key item.
+  An answer above 256 KiB (`merge_prep.changed` has no bound) takes the chunked form below with `kind` `gitstate` and `direction` `down`, its key sealed to the runner's device `kem`.
+  The relay then holds the answer sealed to that `kem` with the body `{"large": {"bytes", "parts", "sha256"}}` and the key item next to it, both ciphertext, as the result does for the boot key.
 - **The executor's signature.**
   Every value the executor gives the session's device - the sealed result, each key item of a data key, the pre-check answer, the git metadata answer - carries `sig = Ed25519_executor(P‖"central-answer-sig\0"‖canonical({"executor", "kind", "operation_id", "session_id", "sha256", "v": 1}))`, `sha256` the b64u SHA-256 of the sealed bytes and `kind` the relay's kind or `key`.
+  The answer `result_gone` carries no signature: it has no sealed bytes, and the hub decides `gone` itself (03-api.md §4.16a), so a forged one gains nothing beyond what the hub can do anyway (an `answer_lost`).
   Every answer of the archive channel (03-api.md §4.16a) is signed the same way under `P‖"archive-channel\0"`, with `kind` the transfer's kind and `part` added, `sha256` over the part's bytes.
   The session's runner verifies each signature with the executor's device key from its own verified platform log before it hands the value to the guest or writes it to its store, and drops a value whose signature fails as lost (`result_lost`, `check_lost`, `gitstate_lost`).
   So the hub, which carries the relay's values, cannot put one of its own in place of the executor's; the runner host, which carries them to the guest, can still withhold or alter what reaches its own sessions (ADR-538 §8).
@@ -1372,17 +1378,23 @@ The same section defines the pre-check answer and the git metadata answer for th
   `recipient` is `"boot"` for the guest, the device ID of the session's runner for a downward `gitstate`, and the device ID of the central executor for `up` and for the executor's own copy of a key.
   Part `i` (from 0) is `nonce(12) ‖ AES-256-GCM(K, nonce, part plaintext, AAD = P‖"transfer-part\0"‖canonical(header + {"part": i}))`, each part's plaintext at most 1 MiB.
   The receiver writes nothing before every part opened in order and the whole plaintext matches `bytes` and `sha256`.
+  The header never travels in clear: its `bytes`, `parts` and `sha256` travel only inside the seal that names the transfer, next to the key item of `K` - the result to the boot key (`archive`, `large`), the git metadata answer to the runner's `kem` (`large`), upwards the item of §4.15g (`transfer`); a descriptor that does not belong to its key item does not open it (`decrypt_failed`).
 - **Transport.**
   Small items pass the hub's transfer relay (03-api.md §4.16a); the chunked form travels over the archive channel between the session's runner and the central executor (03-api.md §4.16a, D-538-6 decided as option (a), ADR-538 §9), which carries the parts as they are.
 - **Not authenticated by the seal**, as §4.15b says for every item sealed to the boot key: what a result means is decided by the hub's registration of the operation, never by the fact that it opens; its origin is shown by the executor's signature above, which the runner checks.
 - **Vectors.**
-  The step that builds this format adds its vectors to `contracts/vectors/`: a boot key, a device key with a `boot_sig` and one over another operation, a sealed result and its body, a re-delivered result, a pre-check answer, a git metadata answer and a large one of two parts, an archive of two parts with its key items and a large result of two parts.
-  It adds an executor key with a signed value of each kind (`check`, `gitstate`, `result`, `key`) under `central-answer-sig` and a signed archive part under `archive-channel`.
+  `contracts/vectors/central-result.json` is the runner's section `agent_runner.crypto.handover.vectors`, written by `contracts/tools/make_handover_vectors.py`.
+  It holds a boot key, a device key with a `boot_sig` and one over another operation, a sealed result and its body, a re-delivered result, a pre-check answer, a git metadata answer and a large one of two parts, an archive of two parts with its key items and a large result of two parts.
+  It holds an executor key with a signed value of each kind (`check`, `gitstate`, `result`, `key`) under `central-answer-sig` and a signed archive part under `archive-channel`.
   Its negative vectors are a result under another operation's `info`, a changed byte, a missing and a reordered part, and a changed byte under each signature (`central-answer-sig` of each kind, `archive-channel`), each with its error (`signature_invalid`, the value counted as lost).
+  The large git metadata answer names its descriptor inside its seal, and a descriptor that does not belong to its key item is refused with `decrypt_failed`.
+  The parts of the vectors hold a few bytes each; the format bounds a part at 1 MiB and does not require it to be full.
 
-### 4.15g Item sealed by the guest to the central executor **(Target of ADR-538 §4b, step P4, not built; rule E-62)**
+### 4.15g Item sealed by the guest to the central executor **(ADR-538 §4b, step P4: the format built, carried by the hub's relay; runner and guest not yet; rule E-62)**
 
 Content a handed-over operation needs and the stored form leaves out, sealed to the one central executor the hub named for the operation (03-api.md §4.16a, `central-checks/route`): before P5 to its device `kem`; from P5 to the central platform key.
+The format is built in `agent_runner.central.handover` (`seal_item`, `check_item`, `open_item`, `envelope`, `open_envelope`).
+The hub's route `POST /v1/device/central-checks` takes such items and checks their form, key entry and size, and its transfer relay carries them to the executor (`agent_hub.central.transfers`, 03-api.md §4.16a); the session's runner and the guest do not use the format yet, and the guest's seal comes with the guest change `ADR-538-P4-transfer`.
 This narrows "sealed to the central executor" of ADR-538 §1 (one entry per valid executor) for the content of one operation, which is never stored at the hub; only the named executor keeps it, sealed to its device key, for the execution and at least 30 minutes after the operation ended (ADR-538 §4b point 2).
 The guest seals the parameters; the session's runner seals with the same form the git metadata it keeps itself.
 The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`, `workspace_listing`, `keeper_export`), never as such an item.
@@ -1394,17 +1406,40 @@ The workspace content goes up in the chunked form of §4.15f (`commit_snapshot`,
   `fields = {"kind", "operation_id", "sender", "session_id", "v": 1}`: `kind` `params` (the whole parameters, `sender` `guest`) or `gitstate` (the session's git metadata of ADR-538 §4b point 4, `sender` `runner`).
 - **Body.**
   Body JSON: `params` `{"params"}`; `gitstate` `{"base_sha", "merge_prep", "modes_kept", "workspace_digest"}`, each null when the runner holds none.
-  A `gitstate` item above 256 KiB (`merge_prep.changed` has no bound) goes up in the chunked form of §4.15f (kind `gitstate`, `direction` `up`, its key sealed to the named executor) over the archive channel; the request then carries only its key item.
+  A `gitstate` item above 256 KiB (`merge_prep.changed` has no bound) goes up in the chunked form of §4.15f (kind `gitstate`, `direction` `up`, its key sealed to the named executor) over the archive channel; the request then carries a `gitstate` item whose body is only `{"transfer"}`, the envelope below.
+  The descriptor of an upward transfer travels inside the item, never in clear: a `params` item whose operation sends a `commit_snapshot`, `workspace_listing` or `keeper_export`, and a large `gitstate` item, carry `transfer = {"bytes", "key", "kind", "parts", "sha256"}`, the transfer's descriptor with its kind next to `key`, the key item of its `K` sealed to the named executor (§4.15f).
 - **Sealing: the content once, the key to the recipient.**
   The sender draws a data key `K` of 32 random bytes for one item and never uses it for another.
-  `content = nonce(12) ‖ AES-256-GCM(K, nonce, body, AAD = P‖"central-item\0"‖canonical(fields))`, at most 256 KiB.
+  `content = nonce(12) ‖ AES-256-GCM(K, nonce, body, AAD = P‖"central-item\0"‖canonical(fields))`, at most 256 KiB measured on its encoded text (the rule of §4.15f).
   `keys = [{device, seq, sealed}]` with exactly one entry before P5, the named executor: the single-shot HPKE seal of §1 of `K` to its device `kem` of certification `seq`, `enc(32) ‖ ct`, empty AAD, `info = P‖"central-item-key\0"‖canonical(fields + {"executor": device})`.
   An item is `{fields, content, keys}`; the items of one request together stay within the hub's default body limit of 1 MiB (03-api.md §4.16a, ADR-1191 §5), and the hub refuses an item whose key entry names another device or certification than the route (`params_invalid`).
 - **At the executor.**
   It opens its key entry and takes an item only when `fields` name the operation the hub named it for and that operation's session, and refuses any other with `params_invalid`.
   It executes only parameters whose stored form (03-api.md §10) equals the `params` of the operation's `operation.params` event, else it fails the operation `params_invalid`: an item can carry content, never change what the hub registered.
 - **Vectors.**
-  The step that builds this format adds its vectors to `contracts/vectors/`: two executor keys, an item of each kind sealed to the first, and an item of another operation, a key entry under the second executor's `info` and a changed byte of the content and of a key, each with its error.
+  `contracts/vectors/central-item.json` (the runner's section `agent_runner.crypto.handover.vectors`): two executor keys, an item of each kind sealed to the first, and an item of another operation, a key entry under the second executor's `info` and a changed byte of the content and of a key, each with its error.
+  It also holds an item whose key entry names the second executor, which the first refuses with `params_invalid` as the hub refuses it.
+  It holds a `params` item with the envelope of a commit snapshot and a `gitstate` item with only the envelope of its large form, each with its two parts, and an envelope whose descriptor does not belong to its key item (`decrypt_failed`).
+
+### 4.15h A minted GitHub token handed to a central executor **(new, ADR-538 §6 and §7 item 5, step P4, rule E-62)**
+
+A runner device hands each row of `runner.github_minted` - the owner and the SHA-256 of a GitHub token it minted through the device flow, never the token - to the central executors, so that a disconnect still revokes the token at GitHub after the strip of step P6 (`agent_hub.crypto.central`, 03-api.md §4.16a).
+"Sealed to the central executor" means, before step P5, the device key of every certified central executor, one item each, as in §4.15c.
+
+- **Reference.**
+  `ref = hex(SHA-256(P‖"central-minted-ref\0"‖token_sha256))`, where `token_sha256` is the 64 lower-case hex digits of the row.
+  The hub names a hand-over by it and keeps one copy per sender, owner, reference, executor and certification, without learning the token's hash.
+- **Fields.**
+  `fields = {"owner","recipient","ref","sender","v":1}`: the owner, the central executor and the handing device (UUIDv7 each) and the reference.
+- **Sealed.**
+  `HPKE(recipient's X25519 device key, info = P‖"central-minted\0"‖canonical(fields), canonical({"token_sha256"}))`.
+  The executor takes it only when the opened hash yields `ref`; any other key or form is refused.
+- **Signature.**
+  `Ed25519_sender(P‖"central-minted\0"‖canonical(fields + {"sealed"}))`.
+  The hub checks it with the sender's public key; the executor checks it again with the sender's key from its own verified platform log and judges a decertified sender or a failing signature against the hub's platform-log head as in §4.15c.
+- **Recipients.**
+  As in §4.15c, for the central executors that take the function `revocation`.
+- From step P5 "sealed to the central executor" means the central platform key (the note of §4.15); this form then ends with the re-sealing that step describes.
 
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
@@ -2153,7 +2188,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: audit ("triggered by"), consumption per person, the visible queue
 - Data: Session reads (ADR-089 §4): which session read which workgroup, task or level, when, with which result, on the instruction of which person (`read.session.<tool>` audit with `read_wg_id`, `triggered_by`; IDs only); the subagent limits of the hub (operator settings, ADR-088)
   - Purpose: audit of reads ([§8 point 6](../KONZEPT.md#k-8-b6)), check H4
-- Data: Device request kind `github.pull_status` (KOR-48, ADR-084 §2): which user asked which device for a fresh read of pull-request states, when; the body (organization, workgroup, task, repositories, numbers) and the answer are HPKE end to end
+- Data: Device request kind `github.pull_status` (KOR-48, ADR-084 §2): which user asked which device for a fresh read of pull-request states, when; the body (organization, workgroup, task, repositories, numbers) and the answer are HPKE end to end; the hub takes no new request of this kind since ADR-1316 (the hub keeps the state of pull requests itself), the rows created before stay
   - Purpose: routing of device requests
 - Data: The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the columns of `hub.telegram_bot_use` beside its row ID `id`, `credential_id` and `owner_id`:
   `bot_id` (the bot's numeric ID, the token's public prefix), `state` (`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`), `state_at` (when the state was last set), the counters `refused` and `blocked`, `device_id` (the reporting device), `removed_at` (when the record was deleted or replaced by another bot:

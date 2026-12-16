@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-central-transfers-take.request.json",
+  "title": "POST /v1/device/central-transfers/take request",
+  "description": "The receiver took the value it read with peek, once it stored it or handed it on (03-api.md section 4.16a); the relay drops it, and a repetition changes nothing.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "kind": {
+      "enum": [
+        "params",
+        "check",
+        "gitstate",
+        "result"
+      ]
+    }
+  },
+  "required": [
+    "operation_id",
+    "kind"
+  ],
+  "additionalProperties": false
+}

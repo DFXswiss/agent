@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -370,6 +371,140 @@ def test_the_whole_suite_gets_the_fewest_shards_its_measured_seconds_allow() -> 
     # one file of 489.5 would need about 634 s of the 540, so `tool/hostchrome/` holds three files instead
     for name in SCRIPT.oversized(files, seconds):
         assert 144 + 1.0 * seconds[name] <= 0.95 * 540, f"{name} holds {seconds[name]:g} worker-seconds: split it"
+
+
+def test_the_timing_parts_deal_their_files_by_measured_seconds(tmp_path: Path) -> None:
+    """Only the files with a test marked `timing` (a decorator or a module mark), dealt out by the timing table in the
+    fewest parts that keep each within `TIMING_SECONDS`; a selection without such a file has no part."""
+    tests = tmp_path / "tests/platform"
+    (tests / "hub").mkdir(parents=True)
+    files = {
+        "hub/test_slow.py": "@pytest.mark.timing\ndef test_a(): ...\n",
+        "hub/test_module.py": "pytestmark = [pytest.mark.timing]\n",
+        "test_half.py": "@pytest.mark.timing\ndef test_b(): ...\n",
+        "test_plain.py": "def test_c(): ...\n",
+    }
+    for name, text in files.items():
+        (tests / name).write_text(text)
+    assert SCRIPT.timing_files(tmp_path, ["tests/platform"]) == [
+        "hub/test_module.py",
+        "hub/test_slow.py",
+        "test_half.py",
+    ]
+    limit = SCRIPT.TIMING_SECONDS
+    measured = {"hub/test_slow.py": limit, "hub/test_module.py": limit / 2, "test_half.py": limit / 2}
+    (tests / SCRIPT.TIMING_TABLE).write_text(json.dumps({"files": measured}))
+    assert SCRIPT.timing_parts(tmp_path, ["tests/platform"]) == [
+        ["tests/platform/hub/test_slow.py"],
+        ["tests/platform/hub/test_module.py", "tests/platform/test_half.py"],
+    ]
+    assert SCRIPT.timing_parts(tmp_path, ["tests/platform/test_plain.py"]) == []
+
+
+def test_the_timing_parts_of_this_repository_keep_their_budget() -> None:
+    """Every file of this repository with a test marked `timing` runs in exactly one part, each part within
+    `TIMING_SECONDS` of the committed timing table (a file above it alone), and the table names no other file."""
+    root = SCRIPT.REPO_ROOT
+    files = SCRIPT.timing_files(root, [SCRIPT.TESTS])
+    parts = SCRIPT.timing_parts(root, [SCRIPT.TESTS])
+    assert sorted(path for part in parts for path in part) == [f"{SCRIPT.TESTS}/{name}" for name in files]
+    seconds = SCRIPT.SHARD_PLUGIN.load_seconds(root / SCRIPT.TESTS / SCRIPT.TIMING_TABLE)
+    assert set(seconds) <= set(files)
+    for part in parts:
+        names = [path.removeprefix(f"{SCRIPT.TESTS}/") for path in part]
+        load = sum(seconds.get(name, SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS) for name in names)
+        assert load <= SCRIPT.TIMING_SECONDS or len(names) == 1, (part, load)
+
+
+GUARDED_TREE_CONFTEST = f"""
+import sys
+sys.path.insert(0, {str(REPO_ROOT)!r})
+from tests.platform import timing_guard
+
+
+def pytest_collection_modifyitems(config, items):
+    timing_guard.check(config, items)
+"""
+"""The conftest of a throwaway `tests/platform` tree: the guard of the platform suites, as `tests/platform/conftest.py`
+calls it, over the tree's own collection."""
+
+MISSED_FORMS = {
+    "test_from_import.py": "from pytest import mark\n\n\n@mark.timing\ndef test_a():\n    pass\n",
+    "test_param.py": (
+        "import pytest\n\n\n"
+        "@pytest.mark.parametrize('n', [pytest.param(1, marks=pytest.mark.timing)])\ndef test_b(n):\n    pass\n"
+    ),
+    "test_alias.py": "import pytest\n\nslow = pytest.mark.timing\n\n\n@slow\ndef test_c():\n    pass\n",
+    "test_added.py": "def test_d():\n    pass\n",
+    "timed_test.py": "import pytest\n\n\n@pytest.mark.timing\ndef test_e():\n    pass\n",
+}
+"""Tests marked `timing` that the plan of the job `timing` misses: in forms the text of the mark (`TIMING_MARK`) misses
+- `test_added.py` gets its mark from the tree's conftest (`add_marker`) - and, with a mark the text finds, in a file
+`timed_test.py`, which pytest collects (`*_test.py`, a default of `python_files`) but the plan's search for test files
+(`test_*.py`) does not."""
+
+
+FOUND_FORM = "import pytest\n\n\n@pytest.mark.timing\ndef test_a():\n    pass\n"
+"""A test marked `timing` as the text of the mark finds it."""
+
+
+COLLECT = [sys.executable, "-m", "pytest", "-c", "tests/platform/pytest.ini", "--collect-only", "-q"]
+
+
+def _collect(tree: Path) -> subprocess.CompletedProcess[str]:
+    """Collect the throwaway tree as CI collects the platform suites (`-c tests/platform/pytest.ini`)."""
+    return subprocess.run(
+        [*COLLECT, "-p", "no:cacheprovider"],
+        cwd=tree,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _guarded_tree(root: Path, files: dict[str, str], conftest: str = "") -> Path:
+    tests = root / "tests/platform"
+    tests.mkdir(parents=True)
+    (tests / "pytest.ini").write_text("[pytest]\nmarkers =\n    timing: a wall-clock bound\n")
+    (tests / "conftest.py").write_text(GUARDED_TREE_CONFTEST + conftest)
+    for name, text in files.items():
+        (tests / name).write_text(text)
+    return root
+
+
+def test_a_timing_test_whose_mark_the_plan_misses_stops_the_collection(tmp_path: Path) -> None:
+    """A test marked `timing` in a form `timing_files` does not find would run in no job: the shards leave out every
+    test marked `timing`, the job `timing` collects only the files of the plan. The guard of the platform suites
+    (`tests/platform/timing_guard.py`) compares pytest's own marker with the plan and stops the collection naming each
+    such test; a mark the plan finds collects as before."""
+    found = _collect(_guarded_tree(tmp_path / "found", {"test_found.py": FOUND_FORM}))
+    assert found.returncode == 0, found.stdout + found.stderr
+    added = (
+        "\n\ndef pytest_itemcollected(item):\n"
+        "    if item.path.name == 'test_added.py':\n"
+        "        import pytest\n"
+        "        item.add_marker(pytest.mark.timing)\n"
+    )
+    missed = _collect(_guarded_tree(tmp_path / "missed", MISSED_FORMS, added))
+    assert missed.returncode == pytest.ExitCode.USAGE_ERROR, missed.stdout + missed.stderr
+    lost = (
+        "test_from_import.py::test_a",
+        "test_param.py::test_b[1]",
+        "test_alias.py::test_c",
+        "test_added.py::test_d",
+        "timed_test.py::test_e",
+    )
+    for test in lost:
+        assert test in missed.stderr, missed.stderr
+
+
+def test_every_timing_part_stays_below_six_minutes() -> None:
+    """A part of `TIMING_SECONDS` with the longest setup seen stays below `TIMING_PART_MINUTES` (6 of the job's 9), and
+    no file of the committed timing table alone holds more, so no part of this repository needs more."""
+    assert SCRIPT.TIMING_SECONDS + SCRIPT.TIMING_SETUP_SECONDS < SCRIPT.TIMING_PART_MINUTES * 60
+    root = SCRIPT.REPO_ROOT
+    seconds = SCRIPT.SHARD_PLUGIN.load_seconds(root / SCRIPT.TESTS / SCRIPT.TIMING_TABLE)
+    assert SCRIPT.oversized(SCRIPT.timing_files(root, [SCRIPT.TESTS]), seconds, SCRIPT.TIMING_SECONDS) == []
 
 
 def test_a_test_that_reads_a_changed_file_by_its_path_is_selected(tmp_path: Path) -> None:

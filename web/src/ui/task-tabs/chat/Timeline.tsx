@@ -13,8 +13,11 @@
 // file change, runs of tool calls folded into one `tool-group` row and a `turn` row
 // after each finished turn (`core/chat/claude.ts`), one blank line between the items as Claude Code leaves it, a
 // subagent's items indented by two columns per level without a frame, an unverifiable item as a dim line.
+//
+// The placeholder of an event the hub's cleanup removed (kind `event.removed`, the owner's decision of 2026-12-15) is a
+// neutral row like an unverifiable one: „Eintrag entfernt (Aufräumen 2026-12)“, never content.
 import '../../../core/i18n/lazy/chat-list';
-import type { TimelineItem } from '../../../core/chat/timeline';
+import { REMOVED_KIND, type TimelineItem } from '../../../core/chat/timeline';
 import { deliveredOrder, editedFiles, groupTools, turns, withoutFileCalls } from '../../../core/chat/claude';
 import { groupFiles, sameItem } from '../../../core/chat/files';
 import type { ListPaging } from '../../../core/lists/window';
@@ -53,6 +56,14 @@ function Row({ item }: { readonly item: TimelineItem }) {
         <EventTime at={item.at} /> {t('task.chat.unverifiable', { code: item.code! })}
       </>
     );
+  if (item.kind === REMOVED_KIND)
+    return look === 'claude' ? (
+      <ClaudeLine dim>{t('task.chat.removed')}</ClaudeLine>
+    ) : (
+      <>
+        <EventTime at={item.at} /> {t('task.chat.removed')}
+      </>
+    );
   const renderer = renderers(look).get(item.kind)!;
   const subagent = item.subagent;
   return (
@@ -77,6 +88,8 @@ function attributes(item: TimelineItem): RowAttributes {
       'data-kind': 'unverifiable',
       'data-code': item.code!,
     };
+  if (item.kind === REMOVED_KIND)
+    return { className: UNVERIFIABLE, 'data-testid': 'chat.item', 'data-kind': REMOVED_KIND, 'data-seq': item.seq };
   return {
     className: item.subagent === null ? '' : SUBAGENT,
     'data-testid': 'chat.item',
@@ -126,7 +139,9 @@ export function Timeline({
   const claude = look === 'claude';
   const rows = useMemo(() => {
     const known = renderers(look);
-    const rendered = items.filter((item) => item.kind === 'unverifiable' || known.has(item.kind));
+    const rendered = items.filter(
+      (item) => item.kind === 'unverifiable' || item.kind === REMOVED_KIND || known.has(item.kind),
+    );
     if (!claude) return groupFiles(rendered);
     // Claude Code shows a queued prompt after the turn it waited for and draws an edit once, as its file change; its
     // normal view folds runs of tool calls into one line and ends a finished turn with a line; an edit's file change

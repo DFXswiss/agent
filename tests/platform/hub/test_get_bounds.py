@@ -85,6 +85,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls/auto-fix": "capped:50",
     # ADR-1088 section 13: the open orders of the device's sessions, the query's LIMIT 100 (`autofix.delivery`)
     "/v1/device/fix-orders": "capped:100",
+    # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
+    "/v1/device/notices": "capped:100",
     # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
     "/v1/device/core-repos": "structural: the listed core repositories of docs/a38.md (a closed list)",
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
@@ -193,6 +195,7 @@ BOUNDS: dict[str, str] = {
     "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
+    "/v1/me/approval-passkeys": "capped:20",  # agent_hub.auth.approval_passkeys.PER_USER (ADR-849 section 5)
     "/v1/push/key": ONE,
     "/v1/me/orchestrator": ONE,  # the user's one hosted orchestrator (ADR-763)
     "/v1/me/telegram": "structural: the status of the user's one Telegram bot (metadata of one record)",
@@ -288,6 +291,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",
+    "/v1/scopes/{scope_id}/removed-events": "paged",  # `before` and `limit` (owner decision of 2026-12-15)
     "/v1/sessions/{session}": "capped:1000",
     "/v1/sessions/{session}/orchestrator": "structural: one session's availability and newest pairing",
     "/v1/stream": "structural: the live channel, bounded per connection (4 096 frames / 8 MiB, then resync)",

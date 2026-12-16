@@ -711,6 +711,26 @@
     },
     {
       "method": "GET",
+      "path": "/v1/scopes/{scope_id}/removed-events",
+      "name": "scope-removed-events-get",
+      "section": "4.4",
+      "auth": "browser",
+      "rights": [
+        "org:member",
+        "wg:read"
+      ],
+      "path_params": {
+        "scope_id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/scope-removed-events-get.request.json",
+      "response": "api/scope-removed-events-get.response.json",
+      "read_resource": "scope.removed_events",
+      "streaming": false,
+      "owner": "CTR-01"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}",
       "name": "workgroup-get",
       "section": "4.5",
@@ -2292,6 +2312,42 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1088"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/notices",
+      "name": "device-notices",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:any"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-notices.request.json",
+      "response": "api/device-notices.response.json",
+      "read_resource": "device.notices",
+      "streaming": false,
+      "owner": "ADR-1316"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/notices/{id}",
+      "name": "device-notice-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:any"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-notice-post.request.json",
+      "response": "api/device-notice-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1316"
     },
     {
       "method": "POST",
@@ -5411,25 +5467,6 @@
       "owner": "ADR-940"
     },
     {
-      "method": "PUT",
-      "path": "/v1/device/monitor/notices/{notice}",
-      "name": "device-monitor-notice-put",
-      "section": "6.1",
-      "auth": "device",
-      "rights": [
-        "device:any"
-      ],
-      "path_params": {
-        "notice": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/device-monitor-notice-put.request.json",
-      "response": "api/device-monitor-notice-put.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-940"
-    },
-    {
       "method": "GET",
       "path": "/v1/support/releases",
       "name": "support-releases",
@@ -5689,6 +5726,142 @@
       "owner": "ADR-538"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/minted-handovers",
+      "name": "device-minted-handovers-post",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-minted-handovers-post.request.json",
+      "response": "api/device-minted-handovers-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/minted-handovers/confirm",
+      "name": "device-minted-handovers-confirm",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-minted-handovers-confirm.request.json",
+      "response": "api/device-minted-handovers-confirm.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-checks/route",
+      "name": "device-central-checks-route",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-checks-route.request.json",
+      "response": "api/device-central-checks-route.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-checks",
+      "name": "device-central-checks-post",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-checks-post.request.json",
+      "response": "api/device-central-checks-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-transfers/answer",
+      "name": "device-central-transfers-answer",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-transfers-answer.request.json",
+      "response": "api/device-central-transfers-answer.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-transfers/peek",
+      "name": "device-central-transfers-peek",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-transfers-peek.request.json",
+      "response": "api/device-central-transfers-peek.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-transfers/take",
+      "name": "device-central-transfers-take",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-transfers-take.request.json",
+      "response": "api/device-central-transfers-take.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-transfers/redeliver",
+      "name": "device-central-transfers-redeliver",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-transfers-redeliver.request.json",
+      "response": "api/device-central-transfers-redeliver.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
       "method": "GET",
       "path": "/v1/vnc/{request}",
       "name": "vnc-client",
@@ -5834,6 +6007,76 @@
       "read_resource": null,
       "streaming": false,
       "owner": "PWA-PUSH"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/approval-passkeys",
+      "name": "approval-passkeys-list",
+      "section": "4.1b",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/approval-passkeys-list.request.json",
+      "response": "api/approval-passkeys-list.response.json",
+      "read_resource": "me.approval_passkeys",
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/approval-passkeys/register/begin",
+      "name": "approval-passkeys-register-begin",
+      "section": "4.1b",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/approval-passkeys-register-begin.request.json",
+      "response": "api/approval-passkeys-register-begin.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/approval-passkeys/register/finish",
+      "name": "approval-passkeys-register-finish",
+      "section": "4.1b",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/approval-passkeys-register-finish.request.json",
+      "response": "api/approval-passkeys-register-finish.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/me/approval-passkeys/{credential_id}",
+      "name": "approval-passkeys-retire",
+      "section": "4.1b",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "credential_id": "credential_id"
+      },
+      "request_kind": "query",
+      "request": "api/approval-passkeys-retire.request.json",
+      "response": "api/approval-passkeys-retire.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
     },
     {
       "method": "GET",

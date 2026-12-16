@@ -241,6 +241,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "user_settings": (Kept(_user(), ("user_id",)),),
         "identity_bundle": (Kept(_user(), ("user_id", "slot"), excluded=("ct",)),),
         "passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "transports", "prf_seen", "removed_at")),),
+        # an approval passkey of deploy approvals (ADR-849 section 5): retired; deleted only with an unaccepted
+        # registration that is released (auth/jobs.py), and the trigger keeps that row
+        "approval_passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "retired_at")),),
         "browser_session": (Kept(_user(), ("key_id",)),),
         # a ceremony: its user, the user or session of the pairing it confirms, the org of its invitation
         "ceremony": (
@@ -497,10 +500,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # `core_pull_change` and `core_pull_task` are append-only
         "core_repo": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
-        # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed)
-        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq", "claimed")),),
+        # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
+        # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
+        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at")),),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
+        # nothing but its times keeps nothing
+        "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -611,7 +618,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the newest picture of a check for humans, relayed only: the hub stores no pictures (owner's decision of"
             " 2026-12-12, ADR-100 amendment)",
         ),
-        "event_pruned": ("E-46", "the counts of the removed terminal and browser events; only grows"),
+        "event_pruned": (
+            "E-46",
+            "the counts of the removed terminal and browser events and of the stored event contents of before"
+            " 2026-12-14 (class event-contents-2026-12, owner's decision of 2026-12-15); only grows",
+        ),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
@@ -860,6 +871,22 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
             " once, nothing else; both steps are audited (renewal_handover.put, renewal_handover.confirm;"
             " 20261211140635_renewal_handover, central/renewals.py)",
+        ),
+        "minted_handover": (
+            "kept",
+            "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
+            " once, nothing else; both steps are audited (minted_handover.put, minted_handover.confirm;"
+            " 20261215193222_minted_handover, central/minted.py)",
+        ),
+        "central_route": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new route of an operation adds a row"
+            " (20261216020141_central_transfer, central/transfers.py)",
+        ),
+        "central_transfer": (
+            "kept",
+            "never deleted or changed: the writer may only insert, every value that came, value taken and re-delivery"
+            " asked adds a row (20261216020141_central_transfer, central/transfers.py)",
         ),
         "job_memory": (
             "kept",

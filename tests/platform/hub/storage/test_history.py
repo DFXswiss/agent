@@ -810,6 +810,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # TASK-GLANCE: a re-check that changes only its time and the branch head it saw
         # (20261214173809_core_pull_stages)
         "core_pull_stage",
+        # ADR-1316 P5: a build of the facts of auto-merge that changes nothing but its times
+        # (20261215213012_core_pull_facts)
+        "core_pull_facts",
     }
 
 

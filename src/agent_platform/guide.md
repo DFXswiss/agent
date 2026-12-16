@@ -487,6 +487,14 @@ A task is created even
 when the workgroup has no execution device yet: it waits with `no_device` until one is assigned (`device assign --wg
 <wg_id>`).
 
+Where the hub's cleanup removed an event of before 2026-12-14 (the owner's decision of 2026-12-15), `task show` and `task follow` print a placeholder in `events` in its place: `kind` `event.removed`, `line` "Entry removed (cleanup 2026-12)", the removed event's `removed_kind`, `ts` and `session`, and no content.
+Report it as a removed entry, never as an empty or a lost answer:
+
+```sh
+agent-platform task show --task <task_id>    # an event.removed item with its line stands where the removed event stood
+agent-platform task follow --task <task_id> --after 0 --wait 0   # the placeholders after the position; next_after passes them
+```
+
 **The task's model** (ADR-641): a task runs on the model chosen for it (by your user, or the model its workgroup's
 default agent combination names); without one, while task handling is on, it
 prefers the organization's role model of its handling (a preference, see "How a task is handled") where the task's
@@ -1191,7 +1199,7 @@ first.
 **Pull requests** (the pull requests your user's tasks created, and those linked to a task by their address):
 
 ```sh
-agent-platform pr list --wg <wg_id>                    # the open ones with the kept state, at once; or --task, --org; --all, --fresh (slow: asks a device)
+agent-platform pr list --wg <wg_id>                    # the open ones with the hub's state, at once; or --task, --org; --all
 agent-platform pr list --wg <wg_id> --by-person        # the open ones older than 24 h per responsible person, as the platform counts them; or --org
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
@@ -1236,8 +1244,12 @@ conflict, the merge criteria).
 Since the owner decision of 2026-12-14 it is on by default: the hub merges every finished pull request into `develop`
 by itself (Review 1 and Review 2 without defects on the head, the checks green, no conflict, a valid pull request
 text), with the method the base allows, and tells the task's session when it merged and why a finished one cannot be
-merged; a person keeps one pull request out with `pr auto-merge ... off` (`inherit` and `on` take it back; the
-working mode `auto_merge`, `task create --auto-merge`, adds nothing more).
+merged; a person keeps one pull request out with `pr auto-merge ... off`.
+Since the owner's rule of 2026-12-15 (ADR-1276) it merges only a head in a class that changes nothing in production -
+today tests only -, whatever the pull request's setting or the task's working mode `auto_merge` (`task create
+--auto-merge`) say; the hub reads the class itself (ADR-1316 P5), and for a head in no class `pr show` prints
+`Auto-merge: waiting - not_eligible: <class_reason>` (`no_class`, `not_asked`, `unread`), a person merges such a pull
+request, and the session is not told of it.
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
@@ -1271,21 +1283,14 @@ Its `basis`
 says what `since` is: `conflict` (since the conflict became untold - its first report; a newer conflict key after the
 base moved keeps that time unless a session was told of the one before), `read` (the last read) or `linked` (the link
 was never read).
-While `current` is true, `merge_state` comes from it (`state_source: platform`, no device read) - except that
-`pr show` reads a kept `conflict` through a device all the same (`state_source: device`), because `fixable` and
-`pr fix-conflicts` need the pull request itself;
-otherwise, and always with `--fresh`, the state (`pull`) comes
-fresh from an execution device that reads GitHub with your user's connection - the one the platform prefers: the
-task's device, else one of the workgroup, online first (`state_source: device`).
-A link the platform
-already knows as merged or closed is never read, also with `--fresh`: its `outcome` (with `outcome_at`,
-GitHub's time of it) is then the `merge_state`, and `pr fix-conflicts` refuses it with that `reason`.
-Only a read through a device gives `pull` with its details, among them `migrations` (the migration numbers to take,
-ADR-386): use `--fresh` to see them for a pull request whose kept state is current.
-`merge_state` is
-`conflict`, `clean`, `checking` (GitHub is still computing it: ask again in a few seconds), `closed` or `merged`;
-`status_error` names a failed read of that link's batch of 50 (`github_not_connected`: connect GitHub first,
-`no_device`, `timeout`).
+`watch` and `untold` are shown as the hub serves them; they decide no state.
+The state of a pull request (`merge_state`, `pull`) comes from the hub alone, never from a device (ADR-1316): the row the hub keeps of every pull request of its organization's core repositories (ADR-1137), read from GitHub by the hub's own reader.
+Every answer says `state_source: hub`, carries the hub's reader as `hub` (`reader` `ok`, `throttled` with `reset_at`, or `not_configured`; the repository's `read_error`) and one `state_line` that names it, for example `state_source: hub, reader: throttled until 2026-12-15T11:00:00.000Z, read at ...`.
+`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` (the hub keeps the repository, but no row of that number yet), `not_kept` (the hub does not keep the repository yet).
+The hub reads only the core repositories until decision D-2 of ADR-1316 (every repository its Apps are installed on) is built, and no device reads a repository instead.
+`--fresh` reads nothing more: the hub reads every webhook at once and reconciles every repository every 60 seconds, so the answer is its current row with `pull.read_at` and the note `fresh`.
+A link the platform already knows as merged or closed is not read: its `outcome` (with `outcome_at`, GitHub's time of it) is then the `merge_state`, and `pr fix-conflicts` refuses it with that `reason`.
+`merge_state` is `conflict`, `clean`, `checking` (the hub holds no merge state of GitHub yet: ask again in a few seconds), `closed` or `merged`; `state_current` is false while GitHub computes it again for a new head or base.
 `pr link` never moves a pull request that is linked already: it reports the task it belongs
 to (`created: false`).
 `pr list --by-person` answers, per workgroup, `stale` (the open pull requests older than 24 hours) and `people`: each
@@ -1317,9 +1322,10 @@ the pull request's branch with a merge commit, resolves the conflicts and pushes
 or force-pushes the pull request, and asks your user (`human.question`) when a resolution needs their decision.
 Follow
 it with `task follow`.
-The command refuses a pull request without a conflict (`pr_no_conflict` with the `reason`:
-`checking`, `clean`, `closed`, `merged`, `fork` for a branch in another repository) unless `--anyway`; a pull request
-linked to no task needs `--task`, one linked to several tasks as well.
+The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:
+`checking`, `clean`, `closed`, `merged`) and one the hub holds no row of (`pr_state_unavailable` with the
+`status_error` as `reason` and the `state_line`) unless `--anyway`; a pull request linked to no task needs `--task`,
+one linked to several tasks as well.
 The instruction is version 2 (`instruction_version: 2`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews the repository requires for the merge commit and then goes back to its work.
 
 **Auto-fix of conflicts** (ADR-1088, while the hub has `auto_fix_conflicts` on): the hub keeps the current state of every pull request of the core repositories and reads GitHub itself.

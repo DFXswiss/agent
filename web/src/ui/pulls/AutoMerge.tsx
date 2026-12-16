@@ -3,12 +3,13 @@
 //
 // - the line "Auto-merge: <state> – <reason>" exactly as the hub decided it (`autoMerge` of the link: the state, or
 //   the setting while there is none, and the reason of the closed list in the user's language; the refused attempts
-//   of the head; for a reason without facts of the head what the hub knows about it, ADR-1316 P5). It is shown once
-//   the link is set (`on`/`off`), in effect or has a state; a link with the default
-//   setting (`inherit`) that the hub has not in effect and gives no state shows nothing. The browser computes no state
-//   (KONZEPT E-58).
+//   of the head; for a reason without facts of the head what the hub knows about it, ADR-1316 P5; for `not_eligible`
+//   why the head is in no class, ADR-1276: auto-merge is only for tests, a feature behind a switch that is off in
+//   production, or a bug fix). It is shown once the link is set (`on`/`off`), in effect or has a state; a link with
+//   the default setting (`inherit`) that the hub has not in effect and gives no state shows nothing. The browser
+//   computes no state (KONZEPT E-58).
 // - for a person with write access to the workgroup, "Auto-merge settings" (closed until asked for, ADR-796 C6): on,
-//   off or by default (the hub merges it once finished), the optional extra conditions (GitHub approvals, named
+//   off or by default (the hub merges it once finished, if it is tests only), the optional extra conditions (GitHub approvals, named
 //   checks, a quiet time after the last push; decision D1) and the sentence that the platform never merges into staging or main nor a protected path.
 //   Saving sends `PUT .../auto-merge` (`core/pulls/autoMerge.ts`) and shows the hub's answer.
 import { useId, useState } from 'react';
@@ -52,10 +53,16 @@ export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) 
     autoMerge.state === null
       ? t(`pulls.auto-merge.setting.${autoMerge.setting}`)
       : t(`pulls.auto-merge.state.${autoMerge.state}`);
+  const reason =
+    autoMerge.classReason === null
+      ? t(`pulls.auto-merge.reason.${autoMerge.reason}`)
+      : t('pulls.auto-merge.reason.not_eligible.why', {
+          why: t(`pulls.auto-merge.class-reason.${autoMerge.classReason}`),
+        });
   const label =
     autoMerge.reason === null
       ? t('pulls.auto-merge.line', { state })
-      : t('pulls.auto-merge.line.reason', { state, reason: t(`pulls.auto-merge.reason.${autoMerge.reason}`) });
+      : t('pulls.auto-merge.line.reason', { state, reason });
   return (
     <div
       className="flex flex-wrap items-center gap-x-3 text-sm"
@@ -63,6 +70,7 @@ export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) 
       data-setting={autoMerge.setting}
       data-effective={String(autoMerge.effective)}
       data-reason={autoMerge.reason ?? ''}
+      data-class-reason={autoMerge.classReason ?? ''}
     >
       <StateLabel
         label={label}

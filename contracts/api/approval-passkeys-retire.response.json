@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/approval-passkeys-retire.response.json",
+  "title": "DELETE /v1/me/approval-passkeys/{credential_id} response",
+  "description": "Body of a successful response to DELETE /v1/me/approval-passkeys/{credential_id} (03-api.md section 4.1b): the approval passkey is retired (retired_at), never deleted.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

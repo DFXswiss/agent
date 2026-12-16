@@ -18,7 +18,8 @@
           "head_key": null,
           "detail": {
             "reconcile_seconds": 60
-          }
+          },
+          "head_sha": null
         }
       }
     }

@@ -1,9 +1,0 @@
-{
-  "ceiling": 2,
-  "requests": {
-    "github.pull_status": "P2"
-  },
-  "github": {
-    "agent_runner.github.pull_status": "P2"
-  }
-}

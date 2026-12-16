@@ -33,7 +33,10 @@ deleted (E-66; the writer may only insert); a device that is no longer valid kee
   issues and serves, and stores the grants (`agent_hub.central.relay`);
 - `secrets` (`central.secrets`, ADR-538 sections 2 and 5): the operator's secrets sealed to the central executors
   (`agent_hub.central.secrets`) - the platform key, the management key of the DFX key issuer and the operator's pool;
-  a runner device of the platform stops issuing DFX keys and measuring the platform key's spend while it is named.
+  a runner device of the platform stops issuing DFX keys and measuring the platform key's spend while it is named;
+- `revocation` (`central.revocation`, step P4, ADR-538 section 7 item 5): the runner devices of the platform hand the
+  GitHub tokens they minted (their hashes) to such executors, which revoke them at GitHub on a disconnect
+  (`agent_hub.central.minted`).
 
 The flag of the desired state (`agent_hub.central.device_state`) names the functions that run centrally now. Devices of
 an organization are the recorded exception of ADR-538 section 6 until open decision D-538-1: for them no function is
@@ -75,7 +78,7 @@ from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
 REQUESTS, OPERATIONS, PULL_OUTCOMES, MEASUREMENT = "requests", "operations", "pull_outcomes", "measurement"
-RELAY, SECRETS = "relay", "secrets"
+RELAY, SECRETS, REVOCATION = "relay", "secrets", "revocation"
 PLATFORM_KEYS = ("platform_management_key", "platform_model_key")
 """The kinds of central secret (`agent_hub.central.secretformat`) an executor must hold before the hub names `secrets`:
 the management key of the DFX key issuer and the platform key whose spend is measured."""
@@ -86,6 +89,7 @@ FEATURES = {
     MEASUREMENT: "central.measurement",
     RELAY: "central.relay",
     SECRETS: "central.secrets",
+    REVOCATION: "central.revocation",
 }
 """The functions a central executor takes and the feature its runner announces for each (module docstring)."""
 HANDOVER = "central.handover"
@@ -322,11 +326,32 @@ def route_operation(
         return None
     if not _announced(connection, [device], HANDOVER):
         return None
+    found = candidates(
+        connection, device=device, wg_id=wg_id, root_key=root_key, now=now, online_seconds=online_seconds
+    )
+    return found[0] if found else None
+
+
+def candidates(
+    connection: Connection, *, device: UUID, wg_id: UUID, root_key: bytes, now: datetime, online_seconds: int
+) -> list[UUID]:
+    """The central executors that may take an operation of a session of `wg_id` on `device`, by ID (module docstring,
+    "Routing of an operation"): online valid central executors that announced `central.operations`, other than
+    `device`, that serve the workgroup and meet the minimum runner version. The routing of a registration takes the
+    first (`route_operation`), and so does the route of a pre-check (`agent_hub.central.transfers.route`), which also
+    keeps a route it named while its executor is still among them."""
     serving_now = [found for found in serving(connection, root_key, OPERATIONS) if found != device]
-    candidates = online(connection, serving_now, now=now, online_seconds=online_seconds)
-    if not candidates:
-        return None
-    row = connection.execute(
+    present = online(connection, serving_now, now=now, online_seconds=online_seconds)
+    if not present:
+        return []
+    rows = connection.execute(candidates_sql(), (wg_id, [str(found) for found in present])).fetchall()
+    return [cast(UUID, row[0]) for row in rows]
+
+
+def candidates_sql() -> str:
+    """The statement of `candidates`: the executors among the present ones that serve the workgroup (by ID), with the
+    minimum runner version of now (`runner_version.meets_sql`)."""
+    return (
         "SELECT d.id FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -335,7 +360,5 @@ def route_operation(
         f" AND {runner_version.meets_sql('d')}"
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
         f" AND {self_joined('w.org_id', 'd.id')})"
-        " ORDER BY d.id LIMIT 1",
-        (wg_id, [str(found) for found in candidates]),
-    ).fetchone()
-    return None if row is None else cast(UUID, row[0])
+        " ORDER BY d.id"
+    )

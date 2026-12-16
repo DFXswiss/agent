@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-central-checks-route.request.json",
+  "title": "POST /v1/device/central-checks/route request",
+  "description": "The device of a session asks the hub which central executor takes an operation's pre-check (03-api.md section 4.16a, ADR-538 section 4b point 2, rule E-76): the operation, its session and its type.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "type": {
+      "$ref": "../common.json#/$defs/operation_type"
+    }
+  },
+  "required": [
+    "operation_id",
+    "session_id",
+    "type"
+  ],
+  "additionalProperties": false
+}

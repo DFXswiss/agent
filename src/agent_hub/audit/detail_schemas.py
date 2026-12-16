@@ -103,12 +103,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["passkey_id"],
     },
     "auth.passkey_add": {
-        "properties": {"passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}]},
+        "properties": {
+            "passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}],
+            "purpose": [{"type": "string", "enum": ["approval"]}],
+        },
         "required": ["passkey_id"],
     },
     "auth.passkey_bundle": {"properties": {}, "required": []},
     "auth.passkey_remove": {
-        "properties": {"passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}]},
+        "properties": {
+            "passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}],
+            "purpose": [{"type": "string", "enum": ["approval"]}],
+        },
         "required": ["passkey_id"],
     },
     "auth.recovery": {
@@ -573,7 +579,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claude.login",
                         "credential.check",
                         "mailbox.check",
-                        "github.pull_status",
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
@@ -582,6 +587,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.pull_status",
                     ],
                 }
             ],
@@ -599,7 +605,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claude.login",
                         "credential.check",
                         "mailbox.check",
-                        "github.pull_status",
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
@@ -608,6 +613,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.pull_status",
                     ],
                 }
             ],
@@ -625,7 +631,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claude.login",
                         "credential.check",
                         "mailbox.check",
-                        "github.pull_status",
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
@@ -634,6 +639,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.pull_status",
                     ],
                 }
             ],
@@ -651,7 +657,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claude.login",
                         "credential.check",
                         "mailbox.check",
-                        "github.pull_status",
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
@@ -660,6 +665,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.pull_status",
                     ],
                 }
             ],
@@ -677,7 +683,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claude.login",
                         "credential.check",
                         "mailbox.check",
-                        "github.pull_status",
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
@@ -686,6 +691,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model.check",
                         "model.login",
                         "program.login",
+                        "github.pull_status",
                     ],
                 }
             ],
@@ -1456,6 +1462,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["link", "task_id", "session_id"],
+    },
+    "minted_handover.confirm": {
+        "properties": {
+            "owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "sender": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "outcome": [{"type": "string", "enum": ["kept", "refused"]}],
+        },
+        "required": ["owner", "sender", "outcome"],
+    },
+    "minted_handover.put": {
+        "properties": {
+            "owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "executors": [{"type": "integer", "minimum": 1, "maximum": 8}],
+        },
+        "required": ["owner", "executors"],
     },
     "model.provider_outside_allowlist": {
         "properties": {
@@ -2550,6 +2577,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_core",
                         "not_read_yet",
                         "unread",
+                        "not_eligible",
                         "closed",
                         "draft",
                         "fork",
@@ -2628,6 +2656,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "approvals": [{"type": "integer", "minimum": 0, "maximum": 100}],
             "named_checks": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "none"]}],
             "change_class": [{"type": "string", "enum": ["markdown", "tests", "none"]}],
+            "class_reason": [{"type": "string", "enum": ["unread", "no_class", "not_asked"]}],
             "review1": [{"type": "string", "enum": ["clean", "defects", "missing"]}],
             "guard_source": [{"type": "string", "enum": ["status", "approval"]}],
             "migration_files": [{"type": "boolean"}],
@@ -2746,6 +2775,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
+    "read.device.notices": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
@@ -2779,6 +2809,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
+    "read.me.approval_passkeys": {"properties": {}, "required": []},
     "read.me.attention.summary": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
@@ -2875,6 +2906,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.waiting": {"properties": {}, "required": []},
     "read.push.key": {"properties": {}, "required": []},
     "read.scope.events": {"properties": {}, "required": []},
+    "read.scope.removed_events": {"properties": {}, "required": []},
     "read.session.get_context": {
         "properties": {
             "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],

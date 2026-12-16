@@ -200,10 +200,15 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 - `agent-hub audit verify` checks the global audit chain and the newest checkpoint of the hub key (exit 0 ok, 1 broken,
   2 configuration error, 3 database unavailable).
   Run it daily and after every incident or restore.
+  After `agent-hub audit prune-reads --apply` ([hub-storage.md](hub-storage.md) §9, ADR-063 §6) it verifies the chain
+  from the signed anchor on without a gap and the rows before it as the anchor sealed them, answers `"proof":
+  "from_anchor"` with the anchor and says on stderr that the chain before the anchor is provable only up to the anchor;
+  an anchor whose signature does not verify fails it.
 - The verification an org admin sees (`GET /v1/orgs/{org}/audit/verify`, the web's "Verify chain") is the result the hub's job `audit.verify` stored (ADR-1191): it names the last verified row, the rows not verified yet and the first row that did not verify.
   After a release with migration `20261215151724_audit_verify`, and after a restore, the job first verifies the whole chain in the background, at about 2,500 rows per second (about 80 minutes for 12 million rows, then as long again for its first sweep).
   Until then `unverified` is large, which is no fault.
   A `broken_seq` is an incident like a failed `agent-hub audit verify`.
+  After `agent-hub audit prune-reads --apply` the job verifies from the signed anchor on: a cursor of the job that stood before the anchor starts again at it, and the answer says `"proof": "from_anchor"` with the anchor ([hub-storage.md](hub-storage.md) §9).
 - **Operator commands run in a container of their own, never in the hub.**
   `agent-hub audit verify` and
   `agent-hub export` read the whole audit chain or a whole organization.
@@ -214,6 +219,7 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
   `audit verify` runs beside the running hub; the exports of all
   organizations run while the hub is stopped, so that their files show one state of the hub and restore together
   ([export-restore.md](export-restore.md) §2).
+  The split form of a backup (`agent-hub export --split`, [export-restore.md](export-restore.md) §1a) runs beside the running hub, because its files come from one snapshot.
   Both commands stream in blocks bounded by bytes, so their memory does
   not grow with the database.
 - A broken chain is an incident: stop the hub, keep the database for analysis, restore from the last verified export

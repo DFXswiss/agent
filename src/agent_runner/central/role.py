@@ -30,6 +30,7 @@ from agent_runner.crypto.log.platform import CERTIFIED, PlatformState
 from agent_runner.orgs.book import book_for
 
 MEASUREMENT = "measurement"
+REVOCATION = "revocation"
 
 
 @dataclass(frozen=True)

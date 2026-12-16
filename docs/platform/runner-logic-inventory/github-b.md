@@ -14,7 +14,6 @@
 - `src/agent_runner/github/people.py` | GB-18
 - `src/agent_runner/github/precheck.py` | GB-19, GB-20
 - `src/agent_runner/github/pull_list.py` | GB-17
-- `src/agent_runner/github/pull_status.py` | GB-04, GB-21, GB-22
 - `src/agent_runner/github/pull_update.py` | none - carries out parameters
 - `src/agent_runner/github/pulls.py` | GB-17, GB-23, GB-24, GB-25
 - `src/agent_runner/github/push.py` | GB-17, GB-26, GB-27
@@ -28,6 +27,7 @@
 - `src/agent_runner/github/selection.py` | GB-35
 - `src/agent_runner/github/signing.py` | none - cryptography and formatting
 - `src/agent_runner/github/snapshot.py` | GB-37, GB-38, RV-06
+- `src/agent_runner/github/stand_in.py` | none - the nil ID of the branch keeper's stand-in operation for the identity resolution
 - `src/agent_runner/github/tarsafe.py` | GB-39
 - `src/agent_runner/github/tasks.py` | GB-12, GB-40
 - `src/agent_runner/github/text_gate.py` | GB-41, GB-43
@@ -78,19 +78,18 @@
 - risk: low
 
 ### GB-04  Migration number and ID assessment
-- where: `src/agent_runner/github/migration_numbers.py` `assess`, `settle`, `_numbered`, `_with_ids`, `_repairs`, `overlaps`, `describe`, `Reader.inputs` (424-686, 837-872); `src/agent_runner/github/pull_status.py` `_migrations` (274-303)
+- where: `src/agent_runner/github/migration_numbers.py` `assess`, `settle`, `_numbered`, `_with_ids`, `_repairs`, `overlaps`, `describe`, `Reader.inputs` (424-686, 837-872)
 - names: `agent_runner.github.migration_numbers:assess`, `agent_runner.github.migration_numbers:settle`, `agent_runner.github.migration_numbers:_numbered`, `agent_runner.github.migration_numbers:_with_ids`, `agent_runner.github.migration_numbers:_repairs`, `agent_runner.github.migration_numbers:_clean`, `agent_runner.github.migration_numbers:overlaps`,
-  `agent_runner.github.migration_numbers:describe`, `agent_runner.github.migration_numbers:parse_released`, `agent_runner.github.migration_numbers:Released.trusted`, `agent_runner.github.migration_numbers:Reader.inputs`, `agent_runner.github.migration_numbers:MAX_SERIES`, `agent_runner.github.migration_numbers:MAX_FILE_PAGES`, `agent_runner.github.migration_numbers:MAX_LISTED`,
-  `agent_runner.github.pull_status:_migrations`
+  `agent_runner.github.migration_numbers:describe`, `agent_runner.github.migration_numbers:parse_released`, `agent_runner.github.migration_numbers:Released.trusted`, `agent_runner.github.migration_numbers:Reader.inputs`, `agent_runner.github.migration_numbers:MAX_SERIES`, `agent_runner.github.migration_numbers:MAX_FILE_PAGES`, `agent_runner.github.migration_numbers:MAX_LISTED`
 - kind: policy-check, rank, choose
 - decides: whether a pull request is blocked for its migrations, which number or ID each file must take (`free`), which pull request keeps a shared ID (lowest number), and whether a rename is an allowed repair.
 - inputs: `.agent/migrations.json`, `.agent/migration-ids.json`, `released.txt` and directory listings of the base, the pull request's files, the other open pull requests the caller happens to pass.
 - hub knows today: nothing of the assessment; GitHub carries the commit status `agent/migrations` (written by `agent_runner.ci.migrations`).
   No hub counterpart found in `src/agent_hub`.
-- two devices differ: versions give different findings or a different number to take; `pull_status` settles only among the pull requests of one request while the status settles among all, so the view and the status can disagree; sessions on two devices are told different numbers.
+- two devices differ: versions give different findings or a different number to take; sessions on two devices are told different numbers.
 - verdict: moves
-- why: one assessment per base by the central executor (it already takes `github.pull_status`, the keeper's reads and the CI controller's GitHub calls), sent as result to view, keeper notice and status.
-  Amended 2026-12-15 by rule E-88: `github.pull_status` (ADR-1316 P2) and the keeper's reads (P9) run on the hub, not on the central executor ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md); ADR-538 §4b point 7).
+- why: one assessment per base by the central executor (it already takes the keeper's reads and the CI controller's GitHub calls), sent as result to view, keeper notice and status.
+  Amended 2026-12-15 by rule E-88: the keeper's reads (P9) run on the hub, not on the central executor, and `github.pull_status` is removed (ADR-1316 P2) ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md); ADR-538 §4b point 7).
 - adr538: P4
 - risk: high
 
@@ -217,7 +216,7 @@
 
 ### GB-14  Scope of a company App's token
 - where: `src/agent_runner/github/ops.py` `app_client`, `on_repo`, `widened_client`, `app_installation_lists`, `quota_owner` (72-198)
-- names: `agent_runner.github.ops:app_client`, `agent_runner.github.ops:jwt_client`, `agent_runner.github.ops:on_repo`, `agent_runner.github.ops:OnRepo`, `agent_runner.github.ops:widened_client`, `agent_runner.github.ops:app_installation_lists`, `agent_runner.github.ops:READ_PULL_STATUS`, `agent_runner.github.ops:READ_PULLS`, `agent_runner.github.ops:READ_CONTENTS`,
+- names: `agent_runner.github.ops:app_client`, `agent_runner.github.ops:jwt_client`, `agent_runner.github.ops:on_repo`, `agent_runner.github.ops:OnRepo`, `agent_runner.github.ops:widened_client`, `agent_runner.github.ops:app_installation_lists`, `agent_runner.github.ops:READ_PULLS`, `agent_runner.github.ops:READ_CONTENTS`,
   `agent_runner.github.ops:quota_owner`
 - kind: choose, fallback
 - decides: which repository and permissions an installation token is minted for, when it is widened, that a `401` drops the cached token, and which rate gate (account, installation, App) a client counts against.
@@ -309,32 +308,6 @@
 - adr538: P4
 - risk: medium
 
-### GB-21  Rights check of `github.pull_status`
-- where: `src/agent_runner/github/pull_status.py` `_writer`, `_known_task`, `_pull_state`, `parse_request` (147-197, 253-271)
-- names: `agent_runner.github.pull_status:_writer`, `agent_runner.github.pull_status:_known_task`, `agent_runner.github.pull_status:_pull_state`, `agent_runner.github.pull_status:parse_request`, `agent_runner.github.pull_status:MAX_PULLS`
-- kind: policy-check, local-state, threshold
-- decides: whether the requester may read (device assigned to the workgroup, requester can read it), whether the task belongs to the workgroup, and that a repository outside the workgroup's list is not read.
-- inputs: the verified membership log, the device's `runner.session` rows, the workgroup settings.
-- hub knows today: the hub routes the device request by rights and metadata; it does not see repositories or numbers.
-- two devices differ: "device assigned to the workgroup" and "task known here" are per-device facts, so the answer depends on which device is asked.
-- verdict: moves
-- why: the central executor answers the request and verifies the requester from the verified log (the zero-trust check stays with whoever opens the credential).
-- adr538: P4
-- risk: medium
-
-### GB-22  Identity a pull-status read uses
-- where: `src/agent_runner/github/pull_status.py` `_identity`, `Reader`, `Scope`, `_read` (101-129, 200-217, 306-331)
-- names: `agent_runner.github.pull_status:_identity`, `agent_runner.github.pull_status:Reader`, `agent_runner.github.pull_status:Scope`, `agent_runner.github.pull_status:_read`
-- kind: choose, fallback
-- decides: that a writer reads with the identity the task's resolution picks (the task's choice only when this device knows the task) and a reader only with the own primary record; no usable identity is `github_not_connected`.
-- inputs: membership log, the device's stored selection (GB-35), whether the device holds a session of the task.
-- hub knows today: the selection it sent; not the pick.
-- two devices differ: the view shows `found` on one device and `repo_not_accessible` on another because another account read.
-- verdict: moves
-- why: one resolution by the central executor.
-- adr538: P4
-- risk: medium
-
 ### GB-23  Re-reading `mergeable`
 - where: `src/agent_runner/github/pulls.py` `read_pull` (144-159)
 - names: `agent_runner.github.pulls:read_pull`, `agent_runner.github.pulls:REREAD_DELAYS`
@@ -418,7 +391,7 @@
 - where: `src/agent_runner/github/quota.py` `fresh_for`, `keeps`, `ResponseCache.fresh`, `ResponseCache.written` (178-199, 404-417)
 - names: `agent_runner.github.quota:fresh_for`, `agent_runner.github.quota:keeps`, `agent_runner.github.quota:ResponseCache.fresh`, `agent_runner.github.quota:ResponseCache.written`, `agent_runner.github.quota:FRESH_REPO_S`, `agent_runner.github.quota:FRESH_CHECKS_S`, `agent_runner.github.quota:UNFRESH_KINDS`
 - kind: threshold, local-state, measure-decide
-- decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates always ask.
+- decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates (`github.merge`, an auto-merge attempt) always ask.
 - inputs: the daemon's cache and write generations, the device's clock.
 - hub knows today: nothing.
 - two devices differ: a write from another device does not end the freshness here: a pre-check sees the repository and a session sees checks up to 300 s / 60 s old.
@@ -698,7 +671,7 @@
 
 ## Notes
 
-- **ADR-538 P4 already moves the execution of almost everything here** (`github.*`, `github.pull_status`, revocation, keeper reads, moved-target check, outcome reads).
+- **ADR-538 P4 already moves the execution of almost everything here** (`github.*`, revocation, keeper reads, moved-target check, outcome reads).
   What it does **not** move are the decisions around it:
   - the tick and the timing (GB-40, GB-47, GB-08) - ADR-538 sections 2 and 6 keep "the timing of the round" on the runner by name;
   - which sessions and pull requests are looked at from the device's own journal (GB-07, GB-44);
@@ -724,7 +697,7 @@
 - **Device clock used for a decision**: `rebase.check` `when` (committer time, GB-32), `pulls._own` `OWN_SKEW_S` (GB-24), `quota.Budget` windows (GB-28, GB-29), `watch._clean_since` and `_lost` (GB-46, GB-47), `snapshot.sweep` (GB-38, harmless).
 - **Stays on the device after everything moved**: carrying ciphertext with a byte bound, delivering a prompt it was ordered to hand and reporting whether the agent took it, the checks of an untrusted archive where the device still reads one, and its own scratch disk (GB-38).
 - **No item, by the rules of the inventory**: in `quota.py` the size bounds of `ResponseCache` (memory bound), `Flights` (transport mechanic), `Meter` and `endpoint_of` (measuring); in `tarsafe.py` the path, link, sparse and header checks of an untrusted archive (safety interlock);
-  `op_prechecks.py` only maps each `github.*` type to its pre-check (the checks themselves are GB-19, GB-20, GB-41, GB-43 and group A); `requests.py` only registers `github.connect` and `github.pull_status` (routing is the hub's, P1/P4); `pull_update.py` sends title, body, labels and draft as given (its result cut is GB-17).
+  `op_prechecks.py` only maps each `github.*` type to its pre-check (the checks themselves are GB-19, GB-20, GB-41, GB-43 and group A); `requests.py` only registers `github.connect` (routing is the hub's, P1/P4); `pull_update.py` sends title, body, labels and draft as given (its result cut is GB-17).
 - **Dependencies on group A files** (not read here, named where they carry the decision): `identity.resolve` / `usable` / `waiting_helps`, `fork.route` / `pull_route` / `ensure`, `keeper._client_data` / `compute` / `notice_of` / `recall` / `owner_writes` / `TICK_S` / `ACTIVE`, `commit.finish` (the 500 files / 10 MiB / 50 MiB limits), `commit.commit_identity`, `merge.checks_of`,
   `client.RateGate` / `low()` / `DEFAULT_RETRY_AFTER_S`, `app.AppTokens`.
 - Line numbers refer to commit `c8fe59380480b3318b192d85976796de60c4e705`.

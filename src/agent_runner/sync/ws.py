@@ -73,11 +73,12 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 1
+RUNNER_VERSION = 2
 """The runner version of this release (KONZEPT E-89, ADR-1299), named in `VERSION_HEADER` on every connection: a
-release raises it when its hub needs the runner of that release. The hub gives a device whose running runner is below
-the version it expects (`agent_hub.device.runner_version.MINIMUM`, kept equal to this by a test) no work. A fact of
-the release that the runner only reports; it decides nothing with it (rule E-76)."""
+release raises it when its hub needs the runner of that release (2 since ADR-1316 P5: the hub orders attempts with its
+own head key and the head in the clear, which a runner of version 1 never carries out). The hub gives a device whose
+running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, kept equal to this by a
+test) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
 FEATURES = (
     "log.admit",
     "log.org_assign",
@@ -184,12 +185,13 @@ def _ci_area(home: Any) -> bool:
     return found is not None and found.spool is not None
 
 
-CENTRAL_FEATURES = ("central.requests", "central.measurement")
-"""What a central executor of this release takes (ADR-538 step P2; the hub's `agent_hub.central.store.FEATURES`): the
-device requests that need a credential (`claude.login`, `credential.check`, `mailbox.check`), and the measurement and
-renewal of subscriptions. A capability of the release, announced by every runner of it: the hub gives a device those
-functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so the announcement
-alone makes no device a central executor (ADR-820 section 3)."""
+CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.revocation")
+"""What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
+`agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
+`mailbox.check`), the measurement and renewal of subscriptions, and the revocation of the GitHub tokens the runner
+devices minted (`agent_runner.central.minted`). A capability of the release, announced by every runner of it: the hub
+gives a device those functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so
+the announcement alone makes no device a central executor (ADR-820 section 3)."""
 RELAY_FEATURES = ("central.relay", "central.secrets")
 """The central model relay (ADR-538 section 3a) and the operator's secrets sealed to the executor (section 5, read only
 by the relay's task): a capability report, announced only while the installation can serve them - `RELAY_URL` and

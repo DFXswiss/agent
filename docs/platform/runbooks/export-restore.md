@@ -21,6 +21,9 @@ org's own rows, **every export holds the hub-wide data complete**: the platform 
 invitations and platform devices, the request nonces, the rollup cursor and the whole audit chain with its
 checkpoints – including the audit rows and platform-log entries of every other organization (both are single hash chains; a part could neither be
 verified nor continued, DR-01 decision 1).
+Since the owner's decision of 2026-12-15 ([ADR-063](../adr/063-audit-completeness-and-volume.md) §6) it also holds the signed anchor of the audit (`audit_anchor`, at most one row) after `agent-hub audit prune-reads --apply` ([hub-storage.md](hub-storage.md) §9).
+In the split form (section 1a) the hub-wide file holds the tables of `HUB_WIDE` (among them the platform log, the platform roles, the rollup cursor and the whole audit chain) once and complete, and the org files leave them out.
+The platform invitations, the platform devices and the hub's own request nonces are selected by rules of their own and stay in every org file, also in the split form.
 An org export is therefore an operator backup, not a data takeout: never
 hand it to an organization's members.
 The file is sensitive (metadata of all orgs, member IDs): store it encrypted
@@ -48,8 +51,92 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
 - rows with no owner at all (an anonymous agent pairing with its network address, its ceremonies and nonces; in
   `row_history` kind `none`) stay in the hub database only and go into no export (KONZEPT part D, E-66 (f)).
 
+In the split form of a backup (section 1a):
+
+- The UI health counters are in the hub-wide file, once.
+- The rows of kind `hub` of `row_history`, the request nonces of the platform root and the ceremonies of platform invitations are in every org file, because their rules select by kind or scope and not all rows (`row_history` is no hub-wide table).
+
+### 1a. Split form: the hub-wide tables once per backup
+
+A backup of every organization does not need the hub-wide tables once per organization.
+The split form writes them once, with one call:
+
+`agent-hub export --split --out-dir <dir> [--org <org id> …]` writes, into the new directory `<dir>`:
+
+- `hub-wide.jsonl` (format `agent-hub-export-hub-wide-v1`): header, the rows of every table whose rule selects all rows, and a signed trailer with its own row count and digest.
+  These tables are `HUB_WIDE` in `src/agent_hub/backup/tables.py`: the whole audit chain with its checkpoints, the platform log, the platform roles, keys and certificates, the community, the price lists and the other hub-wide tables.
+  Its header lists the organizations of the backup (`orgs`, their sorted IDs), covered by its digest and signature.
+- `org-<org id>.jsonl` for every named organization, or for every organization when none is named: the organization's file without those tables.
+  Its header names the hub-wide file it belongs to: the member `hub_wide` with the digest and row count of that file's trailer, covered by the org file's own digest and signature.
+
+The output is one line `exported <file> <rows>` per file.
+`agent-hub export --org <org id>` without `--split` writes the self-contained form, exactly as before; the caller chooses the form per call.
+
+**One snapshot, while the hub runs.**
+All files of one call are read in ONE `REPEATABLE READ, READ ONLY` transaction, the same isolation a self-contained export uses for its one file.
+Their schema, platform-log head and audit head therefore agree by construction, also while the hub keeps writing: rows written during the call belong to no file of this backup and to the next one.
+Before its first read the transaction takes an `ACCESS SHARE` lock on every exported table, the self-contained export as well: a table rewrite (`ALTER ... TYPE`, a column with a volatile default, `TRUNCATE`) is not MVCC-safe and would otherwise empty a table the snapshot has not read yet.
+No insert, update or delete of the hub waits for these locks.
+A statement that needs an `ACCESS EXCLUSIVE` lock waits for the end of the export: `agent-hub migrate` waits at most its lock timeout of 60 s (`LOCK_TIMEOUT_MS` in `src/agent_hub/db/migrate.py`) and then fails with `failed lock`, and the hub's queries on that table queue behind the waiting statement meanwhile.
+So no release runs while an export runs; schedule releases outside the backup.
+The other direction: a statement that already holds an `ACCESS EXCLUSIVE` lock when the export starts (a migration, a `VACUUM FULL` of `agent-hub storage-reclaim`, a forgotten session) makes the export wait.
+The export waits at most 60 s for each such lock (the same `LOCK_TIMEOUT_MS` of `src/agent_hub/db/migrate.py`, long enough to wait out a short maintenance statement), then it ends with `failed lock`, exit code 1 and nothing written, for both forms.
+A migration that holds a table late in the export's lock order and then asks for one the waiting export already holds is a deadlock: PostgreSQL ends the side whose `deadlock_timeout` (1 s by default) runs out first, normally the export, which started waiting first (`failed lock` after about a second, not after 60 s); it can also end the migration (`failed migrate`, its transaction rolled back).
+Run the backup again after the maintenance statement, or the release again after the backup.
+Do not run `agent-hub storage-reclaim` during a backup: the backup holds `ACCESS SHARE` on every exported table for its whole run, so each `VACUUM FULL` waits its lock timeout (5 s) and skips the table, and the hub's queries on that table queue behind each wait ([hub-storage.md](hub-storage.md)).
+The snapshot holds back the vacuum of every row deleted or updated after it began, for as long as it runs; such rows are cleaned up once it ends.
+The call takes about as long as the per-organization exports it replaces, minus the repeated hub-wide part.
+Its memory is bounded as for one export (section 2: blocks of at most 500 rows and about 16 MiB, every line written at once).
+
+**A directory of that name is always a whole backup.**
+The files (mode 0600) are written into a private partial directory next to `<dir>` (`.<dir>.<random>.partial`, mode 0700), which is renamed to `<dir>` only when every file is complete.
+Each complete file and then the partial directory are written to the disk (`fsync`) before the rename, and the rename before the call ends, so a crash of the host never leaves `<dir>` with files whose data is not on the disk.
+Any refusal removes the partial directory and ends the call with `failed <step>` and exit code 1: a full disk is `failed write`, an unknown organization `failed org`, a lost database connection or another database error `failed database`, a table lock the export does not get `failed lock` (also for the self-contained form).
+When the `fsync` that writes the new name of the file of `--out` to the disk fails, the call removes that file again and ends with `failed write`; only if the disk also refuses that removal does the complete file stay.
+When the `fsync` that writes the new name `<dir>` to the disk fails, the call renames `<dir>` back to its partial name in one step, removes it under that name and ends with `failed write`.
+Only if the disk refuses that rename back does the complete `<dir>` stay.
+If the disk refuses the removal, a `.partial` directory with a free lock stays, which the next call reports as `failed leftover <path>` or removes with `--clean-leftovers`.
+In no case does a directory named `<dir>` hold part of a backup.
+A database that cannot be reached ends the call with exit code 3 and a configuration error with exit code 2, also with nothing left behind.
+A hub without any organization has no split backup (`failed org`, nothing written): the platform devices, the platform invitations and the hub's request nonces go only into org files, so a hub-wide file alone would be no whole backup, and the restore refuses one no org file names.
+A process killed before the rename to `<dir>`, or after a failed parent sync renamed `<dir>` back, leaves at most its hidden `.creating` or `.partial` directory; one killed after the rename and before its end otherwise leaves the complete `<dir>`, a whole backup although the call did not end with exit code 0, and a later call with the same `<dir>` then ends with `failed out_exists`.
+One call per parent directory of `<dir>` runs at a time, for calls on one host and a local file system: a second backup into the same parent directory, also under another `<dir>` name, ends with `failed running <path>`.
+A call creates its directory empty as `.<dir name>.<16 hex digits>.creating`, takes an exclusive `flock` on it, renames it to `.<dir name>.<16 hex digits>.partial` and holds the lock until its end; only then does it look for the directories of other calls in the parent directory, of any `<dir>` name (`.<name>.<16 hex digits>.creating` or `.partial`).
+A nightly backup takes a new `<dir>` name each night, so a call killed in an earlier night (out of memory, a reboot, `SIGTERM`) left its directory under another name; the next call finds it all the same.
+A `.partial` directory whose lock is held belongs to a running call and is refused with `failed running <path>`, with or without `--clean-leftovers`; nothing is removed.
+A `.partial` directory whose lock is free was left by a killed call, since a call names it so only once it holds the lock: the next call into the same parent directory refuses it with `failed leftover <path>`, because it can be a whole uncompressed backup on a disk that is short already.
+A `.creating` directory is empty and may belong to a call that is just starting: a call ignores it while it is younger than one hour (`CREATING_STALE_SECONDS`) or its lock is held, and treats an older one with a free lock as a leftover (refused, or removed with `rmdir`, which never removes a directory that holds anything).
+A call stopped that long between creating and locking its directory then finds it gone and ends with `failed partial_gone` before it writes anything.
+With `--clean-leftovers` the call first removes those leftovers of every `<dir>` name in the parent directory, each while it holds its lock, nothing else (a symbolic link of such a name is neither followed nor removed).
+Keep only backups in the parent directory: `--clean-leftovers` takes every directory of such a name whose lock is free for a leftover of this command.
+The self-contained form with `--out` writes `.<file name>.<16 hex digits>.partial`, a file without a lock: a call killed there leaves it, and no call can tell it from the file of a running call, so none refuses or removes it; remove it by hand when no export runs.
+`flock` holds only between processes of one host: on a network file system (NFS) a call on another host does not see the lock.
+The backup directory of the deployment is a local disk of the hub's VM, so its backups run on one host; do not point `--out-dir` of calls from several hosts at one shared directory.
+An existing `<dir>` is refused (`failed out_exists`), also one that appears during the call and is not empty.
+A partial directory another process removed before its rename is `failed partial_gone`.
+A `<dir>` whose name has the form of a leftover (`.<name>.<16 hex digits>.creating` or `.partial`) is refused (`failed out_dir`), since a later call with `--clean-leftovers` would remove it.
+`--split` and `--out-dir` go together and exclude `--out`, and `--clean-leftovers` needs `--split` (`failed out_dir`); an organization named twice is `failed org`, and without `--split` exactly one `--org` is named (`failed org`).
+The files are not compressed: the caller compresses them after the call, and needs the room of the uncompressed set for that time.
+
+Nothing is deleted or left out: the split backup holds every row of the self-contained files, each hub-wide row once instead of once per organization.
+The audit chain stays complete in one file, from `seq` 1 to its head with every checkpoint, so it is verified and continued as a whole (DR-01 decision 1, rule [E-66](../KONZEPT.md#e-66)).
+The saving per full backup is (N - 1) times the compressed hub-wide part, where N is the number of organizations.
+
+Restore a split backup with all its files in one run (section 3): `agent-hub restore --in <org file> … --in <hub-wide file>`.
+The hub-wide file lists the backup's organizations, so a set of files without one of them is refused: a restore writes only into an empty database and could not be completed later.
+A backup of only some organizations is one made with `--org`, whose list holds exactly those.
+The restore refuses, before it inserts anything:
+
+- an org file of the split form that the hub-wide file does not list, or a set of files without an organization it lists (`failed file:org_missing`); a self-contained file of a listed organization counts as given;
+- an org file of the split form without exactly the hub-wide file it names, also one of another digest, row count, schema or heads (`failed file:hub_wide`);
+- a hub-wide file no org file names (`failed file:hub_wide`) and a second hub-wide file (`failed file:duplicate_hub_wide`);
+- a hub-wide row in an org file of the split form, or any other row in the hub-wide file (`failed file:part`).
+
+The hub-wide rows are staged once however many org files there are, and self-contained files restore as before, also together with split ones.
+
 The restore inserts a table with an identity column (`removed_seq` of the archives) with `OVERRIDING SYSTEM VALUE`, so
 the exported numbers stay, and then moves the column's sequence past the highest number (`setval`).
+It moves the sequence of the one `bigserial` column, the ID of `relay_key`, past the highest restored ID the same way, so the hub's next relay key gets a new ID.
 
 ## 2. Export (regularly, and before every risky change)
 
@@ -60,8 +147,10 @@ Output `exported <rows>`.
 Exit codes: 0 ok, 1 refused, 2 configuration error, 3 database unreachable.
 Export every organization (one file each) and keep a database dump of the whole `agent_hub` database beside it
 (the dump is the primary backup; the export is the verified, per-org portable form).
+For a backup of every organization use the split form (section 1a): one call `agent-hub export --split --out-dir <dir>` writes every file from one snapshot, also while the hub runs.
 The files of one restore must
 come from one state of the hub: stop the hub, export every organization, then start the hub again.
+The split form (section 1a) needs no stop: all its files come from one snapshot while the hub runs, whereas each self-contained file has a snapshot of its own.
 A restore of
 several files is refused (`failed conflict`) when the files name different platform-log or audit heads, or when a row
 that several files hold (hub-wide rows, rows of a user or device of several organizations) is missing from a newer
@@ -76,6 +165,8 @@ migrated by the older release as well (section 3 of this runbook); events after 
 restore.
 Restore matches the members of a row by column name, so an export restores into a database whose columns have
 another order.
+A scheduled backup passes `--clean-leftovers`, since otherwise one killed call makes every later call end with `failed leftover`.
+It treats every exit code other than 0 as a failed backup (1 refused, 2 configuration error, 3 database not reachable).
 
 **Where it runs.**
 Run `agent-hub export` and `agent-hub audit verify` in a **container of their own** (a one-off
@@ -84,6 +175,7 @@ or the memory of the hub process**.
 The exports run while the hub is stopped (above); `audit verify` may run beside
 the running hub, and a long read inside it would compete with the live hub for one memory limit, so that the OOM
 killer ends the hub, not only the command.
+The split form of section 1a is the exception: it runs beside the running hub, since its files come from one snapshot.
 The commands stream: the export reads each table in blocks of at
 most 500 rows and about 16 MiB of stored data (a single larger row alone), writes and hashes each line at once, and
 `audit verify` reads the chain in the same bounded batches.
@@ -91,6 +183,7 @@ Their memory therefore does not grow with the size of the
 organization or of single rows (the suite measures a peak below 256 MiB for 2 GiB of large events, for ten times the
 number of events, for context checkpoints of 2 MiB chunks and for a long audit chain;
 `tests/platform/hub/backup/test_memory.py`).
+The suite measures the split form with the large events and with the long audit chain the same way.
 Give the container a limit of **at least 512 MiB** (headroom for
 the interpreter and the largest single row); more is not needed when an org grows.
 Write the file to a volume of the
@@ -105,6 +198,8 @@ Only into an **empty, migrated** database:
 3. `AGENT_HUB_OWNER_DATABASE=<owner DSN> agent-hub restore --in <file> [--in <file> …]` with the hub configuration.
    The restore checks the chains, hashes and the audit chain before inserting; append-only tables are written with
    the owner role only during the restore.
+   With an anchor in the files the restore verifies the audit chain from the signed anchor on without a gap and the rows before it as the anchor sealed them ([ADR-063](../adr/063-audit-completeness-and-volume.md) §6).
+   It refuses an anchor whose signature does not verify under the hub key, and a second anchor (`failed verify:audit_anchor`); a checkpoint whose row the anchor's removal took it checks by its signature alone.
    Output `restored <rows>` or `failed <step>`; a non-empty target database
    is refused.
    The files must name the target's applied migrations (`failed schema` otherwise).

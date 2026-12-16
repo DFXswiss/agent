@@ -1,7 +1,9 @@
 """Auto-merge per task and per pull request (ADR-695 sections 1 and 10, contracts/changes/ADR-695.md): the agent tool's
 side of the settings the hub decides on. Nothing here merges: the hub merges every finished pull request into `develop`
-by default (ADR-695, owner decision of 2026-12-14), a person sets a link `off` to opt out, and the platform - never a
-session - merges, never a release (`staging`, `main`) and never a change of a protected path.
+by default (ADR-695, owner decision of 2026-12-14) - since ADR-1276 only one whose head is in a class that changes
+nothing in production, read only for a link left `inherit` while the task's mode is off -, a person sets a link `off`
+to opt out, and the platform - never a session - merges, never a release (`staging`, `main`) and never a change of a
+protected path.
 
 - `task create --auto-merge` is the short form of `--mode auto_merge` (`with_auto_merge`): the working mode of the task.
 - `pr auto-merge --task <task> --pr <owner/name#n | address | n> on|off|inherit [--approvals N] [--check NAME ...]
