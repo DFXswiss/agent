@@ -3,6 +3,7 @@ board of a Scrum board with its sprint, every figure in the board's unit, and sp
 
 from __future__ import annotations
 
+from agent_hub.workplan.view import SPRINT_ROWS
 from tests.platform.hub.boards.support import column
 from tests.platform.hub.sprints.support import (
     END,
@@ -59,6 +60,23 @@ def test_the_backlog_lists_the_open_sprints_and_then_the_tasks_in_no_sprint(desk
     ok(act(desk, later, "archive"))
     ok(act(desk, running, "complete"))
     assert [section["sprint"]["sprint_id"] for section in backlog(desk, board)["sprints"]] == [next_]
+
+
+def test_each_sprint_of_the_backlog_shows_its_own_first_tasks(desk: Desk) -> None:
+    """The figures and the first `SPRINT_ROWS` tasks by rank are each sprint's own, though one statement reads them for
+    every sprint of the board."""
+    board, topic_id = scrum(desk)
+    tasks = in_topic(desk, topic_id, 9)
+    full, small = sprint_of(desk, board), sprint_of(desk, board)
+    for task in tasks[:7]:
+        planned(desk, task, full)
+    for task in tasks[7:]:
+        planned(desk, task, small)
+    found = backlog(desk, board)
+    assert [(section["count"], ids(section["tasks"])) for section in found["sprints"]] == [
+        (7, tasks[:SPRINT_ROWS]),
+        (2, tasks[7:]),
+    ]
 
 
 def test_a_part_of_the_backlog_is_paged_by_rank(desk: Desk) -> None:
