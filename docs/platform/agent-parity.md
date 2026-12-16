@@ -1162,7 +1162,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
     `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`
   - State: done
 - Action: task-status
-  - Screen: screens/task (the status button of the task page, WM-08: the moves the hub answers for the task now (`GET /v1/tasks/{task}/transitions`), a move to a status of the workflow of its topic with a resolution where the hub asks for one (`GET /v1/orgs/{org}/resolutions`; `GET /v1/orgs/{org}/workflows/{workflow}` for its default statuses), judged by the hub (`PUT /v1/tasks/{task}/fields`); behind the feature `work_management`; ADR-906 §1, 06-web.md §5.2e)
+  - Screen: screens/task (the status button of the task page, WM-08: the moves the hub answers for the task now (`GET /v1/tasks/{task}/transitions`),
+    a move to a status of the workflow of its topic with a resolution where the hub asks for one (`GET /v1/orgs/{org}/resolutions`; `GET /v1/orgs/{org}/workflows/{workflow}` for its default statuses),
+    judged by the hub (`PUT /v1/tasks/{task}/fields`); behind the feature `work_management`; ADR-906 §1, 06-web.md §5.2e)
   - Command: `task transitions --task`, `task move --task --to --resolution`
   - State: done
 - Action: work-parts
@@ -1174,7 +1176,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
   - State: done
 - Action: task-hierarchy
-  - Screen: screens/task (the task page in two columns, WM-08: a task's type among the types its topic offers (`GET /v1/orgs/{org}/topics/{topic}/types`), its parent among the hub's tasks one level above (the task list with `query`), an epic's colour (`PUT /v1/tasks/{task}/fields`), its children by rank with their progress (the task list with `query` and `order=rank`; the full list `/o/:org/t/:task/children`), the key as a value to copy, and a key taken by the link form and the parent picker (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`); behind the feature `work_management`; ADR-906 §2, 06-web.md §5.2e)
+  - Screen: screens/task (the task page in two columns, WM-08: a task's type among the types its topic offers (`GET /v1/orgs/{org}/topics/{topic}/types`),
+    its parent among the hub's tasks one level above (the task list with `query`), an epic's colour (`PUT /v1/tasks/{task}/fields`),
+    its children by rank with their progress (the task list with `query` and `order=rank`; the full list `/o/:org/t/:task/children`, a page of its own in pages of 200 by the list's cursor),
+    the key as a value to copy, and a key taken by the link form and the parent picker (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`); behind the feature `work_management`; ADR-906 §2, 06-web.md §5.2e)
   - Command: `task hierarchy --task --type --parent --color`, `task children --task`, `task key --key --org`
   - State: done
 - Action: boards
@@ -1643,11 +1648,21 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/tasks`
   - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling
 - Route: `PUT /v1/tasks/{task}/fields`
-  - Actions: task-fields, tasks-table, work-parts
+  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy
 - Route: `GET /v1/orgs/{org}/issue-types`
   - Actions: issue-types, work-parts
 - Route: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`
-  - Actions: work-parts
+  - Actions: work-parts, task-hierarchy
+- Route: `GET /v1/tasks/{task}/transitions`
+  - Actions: task-status
+- Route: `GET /v1/orgs/{org}/resolutions`
+  - Actions: task-status
+- Route: `GET /v1/orgs/{org}/workflows/{workflow}`
+  - Actions: task-status
+- Route: `GET /v1/orgs/{org}/topics/{topic}/types`
+  - Actions: task-hierarchy
+- Route: `POST /v1/tasks/rank`
+  - Actions: task-rank
 - Route: `POST /v1/tasks/{task}/links`
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}/links`

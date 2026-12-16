@@ -18,7 +18,7 @@ The device's colour scheme was set to light or dark.
 Desktop: 1280 × 720 CSS px; phone: the suite's profile Pixel 7.
 Each picture is the viewport with the named part in it.
 
-**File names.** `<number>-<screen>-<light|dark>-<desktop|phone>.png`.
+**File names**: `<number>-<screen>-<light|dark>-<desktop|phone>.png`.
 
 **The pictures and what each shows (ADR-906 section 10 unless named otherwise).**
 

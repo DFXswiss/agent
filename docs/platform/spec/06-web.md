@@ -2723,12 +2723,12 @@ blocks (§12.3c).
   reader cannot read say the same words ("PAY-9 names no task you can read."), two topics that hold the prefix alike
   are ambiguous, a former key is named one; a key is not searched as a title.
   For a reader without the organization key and while the switch is off a key is searched as any text, as before.
-- **Focus and announcements.** The control a write came from keeps the focus through the pending state, after the
+- **Focus and announcements**: the control a write came from keeps the focus through the pending state, after the
   hub's answer and after "Dismiss" of a refusal; a picker or menu that closes gives it back to its button; the focus
   never falls to the body.
   Each event (pending, accepted, refused) is said once by the part's polite live region; a refusal is no alert.
   Motion follows `prefers-reduced-motion` (the pending mark of WM-06).
-- **Reads.** The page waits for nothing new: the moves, the children and the types are read beside the page's reads,
+- **Reads**: the page waits for nothing new: the moves, the children and the types are read beside the page's reads,
   each part shows its own loading state, and the content stands as before.
   Caches: the organization's own types and
   names once per sign-in and organization (WM-06); the moves, the topic's offer and the children per mount of the task
