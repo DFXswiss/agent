@@ -16,6 +16,7 @@ about the VM boundary holds for a browser VM, which is a work VM of scope `brows
   agent, the kernel.
 - **A2 – the hub operator** (honest but curious, or a hub that was taken over): sees every request, every stored row
   and every live frame that passes.
+  For A2 this model counts what passes the hub application; an operator who controls the hub host also reaches the central executor that runs there since 2026-12-16 (D-538-2 as changed, [ADR-538](../adr/538-a-runner-is-only-hardware.md) §8 "Compromised hub host"), which this model does not cover.
 - **A3 – a member without rights**: an authenticated user or agent of the organization who does not read the session's
   workgroup or task, or a user of another organization.
 - **A4 – a network observer** between device, hub and browser.
