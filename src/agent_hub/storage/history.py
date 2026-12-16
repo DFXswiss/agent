@@ -430,6 +430,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ("id",),
                 watched=("sprint_id", "points"),
                 events="UPDATE",
+                changed=True,
                 suffix="history_sprint",
             ),
         ),

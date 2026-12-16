@@ -11,8 +11,13 @@
 -- `CREATE INDEX CONCURRENTLY` does not block the writers of hub.task while it reads it and cannot run in a transaction
 -- block: `agent-hub migrate` runs this file after the transaction of the other pending files, one statement at a time
 -- (`agent_hub.db.migrate`). An interrupted build leaves an invalid index and the version unrecorded; the next run drops
--- the index and builds it again. An index holds no data of its own: dropping one removes no row (KONZEPT E-66). Until
--- they are built only the routes of the feature `work_management`, which is off, read them.
+-- the index and builds it again. An index holds no data of its own: dropping one removes no row (KONZEPT E-66).
+-- Only the routes of the feature `work_management` read these columns (whether it is on in an environment is that
+-- feature's line in `src/agent_hub/features.json`). At the first run, until the indexes are built - right after the
+-- transaction of the other pending files, 15.9 to 18.1 and 51.6 to 54.5 ms at 200,000 tasks - the table `hub.sprint`
+-- is new and empty, so no task is in a sprint and a read of a sprint's tasks finds none; only a read of a topic's
+-- backlog runs without `task_backlog` for that time. After an interrupted build these routes read without the missing
+-- index until the next run builds it.
 
 DROP INDEX CONCURRENTLY IF EXISTS hub.task_sprint;
 CREATE INDEX CONCURRENTLY task_sprint ON hub.task (sprint_id, rank) WHERE sprint_id IS NOT NULL;

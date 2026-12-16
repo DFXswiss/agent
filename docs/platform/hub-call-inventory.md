@@ -207,6 +207,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - A follow-up while the device is offline (volume test run 5 on head 2633a82, not a path the test's row measures): warm 20 of 20, slowest 639.2 ms, of which one count of the recipient's unread notifications (statement [A10](#a10)) 578.6 ms; on fresh connections 5 of 5, slowest 133.1 ms.
 - That run measured an artifact of its scene as much as the call: the device was offline only because V2's 375 outbox pushes moved the test's clock past the presence window (fixed since #1382's fifth round).
 - The recipient's 2,617,875 unread notifications came from copying the template's 1,611 to all 1,625 copies, which keep the one writer as recipient (no longer since that round); production's largest unread count of a user is not known.
+- #1393 adds to a prompt that reopens a closed task one read of its sprint and, for a task of a closed sprint, the move to the backlog (`task_reopen_sprint`).
+- That case on the scene of [M15](#m15), 1,000 prompts to one task with the first one counted: first 38.3, median 39.8, p99 74.5, slowest 86.7 ms, 0 of 1,000 over 100 ms (run 4 of M15, on the code of the commit of #1393 that adds this line; the case did not exist before).
 - Repair: none yet.
 
 ### V7
@@ -321,13 +323,15 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 ### V16
 
 - Call: each of `GET /v1/orgs/{org}/boards/{board}/backlog`, `POST /v1/orgs/{org}/sprints/{sprint}/archive` (a sprint of 50 tasks) and `PUT /v1/orgs/{org}/boards/{board}` (a change of the Scrum board's mode), all of WM-07 (#1393), on the scene and with the method of [M15](#m15).
-- Cells over 100 ms: warm, in single requests of three counted runs of 1,000 requests per call (first, median, p99, slowest).
-- The backlog: run 1, with autovacuum on, 1 of 1,000, slowest 194.2 ms, its `COMMIT` 150.9 ms while autovacuum vacuumed the catalog of a template database; run 2, autovacuum off, 1 of 1,000, slowest 154.5 ms, its `COMMIT` 121.9 ms 0.6 s after the forced `CHECKPOINT`; run 3, with a pause of 10 s after it, 0 of 1,000: 37.9, 33.5, 41.0, 50.5 ms.
-- The archive of a sprint: run 1 1 of 1,000, slowest 114.5 ms while autovacuum vacuumed `hub.task`, no statement of 100 ms or more; run 2 0 of 1,000, slowest 97.7 ms during a checkpoint the WAL had started; run 3 0 of 1,000: 21.8, 19.8, 27.4, 37.6 ms.
-- The change of the board: to Kanban, settling a planned sprint of 50 tasks, 0 of 1,000 in runs 2 and 3 (run 3: 19.4, 23.0, 34.3, 44.2 ms); back to Scrum, moving no task, timed beside it, one request of 152.9 ms in run 3, its `COMMIT` 138.4 ms during a checkpoint the WAL had started, and none over 60 ms in run 2.
-- In none of these requests did a statement other than the `COMMIT` reach 100 ms, and in runs 2 and 3 no garbage collection inside them took more than 0.2 ms.
+- Cells over 100 ms: warm, in single requests of runs 1 to 3 of four counted runs of 1,000 requests per call (first, median, p99, slowest).
+- Runs 1 to 3 ran on the code of head 15f4d07, run 4 on the code of the commit of #1393 that adds this line.
+- The backlog: run 1, with autovacuum on, 1 of 1,000, slowest 194.2 ms, its `COMMIT` 150.9 ms while autovacuum vacuumed the catalog of a template database; run 2, autovacuum off, 1 of 1,000, slowest 154.5 ms, its `COMMIT` 121.9 ms 0.6 s after the forced `CHECKPOINT`.
+- The backlog without a request over 100 ms: run 3, with a pause of 10 s after the `CHECKPOINT`, 37.9, 33.5, 41.0, 50.5 ms; run 4, autovacuum on and the pause, 35.0, 28.8, 39.0, 46.6 ms.
+- The archive of a sprint: run 1 1 of 1,000, slowest 114.5 ms while autovacuum vacuumed `hub.task`, no statement of 100 ms or more; run 2 0 of 1,000, slowest 97.7 ms during a checkpoint the WAL had started; run 3 0 of 1,000: 21.8, 19.8, 27.4, 37.6 ms; run 4 0 of 1,000: 22.3, 23.6, 32.9, 42.2 ms.
+- The change of the board: to Kanban, settling a planned sprint of 50 tasks, 0 of 1,000 in runs 2 to 4 (run 3: 19.4, 23.0, 34.3, 44.2 ms; run 4: 28.4, 25.9, 35.5, 84.4 ms); back to Scrum, moving no task, timed beside it, one request of 152.9 ms in run 3, its `COMMIT` 138.4 ms during a checkpoint the WAL had started, and none over 60 ms in runs 2 and 4.
+- In none of these requests did a statement other than the `COMMIT` reach 100 ms, and in runs 2 to 4 no garbage collection inside them took more than 0.2 ms.
 - Not known: whether these requests are the code or the machine (the WAL flush of the work VM's disk while a checkpoint or autovacuum writes); a run on a dedicated machine decides it.
-- Measured: 2026-12-16 by #1393 on the code of head 15f4d07, through the hub's application in a test process on a work VM with 8 cores, PostgreSQL 16.16; the measurement script is kept outside the repository.
+- Measured: 2026-12-16 by #1393, through the hub's application in a test process on a work VM with 8 cores, PostgreSQL 16.16; the measurement script is kept outside the repository.
 - Repair: none yet.
 
 ## Held
@@ -426,14 +430,16 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Calls: the sprint routes of WM-07 (#1393) and the board routes it changed, at the bound `CAPACITY` of 50 tasks per sprint (`agent_hub.workplan.store`), except the three calls of [V16](#v16), measured in the same runs, and `PUT /v1/tasks/{task}/fields` ([P5](#p5)).
 - Scene: 200,051 tasks of one organization in one workgroup, 20,051 of them in the topic of a Scrum board counting in points, with an active sprint of 50 tasks, 17 planned sprints of 50 tasks, one empty planned sprint, a story with 49 sub-tasks and the rest in the backlog.
 - The acts ran on three more Scrum boards of the organization, each act on 50 tasks, their state reset with SQL between two requests outside the timer.
-- Method: the tables analyzed by their owner and by a superuser (`VACUUM (ANALYZE)`), a `CHECKPOINT` and a pause of 10 s, autovacuum off during the run, the hub's connections ended and replaced, and the hub's start step `agent_hub.app.freeze_start_heap` (ADR-1300).
+- Method: the tables analyzed by their owner and by a superuser (`VACUUM (ANALYZE)`), a `CHECKPOINT` and a pause of 10 s, the hub's connections ended and replaced, and the hub's start step `agent_hub.app.freeze_start_heap` (ADR-1300).
 - Then 1,000 requests per call with the first one counted, each timed around the app's whole ASGI stack (ADR-1191 section 2; the test client's contract check and signature work outside), with the request limiter switched off (the test clock does not move) and PostgreSQL logging every statement of 100 ms or more.
-- The run the figures below come from was the last of three counted runs of the same scene; the requests over 100 ms of the two before are in [V16](#v16).
-- 1,000 requests each, none over 100 ms in this run (first, median, p99, slowest): the backlog proper (`limit=200`) 37.8, 33.3, 41.3, 50.2 ms; the active sprint's tasks 12.0, 8.4, 11.1, 12.0 ms; the cards of a column of the Scrum board (`limit=200`) 8.8, 6.8, 11.4, 20.6 ms; the Scrum board's view 9.6, 7.3, 13.9, 23.3 ms; its lanes 4.9, 3.5, 6.9, 10.5 ms.
-- The same for the sprints: `GET .../boards/{board}/sprints` 7.1, 4.8, 6.7, 7.2 ms; `GET .../sprints/{sprint}` 5.8, 4.1, 7.3, 10.0 ms; `GET .../health` 5.0, 4.9, 7.2, 8.3 ms; `PUT .../sprints/{sprint}` with days 7.9, 6.9, 10.7, 12.9 ms and new 7.3, 6.6, 11.0, 17.9 ms.
-- The acts, each on 50 tasks: start 6.9, 8.0, 14.0, 22.5 ms; complete 25.2, 21.2, 29.7, 45.9 ms; unarchive 8.1, 6.9, 11.6, 21.2 ms; the archive of a board that settles a planned sprint 18.7, 21.8, 32.7, 40.7 ms.
+- Four counted runs of the same scene: runs 1 to 3 on the code of head 15f4d07 (run 1 with autovacuum on and no pause, run 2 with autovacuum off and no pause, run 3 with autovacuum off and the pause), run 4 with autovacuum on and the pause on the code of the commit of #1393 that adds this line, which also measured a write of the type, a reopen and the control `GET /v1/me/host` ([M8](#m8)).
+- The figures below are of run 4; the requests over 100 ms of the runs before are in [V16](#v16).
+- 1,000 requests each, none over 100 ms (first, median, p99, slowest): the backlog proper (`limit=200`) 35.8, 32.4, 40.7, 59.2 ms; the active sprint's tasks 7.7, 8.4, 15.9, 25.5 ms; the cards of a column of the Scrum board (`limit=200`) 8.0, 7.1, 10.8, 11.8 ms; the Scrum board's view 10.8, 11.3, 20.6, 27.9 ms; its lanes 7.7, 6.8, 12.0, 16.9 ms.
+- The same for the sprints: `GET .../boards/{board}/sprints` 10.9, 6.7, 10.0, 10.9 ms; `GET .../sprints/{sprint}` 8.8, 6.2, 10.6, 19.5 ms; `GET .../health` 10.0, 6.4, 9.2, 10.6 ms; `PUT .../sprints/{sprint}` with days 8.8, 8.1, 13.6, 22.2 ms and new 8.1, 7.6, 12.2, 20.5 ms.
+- The acts, each on 50 tasks: start 13.2, 9.4, 14.8, 19.5 ms; complete 28.9, 25.1, 31.9, 49.2 ms; unarchive 8.2, 8.4, 14.9, 18.0 ms; the archive of a board that settles a planned sprint 24.2, 25.8, 35.8, 44.8 ms.
+- The control `GET /v1/me/host` in the same run: 9.5, 5.6, 9.6, 12.8 ms.
 - No statement of the measured calls took 100 ms.
-- In the two runs before, the calls of this entry had no request over 100 ms where those runs reported them; the first of them stopped at the request limiter after 297 archives of a board and reported neither those nor the change to Kanban.
+- In runs 1 to 3 the calls of this entry had no request over 100 ms where those runs reported them; run 1 stopped at the request limiter after 297 archives of a board and reported neither those nor the change to Kanban.
 - Two more runs that ran beside other work in the same VM are not counted.
 - At 100 tasks per sprint (WM-07's first value), in an earlier measurement of this pull request, a parent with 99 sub-tasks planned into a sprint (3 of 1,000) and a board's change to Kanban that settled 100 tasks (1 of 1,000) took more than 100 ms, the reason for 50 (D-906-13 of ADR-906).
 - The first requests over 100 ms of an earlier measurement (the backlog 141.0 ms, the backlog proper 220.6 ms, in other runs the sprint's tasks and a column) had two causes.
@@ -442,7 +448,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The statements of the sprints' migrations that read `hub.task`, three runs each: in `20261216091619_sprints`, under the table's ACCESS EXCLUSIVE lock, the column `points` with its CHECK 24.6 to 31.5 ms and the column `sprint_id` with its foreign key 0.9 to 3.7 ms.
 - In `20261216170512_sprint_task_indexes`, built concurrently and blocking no writer, the index `task_sprint` 15.9 to 18.1 ms and the index `task_backlog` 51.6 to 54.5 ms (each under the SHARE lock when they were in the first file).
 - Before the bound of 100 tasks per sprint, the completion of a sprint of 1,000 tasks took 1,755.8 ms (one audit append per task) and 687.3 ms (one append for all); #1393 bounds every act on sprints to 50 tasks for this rule.
-- Measured: 2026-12-16 by #1393 on the code of head 15f4d07, through the hub's application in a test process on a work VM with 8 cores, PostgreSQL 16.16; the measurement script is kept outside the repository.
+- Measured: 2026-12-16 by #1393, through the hub's application in a test process on a work VM with 8 cores, PostgreSQL 16.16; the measurement script is kept outside the repository.
 
 ### M16
 
@@ -529,8 +535,10 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 
 ### P5
 
-- Call: `PUT /v1/tasks/{task}/fields`, only with the fields of WM-07 (#1393), on the scene and with the method of [M15](#m15), 1,000 requests each, none over 100 ms in run 3 (first, median, p99, slowest).
-- With `sprint_id` 22.0, 20.0, 31.0, 46.1 ms; with `points` 10.4, 10.2, 15.1, 36.7 ms; with `sprint_id` of a story whose 49 sub-tasks follow it 24.3, 22.2, 29.4, 38.7 ms; none over 100 ms in runs 1 and 2 either.
+- Call: `PUT /v1/tasks/{task}/fields`, only in the cases #1393 (WM-07) adds or changes, on the scene and with the method of [M15](#m15), 1,000 requests each with the first one counted, none over 100 ms in run 4 (first, median, p99, slowest).
+- With `sprint_id` 28.4, 22.2, 33.9, 43.4 ms; with `points` 10.4, 9.9, 13.8, 16.3 ms; with `sprint_id` of a story whose 49 sub-tasks follow it 23.2, 21.7, 33.8, 96.0 ms.
+- With `issue_type`, which takes the organization's lock of its sprints since #1393: 10.3, 9.6, 15.5, 29.4 ms; with a `status` that reopens a completed task of a closed sprint, which then leaves it (`task_reopen_sprint`): 17.9, 12.5, 19.9, 34.0 ms.
+- Runs 1 to 3 measured the first three cases on older code, none over 100 ms.
 - Partly measured because the route's other fields are not measured at a volume like production's here.
 
 ## Findings

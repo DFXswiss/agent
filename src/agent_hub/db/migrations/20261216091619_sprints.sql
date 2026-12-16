@@ -160,7 +160,8 @@ ALTER TABLE hub.task ENABLE ALWAYS TRIGGER task_reopen_sprint;
 CREATE TRIGGER sprint_history AFTER UPDATE OR DELETE ON hub.sprint
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '');
 CREATE TRIGGER task_history_sprint AFTER UPDATE ON hub.task
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'id', 'id', '', 'sprint_id,points', '');
+  FOR EACH ROW WHEN (OLD.sprint_id IS DISTINCT FROM NEW.sprint_id OR OLD.points IS DISTINCT FROM NEW.points)
+  EXECUTE FUNCTION hub.keep_row('task', 'id', 'id', '', 'sprint_id,points', '');
 
 REVOKE ALL ON hub.sprint FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.sprint TO {writer};
