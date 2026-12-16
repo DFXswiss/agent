@@ -878,15 +878,20 @@ def sessions_on(connection: Connection, keys: Iterable[str], *, waiting: bool = 
     wanted = sorted(set(keys))
     if not wanted:
         return []
-    values = {
+    rows = connection.execute(_SESSIONS, sessions_values(wanted, waiting=waiting)).fetchall()
+    return [UUID(str(row[0])) for row in rows]
+
+
+def sessions_values(keys: Iterable[str], *, waiting: bool = False) -> dict[str, Any]:
+    """The parameters of `_SESSIONS` for the accesses `keys`: the keys, `waiting`, and the owners and devices the keys
+    of `ACCESS_KEY` without a key of the order name (`own:[<family>:]<owner>`, `dfxkey:<device>`)."""
+    wanted = sorted(set(keys))
+    return {
         "keys": wanted,
         "waiting": waiting,
-        # the owners and devices the keys of `ACCESS_KEY` without a key of the order name (`_SESSIONS`)
         "owners": [key.rsplit(":", 1)[1] for key in wanted if key.startswith(OWN)],
         "devices": [key.removeprefix(DFX_KEY) for key in wanted if key.startswith(DFX_KEY)],
     }
-    rows = connection.execute(_SESSIONS, values).fetchall()
-    return [UUID(str(row[0])) for row in rows]
 
 
 _UNDECIDED = (

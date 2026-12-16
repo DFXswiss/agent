@@ -430,7 +430,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
         # the reads of the live sessions' orders start from the live sessions: their plans read hub.session through
         # the index session_live (migration 20261215134311_session_live) and never scan the table
         for statement, params in (
-            (limits._SESSIONS, {"keys": [own], "waiting": False}),
+            (limits._SESSIONS, limits.sessions_values([own])),
             (limits._UNDECIDED, {"now": now}),
         ):
             nodes = _plan(connection, statement, params)
