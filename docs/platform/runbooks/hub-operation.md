@@ -219,6 +219,7 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
   `audit verify` runs beside the running hub; the exports of all
   organizations run while the hub is stopped, so that their files show one state of the hub and restore together
   ([export-restore.md](export-restore.md) §2).
+  The split form of a backup (`agent-hub export --split`, [export-restore.md](export-restore.md) §1a) runs beside the running hub, because its files come from one snapshot.
   Both commands stream in blocks bounded by bytes, so their memory does
   not grow with the database.
 - A broken chain is an incident: stop the hub, keep the database for analysis, restore from the last verified export

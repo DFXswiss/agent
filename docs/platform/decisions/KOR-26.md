@@ -20,6 +20,7 @@ Small decisions of the implementation:
 4. **Moderators cannot be muted** (also not by other moderators); a moderator change is done by the operator.
 5. **No foreign keys from the community tables to `principal`** (like `audit`): the community is hub-wide and every
    org export carries it completely (`agent_hub.backup.tables`), also with users the export of one org lacks.
+   Addendum 2026-12-15: the split form of a backup (`agent-hub export --split`, `runbooks/export-restore.md` §1a) writes the community once and completely into its hub-wide file, and its org files leave it out.
 6. **`seq` gapless under an advisory lock** (no sequence object): posts are rare, the lock keeps the order equal to
    the commit order and the backup needs no sequence handling.
 7. **Rate limit**: 5 posts burst, one every 6 s, per user and hub process (like the other limits, one hub process

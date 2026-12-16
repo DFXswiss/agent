@@ -857,6 +857,7 @@ day are added under an advisory lock of that day; the rows are kept (rule [E-66]
 them, and the trigger `ui_health_daily_kept` turns a delete of the previous hub code into nothing) and every org export
 carries them complete (hub-wide);
 the read below still covers at most 90 days; the anonymous rate limit (30/min per source: an IPv4 address or an IPv6 /64 network) applies.
+In the split form of a backup the hub-wide file carries them once.
 With very few users a day's counter may in practice belong to one
 person; it still names no person, task or content.
 
