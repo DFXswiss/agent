@@ -185,8 +185,12 @@ grouping)."""
 
 
 def roomy(connection: Connection) -> None:
-    """`WORK_MEM` for the rest of the request's transaction."""
+    """`WORK_MEM` and no JIT compilation for the rest of the request's transaction. The planner's cost of the view's
+    walk of `task_topic_rank` per column passes the thresholds of JIT compilation, which then took 30 to 490 ms of a
+    statement whose work takes about 40 ms (measured): compiling costs more than these short reads take, as
+    `agent_hub.monitoring.capacity._no_jit` found for its reads."""
     connection.execute("SELECT pg_catalog.set_config('work_mem', %s, true)", (WORK_MEM,))
+    connection.execute("SET LOCAL jit = off")
 
 
 ViewFigures = tuple[dict[str, int], list[tuple[str, str]], dict[str, int], list[dict[str, Any]], int, dict[str, int]]
@@ -216,44 +220,51 @@ def _view_figures(
         shown_params.append(asked.lane)
     shown_sql = f"COALESCE(({' AND '.join(shown)}), false)"
     joined = LANE_JOIN.get(board["swimlane"], "")
+    live = list(dict.fromkeys(columns))
+    # the column of a task as its number in `live` (a CASE, not a join: the planner then counts the topic's tasks
+    # rightly, hashes instead of sorting and groups by a number)
+    place: list[Any] = []
+    for column_id, key in zip(columns, keys, strict=True):
+        place += [key, live.index(column_id)]
+    numbered = " ".join("WHEN %s THEN %s::int" for _key in keys)
     roomy(connection)
     found = connection.execute(
         f"WITH {MAP_CTE},"
         # the topic's tasks once, grouped: a group per column, category, lane and whether the caller is shown them
-        f" g AS (SELECT k.column_id, t.status AS category, {lane} AS lane, {shown_sql} AS shown, count(*) AS n"
-        " FROM hub.task t LEFT JOIN m ON m.status_id = t.status_id"
-        f" JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key) ON k.key = {STATUS_KEY}{joined}"
-        " WHERE t.topic_id = %s GROUP BY 1, 2, 3, 4),"
+        f" g AS (SELECT col, category, lane, shown, count(*) AS n FROM (SELECT CASE {STATUS_KEY} {numbered} END"
+        f" AS col, t.status AS category, {lane} AS lane, {shown_sql} AS shown"
+        f" FROM hub.task t LEFT JOIN m ON m.status_id = t.status_id{joined} WHERE t.topic_id = %s) c"
+        " WHERE col IS NOT NULL GROUP BY 1, 2, 3, 4),"
         " l AS (SELECT lane, sum(n)::bigint AS n FROM g WHERE shown GROUP BY lane)"
-        " SELECT (SELECT COALESCE(jsonb_object_agg(column_id, n), '{}')"
-        " FROM (SELECT column_id, sum(n)::bigint AS n FROM g WHERE shown GROUP BY column_id) x),"
+        " SELECT (SELECT COALESCE(jsonb_object_agg((%s::text[])[col + 1], n), '{}')"
+        " FROM (SELECT col, sum(n)::bigint AS n FROM g WHERE shown GROUP BY col) x),"
         # each column's first cards along `task_topic_rank`, in the order of the rank, up to `CARDS`: a walk of the
         # index that stops at the limit, for the columns that have a card
         " (SELECT COALESCE(jsonb_agg(jsonb_build_array(f.column_id, f.id) ORDER BY f.column_id, f.rank), '[]')"
-        " FROM (SELECT DISTINCT column_id FROM g WHERE shown) live CROSS JOIN LATERAL"
+        " FROM (SELECT DISTINCT col, (%s::text[])[col + 1] AS column_id FROM g WHERE shown) live CROSS JOIN LATERAL"
         f" (SELECT live.column_id, t.id, t.rank FROM hub.task t{joined} WHERE t.topic_id = %s AND {shown_sql}"
-        f" AND {STATUS_KEY_ROW} IN (SELECT k.key FROM unnest(%s::text[], %s::text[]) AS k(column_id, key)"
-        " WHERE k.column_id = live.column_id) ORDER BY t.rank LIMIT %s) f),"
+        f" AND CASE {STATUS_KEY_ROW} {numbered} END = live.col ORDER BY t.rank LIMIT %s) f),"
         " (SELECT COALESCE(jsonb_object_agg(category, n), '{}')"
         " FROM (SELECT category, sum(n)::bigint AS n FROM g WHERE shown GROUP BY category) x),"
         " (SELECT COALESCE(jsonb_agg(jsonb_build_array(lane, n) ORDER BY (lane IS NULL), n DESC, lane), '[]')"
         " FROM (SELECT lane, n FROM l ORDER BY (lane IS NULL), n DESC, lane LIMIT %s) x),"
         " (SELECT count(*) FROM l),"
-        " (SELECT COALESCE(jsonb_object_agg(column_id, n), '{}')"
-        " FROM (SELECT column_id, sum(n)::bigint AS n FROM g GROUP BY column_id) x)",
+        " (SELECT COALESCE(jsonb_object_agg((%s::text[])[col + 1], n), '{}')"
+        " FROM (SELECT col, sum(n)::bigint AS n FROM g GROUP BY col) x)",
         (
             board["topic_id"],
             org,
+            *place,
             *shown_params,
-            columns,
-            keys,
             board["topic_id"],
+            live,
+            live,
             board["topic_id"],
             *shown_params,
-            columns,
-            keys,
+            *place,
             CARDS,
             LANES,
+            live,
         ),
     ).fetchone()
     counts, first, categories, lane_rows, total, wip = cast(tuple[Any, ...], found)
