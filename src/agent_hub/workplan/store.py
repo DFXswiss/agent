@@ -99,7 +99,6 @@ SPRINT_COMPLETE, SPRINT_ARCHIVED, BOARD_ARCHIVED, BOARD_KANBAN = (
 STARTED, COMPLETED = "started", "completed"
 """The two states a `sprint.state` notification tells of."""
 LIST_DEFAULT, LIST_MAX = 50, 200
-EARLIEST, LATEST = date(1900, 1, 1), date(2999, 12, 31)
 _SPRINT = (
     "id, org_id, board_id, number, state, start_date, end_date, started_at, started_by, completed_at, completed_by,"
     " created_by, created_at, archived_at, archived_by"
@@ -183,11 +182,12 @@ def _quota(scope: str, limit: int, used: int) -> HubError:
 
 
 def parse_day(text: str | None, pointer: str) -> date | None:
-    """A day of a request: None, or `YYYY-MM-DD` in the years 1900 to 2999 (`400 request_invalid` at the pointer)."""
+    """A day of a request: None, or `YYYY-MM-DD` in the years 1900 to 2999 - the bounds `DAY_MIN` and `DAY_MAX` of
+    `agent_hub.tasks.days.parse_day`, which the CHECK `sprint_days` repeats (`400 request_invalid` at the pointer)."""
     if text is None:
         return None
     found = days.parse_day(text)
-    if found is None or not EARLIEST <= found <= LATEST:
+    if found is None:
         raise _invalid(pointer)
     return found
 
@@ -697,8 +697,9 @@ def _announce(
 ) -> None:
     """`sprint.state` to the assignees of the sprint's tasks (`agent_hub.workplan.notification_kinds`): one row per
     assignee about the first of their tasks in the sprint by rank that they read, so it tells of no task they cannot
-    read and nobody hears of a sprint none of whose tasks they read. The acting person is told nothing. For a sprint
-    that is completed, its tasks are those it still holds and those the completion just moved out (`moved`)."""
+    read and nobody hears of a sprint none of whose tasks they read. The acting person is told nothing (`work.notify`
+    leaves out its `actor`). For a sprint that is completed, its tasks are those it still holds and those the
+    completion just moved out (`moved`)."""
     from agent_hub.notifications import work  # noqa: PLC0415 - the notifications area imports the tasks area
     from agent_hub.workplan.notification_kinds import SPRINT_STATE, reference  # noqa: PLC0415 - imports this module
 
@@ -710,7 +711,7 @@ def _announce(
     told: set[UUID] = set()
     ref = reference(user, state, sprint.id)
     for assignee, task, wg in found:
-        if assignee in told or assignee == user or assignee not in work.readers(connection, wg, [assignee]):
+        if assignee in told or assignee not in work.readers(connection, wg, [assignee]):
             continue
         row = cast(
             tuple[Any, ...],
