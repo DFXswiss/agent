@@ -1162,7 +1162,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
     `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`
   - State: done
 - Action: task-status
-  - Screen: – (agent only until the status control of work package WM-08: the moves a task may take now and a move to a status of the workflow of its topic, judged by the hub; behind the feature `work_management`; ADR-906 §1)
+  - Screen: screens/task (the status button of the task page, WM-08: the moves the hub answers for the task now (`GET /v1/tasks/{task}/transitions`), a move to a status of the workflow of its topic with a resolution where the hub asks for one (`GET /v1/orgs/{org}/resolutions`; `GET /v1/orgs/{org}/workflows/{workflow}` for its default statuses), judged by the hub (`PUT /v1/tasks/{task}/fields`); behind the feature `work_management`; ADR-906 §1, 06-web.md §5.2e)
   - Command: `task transitions --task`, `task move --task --to --resolution`
   - State: done
 - Action: work-parts
@@ -1174,7 +1174,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
   - State: done
 - Action: task-hierarchy
-  - Screen: – (agent only until the task page of work package WM-08: a task's type, parent and an epic's colour, its children with their progress, and the resolution of a key; a key is taken wherever a command names a task; behind the feature `work_management`; ADR-906 §2)
+  - Screen: screens/task (the task page in two columns, WM-08: a task's type among the types its topic offers (`GET /v1/orgs/{org}/topics/{topic}/types`), its parent among the hub's tasks one level above (the task list with `query`), an epic's colour (`PUT /v1/tasks/{task}/fields`), its children by rank with their progress (the task list with `query` and `order=rank`; the full list `/o/:org/t/:task/children`), the key as a value to copy, and a key taken by the link form and the parent picker (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`); behind the feature `work_management`; ADR-906 §2, 06-web.md §5.2e)
   - Command: `task hierarchy --task --type --parent --color`, `task children --task`, `task key --key --org`
   - State: done
 - Action: boards
@@ -1182,7 +1182,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes`
   - State: done
 - Action: task-rank
-  - Screen: – (agent only until the board and backlog pages of work packages WM-20 and WM-21: a task moved before or after another one in the one order of its organization, one or several at once; the task list by rank; behind the feature `work_management`; ADR-906 §3)
+  - Screen: screens/task (a child of a task moved up or down among its children by anchor, WM-08: `POST /v1/tasks/rank`, 06-web.md §5.2e; the board and backlog pages of work packages WM-20 and WM-21 move tasks the same way; behind the feature `work_management`; ADR-906 §3)
   - Command: `task rank --task --before --after`
   - State: done
 - Action: tasks-table

@@ -216,14 +216,16 @@ function AddLink({
           {/* a key: what its resolution answered (the same words for a key of no task and of one the reader cannot
               read, invariant 2) */}
           {lookup.status !== 'none' && (lookup.status !== 'found' || lookup.former || candidates.length === 0) && (
-            <li className="text-sm text-gray-700" role="status" data-testid="task.links.key" data-state={lookup.status}>
-              {lookup.status === 'resolving'
-                ? t('ticketing.links.searching')
-                : lookup.status === 'missed'
-                  ? t(`work.key.${lookup.reason}`, { key: lookup.key })
-                  : candidates.length === 0
-                    ? t('ticketing.links.no-match')
-                    : t('work.page.link.former', { key: lookup.key })}
+            <li className="text-sm text-gray-700" data-testid="task.links.key" data-state={lookup.status}>
+              <span role="status">
+                {lookup.status === 'resolving'
+                  ? t('ticketing.links.searching')
+                  : lookup.status === 'missed'
+                    ? t(`work.key.${lookup.reason}`, { key: lookup.key })
+                    : candidates.length === 0
+                      ? t('ticketing.links.no-match')
+                      : t('work.page.link.former', { key: lookup.key })}
+              </span>
             </li>
           )}
           {candidates.map((item) => (

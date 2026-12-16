@@ -87,7 +87,8 @@ export function ChildRow({
     <>
       <RowTypeIcon row={work} testId="task.children.type" />
       <Link
-        className="flex min-h-11 min-w-0 flex-1 items-center text-blue-800 underline [overflow-wrap:anywhere]"
+        // at least 12rem: a narrow row wraps its parts below the title, never the title into a column of letters
+        className="flex min-h-11 min-w-0 grow basis-48 items-center text-blue-800 underline [overflow-wrap:anywhere]"
         to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}`}
         data-testid="task.children.link"
       >
@@ -96,7 +97,7 @@ export function ChildRow({
           {text}
         </span>
       </Link>
-      <span className="flex shrink-0 flex-wrap items-center gap-2">
+      <span className="flex min-w-0 flex-wrap items-center gap-2">
         <RowLozenge row={work} testId="task.children.status" />
         {assignee !== null && (
           <Avatar userId={assignee} name={personName(t, directory, assignee)} testId="task.children.avatar" />

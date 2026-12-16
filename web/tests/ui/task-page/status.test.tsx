@@ -112,6 +112,19 @@ describe('the status button of a writer', () => {
     expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(1);
   });
 
+  it('names a move into a default status by its category, as the lozenge shows a task in it', async () => {
+    const { t, row } = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/workflows/${WORKFLOW}`, () => ({
+      workflow: { statuses: [{ status_id: DONE, category: 'completed', category_default: true }] },
+    }));
+    mountWork(t, <StatusButton row={row} writer />);
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/workflows/${WORKFLOW}`)).toHaveLength(1));
+    await openMenu();
+    await waitFor(() => expect(items()[2]).toHaveTextContent('Completed – needs a person'));
+    // read once per workflow
+    expect(t.client.of(`GET /v1/orgs/${t.org}/workflows/${WORKFLOW}`)).toHaveLength(1);
+  });
+
   it('moves through the menu with the keyboard and closes it with Escape, the focus back on the button', async () => {
     const { t, row } = await world();
     mountWork(t, <StatusButton row={row} writer />);

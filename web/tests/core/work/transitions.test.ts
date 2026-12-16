@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
+  loadDefaults,
   loadMoves,
   type Move,
   MOVES_MAX,
@@ -103,6 +104,25 @@ describe('the moves of a task', () => {
     expect(moved).toMatchObject({ status_id: S1 });
     expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({ status_id: S1 });
     expect(t.store.getState().tasks.tasks[TASK]).toMatchObject({ status_id: S1 });
+  });
+
+  it('reads the default statuses of a workflow', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/workflows/wf`, () => ({
+      workflow: {
+        statuses: [
+          { status_id: S1, category: 'inProgress', category_default: true },
+          { status_id: S2, category: 'completed', category_default: false },
+          { status_id: 7, category: 'todo', category_default: true },
+          null,
+        ],
+      },
+    }));
+    expect([...(await loadDefaults(t.context, t.org, 'wf'))]).toEqual([S1]);
+    t.client.on(`GET /v1/orgs/${t.org}/workflows/wf`, () => ({ workflow: {} }));
+    await expect(loadDefaults(t.context, t.org, 'wf')).rejects.toMatchObject({ code: 'unavailable' });
+    t.client.on(`GET /v1/orgs/${t.org}/workflows/wf`, () => null);
+    await expect(loadDefaults(t.context, t.org, 'wf')).rejects.toMatchObject({ code: 'unavailable' });
   });
 
   it('tells a move that needs a resolution from one that needs what the button cannot give', () => {

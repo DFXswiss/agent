@@ -269,21 +269,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
   },
-  // WM-08: one child of a task (`screens/task/work/TaskChildren.tsx`)
-  ChildRow: {
-    modules: ['src/ui/screens/task/work/ChildrenScreen.tsx', 'src/ui/screens/task/work/TaskChildren.tsx'],
-    reason:
-      'the tab "Details" shows the first ten children of a task by rank, its sub-page `/o/:org/t/:task/children` ' +
-      'all of them (ADR-796: the overview is the beginning of the list, not a second form of it)',
-  },
-  // WM-08: the status of a task with the moves the hub answers (`screens/task/work/StatusButton.tsx`)
-  StatusButton: {
-    modules: ['src/ui/screens/task/TaskFields.tsx', 'src/ui/screens/task/work/WorkDetails.tsx'],
-    reason:
-      'the one status of a task: in the fields panel above every tab but "Details", and in the detail column of ' +
-      'the tab "Details", which shows the panel without it - never both at once (the status choice of the panel ' +
-      'before work management)',
-  },
   // TASK-GLANCE: one pull request of the task at a glance (`screens/task/glance/GlancePulls.tsx`)
   PullCard: {
     modules: ['src/ui/screens/task/glance/GlancePulls.tsx', 'src/ui/screens/task/glance/GlancePullsScreen.tsx'],

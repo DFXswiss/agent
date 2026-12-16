@@ -2284,6 +2284,51 @@ of work management").
 - *Design acceptance.* [design-acceptance/WM-06](../design-acceptance/WM-06/README.md).
 - *Exceptions to the invariants:* none.
 
+**Built by WM-08: the task page in two columns** (pull request #1395; the specification is 06-web.md §5.2e).
+
+- *What it is.*
+  The tab "Details" in two columns while the switch is on: the content on the left (description, the children with
+  their progress, custom fields and labels, links, the ticket form, model, monitor, handling, milestones), the status
+  button with the agent's state beside it and the detail column on the right; one column on a phone (status, content,
+  details).
+  The parts are `web/src/ui/screens/task/work/` (`WorkDetails`, `StatusButton`, `DetailColumn` with its
+  sections `DETAIL_SECTIONS`, `fields.tsx` - type, epic and colour, key -, `ParentField`, `TaskChildren`,
+  `ChildrenScreen`, `ChoiceMenu`, `useKeyLookup`, `useFieldWrite`), their reads `web/src/core/work/` (`transitions.ts`,
+  `resolutions.ts`, `children.ts`, `parents.ts`, `offer.ts`).
+  No hub route, table, event kind or command is added; the browser newly calls `GET /v1/tasks/{task}/transitions`,
+  `GET /v1/orgs/{org}/workflows/{workflow}`, `GET /v1/orgs/{org}/resolutions`, `GET /v1/orgs/{org}/topics/{topic}/types`,
+  the task list with `query` (and `order=rank` for the children) and `POST /v1/tasks/rank`, and writes the fields of
+  WM-02 and WM-03 through `PUT /v1/tasks/{task}/fields` (agent-parity.md, rows `task-status`, `task-hierarchy`,
+  `task-rank`).
+- *The one new page* is the full list of a task's children, `/o/:org/t/:task/children`, a route of the feature: the tab
+  shows the first ten children and "Show all {n} children" (calm pages C3 and C4, by the recommendation of D-906-5); it
+  is entered into the one-place check and measured by the volume gate (`e2e/volume/task-children.spec.ts`, the big task
+  of the data set an epic with 500 stories).
+- *Settled here because the design left it open.* (1) A move into a default status is named by its category, as the
+  lozenge of WM-06 shows a task in it (`statusLabel`: the stored form of a default status is `status_id` null); the
+  button reads the default statuses of the task's workflow for that, once per workflow, and names a move by its
+  transition's sealed name before anything else. (2) A resolution is asked for only where the hub names
+  `resolution_required`; a move into a done status without it takes the built-in resolution. (3) The parent picker asks
+  the hub for the tasks one level above in the task's workgroup (built-in and own types of that level, the task itself
+  left out), 50 a page, at most four pages, and searches the titles of what it read (D-906-11, case 1); a number goes to
+  the hub's query, a key to the hub's resolution. (4) The type, the status and the colour are keyboard menus and toggle
+  buttons, never a native select or a radio group, whose arrow keys would write on every step. (5) The children move up
+  and down by anchor among the shown ones; the list is read again after the hub's answer and when the hub's count of
+  the children changes. (6) A key in the link form is resolved through the hub; for a reader without the organization
+  key, and while the switch is off, a key is searched as any text (invariant 16). (7) The person, the urgency and the
+  topic keep their one form ("Edit"); the detail column shows them.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the task page renders exactly as before - compared as markup against files written
+  on the base (`web/tests/ui/task-page/off-markup.test.tsx`) - and nothing of this package is read; the route of the
+  full list is the not-found page.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full list uses the sub-page shell.
+- *Design acceptance.* [design-acceptance/WM-08](../design-acceptance/WM-08/README.md).
+- *Left to later packages:* watchers, notification preferences, time and estimates in the detail column (WM-17), the
+  offer of a rule (WM-15), sprint and points (WM-21), the dates (WM-22) - each a section of `DETAIL_SECTIONS`; the
+  board's cards open this page (WM-20).
+- *Exceptions to the invariants:* none.
+
 ### 11. The feature switch per environment
 
 **Decision.**

@@ -91,6 +91,29 @@ export async function loadMoves(context: Pick<TasksContext, 'client'>, task: str
   return moves;
 }
 
+/**
+ * The default statuses of a workflow (`GET /v1/orgs/{org}/workflows/{workflow}`, org:member): the status of each
+ * category a task holds as `status_id` null. A task in a default status shows its category (WM-06, `statusLabel`), so
+ * the status button names a move into one by the same words - the words the lozenge shows once the hub moved it.
+ */
+export async function loadDefaults(
+  context: Pick<TasksContext, 'client'>,
+  org: string,
+  workflow: string,
+): Promise<ReadonlySet<string>> {
+  const body = await context.client.request(
+    'GET',
+    `/v1/orgs/${encodeURIComponent(org)}/workflows/${encodeURIComponent(workflow)}`,
+  );
+  const found = isRecord(body) && isRecord(body.workflow) ? body.workflow.statuses : undefined;
+  if (!Array.isArray(found)) throw new HubError('unavailable', 200);
+  return new Set(
+    found.flatMap((status) =>
+      isRecord(status) && status.category_default === true && isId(status.status_id) ? [status.status_id] : [],
+    ),
+  );
+}
+
 /** Whether a move asks for a resolution first: the hub names `resolution_required` among its failing conditions. */
 export const needsResolution = (move: Move): boolean =>
   move.blockedBy.some((item) => item.condition === 'resolution_required');

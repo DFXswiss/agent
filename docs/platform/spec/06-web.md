@@ -2625,6 +2625,114 @@ The task list links here
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
   organisation, repository) as "–", as the panel shows them on the other tabs (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
+- While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
+  is off, as before.
+
+### 5.2e The tab Details in two columns (work management, WM-08; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
+
+Only while the hub publishes the feature `work_management` (`useWorkOn`, ADR-906 §11).
+Off, and for a hub from before
+the switch, the task page is exactly §5.2 and §5.2b - compared as markup by `web/tests/ui/task-page/off-markup.test.tsx`
+against the files written on the base - and the page requests nothing of this section.
+The parts are in
+`web/src/ui/screens/task/work/`, their reads in `web/src/core/work/` (`transitions.ts`, `resolutions.ts`,
+`children.ts`, `parents.ts`, `offer.ts`); they are built from the shared parts of WM-06 (§12.3a) and the calm building
+blocks (§12.3c).
+
+- **Layout.**
+  The page is `max-w-6xl` on the tab "Details" (`max-w-3xl` on every other tab, as before).
+  On a wide
+  screen (from `lg`) the content stands on the left (`task.details.content`, two thirds): the fields panel without the
+  status, person, topic and GitHub (`TaskFields` with `content`) - the description, then the children
+  (`task.children`), the custom fields and labels, the links, "Start agent" -, then the model, the monitor, the
+  handling, the way to the pull requests and the milestones.
+  On the right (`lg:col-start-3`): the status with the
+  agent's state beside it (`task.details.status`, the agent's state with "Agent:" for a screen reader), below it the
+  detail column (`task.detail`) and the facts of the task (`task.details.summary` without the agent's state and the
+  creator, which the column and the status say).
+  On a phone one column in the order of reading: the status, the
+  content, the details; nothing scrolls sideways at 390 px.
+  Every other tab keeps the fields panel above it, with the
+  status button in place of the status choice.
+- **The status button** (`task.status`): the lozenge of the status (an own status by its sealed name, the category
+  for a default status and for a reader without the organization key, ADR-906 §12 invariant 16).
+  A writer opens a
+  keyboard menu (`role="menu"`; arrows, Home, End, Escape, Tab) of the moves the hub answers
+  (`GET /v1/tasks/{task}/transitions`, read when the page opens - beside the page's other reads - and again when the
+  task's state, status, own status, person, topic or resolution changes; an answer for an earlier version of the task
+  is dropped): each by its transition's sealed name, else by its target status; a move whose conditions still fail
+  stands with what it needs ("Done – needs a person, all children completed") and cannot be chosen; a move that needs a
+  resolution (`resolution_required`) asks for one of the organization's live resolutions
+  (`GET /v1/orgs/{org}/resolutions`, read when asked for; names from the sealed `resolution.profile`, "Resolution n"
+  for a reader without them) and moves with it.
+  No client judges a transition.
+  A move is `PUT /v1/tasks/{task}/fields` with `status_id` (an own status) or `status` alone (the default status of a
+  category) and `resolution_id` where one was chosen; it is pending until the hub answers (the pending mark of WM-06,
+  the button stays focusable with `aria-disabled` and opens nothing), then the store holds the hub's row.
+  A refusal (`409 conflict` with `transition`, `condition` and its codes, `hierarchy`, `moving`; `400`, `403`, `404`,
+  `413`; a failure of the network) is said in words beside the button with "Dismiss".
+- **The detail column** (`DetailColumn`, sections in the order of `DETAIL_SECTIONS`; a later package appends its own -
+  watchers and time WM-17, sprint and points WM-21, the dates WM-22, the offer of a rule WM-15): the person with the
+  avatar, who created the task, the type, the urgency with its priority icon, the parent, the epic (an epic's colour),
+  the key, the topic, the GitHub organization and repository.
+  Changes of the person, the urgency and the topic stay in
+  the one ticket form ("Edit").
+- **Type** (`task.type`): the type icon and name (an own type by its sealed name, by the built-in label of its level for
+  a reader without the organization key).
+  A writer who is a member changes it in a keyboard menu (no native select,
+  whose arrow keys would write on every step) of the types the task's topic offers
+  (`GET /v1/orgs/{org}/topics/{topic}/types`; a topic without a list, a task without a topic and a list that offers
+  only own types archived since offer the five built-in types and the live own types of
+  `GET /v1/orgs/{org}/issue-types?archived=true`), the type the task holds always among them;
+  `PUT …/fields` with `issue_type` (and `type_id` for an own type).
+  `400` reads "its topic does not offer …", `409 hierarchy` "… would break the hierarchy of its parent and children".
+- **Parent** (`task.parent`): the parent as the shared part that names a task, a link; "An epic has no parent."; a
+  parent the store does not hold is read once (`pullTaskRows`).
+  "Change the parent" opens the picker: the hub's tasks
+  one level above (an epic above a standard task, a standard task above a sub-task, built-in and own types of that
+  level) in the task's workgroup other than the task itself - the task list with the hub part of a query, 50 a page, at
+  most 4 pages ("Search further", "N tasks one level above searched.", "Every task one level above was searched.") -
+  filtered by a word of the title (titles are sealed: D-906-11 case 1), a number (`12`, `#12`: the hub's query) or a
+  key (resolved through the hub, §5.2e "Keys"); a key of another level or workgroup says so, a former key is named
+  one.
+  "Remove the parent" for a standard task; a sub-task always keeps one.
+  `PUT …/fields` with `parent_id`; `409 hierarchy` reads "… is not one level above it in the same workgroup."
+- **Epic** (`task.epic`, `task.color`): on an epic, a writer chooses its colour among the eight label colours (buttons
+  with `aria-pressed`, each named in words, drawn with the theme's tokens); `PUT …/fields` with `color`.
+  Any other task
+  shows the badge of its epic (`epic_id`, derived by the hub).
+- **Key** (`task.key.field`): the key `<prefix>-<number>` - for a task without a key and for a reader without the
+  organization key the handle `#<number>`, labelled "Number" - with the copy control of the calm building blocks.
+  The heading names the task by its key before its title (WM-06).
+- **Children** (`task.children`): the progress of the per-reader object (`children`, the hub's count) and the first ten
+  children by rank (`GET /v1/workgroups/{wg}/tasks?query={"where":{"field":"parent","op":"=","value":<task>}}&order=rank`,
+  the rank never answered, its cursor opaque), each with the shared parts (type icon, key and title as the link, the
+  lozenge, the person's avatar, its own progress); "Show all {n} children" leads to the full list
+  `/o/:org/t/:task/children` (a route of the feature: the not-found page while it is off) in the sub-page shell of
+  §12.3c - pages of 200 by the cursor ("Load more"), search over key and title, the order by rank or by status, the
+  windowed list `task.children`.
+  The list is read again when the hub's count changes.
+  A writer moves a child up or down by anchor (`POST /v1/tasks/rank` with `before_task_id` or `after_task_id`); the
+  move is pending until the hub answers, the list is then read again, and the arrow it came from keeps the focus at
+  the child's new place; a refusal is said in words.
+  A sub-task shows no children.
+  An empty list says what to do next.
+- **Keys in the link form** (§5.2b "Links"): a key (`PAY-12`, any case) picks the task it names, resolved through the
+  hub (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}` through the topic that holds the prefix now, then one that held
+  it before; `resolveKey` of WM-06), the task read with `GET /v1/tasks/{task}`; a key of no task and a key of a task the
+  reader cannot read say the same words ("PAY-9 names no task you can read."), two topics that hold the prefix alike
+  are ambiguous, a former key is named one; a key is not searched as a title.
+  For a reader without the organization key and while the switch is off a key is searched as any text, as before.
+- **Focus and announcements.** The control a write came from keeps the focus through the pending state, after the
+  hub's answer and after "Dismiss" of a refusal; a picker or menu that closes gives it back to its button; the focus
+  never falls to the body.
+  Each event (pending, accepted, refused) is said once by the part's polite live region; a refusal is no alert.
+  Motion follows `prefers-reduced-motion` (the pending mark of WM-06).
+- **Reads.** The page waits for nothing new: the moves, the children and the types are read beside the page's reads,
+  each part shows its own loading state, and the content stands as before.
+  Caches: the organization's own types and
+  names once per sign-in and organization (WM-06); the moves, the topic's offer and the children per mount of the task
+  page, which is keyed by the task, so an answer of a previous task never lands on the next.
 
 ### 5.2c Consumption (`/o/:org/t/:task?tab=consumption`, tab Consumption, [ADR-477](../adr/477-what-every-task-has-consumed.md))
 

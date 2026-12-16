@@ -17,6 +17,7 @@ import { orgSealed, loadResolutionNames, selectMoveNames, type WorkNames } from 
 import { statusLabel, type WorkRow } from '../../../../core/work/naming';
 import { loadResolutions } from '../../../../core/work/resolutions';
 import {
+  loadDefaults,
   loadMoves,
   type Move,
   type Moves,
@@ -43,8 +44,17 @@ type Read =
 
 const noNames = () => null;
 
-/** The name of a move's target: the transition's name, else the status it leads to (module comment). */
-function useTargetName(row: WorkRow, names: WorkNames | null): (move: Move) => string {
+const NO_DEFAULTS: ReadonlySet<string> = new Set();
+
+/**
+ * The name of a move's target: the transition's name, else the status it leads to as the lozenge will show it - a
+ * default status (`defaults`) by its category, as every place shows a task in it (module comment).
+ */
+function useTargetName(
+  row: WorkRow,
+  names: WorkNames | null,
+  defaults: ReadonlySet<string>,
+): (move: Move) => string {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const moveNames = useStore(names === null ? noNames : selectMoveNames(row.org_id), app.store);
@@ -52,10 +62,11 @@ function useTargetName(row: WorkRow, names: WorkNames | null): (move: Move) => s
     (move: Move) => {
       const named = move.transition === null ? undefined : moveNames?.transitions.get(move.transition);
       if (named !== undefined) return named;
-      const label = statusLabel({ ...row, status: move.category, status_id: move.to }, names);
+      const to = move.to !== null && defaults.has(move.to) ? null : move.to;
+      const label = statusLabel({ ...row, status: move.category, status_id: to }, names);
       return label.name ?? t(`tickets.status.${label.category}`);
     },
-    [moveNames, names, row, t],
+    [moveNames, names, row, t, defaults],
   );
 }
 
@@ -195,7 +206,12 @@ export function StatusButton({
   const label = statusLabel(row, names);
   const shown = label.name ?? t(`tickets.status.${label.category}`);
   const task = useTaskWords(row);
-  const targetName = useTargetName(row, names);
+  // the default statuses of the task's workflow, read once its moves name the workflow (a reader of the
+  // organization's names only: the route is org:member); until then and after a failure a move names its status
+  const [defaults, setDefaults] = useState<{ readonly workflow: string; readonly ids: ReadonlySet<string> } | null>(
+    null,
+  );
+  const targetName = useTargetName(row, names, defaults?.ids ?? NO_DEFAULTS);
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -221,6 +237,19 @@ export function StatusButton({
       live = false;
     };
   }, [app, row.task_id, writer, version, round]);
+  const workflow = read.status === 'ready' ? read.moves.workflow : null;
+  const known = defaults?.workflow ?? null;
+  useEffect(() => {
+    if (workflow === null || names === null || known === workflow) return;
+    let live = true;
+    loadDefaults(app.tasks, row.org_id, workflow).then(
+      (ids) => live && setDefaults({ workflow, ids }),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, row.org_id, workflow, names, known]);
   // the opened menu takes the focus: its first item, again once the moves are read
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
