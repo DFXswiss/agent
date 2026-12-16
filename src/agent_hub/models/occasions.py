@@ -342,6 +342,8 @@ def review(context: Any) -> int:
                         effects=effects,
                         notices=notices,
                         verified=verified,
+                        # no request waits for the review: the hold by urgency begins and ends here (ADR-1148)
+                        after_answer=True,
                     )
             except Exception as error:
                 LOG.warning("access.review_failed session=%s error=%s", session, type(error).__name__)

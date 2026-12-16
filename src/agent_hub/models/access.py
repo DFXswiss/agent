@@ -1509,10 +1509,17 @@ def decide(
     notices: list[Notification] | None = None,
     verified: Verified | None = None,
     raised_from: str | None = None,
+    after_answer: bool = False,
 ) -> Order | None:
     """Decide and record the model access of a session placed on a device (module docstring); None for a session
     that is not placed. The order counts as a placement when the runner of the device carries it out (`applies`).
     `raised_from`: the decision is made for a raise of the task's urgency from this urgency (`urgency.Subject`).
+    `after_answer`: the decision runs after every answer - the periodic review, the jobs and the notification worker
+    - and the rule of the hold by urgency begins and ends holds there. Without it (the default: every request and
+    every device call, and whatever caller does not name the mode) the rule only reads (`_judge` with `defer`): a hold
+    that would begin or end is left for the decision after the answer, for which the signal `urgency.changed` of the
+    session's task is recorded on `effects` (`agent_hub.urgency.signals.after_answer`, sent after the caller's
+    commit), so a request writes no row, audit or frame of the rule (ADR-1148 section 4 point 4, rule E-87).
     `adopting` (with `again`): the session's runner chose its access itself until now (`adopt`) - what the session
     keeps is the access it actually runs on (`_running`), not an order no runner carried out.
     `again`: the hub decides again for a session that has an order (ADR-818 section 6) - the session keeps the
@@ -1528,7 +1535,14 @@ def decide(
         return None
     task = lock_task(connection, facts.task) if again and facts.task is not None else None
     current = connection.execute(CURRENT, (facts.session,)).fetchone() if again else None
-    judged = _judge(connection, facts, catalog, current, adopting=adopting, raised_from=raised_from)
+    judged = _judge(
+        connection, facts, catalog, current, adopting=adopting, raised_from=raised_from, defer=not after_answer
+    )
+    if judged.deferred and effects is not None:
+        from agent_hub.urgency.signals import after_answer as later  # noqa: PLC0415 - the worker imports this module
+
+        assert facts.task is not None  # `SESSION` joins the task
+        later(effects, facts.task)
     order, reader = judged.order, judged.reader
     found: list[Notification] = []
     if judged.changed:
@@ -1642,6 +1656,8 @@ class Judged:
     """The session as the rule of the hold by urgency judged it (None for an order that holds as it is)."""
     verdict: urgency.Verdict | None = None
     """The rule's verdict (`urgency.rule.judge`): `differs` when a hold begins or ends with this order."""
+    deferred: bool = False
+    """A hold would begin or end, and the pass left it for the decision after the answer (`_judge` with `defer`)."""
 
 
 def _held(connection: Connection, task: TaskRow | None, judged: Judged) -> None:
@@ -1757,10 +1773,18 @@ def _judge(
     adopting: bool = False,
     locked: bool = True,
     raised_from: str | None = None,
+    defer: bool = False,
 ) -> Judged:
     """Walk the accesses of a session and compare the order with its current one (`decide`); it writes nothing.
     Without `locked` it also locks nothing (`changes`). `raised_from`: the decision is made for a raise of the task's
-    urgency from this urgency (`decide`)."""
+    urgency from this urgency (`decide`).
+
+    `defer`: the pass runs inside a request (`decide` without `after_answer`, ADR-1148 section 4 point 4), and the
+    rule of the hold by urgency only reads. An open hold that stands keeps its held order as always; a hold that would
+    begin or end is left for the decision after the answer (`Judged.deferred`): a hold that would end keeps the
+    current held order as it is (`holds`), a hold that would begin leaves the walk's order. While the switch is off
+    such a pass reads nothing of the rule: an order still held stays as it is, and the job `urgency.sweep` ends its
+    hold."""
     hosted = pool_org(connection, facts)
     # what the session runs on and keeps: its current order, or - adopted from a runner that chose itself - the
     # access that runner put it on, since the session started
@@ -1780,7 +1804,23 @@ def _judge(
     walked = fixed or _program_order(connection, facts) or _walked(connection, facts, reader, hosted, runs)
     # the hold by urgency over the walk's order, judged on the true times (`Facts.waiting` is without the offset)
     subject = _subject(connection, facts, reader, hosted, walked, raised_from)
+    held_now = current is not None and current[REASON_AT] == urgency.REASON
+    if defer and held_now and not urgency.enabled():
+        # switched off: the order still held stays as it is; the job ends its hold and decides again
+        assert current is not None  # `held_now` reads it
+        kept = Order(current[0], current[1], current[2], reason=urgency.REASON)
+        return Judged(kept, reader, since, holds=True, changed=False)
     order, verdict = _over(connection, facts, subject, walked, current)
+    deferred = defer and verdict is not None and verdict.differs
+    if deferred:
+        assert verdict is not None  # `deferred` needs a verdict
+        if verdict.opened is not None and held_now:
+            # a hold that would end: the held order stays as it is until the decision after the answer
+            assert current is not None  # `held_now` reads it
+            kept = Order(current[0], current[1], current[2], reason=urgency.REASON)
+            return Judged(kept, reader, since, holds=True, changed=False, deferred=True)
+        # a hold that would begin (or end without a held order): the walk's order, no write of the rule
+        order, verdict = walked, None
     # every wait - also the one of the second program's own step and the next look of a hold - is spread once, as
     # `facts_of` takes the offset off; an order fixed without a walk is not
     order = order if fixed is not None else spread(facts.session, order)
@@ -1799,7 +1839,9 @@ def _judge(
             order = Order(current[0], current[1], current[2], waits, current[3]["dfx_choice"])
     decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
     changed = current is None or tuple(current[:REASON_AT]) != decided or (verdict is not None and verdict.differs)
-    return Judged(order, reader, since, holds=False, changed=changed, subject=subject, verdict=verdict)
+    return Judged(
+        order, reader, since, holds=False, changed=changed, subject=subject, verdict=verdict, deferred=deferred
+    )
 
 
 def _fixed(facts: Facts) -> Order | None:
@@ -2087,17 +2129,31 @@ REASON_AT = 5
 
 
 def decide_placed(
-    connection: Connection, session_id: UUID | str, now: datetime, *, trigger: str, effects: Effects | None = None
+    connection: Connection,
+    session_id: UUID | str,
+    now: datetime,
+    *,
+    trigger: str,
+    effects: Effects | None = None,
+    after_answer: bool = False,
 ) -> Order | None:
     """`decide` for the callers that get no configuration, with what `agent_hub.scheduler.settings` bound; before
     the first binding no decision is made and the log line `access.undecided` says so. The notification rows of the
-    decision go out after the caller's commit with its `effects`."""
+    decision go out after the caller's commit with its `effects`. `after_answer` as for `decide`: no caller of a
+    placement names it, so a placement never begins a hold itself (the decision after its answer does)."""
     known = bound.access()
     if known is None:
         LOG.warning("access.undecided session=%s trigger=%s reason=unbound", session_id, trigger)
         return None
     return decide(
-        connection, session_id, now, trigger=trigger, catalog=known.catalog, root_key=known.root_key, effects=effects
+        connection,
+        session_id,
+        now,
+        trigger=trigger,
+        catalog=known.catalog,
+        root_key=known.root_key,
+        effects=effects,
+        after_answer=after_answer,
     )
 
 
@@ -2123,10 +2179,12 @@ def decide_again(
     adopting: bool = False,
     verified: Verified | None = None,
     raised_from: str | None = None,
+    after_answer: bool = False,
 ) -> list[UUID]:
     """Decide again for `sessions` (`decide` with `again`, and with `adopting` for `adopt`), in the order of their
     IDs; the sessions asked. `raised_from`: the decisions are made for a raise of their task's urgency from this
-    urgency (`agent_hub.urgency.task_fields`, ADR-1148 section 3 point 3). The task
+    urgency (`agent_hub.urgency.task_fields`, ADR-1148 section 3 point 3). `after_answer` as for `decide`: only the
+    periodic review, the job `urgency.sweep` and the notification worker name it. The task
     rows of all of them are locked first, in the order of their IDs, so two callers never hold them in different
     orders and none is taken after the lock of the audit chain of these decisions. A session whose order stays the
     same gets no new one. Without a bound configuration nothing is decided (`access.undecided`)."""
@@ -2157,6 +2215,7 @@ def decide_again(
             notices=notices,
             verified=verified,
             raised_from=raised_from,
+            after_answer=after_answer,
         )
     return asked
 

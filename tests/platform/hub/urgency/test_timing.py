@@ -19,8 +19,10 @@ does every statement behind them.
   call: with nothing held (`test_steady_decision_calls_with_nothing_held`) and with every session held and staying
   held (`test_steady_decision_calls_with_every_session_held`). CHANGE, the outbox push changes the order of every
   session (`test_change_decision_call`): a reading that uses the subscription up begins a quota wait of every session
-  and the next one ends it - on the base's own code by that mechanism alone, with the rule the hold of every session
-  ends and begins with it. Each row also names the access rows and the audit rows a request writes.
+  and the next one ends it - on the base's own code by that mechanism alone. With the rule a request only reads it
+  (ADR-1148 section 4 point 4): where the quota wait would end the hold of a session, the request keeps the held order
+  and leaves the end of the hold to the decision after its answer. Each row also names the access rows and the audit
+  rows a request writes.
 
 The volume (`VOLUME`) is that of the largest workgroup: `TASKS` tasks with `SESSIONS_PER_TASK` main sessions each
 (200,000 sessions), a hold that ended for every second session (100,000 rows of `hub.urgency_hold`), `OPEN` live main
@@ -356,7 +358,14 @@ def _scene(
         access.decide_again(connection, sessions, keys.hub.clock(), trigger=access.TIMER, effects=Effects())  # type: ignore[arg-type]
     assert jobs.figures(keys.hub) == 1  # urgency only: the job keeps the figure the decisions read
     with keys.hub.pool.connection() as connection, connection.transaction():  # urgency only
-        access.decide_again(connection, sessions, keys.hub.clock(), trigger=access.TIMER, effects=Effects())  # type: ignore[arg-type]  # urgency only
+        access.decide_again(  # urgency only
+            connection,  # urgency only
+            sessions,  # type: ignore[arg-type]  # urgency only
+            keys.hub.clock(),  # urgency only
+            trigger=access.TIMER,  # urgency only
+            effects=Effects(),  # urgency only
+            after_answer=True,  # urgency only
+        )  # urgency only
     return writer, str(task), sessions
 
 
@@ -454,9 +463,10 @@ def test_steady_decision_calls_with_every_session_held(keys: Keys, owner: psycop
 @pytest.mark.usefixtures("bound")
 def test_change_decision_call(keys: Keys, owner: psycopg.Connection[Any]) -> None:
     """CHANGE: the outbox push whose readings (`CHANGE_READINGS`) begin and end a quota wait of every session in turn
-    - on the base's own code the order change of every session by that mechanism, with the rule also the end and the
-    beginning of the hold of every session (the figure of `HELD_USED`). One subscription, so the used-up one leaves the
-    sessions none to move to."""
+    - on the base's own code the order change of every session by that mechanism; with the rule (the figure of
+    `HELD_USED`) the request keeps every held order and leaves the end and the beginning of the holds to the decision
+    after its answer, so it writes nothing of the rule. One subscription, so the used-up one leaves the sessions none
+    to move to."""
     writer, _task, sessions = _scene(keys, owner, HELD_USED, subscriptions=1)
     assert _held(keys, sessions) == len(sessions)  # urgency only
     push_reading, _store = _pushes(keys, writer, sessions, CHANGE_READINGS)

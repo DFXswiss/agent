@@ -68,7 +68,13 @@ def switched_off(context: Any) -> int:
                     if done:
                         sessions = [opened.session_id for opened in done]
                         access.decide_again(
-                            connection, sessions, now, trigger=access.TIMER, effects=effects, notices=notices
+                            connection,
+                            sessions,
+                            now,
+                            trigger=access.TIMER,
+                            effects=effects,
+                            notices=notices,
+                            after_answer=True,
                         )
             except Exception as error:
                 failed = type(error).__name__

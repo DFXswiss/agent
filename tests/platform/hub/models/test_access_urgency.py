@@ -31,6 +31,7 @@ from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.urgency import jobs, rule, store
+from agent_hub.urgency import signals as urgency_signals
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     FABLE,
@@ -104,19 +105,28 @@ def _obeying(keys: Keys, device: Actor | None = None, **columns: Any) -> str:
     return session
 
 
-def _placed(keys: Keys, session: str) -> Order | None:
+def _placed(keys: Keys, session: str, *, after_answer: bool = True) -> Order | None:
     """The placement's decision (`decide_placed`, as `agent_hub.sessions.lifecycle.place`), under the task row the
-    caller of a placement holds."""
+    caller of a placement holds; by default as a decision after the answer, which begins and ends holds (a request
+    leaves that to the worker: `test_a_request_leaves_the_beginning_of_a_hold_to_the_worker`)."""
     with keys.hub.pool.connection() as connection, connection.transaction():
         task = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)[0][0]
         assert lock_task(connection, task) is not None
-        return access.decide_placed(connection, session, _now(keys), trigger=access.START)
+        return access.decide_placed(connection, session, _now(keys), trigger=access.START, after_answer=after_answer)
 
 
-def _again(keys: Keys, session: str, trigger: str = access.TIMER) -> Effects:
+def _again(keys: Keys, session: str, trigger: str = access.TIMER, *, after_answer: bool = True) -> Effects:
+    """A decision made again for the session; by default as one after the answer (`_placed`)."""
     effects = Effects()
     with keys.hub.pool.connection() as connection, connection.transaction():
-        access.decide_again(connection, [session], _now(keys), trigger=trigger, effects=effects)  # type: ignore[list-item]
+        access.decide_again(
+            connection,
+            [session],  # type: ignore[list-item]
+            _now(keys),
+            trigger=trigger,
+            effects=effects,
+            after_answer=after_answer,
+        )
     return effects
 
 
@@ -605,6 +615,93 @@ def test_switched_off_the_job_ends_each_tasks_holds_in_a_transaction_of_its_own(
     assert _current(keys, ordered[0])[5]["reason"] is None
     assert _current(keys, ordered[1])[5]["reason"] == rule.REASON
     assert _current(keys, ordered[2])[5]["reason"] is None
+
+
+def _task_of(keys: Keys, session: str) -> UUID:
+    [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
+    return UUID(str(task))
+
+
+def _after_answer(keys: Keys, session: str) -> None:
+    """The decision the signal `urgency.changed` queues on the notification worker, run to its end here."""
+    urgency_signals.on_changed_work(_task_of(keys, session), None)(keys.hub)
+
+
+def test_a_request_leaves_the_beginning_of_a_hold_to_the_worker(keys: Keys) -> None:
+    """ADR-1148 section 4 point 4 (rule E-87): a decision inside a request only reads the rule - where a hold would
+    begin it leaves the walk's order, writes no hold, no audit and no frame of the rule, and records the signal of
+    the task once; the decision after the answer begins the hold with its row and audit."""
+    record = _low(keys)
+    session = _obeying(keys)
+    assert _placed(keys, session, after_answer=False) == Order("subscription", SHARED, record)
+    effects = _again(keys, session, after_answer=False)
+    assert effects.signals == [(urgency_signals.CHANGED, {"task_id": _task_of(keys, session), "raised_from": "none"})]
+    assert _frames(effects) == []
+    assert _current(keys, session)[0] == 1  # the walk's order of the placement, unchanged
+    assert _holds(keys, session) == []
+    assert _audits(keys, session) == []
+    _after_answer(keys, session)
+    assert _holds(keys, session) == [("normal", None, None)]
+    assert [action for action, _detail in _audits(keys, session)] == ["session.urgency_held"]
+    assert _current(keys, session)[5]["reason"] == rule.REASON
+
+
+def test_a_request_leaves_the_end_of_a_hold_to_the_worker(keys: Keys) -> None:
+    """ADR-1148 section 4 point 4: where a hold would end, a decision inside a request keeps the held order as it is
+    and writes nothing of the rule; the decision after the answer ends the hold (cause `figure`) and clears the
+    session's wait."""
+    record = _low(keys)
+    session = _obeying(keys)
+    _placed(keys, session)
+    _used(keys, record, 50.0)
+    _later(keys, 16)
+    before = _current(keys, session)
+    effects = _again(keys, session, after_answer=False)
+    assert _current(keys, session) == before
+    assert _holds(keys, session) == [("normal", None, None)]
+    assert len(_audits(keys, session)) == 1
+    assert effects.frames == []
+    assert effects.signals == [(urgency_signals.CHANGED, {"task_id": _task_of(keys, session), "raised_from": "none"})]
+    _after_answer(keys, session)
+    assert _holds(keys, session)[0][2] == "figure"
+    assert _current(keys, session)[4] is None
+    assert _waits(keys, session) == (None, False)
+
+
+def test_a_request_respects_an_open_hold_without_a_write(keys: Keys) -> None:
+    """A hold that stands is kept by a decision inside a request as by every decision: the held order stays, nothing
+    of the rule is written and no signal is recorded (the steady case)."""
+    _low(keys)
+    session = _obeying(keys)
+    _placed(keys, session)
+    before = _current(keys, session)
+    _later(keys, 5)
+    effects = _again(keys, session, after_answer=False)
+    assert _current(keys, session) == before
+    assert _holds(keys, session) == [("normal", None, None)]
+    assert len(_audits(keys, session)) == 1
+    assert (effects.frames, effects.signals) == ([], [])
+
+
+def test_switched_off_a_request_records_nothing_and_reads_nothing(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1148 section 9 point 2: with the switch off a decision inside a request reads nothing of the rule, also for
+    an order still held - it stays as it is, no signal is recorded, and the job `urgency.sweep` ends its hold."""
+    _low(keys)
+    session = _obeying(keys)
+    _placed(keys, session)
+    before = _current(keys, session)
+    _off(keys)
+
+    def refused(*_args: Any) -> Any:
+        raise AssertionError("the rule is read while the switch is off")
+
+    monkeypatch.setattr(store, "open_holds", refused)
+    monkeypatch.setattr(rule, "judge", refused)
+    _later(keys, 1)
+    effects = _again(keys, session, after_answer=False)
+    assert _current(keys, session) == before
+    assert _holds(keys, session) == [("normal", None, None)]
+    assert (effects.frames, effects.signals) == ([], [])
 
 
 def test_a_pass_reads_the_open_holds_once_and_the_profile_only_below_a_threshold(

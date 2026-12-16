@@ -56,8 +56,10 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
         effects: Any,
         notices: list[Any],
         raised_from: str | None,
+        after_answer: bool,
     ) -> list[UUID]:
         assert notices == []  # the caller collects the notification rows of the decisions
+        assert after_answer  # the worker's decision begins and ends holds (ADR-1148 section 4 point 4)
         found.append((sessions, trigger, effects, raised_from))
         return sessions
 
@@ -196,7 +198,8 @@ def test_the_real_decision_runs_after_the_answer(keys: Keys) -> None:
     )
     with keys.hub.pool.connection() as connection, connection.transaction():
         assert lock_task(connection, task) is not None
-        access.decide_placed(connection, main, keys.hub.clock(), trigger=access.START)
+        # the placement as a decision after the answer, which begins the hold (a request leaves it to the worker)
+        access.decide_placed(connection, main, keys.hub.clock(), trigger=access.START, after_answer=True)
     assert keys.rows("SELECT release_cause FROM hub.urgency_hold WHERE session_id = %s", main) == [(None,)]
     keys.hub.clock.advance(60)
     _put(keys, task, urgency="high")

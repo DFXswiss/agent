@@ -12,6 +12,11 @@ and publishes the notification rows of a move to another access (`model.switched
 `agent_hub.notifications.rules.publish_rows`). The decision checks the feature switch again: switched off meanwhile,
 nothing is decided.
 
+The same signal carries every hold that a decision inside a request or a device call would begin or end: such a
+decision only reads the rule (`agent_hub.models.access.decide` without `after_answer`) and records the signal for the
+session's task once (`after_answer`), so the hold begins or ends here, after the answer (ADR-1148 section 4 point 4).
+Only this worker, the periodic access review and the job `urgency.sweep` decide with `after_answer`.
+
 - `urgency.changed` (`task_id`, `raised_from`: the urgency before a raise, `none` for any other change).
 """
 
@@ -43,6 +48,15 @@ def changed(effects: Effects, task: UUID, raised_from: str | None) -> None:
     effects.signal(CHANGED, task_id=task, raised_from=raised_from or NO_RAISE)
 
 
+def after_answer(effects: Effects, task: UUID) -> None:
+    """Record, once per task and request, the same signal for a hold of the task that a decision inside the request
+    would begin or end and left for after the answer (`agent_hub.models.access.decide` without `after_answer`): one
+    entry in memory, no statement."""
+    entry = (CHANGED, {"task_id": task, "raised_from": NO_RAISE})
+    if entry not in effects.signals:
+        effects.signal(CHANGED, task_id=task, raised_from=NO_RAISE)
+
+
 def on_changed_work(task: UUID, raised_from: str | None) -> worker.Work:
     """The decision made again for the live main sessions of `task` (module docstring)."""
 
@@ -64,6 +78,7 @@ def on_changed_work(task: UUID, raised_from: str | None) -> worker.Work:
                 effects=effects,
                 notices=notices,
                 raised_from=raised_from,
+                after_answer=True,
             )
         effects.flush()
         rules.publish_rows(notices, context.pool)
