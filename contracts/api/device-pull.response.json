@@ -46,8 +46,7 @@
       },
       "additionalProperties": {
         "$ref": "../common.json#/$defs/seq"
-      },
-      "maxProperties": 10000
+      }
     }
   },
   "required": [

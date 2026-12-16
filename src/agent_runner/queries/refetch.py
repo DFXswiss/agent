@@ -148,7 +148,7 @@ async def marked(conn: AsyncConnection[Any], scope_id: str, task_id: str, kinds:
     )
     row = await cursor.fetchone()
     found = None if row is None else Mark(int(row[0]), int(row[1]), row[2], row[3])
-    begun = await start_of(conn, scope_id) if set(kinds) - BEGIN_KINDS else 0
+    begun = await start_of(conn, scope_id) if set(kinds) - set(BEGIN_KINDS) else 0
     if begun == 0:
         return found
     if found is None:

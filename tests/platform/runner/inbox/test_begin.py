@@ -71,9 +71,7 @@ def test_a_new_device_begins_a_long_scope_at_its_present_position_without_its_hi
             assert {s: q for s, q in (await start_rows(env)).items() if s in own} == {wg: head}
             assert wg in inbox.drained
             begin = [t for t in env.hub.targets("/v1/device/pull") if "heads=true" in t]
-            assert begin == [
-                f"/v1/device/pull?cursor={wg}:0&kinds={','.join(sorted(BEGIN_KINDS))}&heads=true&limit=200"
-            ]
+            assert begin == [f"/v1/device/pull?cursor={wg}:0&kinds={','.join(BEGIN_KINDS)}&heads=true&limit=200"]
             assert f"runner.inbox begun scope={wg} at={head} state_events=3" in env.log()
             assert await rejections(env) == []
             # a new event after the position comes through the pull as before

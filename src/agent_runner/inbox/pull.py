@@ -82,18 +82,17 @@ MAX_ROUNDS = 1000
 MAX_SEEN = 100_000
 ATTRIBUTE = "inbox"
 WG = "wg"
-BEGIN_KINDS = frozenset(
-    {
-        "settings.workgroup",  # operations.settings: the latest valid settings, which may restrict rights
-        "task.meta",  # sessions.profiles: the task titles of the harness context and the read tools
-        "task.agent_name",  # sessions.profiles: the main agents' names
-        "whiteboard.entry",  # queries.read: the live entries of the workgroup and task whiteboards
-        "whiteboard.edit",
-        "whiteboard.delete",
-    }
+BEGIN_KINDS = (
+    "settings.workgroup",  # operations.settings: the latest valid settings, which may restrict rights
+    "task.agent_name",  # sessions.profiles: the main agents' names
+    "task.meta",  # sessions.profiles: the task titles of the harness context and the read tools
+    "whiteboard.delete",
+    "whiteboard.edit",
+    "whiteboard.entry",  # queries.read: the live entries of the workgroup and task whiteboards
 )
 """The workgroup kinds a scope's begin loads up to its present position (module docstring): latest-wins state per
-object, never the event stream of the scope (prompts, outputs, operations, reads)."""
+object, never the event stream of the scope (prompts, outputs, operations, reads); in the order of their names, as the
+begin names them to the hub."""
 
 
 class FetchFailed(Exception):
@@ -320,7 +319,7 @@ class Inbox:
         """Begin a workgroup scope this device never pulled at its present position (module docstring); the number of
         `BEGIN_KINDS` events handled. Raises when the begin cannot be completed now: then nothing moved."""
         org = run.book.pull_scopes()[scope_id][0]
-        kinds = ",".join(sorted(BEGIN_KINDS))
+        kinds = ",".join(BEGIN_KINDS)
         position, head, handled = 0, None, 0
         for _ in range(MAX_ROUNDS):
             target = f"{TARGET}?cursor={scope_id}:{position}&kinds={kinds}&heads=true&limit={PAGE_LIMIT}"
@@ -401,7 +400,7 @@ class Inbox:
                 raise FetchFailed("scope_not_pulled")
             org, scope = scopes[scope_id]
             run = Run(context=self.context, sync=sync, book=book)
-            query = f"&kinds={','.join(sorted(kinds))}&limit={limit}{filters}"
+            query = f"&kinds={','.join(kinds)}&limit={limit}{filters}"  # in the caller's order
             try:
                 return await self._pages(run, conn, scope_id, query, org=org, scope=scope, after=after, ceiling=ceiling)
             except FetchFailed:
