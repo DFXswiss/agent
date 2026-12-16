@@ -589,6 +589,11 @@
     "body": "Some parameters are missing or not allowed.",
     "action": "Check your input and try again."
   },
+  "params_lost": {
+    "title": "The central executor lost the operation",
+    "body": "The central executor that checked this operation no longer serves the session, so the platform could not hand the operation to it; nothing was done.",
+    "action": "Let the agent try again; the new attempt goes to a central executor that serves the session."
+  },
   "path_invalid": {
     "title": "Invalid path",
     "body": "A file path is not allowed.",

@@ -6,9 +6,10 @@ the branch:
    it since ADR-865, `images/workvm/provision.sh`);
 2. creates a builder of the driver `docker-container` whose BuildKit image is pinned by digest (`BUILDKIT_IMAGE`, the
    value of `buildkit_image` in `images/versions.json`; a test keeps both equal);
-3. `docker buildx build --platform linux/arm64 --file Dockerfile --build-arg GIT_COMMIT=<sha> --provenance=false
-   --output type=oci,dest=/var/agent-image/image.tar .` in `/workspace`: an OCI archive and nothing else - no push,
-   no credential, base images pulled anonymously.
+3. `docker buildx build --platform linux/arm64 --file Dockerfile --build-arg GIT_COMMIT=<sha>
+   --label org.opencontainers.image.revision=<sha> --provenance=false --output type=oci,dest=/var/agent-image/image.tar
+   .` in `/workspace`: an OCI archive and nothing else - no push, no credential, base images pulled anonymously; the
+   label names the built commit (`REVISION_LABEL`).
 
 The area then copies `IMAGE_PATH` out of the VM, bounded by the repository's `build_max_bytes` (`COPY_SCRIPT`).
 """
@@ -28,6 +29,9 @@ BUILDER = "agent-ci"
 COPY_SCRIPT = 'exec cat -- "$1"'
 """Writes the archive to standard output (`sh -c COPY_SCRIPT sh IMAGE_PATH`); the area bounds what it reads."""
 SHA = re.compile(r"[0-9a-f]{40}")
+REVISION_LABEL = "org.opencontainers.image.revision"
+"""The image label that names the built commit: the central executor reads it from the commit a channel tag names
+before it moves the tag, so the tag only moves forward along the branch (ADR-538 section 4c point 2)."""
 
 
 def command(sha: str) -> str:
@@ -46,6 +50,6 @@ def command(sha: str) -> str:
             f"docker buildx create --name {BUILDER} --driver docker-container --driver-opt {image} --use",
             f"rm -rf {IMAGE_DIR} && mkdir -p {IMAGE_DIR}",
             f"docker buildx build --platform {PLATFORM} --file Dockerfile --build-arg GIT_COMMIT={sha}"
-            f" --provenance=false --output type=oci,dest={IMAGE_PATH} .",
+            f" --label {REVISION_LABEL}={sha} --provenance=false --output type=oci,dest={IMAGE_PATH} .",
         ]
     )

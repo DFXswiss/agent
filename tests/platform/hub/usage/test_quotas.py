@@ -144,12 +144,12 @@ def _second_program_owner(meter: Meter) -> tuple[str, str]:
 
 def test_with_multi_agent_on_the_second_programs_owner_is_measured_and_renewal_announced(meter: Meter) -> None:
     """The switch `multi_agent` on (the test hub's own state): the owner of the second program's login alone is one
-    the device measures, its `quota` item is taken, and the hub announces `subscriptions.api` 7 (the renewal without a
-    request)."""
+    the device measures, its `quota` item is taken, and the hub announces `subscriptions.api` 8 (7: the renewal without
+    a request; 8: the readings of that login's quota)."""
     writer, reader = _second_program_owner(meter)
     state = meter.state(meter.low)
     assert state["quota_poll_owners"] == sorted([writer, reader])
-    assert state["subscriptions"]["api"] == 7
+    assert state["subscriptions"]["api"] == 8
     assert meter.quota(writer, window("five_hour", 10), device=meter.low) == ("ok", None)
 
 

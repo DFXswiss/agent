@@ -5,6 +5,7 @@ failing opening or heartbeat, an app without a live service)."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import uuid
 from collections.abc import Iterator
@@ -140,9 +141,14 @@ def test_receive_loop_stops_when_the_socket_is_closed_meanwhile() -> None:
 def test_sender_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[int] = []
 
+    statements: list[str] = []
+
     class Connection:
-        def execute(self, *_args: Any) -> None:
-            sent.append(1)
+        def execute(self, query: str, params: tuple[str, list[str]]) -> None:
+            # one statement per batch (`NOTIFY_ALL`), its messages in their order
+            statements.append(query)
+            assert params[0] == bus_module.STREAM_CHANNEL
+            sent.extend(1 for _ in params[1])
 
     class Pool:
         def __init__(self) -> None:
@@ -166,7 +172,24 @@ def test_sender_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     bus.send("after the end")
     bus._send_loop()
     assert pool.batches == [100, 50, 1, 1]  # everything queued before the stop is still sent
+    assert statements == [bus_module.NOTIFY_ALL] * 4
     assert bus_module.WAKE == ""
+
+
+def test_a_message_of_this_process_is_skipped_before_it_is_parsed() -> None:
+    """The listener skips a message this process sent (it delivered it at once) by the start `encode` gives it, before
+    parsing it; one of this instance in another form is still skipped after parsing, and one of another instance is
+    delivered."""
+    delivered: list[BusMessage] = []
+    bus = Bus({}, None, "me", on_event=print, on_message=delivered.append, on_gap=print)  # type: ignore[arg-type]
+    item = Published(audience=Audience("org", uuid.UUID("0193002d-0000-7000-8000-000000000001")), frame="task", data={})
+    own, other = bus_module.encode("me", item), bus_module.encode("other", item)
+    assert own.startswith(bus._own)
+    bus._dispatch(bus_module.STREAM_CHANNEL, own)
+    bus._dispatch(bus_module.STREAM_CHANNEL, json.dumps(json.loads(own)))  # the same message with spaces
+    assert delivered == []
+    bus._dispatch(bus_module.STREAM_CHANNEL, other)
+    assert [message.instance for message in delivered] == ["other"]
 
 
 def test_the_wake_of_stop_ends_the_listeners_wait_at_once() -> None:
@@ -242,6 +265,69 @@ def test_service_edges(hub: HubHarness, monkeypatch: pytest.MonkeyPatch, caplog:
     assert "not listening yet" in caplog.text
     assert service_of(FastAPI()) is None
     asyncio.run(close_streams(FastAPI()))
+
+
+class _Loop:
+    """The part of an event loop `StreamService._call` uses: it keeps the scheduled callbacks and the reports."""
+
+    def __init__(self) -> None:
+        self.scheduled: list[Any] = []
+        self.reported: list[dict[str, Any]] = []
+
+    def is_closed(self) -> bool:
+        return False
+
+    def call_soon_threadsafe(self, callback: Any, *args: Any) -> None:
+        self.scheduled.append(callback)
+
+    def call_exception_handler(self, context: dict[str, Any]) -> None:
+        self.reported.append(context)
+
+
+def test_the_calls_of_a_burst_run_in_their_order_with_one_wake_up(hub: HubHarness) -> None:
+    """`_call` hands every call to the loop in its order and in its caller's context, a burst with one scheduled
+    `_drain`; a call that raises is reported to the loop and the next one runs; a loop that closed meanwhile drops
+    the calls."""
+    service = StreamService(hub.app.state.hub)
+    loop = _Loop()
+    service.loop = cast(asyncio.AbstractEventLoop, loop)
+    ran: list[tuple[int, str]] = []
+    owner = contextvars.ContextVar("owner", default="none")
+
+    def failing() -> None:
+        raise ValueError("a delivery failed")
+
+    owner.set("first")
+    service._call(lambda number: ran.append((number, owner.get())), 1)
+    service._call(failing)
+    owner.set("second")
+    service._call(lambda number: ran.append((number, owner.get())), 2)
+    assert len(loop.scheduled) == 1  # one wake-up for the whole burst
+    loop.scheduled.pop()()  # the loop runs the drain
+    assert ran == [(1, "first"), (2, "second")]
+    assert [type(context["exception"]) for context in loop.reported] == [ValueError]
+    assert "failing" in loop.reported[0]["message"]
+    service._call(lambda number: ran.append((number, owner.get())), 3)  # after the drain: the next one is scheduled
+    assert len(loop.scheduled) == 1
+    loop.scheduled.pop()()
+    assert ran[-1] == (3, "second")
+
+    class Closing(_Loop):
+        def call_soon_threadsafe(self, callback: Any, *args: Any) -> None:
+            raise RuntimeError("the loop closed meanwhile")
+
+    service.loop = cast(asyncio.AbstractEventLoop, Closing())
+    service._call(lambda: ran.append((4, "")))
+    assert (service._calls, service._drain_scheduled) == ([], False)
+
+    def interrupted() -> None:
+        raise KeyboardInterrupt
+
+    service.loop = cast(asyncio.AbstractEventLoop, loop)
+    service._call(interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        loop.scheduled.pop()()
+    assert ran[-1] == (3, "second")
 
 
 def test_an_app_without_live_service(scene: Scene, hub: HubHarness, live: LiveHub) -> None:

@@ -45,6 +45,7 @@ import psycopg
 
 from agent_hub.attention.derive import (
     BLOCKING_CODES,
+    CLOSED,
     DONE,
     GITHUB_WAIT,
     MODEL_RETRY,
@@ -331,6 +332,30 @@ def read_inputs_all(connection: Connection, task_ids: Sequence[UUID], now: datet
     }
 
 
+_CLOSED_INPUTS = (
+    "SELECT t.id, t.state, t.state_reason, t.state_at, count(s.id) FILTER (WHERE s.depth > 0),"
+    " count(s.id) FILTER (WHERE s.depth > 0 AND s.state NOT IN ('stopped', 'failed'))"
+    " FROM hub.task t LEFT JOIN hub.session s ON s.task_id = t.id WHERE t.id = ANY(%s::uuid[]) GROUP BY t.id"
+)
+"""Of each task what the record of a closed one needs: its state, its last state change and the counters of its
+subagents, counted as `_INPUTS` counts them."""
+
+
+def read_closed_all(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> dict[UUID, Read]:
+    """`read_inputs_all` of tasks the caller closed: the record of a closed task is `done/closed` whatever else the
+    inputs hold (`derive`, rule 1), so only the state and the counters of its subagents are read, in one statement
+    (ADR-1191: a page that completes 50 tasks refreshes their records once more after the close). A task that is not
+    closed after all is read in full (`read_inputs_all`)."""
+    found = {cast(UUID, row[0]): tuple(row[1:]) for row in connection.execute(_CLOSED_INPUTS, (list(task_ids),))}
+    reads = {
+        task_id: Read(Inputs(task_state=state, task_reason=reason), int(total), int(active), state_at)
+        for task_id, (state, reason, state_at, total, active) in found.items()
+        if state == CLOSED
+    }
+    rest = [task_id for task_id in task_ids if task_id not in reads]
+    return {**reads, **(read_inputs_all(connection, rest, now) if rest else {})}
+
+
 def _read(
     connection: Connection,
     row: tuple[Any, ...],
@@ -498,20 +523,30 @@ _WRITE_ALL = (
     " updated_at = GREATEST(%s, a.updated_at + interval '1 microsecond')"
     " FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::text[], %s::uuid[], %s::timestamptz[], %s::int[], %s::int[],"
     " %s::int[], %s::timestamptz[]) AS k(task_id, category, reason, ref_kind, ref_id, since, seq, subagents_total,"
-    " subagents_active, wait_until) WHERE a.task_id = k.task_id"
+    " subagents_active, wait_until) WHERE a.task_id = k.task_id RETURNING " + ROW_COLUMNS
 )
-"""The changed records of `refresh_all`, in one statement."""
+"""The changed records of `refresh_all`, in one statement that answers them as stored (`ROW_COLUMNS`): no second
+statement reads them back (ADR-1191)."""
 
 
-def refresh_all(connection: Connection, task_ids: Sequence[UUID | str], now: datetime, effects: Effects) -> set[UUID]:
+def refresh_all(
+    connection: Connection,
+    task_ids: Sequence[UUID | str],
+    now: datetime,
+    effects: Effects,
+    *,
+    closed: bool = False,
+) -> set[UUID]:
     """Derive and store the records of tasks in the caller's transaction (module docstring), each step once for all of
     them (ADR-1191): the rows locked in the order of their task IDs, the inputs read, the changed records written and
-    read back together; the frames and signals in the order of the task IDs. The tasks whose record changed."""
+    read back together; the frames and signals in the order of the task IDs. The tasks whose record changed.
+    `closed`: the caller closed the tasks in this transaction (`agent_hub.tasks.completion`), so their inputs are read
+    as `read_closed_all` reads them."""
     ids = sorted(set(_ids(task_ids)))
     locked = _lock(connection, ids, now) if ids else {}
     if not locked:  # no task, or only unknown ones
         return set()
-    reads = read_inputs_all(connection, list(locked), now)
+    reads = (read_closed_all if closed else read_inputs_all)(connection, list(locked), now)
     changed: dict[UUID, tuple[Stored, Stored, bool, Read]] = {}
     for task_id, (current, new) in locked.items():
         read = reads[task_id]  # known: the attention row was inserted from the task row
@@ -532,16 +567,13 @@ def refresh_all(connection: Connection, task_ids: Sequence[UUID | str], now: dat
         "subagents_active",
         "wait_until",
     )
-    connection.execute(
+    found = connection.execute(
         _WRITE_ALL,
         (
             now,
             [task_id for task_id, _stored in written],
             *([getattr(stored, name) for _task_id, stored in written] for name in columns),
         ),
-    )
-    found = connection.execute(
-        f"SELECT {ROW_COLUMNS} FROM hub.task_attention a WHERE a.task_id = ANY(%s::uuid[])", (list(changed),)
     ).fetchall()
     records = {cast(UUID, row[0]): attention_json(row) for row in found}
     for task_id, (current, stored, new, read) in changed.items():

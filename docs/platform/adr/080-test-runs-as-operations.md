@@ -5,6 +5,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 §3 - with the last steps of P7 the central executor seals the logs of test runs, and the runner carries what the VM gives it sealed to the central executor's key; the parameters and results of `test.run` are sealed between the guests (§4a, D-538-3).
 Until then this decision holds as written.
 §3 is withdrawn for new output by the addendum of 2026-12-12 (owner decisions of 2026-12-12 and 2026-12-14): the hub stores no full log, a result names the output's size and where it stays.
+Clarified 2026-12-16 (owner decision): a red CI check keeps the masked last 8 KiB of its output in its sealed `ci.check` event (clarification at the end).
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): `test.run` takes `cpus` (a size of the class table) instead of `size`, capped by `WORKVM_MAX_CPUS`; the only size input is the number of cores, from `cpus` or the command's declaration.
 Amended 2026-12-15 (owner decision, [KONZEPT E-84](../KONZEPT.md#e-84) point 2, ADR-1085 addendum): without one, 1 core, the default the hub names; an invalid size is still refused at once.
 
@@ -223,3 +224,29 @@ So this addendum rests on both decisions; the question whether full logs are sti
 - `AGENT_HUB_LOG_KEEP`, `AGENT_HUB_LOG_ORG_BYTES` and `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bound nothing any more (the device
   state still names `log_max_object_bytes` for older runners); `AGENT_RUNNER_LOG_MAX_MIB` bounds only the host mirror
   of a run's output.
+
+## Clarification (2026-12-16): the failure tail of a red CI check
+
+Owner decision of 2026-12-16, in the owner's words (option A of the question put to the owner):
+
+> Keep, per CI job, only the failed step, its exit code and the last 8 KiB of that step's output, secrets masked, encrypted with the workgroup key inside the CI report the hub already stores; readable by the same people as the CI tab, via the task tool, the new CLI command and the CI tab.
+> The ADR-080 rule (no full logs on the hub) stays; record this decision as a clarification there.
+
+The rule of the addendum above stays: the hub stores no full log, of a CI check, a `test.run` or a job.
+Before this clarification a red check of the platform's own CI could be diagnosed by nobody, since its output went with its VM and no agent could run its command in the CI VM again.
+
+- **What is kept.**
+  A check of `.agent/ci.json` is one step, its one command, so the step that failed is the check itself (its name in the event).
+  A check that ends `failed`, `timed_out` or `error` with a job carries `tail` in its final `ci.check` event: the last 8 KiB (8192 bytes of UTF-8) of its output.
+  A check that passed or was cancelled carries none, nor does a check without output.
+- **Secrets are masked by the runner before it seals the event** (`agent_runner.ci.tail`): private key blocks, the token forms of GitHub, GitLab, Slack and AWS, `sk-`/`rk-` keys, JSON Web Tokens, the password of a URL, bearer and basic credentials and the value of an assignment whose name says it holds a secret become `[masked]`.
+  A check gets no credential from the platform, so these are secrets a repository or its tools print.
+  The masking runs over the whole text read before the tail is cut.
+- **Where it is.**
+  Only in the `ci.check` event the hub already stores, sealed with the workgroup key like the rest of the event; the hub cannot read it.
+  The commit status, the `ci.job` audit row and the CI controller's answer carry no output.
+- **Who reads it.**
+  The same people as the task's tab CI: the tab shows it under the check ("Why it failed"), `agent-platform task ci --log` (or `--job`) prints it, and a session of the task reads it with `get_task` and `ci` (its runner asks `GET /v1/device/tasks/{task}/ci` and opens the events itself).
+- **The audit names it.**
+  The `ended` row of `ci.job` carries `check_id`, the check whose event holds the tail (its log reference), and its `job_id`.
+

@@ -1,7 +1,8 @@
 """Daemon task `quota` (05-runner.md sections 1.1 and 10.6): every `TICK_S` the subscription quota polling
 (`subscription.SubscriptionPoller`) for the owners of the last desired state and of their further subscriptions
 (`further.FurtherPoller`, KOR-69), the renewal of the second agent program's subscription logins of the same owners
-(`program_renewal.ProgramRenewer`, owner decision of 2026-12-14), the spend of the platform key
+(`program_renewal.ProgramRenewer`, owner decision of 2026-12-14) and the quota windows of those logins
+(`program_quota.ProgramQuotaPoller`), the spend of the platform key
 (`openrouter.SpendPoller`) and, on a platform device with the operator's pool, the quotas of the operator's
 subscriptions and their snapshot `operator_quota` (`operator.OperatorPoller`, `operator.report`; KOR-50, ADR-081
 section 6). Each poller keeps its own 900 s schedule per owner, key or file; a tick only checks what is due.
@@ -19,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.model.gateways import running_service
-from agent_runner.quota import after_limit, operator, program_renewal
+from agent_runner.quota import after_limit, operator, program_quota, program_renewal
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.quota.openrouter import spend_poller
 from agent_runner.quota.reader import QuotaOptions, client_of
@@ -75,6 +76,9 @@ async def tick(context: Any, subscriptions: SubscriptionPoller, wall: Any) -> No
     renewing = program_renewal.renewer(context)  # the second program's logins, same owners (one renewing party)
     renewing.client = subscriptions.client
     await renewing.tick(desired, wall())
+    program = program_quota.poller(context)  # the windows of the same logins, read after their renewal
+    program.client = subscriptions.client
+    await program.tick(desired, wall())
     spend = spend_poller(context, wall)
     if spend is not None:
         spend.client = subscriptions.client

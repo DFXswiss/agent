@@ -1,0 +1,121 @@
+"""U-HUB-models (timing, rule E-87, ADR-1191 section 6): the statements this change adds for the readings of the second
+agent program's own subscription login answer within 100 ms each at a volume like production's - the write of a
+reading (`agent_hub.subscriptions.store.UPSERT_FAMILY_READING`, through the device's outbox `POST /v1/device/outbox`
+with a `quota` item that names the family), its read (`FAMILY_READING`, `store.family_reading`) and the second
+program's own step that now reads it (`access.program_step`), a whole decision of a pinned session, and the push of a
+reading that shows the subscription used up - which ends the streak marks of the family's key (`limits.read` with
+`full`) and decides again for every session on that key and for the sessions without an access (`_again`, `_serve`)
+inside the request.
+
+The volume is the one of `test_program_limits_timing.py` (`_estate`: many sessions of many owners, a long log of
+decisions and limits, many stored records of other owners) plus a reading kept for every stored subscription login of
+another owner (`hub.subscription_quota`). It is an estimate of production's: no production row was read.
+
+Before and after (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"): the base branch has none of
+these calls - the write and the read are new, and its `program_step` read no reading - so this file has no figure on
+the base (`AFTER_ONLY`); the base's figure of `access.program_step` and of the decision of a pinned session is the one
+`test_program_limits_timing.py` measures there with `AGENT_HUB_E87_BEFORE=1`. CI never sets the variable."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.models import access, limits
+from agent_hub.scheduler import settings
+from agent_hub.subscriptions import store
+from agent_hub.usage import binding
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _decide
+from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
+from tests.platform.hub.models.test_program_limits_timing import AFTER_ONLY, BOUND, _estate, _slowest
+
+_READINGS = """
+INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)
+SELECT c.id, c.owner_id, '[{"window": "five_hour", "used_percent": 12, "resets_at": null, "severity": null}]'::jsonb,
+  false, %(now)s - interval '1 minute', %(device)s
+FROM hub.credential c WHERE c.kind IN ('claude_subscription', 'openai_subscription') AND c.owner_id <> %(writer)s
+ON CONFLICT (credential_id) DO NOTHING
+"""
+"""A reading of every stored subscription login of another owner (`_estate` stored 100 000 records of other owners)."""
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    """The test hub's configuration bound, as in `test_program_limits_timing.py`: the decision reads its feature
+    switches (`multi_agent` on in the test hub) and its keys from there; unbound every feature reads off and a task
+    pinned to the second program gets no access (`feature_off`), and the `quota` handler drops a reading of the
+    family (`agent_hub.usage.binding`)."""
+    settings.bind(keys.hub.config)
+    binding.bind(keys.hub.config)
+    yield
+    binding.unbind()
+    settings.unbind()
+
+
+def _body(keys: Keys, seconds: float, used: float) -> dict[str, Any]:
+    reset = format_time(_now(keys) + timedelta(hours=2))
+    return {
+        "owner_id": keys.bill.scene.writer.id,
+        "family": FAMILY,
+        "windows": [{"window": "five_hour", "used_percent": used, "resets_at": reset, "severity": None}],
+        "fetched_at": format_time(_now(keys) + timedelta(seconds=seconds)),
+    }
+
+
+@AFTER_ONLY
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    _estate(keys, owner, codex)
+    writer = UUID(keys.bill.scene.writer.id)
+    now = _now(keys)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_READINGS, {"now": now, "device": keys.device.id, "writer": writer})
+    owner.execute("ANALYZE hub.subscription_quota")
+    meter = keys.bill.meter
+    meter.desk.online(meter.low)  # the polling device of the writer
+    counter = iter(range(1, 10_000))
+
+    def push() -> None:
+        # each push a newer reading below 100 %: the write and the decision after it, never a move of the session
+        assert meter.status("quota", _body(keys, -60 + next(counter) / 1000, 40), meter.low) == ("ok", None)
+
+    figures = {"POST /v1/device/outbox (quota with family)": _slowest(push)}
+    with keys.hub.pool.connection() as connection:
+        found = store.family_reading(connection, writer, FAMILY)
+        assert found is not None
+        assert not found["unreadable"]
+        facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
+        assert facts is not None
+        figures["FAMILY_READING (store.family_reading)"] = _slowest(
+            lambda: store.family_reading(connection, writer, FAMILY)
+        )
+        figures["access.program_step (with the reading)"] = _slowest(lambda: access.program_step(connection, facts))
+    figures["access.decide (pinned session, with the reading)"] = _slowest(
+        lambda: _decide(keys, codex, now, again=True)
+    )
+
+    def used_up() -> None:
+        # each push a newer reading at 100 % with a reset in the future: `limits.read` with `full=True`, the decision
+        # again for every session on the family's key (`_again`, `occasions.reported`) and `_serve` - all inside the
+        # request (`agent_hub.outbox.routes`), with the writer's pinned session of the volume on that key
+        assert meter.status("quota", _body(keys, -60 + next(counter) / 1000, 100), meter.low) == ("ok", None)
+
+    with keys.hub.pool.connection() as connection:
+        on_key = limits.sessions_on(connection, [limits.own_key(writer, FAMILY)])
+    assert UUID(codex) in on_key, on_key
+    figures["POST /v1/device/outbox (quota with family, used up)"] = _slowest(used_up)
+    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
+    assert all(seconds < BOUND for seconds in figures.values()), figures

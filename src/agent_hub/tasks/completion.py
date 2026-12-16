@@ -317,11 +317,14 @@ def _audited(device: UUID, item: Item, scope: tuple[UUID, UUID, UUID], now: date
 
 def _reopened_all(connection: Connection, task_ids: Sequence[UUID]) -> dict[UUID, datetime]:
     """The newest time each task left `closed` (a prompt or its status reopened it), in one query for all of them; a
-    task that never did is left out."""
+    task that never did is left out. A transition left `closed` when the one before it (`seq - 1`) was `closed`; both
+    are read from the transitions of these tasks alone, in the order of the key (ADR-1191: a join of the table with
+    itself let the planner scan every task's `closed` transitions)."""
     found = connection.execute(
-        "SELECT t.task_id, max(t.at) FROM hub.task_transition t JOIN hub.task_transition p"
-        " ON p.task_id = t.task_id AND p.seq = t.seq - 1 WHERE t.task_id = ANY(%s::uuid[]) AND p.state = 'closed'"
-        " AND t.state <> 'closed' GROUP BY t.task_id",
+        "SELECT task_id, max(at) FROM (SELECT task_id, seq, state, at, lag(seq) OVER w AS before_seq,"
+        " lag(state) OVER w AS before_state FROM hub.task_transition WHERE task_id = ANY(%s::uuid[])"
+        " WINDOW w AS (PARTITION BY task_id ORDER BY seq)) AS t"
+        " WHERE before_state = 'closed' AND before_seq = seq - 1 AND state <> 'closed' GROUP BY task_id",
         (list(task_ids),),
     ).fetchall()
     return {cast(UUID, row[0]): cast(datetime, row[1]) for row in found}
@@ -455,7 +458,8 @@ def _close_all(
     closed = close_tasks(connection, [task for task, _pulls in closing], now, HUB, effects, refresh=False)
     stopped: list[AuditRow] = []
     stop_sessions_all(connection, closed, now, HUB, effects, audits=stopped, derive=False)
-    attention_store.refresh_all(connection, [task.id for task in closed], now, effects)
+    # closed by this request: their records need only the state and the counters (`attention_store.read_closed_all`)
+    attention_store.refresh_all(connection, [task.id for task in closed], now, effects, closed=True)
     audits: list[AuditRow] = []
     for task, (_task, pulls) in zip(closed, closing, strict=True):
         last = max(pulls, key=lambda row: (row[3], row[4]))
@@ -613,6 +617,7 @@ def _report(
     for item, scope in ordered:
         if _oblige(connection, item, scope, now, kept=kept, repos=repos):
             moved.add(scope[2])
+    obligations.save_reviews(connection, kept)  # the facts of every item in one statement, before `holds_all` reads
     append_audits(connection, changed)  # in the order of the changes, with one lock and one read of the chain's head
     # a fix pull request that merged closes what it fixed
     settled = obligations.settle_all(connection, tasks, now)

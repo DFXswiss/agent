@@ -1,0 +1,190 @@
+"""The texts of the coordinator's jobs (ADR-1417 section 5): the hub writes every word the session gets.
+
+`text(order, repo, number)` is the prompt of one job: a head line that names the pull request, the head and the job,
+the steps of the job and the closing line. The steps are those the harness rules ask of a session today; the session
+carries them out and decides nothing about the next step. `closing_comment(order, repo, number)` is the closing comment
+the job `closing` posts, filled from the review comments and the checks of the head.
+"""
+
+from __future__ import annotations
+
+from typing import cast
+
+from . import machine
+from .machine import Order
+
+SHA_SHOWN = 12
+HEAD = "Platform job {kind} of the working mode coordinator for pull request {repo}#{number} at head {head} (job {id}):"
+END = (
+    "Do only this job, then end your turn: the hub decides the next step. Never merge or close the pull request,"
+    " never open another pull request for it, and fix everything on its branch."
+)
+RUN_TITLE = {1: "Review 1", 2: "Review 2"}
+REMINDER = (
+    "Read CONTRIBUTING.md and REVIEW.md at the base revision. Review this pull request against those files and against"
+    " the linked issue. Do not change any files."
+)
+"""The reminder every pass lane's prompt carries (REVIEW.md, "What the review reports")."""
+QUALITY = "Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent)."
+"""The sentence of A38's pull request quality rules every pass lane's prompt carries (REVIEW.md)."""
+REVIEW_PROMPT = (
+    "{title} (A38 review run {run}) of pull request {repo}#{number} at head {head} (a clone of github.bundle with the"
+    " head and the base). " + REMINDER + " " + QUALITY + " Push nothing. If you find any defect, post nothing on"
+    " GitHub: answer with the numbered list of the defects, each with its file and line, the rule or the failing"
+    " behaviour and the fix you expect. Only after a complete pass of both lanes without any defect, post the A38"
+    ' review comment of run {run} for exactly this head with github.comment and "a38_review": true and give'
+    " review.verdict passed for exactly this head. If the pull request's head is no longer {head}, stop and say so."
+)
+"""The fixed prompt of a review run: Review 1 runs until it finds no defect and only then posts its comment, as today
+(images/harness/RULES.md before ADR-1417); the same holds for Review 2."""
+REASON_TEXT = {
+    machine.ROUNDS_REASON: f"it took {machine.ROUNDS} rounds of fixes (review findings, red checks, conflicts)"
+    " without finishing",
+    machine.NO_VERDICT: "review run {run} gave no valid result for this head after {tries} starts",
+    machine.NO_PUSH: f"no new head came within {int(machine.FIX_WAIT.total_seconds() // 3600)} hours after the last"
+    " fix job",
+    machine.CHECKS_REASON: "the checks of the head did not finish within"
+    f" {int(machine.CHECKS_WAIT.total_seconds() // 3600)} hours",
+}
+
+
+def _short(sha: str) -> str:
+    return sha[:SHA_SHOWN]
+
+
+def text(order: Order, repo: str, number: int) -> str:
+    """The prompt of the job `order` (module docstring)."""
+    head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
+    return "\n".join((head, *_steps(order, repo, number), END))
+
+
+FIX_REVIEW_STEPS = (
+    "2. Fix every finding on the pull request's branch and run the targeted tests of the files you changed.",
+    "3. Commit and push to the same branch. A finding that needs a decision of a person: ask with human.question.",
+)
+FIX_CHECKS_STEPS = (
+    "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request.",
+    "2. Fix the cause on the pull request's branch, run the targeted tests, commit and push to the same branch.",
+    "3. A failure the change did not cause: re-run its run with github.rerun. A red approval gate that waits for the"
+    " local CI report of a private repository: post that report of this head.",
+)
+CONFLICT_STEPS = (
+    "2. Resolve every listed conflict, keeping the intent of both sides; run the targeted tests of the files the merge"
+    " changed.",
+    "3. Commit with merge: true and push to the same branch. A refusal (merge_unsupported for a fork head): use"
+    " github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
+)
+READY = (
+    "2. Ready follows the repository's own rules, as today: where its trusted .github/pr-guard.json on the default"
+    " branch gives Ready to its guard (lifecycle.auto_ready), request nothing - the guard or a person marks it ready;"
+    " otherwise, while the pull request is a draft, request github.update_pull_request with draft false (the platform"
+    " grants it only under ADR-1298)."
+)
+"""Ready as today's rules have it (images/harness/RULES.md: "the draft stays open until the repository's own rules
+make it ready"; ADR-1298: the platform never marks ready where the guard owns Ready)."""
+CLOSING_STEPS = (
+    "1. Both reviews of this head report no defect and every check of the head passed. Post this closing comment with"
+    " github.comment, unchanged:",
+    READY,
+)
+"""The closing job: the closing comment is the owner's order of 2026-12-16 for this mode (ADR-1417, "Owner decisions"),
+Ready follows the repository's own rules as today (`READY`)."""
+
+
+def _steps(order: Order, repo: str, number: int) -> list[str]:
+    kind = order.kind
+    if kind in (machine.REVIEW_1, machine.REVIEW_2):
+        return _review(order, repo, number)
+    if kind == machine.FIX_REVIEW:
+        title = RUN_TITLE[cast(int, order.run)]
+        first = f"1. {title} of this head found defects: its review comment {order.comment_id} lists them"
+        return [f'{first} (github.get_pull_request with "brief": false).', *FIX_REVIEW_STEPS]
+    if kind == machine.FIX_CHECKS:
+        return list(FIX_CHECKS_STEPS)
+    if kind == machine.CONFLICT:
+        call = f'{{"repo": "{repo}", "number": {number}}}'
+        return [f"1. GitHub reports a merge conflict: call github.merge_base with {call}.", *CONFLICT_STEPS]
+    if kind == machine.CLOSING:
+        return [CLOSING_STEPS[0], closing_comment(order, repo, number), CLOSING_STEPS[1]]
+    return _ask(order, repo, number)
+
+
+def _review(order: Order, repo: str, number: int) -> list[str]:
+    run = cast(int, order.run)
+    prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=order.head)
+    steps = []
+    if run == 1:
+        steps.append(
+            "0. If the pull request has a Review 2 without defects of an earlier head, first run agent a38"
+            " review-scope as your rules say; for the class merge or markdown give the subagent the reduced review"
+            " prompt it writes instead of the prompt below."
+        )
+    else:
+        steps.append(f"0. Review 1 of this head reports no defect (comment {order.comments[0]}).")
+        if order.labels is not None:
+            labels = ", ".join(f'"{label}"' for label in order.labels)
+            steps.append(
+                f"0a. Set the labels of the draft to [{labels}] with github.update_pull_request, so its light checks"
+                " start (ADR-902)."
+            )
+        if order.report:
+            steps.append(
+                "0b. Run the full suite of this head and post its local CI report as your rules say (agent a38 run on"
+                " a clone of github.bundle)."
+            )
+    steps.extend(
+        (
+            f'1. Request subagent.request with an explicit model_id, the purpose "{RUN_TITLE[run]} of {repo}#{number}'
+            f' at {_short(order.head)}" and, as its prompt, the text between the two lines below, unchanged.',
+            "---",
+            prompt,
+            "---",
+            *REVIEW_LOOP,
+        )
+    )
+    return steps
+
+
+REVIEW_LOOP = (
+    "2. Wait for the subagent's answer (the platform wakes you when its turn ends).",
+    "3. When it lists defects, fix every one on the pull request's branch, run the targeted tests of the files you"
+    " changed, commit and push to the same branch: the hub orders the review of the new head.",
+    "4. When it posted the review comment, there is nothing more to do: the hub reads the comment.",
+)
+
+
+def _ask(order: Order, repo: str, number: int) -> list[str]:
+    reason = REASON_TEXT[cast(str, order.reason)].format(run=order.run, tries=machine.REVIEW_TRIES)
+    question = (
+        f"Pull request {repo}#{number} at head {_short(order.head)} needs your decision: {reason}."
+        " How shall I go on? - fix it on the same branch with your hint - leave it to a person"
+        ' - switch the working mode coordinator off (task page, "Arbeitsweisen")'
+    )
+    return [
+        f"1. The coordinator stops for a person: {reason}.",
+        f"2. Ask the person with human.question, unchanged: {question}",
+    ]
+
+
+def closing_comment(order: Order, repo: str, number: int) -> str:
+    """The closing comment of the job `closing` (module docstring): one visible sentence, the facts in `<details>`. It
+    links the two A38 records by their comment IDs and restates no review result: the platform refuses a comment that
+    reports review results outside a marked A38 record (`github.comment`, `comment_rules=review_unmarked`)."""
+    review1, review2 = order.comments
+    return "\n".join(
+        (
+            f"Finished at head {_short(order.head)}: both A38 records of this head are posted above and every check of"
+            " the head passed.",
+            "",
+            "<details>",
+            "<summary>Facts</summary>",
+            "",
+            f"- Pull request: {repo}#{number}",
+            f"- Head: {order.head}",
+            f"- A38 records: comments {review1} and {review2}",
+            "- Checks: success",
+            "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
+            "",
+            "</details>",
+        )
+    )

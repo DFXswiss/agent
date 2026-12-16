@@ -17,8 +17,8 @@ The second agent program (`codex-app-server`, provider family `openai`) takes th
 gateway forwards it only on that program's route (`agent_guest.relay_gateway`). The upstreams are fixed in the code, no
 device setting (`model.access.UPSTREAMS`):
 
-- `api_key` (the owner's `openai_api_key`): upstream `https://api.openai.com` (`config.PROGRAM_API_UPSTREAM`, the
-  relay's default of `relay.program_families.UPSTREAMS`), header `Authorization: Bearer <key>`;
+- `api_key` (the owner's `openai_api_key`): upstream `https://api.openai.com` (`config.PROGRAM_API_UPSTREAM`, also the
+  relay's base, `relay.program_families.OWN_UPSTREAMS`), header `Authorization: Bearer <key>`;
 - `subscription` (the owner's `openai_subscription`, the program's device-code login, `login.program_login`): upstream
   `https://chatgpt.com/backend-api/codex` (`config.PROGRAM_SUBSCRIPTION_UPSTREAM`), header `Authorization:
   Bearer <access token>` and `chatgpt-account-id: <account>` - what the pinned program sends for such a login

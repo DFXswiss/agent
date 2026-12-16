@@ -8,7 +8,8 @@
 3. **Order** - the session's current access order names an access whose credential the executor opened
    (`book.Served`): else `503` with the reason (an order without an access or with a wait, a check that refused it;
    the loop reported `access_refused` for the latter). The relay takes no other access.
-4. **Forward** - the body unchanged to `<upstream><path>` plus the query parameters `FORWARDED_QUERY`, with the
+4. **Forward** - the body unchanged to `<upstream><path>` (the injection's own path where it names one,
+   `families.Injection.upstream_path`) plus the query parameters `FORWARDED_QUERY`, with the
    headers of `families.upstream_headers` (the session's own credential-like headers removed, the injection added)
    and `Accept-Encoding: identity`; a provider that cannot be reached is `502`.
 5. **Stream back unchanged** - status, the end-to-end headers and the body in chunks of at most 64 KiB as they
@@ -116,7 +117,9 @@ class Relay:
             return
         body = handler.rfile.read(int(size))
         query = {name: value for name, value in parse_qsl(target.query) if name in FORWARDED_QUERY}
-        self._forward(handler, wire, found, path + (f"?{urlencode(query)}" if query else ""), body)
+        suffix = f"?{urlencode(query)}" if query else ""
+        upstream_path = found.injection.upstream_path(path) + suffix
+        self._forward(handler, wire, found, path + suffix, body, upstream_path=upstream_path)
 
     def _refuse(
         self,
@@ -154,15 +157,24 @@ class Relay:
         return connection, base.path.rstrip("/")
 
     def _forward(
-        self, handler: BaseHTTPRequestHandler, wire: wires.Wire, served: books.Served, path: str, body: bytes
+        self,
+        handler: BaseHTTPRequestHandler,
+        wire: wires.Wire,
+        served: books.Served,
+        path: str,
+        body: bytes,
+        *,
+        upstream_path: str,
     ) -> None:
+        """`path` is the wire's (the model and the report are read from it), `upstream_path` the provider's
+        (`families.Injection.upstream_path`)."""
         assert served.injection is not None
         assert served.secret is not None
         assert served.upstream is not None
         connection: http.client.HTTPConnection | None = None
         try:
             connection, base = self._connect(served.upstream)
-            connection.putrequest("POST", base + path, skip_host=False, skip_accept_encoding=True)
+            connection.putrequest("POST", base + upstream_path, skip_host=False, skip_accept_encoding=True)
             for name, value in families.upstream_headers(handler.headers.items(), served.injection, served.secret):
                 connection.putheader(name, value)
             connection.putheader("Accept-Encoding", "identity")
