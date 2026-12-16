@@ -1264,6 +1264,8 @@ Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-1
 that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that
 stays off on staging and production -, whatever the pull request's setting or the task's working mode `auto_merge`
 (`task create --auto-merge`) say.
+A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no class: the hub merges it on the
+same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
 `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
 `src/agent_hub/features.json`.

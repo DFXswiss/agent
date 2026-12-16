@@ -9,6 +9,7 @@ Builds on [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (no mer
 - Deviates from DESIGN.md: no (ADR-695 recorded the deviation of automatic merges)
 - Summary: The hub merges a pull request automatically only when its head is in a class that changes nothing in production: tests only, a new feature completely behind a feature switch that is off in production, or a bug fix.
   This holds for every candidate, whatever the pull request's setting, the task's working mode or the workgroup switch say, in every workgroup of every organization of the platform.
+  Changed by [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (2026-12-16): a pull request a person's merge order covers needs no class.
   Built now: the class gate on the hub with the class `tests` (and the Markdown records of tests) that the device already reports; a head in no class waits "Auto-merge: waiting - not_eligible: <reason>" and a person merges it.
   The classes `feature_off` and `bugfix` are decided by the hub once it reads the facts of a pull request itself (ADR-1316, work package P5); until then a person merges such a pull request.
   The switch per pull request stays as it is (`on`, `off`, `inherit`), and `off` always wins.
