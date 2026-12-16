@@ -4,7 +4,8 @@
 // when it is followed - the hub's resolution of a key (WM-03) - and opens the task; a key that names no task the reader
 // reads, or two, says so beside it and opens nothing.
 //
-// The organization is the one of the page (`/o/:org/…`, `/support/:org/…`). While work management is off, for a reader
+// The organization is the one of the shown task (`ui/task-org.ts`, also on `/orchestrator`), else the one of the page
+// (`/o/:org/…`, `/support/:org/…`). While work management is off, for a reader
 // who cannot open the organization's sealed events (invariant 16: a key stays plain text) and outside an organization's
 // page, nothing is linked and every text renders exactly as before.
 import { Fragment, useContext, useMemo, useState } from 'react';
@@ -13,6 +14,7 @@ import { type KeyMiss, keyPieces, knownPrefix, resolveKey } from '../../core/wor
 import type { WorkNames } from '../../core/work/names';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
+import { useTaskOrg } from '../task-org';
 import { useWorkNames } from './hooks';
 import '../../core/i18n/lazy/work';
 
@@ -28,7 +30,8 @@ export interface KeyScope {
  */
 export function useKeyScope(): KeyScope | null {
   const { matches } = useContext(UNSAFE_RouteContext);
-  const org = matches.at(-1)?.params.org ?? null;
+  // the org of the shown task (its page, also at `/orchestrator`, ADR-763 §3a), else the page's
+  const org = useTaskOrg(matches.at(-1)?.params.org ?? null);
   // no organization: no reader can open its names (`orgSealed` of an empty ID is false)
   const names = useWorkNames(org ?? '');
   return useMemo(() => (org === null || names === null ? null : { org, names }), [org, names]);

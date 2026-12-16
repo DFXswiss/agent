@@ -41,7 +41,7 @@ import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
-import { ownTaskTarget } from '../../../core/agents/hosted-task';
+import { ownTaskTarget, shownOf } from '../../../core/agents/hosted-task';
 import { useStore } from '../../hooks/useStore';
 import { APP_START, startTarget } from '../login/StartRedirect';
 import { TaskScreen } from '../task/TaskScreen';
@@ -234,8 +234,11 @@ export function OrchestratorScreen() {
 
   // the running orchestrator's organization runs its live channel while the page shows it, without becoming the
   // active one: the org switcher and every section of the active org stay where the user had them
-  const readyOrg = start.ready?.orgId ?? null;
-  useEffect(() => (readyOrg === null ? undefined : app.show(readyOrg)), [app, readyOrg]);
+  // after the redirect of an old link the shell's showing goes on from the first render (`shownOf`), so no stream of
+  // the selected org starts in between
+  const [redirected] = useState(() => shownOf(location.state));
+  const shownOrg = start.ready?.orgId ?? redirected;
+  useEffect(() => (shownOrg === null ? undefined : app.show(shownOrg)), [app, shownOrg]);
   // "Back" of its terminal tab: the start page of the org selected in this tab, never the orchestrator's private org
   const active = useStore((state) => state.session.activeOrg, app.store);
   const back = active === null ? APP_START : startTarget(active);
