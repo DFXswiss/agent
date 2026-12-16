@@ -24,8 +24,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 20 rows - 13 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
-- Partly measured: 5 rows.
+- Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
+- Partly measured: 7 rows.
 - Not measured: 373 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
@@ -131,17 +131,6 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
 
-### V12
-
-- Call: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices: the monitor's one prompt and 99 jobs of the coordinator (ADR-1417).
-- Volume: 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.
-- Cells over 100 ms: warm, one request of one run each, as slowest, p99 and median: the coordinator's GET 185.4, 32.2 and 16.2 ms; its delivered 103.5, 103.0 and 16.9 ms (126.7 ms slowest in another run); its repeated delivered 112.5, 69.5 and 13.4 ms; the monitor's repeated delivered 126.7, 92.4 and 15.5 ms.
-- Other runs hold: the coordinator's GET 57.1, 42.4 and 17.5 ms; three runs of the reviewers with the slowest request over all four coordinator routes at 60.2, 19.0 and 71.0 ms.
-- Measured: 2026-12-16 by #1417 at heads 9174a30 and 645a30d and by its reviewers, 100 requests per route and run, with `tests/platform/hub/monitorops/test_notices_timing.py` and `tests/platform/hub/coordinator/test_coordinator_timing.py` on shared 4-core work VMs.
-- Classified: the slow requests hit read-only calls and calls that write nothing, of both kinds and the unchanged monitor routes included, in some runs only, so #1417 takes them for the contention of the shared work VM.
-- The cause is not examined, and by this file's definition they are a violation until a run on a dedicated machine shows otherwise.
-- Repair: none yet.
-
 ## Held in every measured cell
 
 ### M1
@@ -204,6 +193,20 @@ A call measured per request only on an older version of its code, only before it
 - Before the recording (the code of fc514f6): 160.8 ms in an earlier three-run measurement (300 requests per call and run), and the slowest request of 128.8 ms in the run at 2147f95.
 - After the recording: the slowest request of the run at 2147f95 43.1 ms; for the run at 70f64ff #1199 gives no slowest value of this route, only that no measured sample of that run came near the bound.
 - So the requests over 100 ms were measured only on the code before #1199, and the code since then only on a small scene; the cause of the slow requests is not examined.
+
+### P4
+
+- Calls: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices, beside 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.
+- Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base, head, base, head over four rounds, 400 warm requests per route and side, `tests/platform/hub/monitorops/test_notices_timing.py` (kind `monitor`), base 5f61542 (the merge base of #1417) and head ed2d707.
+- GET, p50, p95, p99 and slowest in ms: base 12.9, 15.6, 19.1, 25.5; head 12.1, 14.8, 19.9, 24.7.
+- POST held: base 12.7, 15.6, 18.1, 20.3; head 11.2, 13.6, 16.6, 22.9.
+- POST refused: base 12.7, 15.6, 17.3, 29.7; head 11.2, 13.0, 14.7, 100.9.
+- POST delivered: base 28.4, 34.7, 42.2, 98.4; head 27.2, 32.3, 43.6, 97.2.
+- POST delivered again: base 14.3, 21.5, 29.9, 89.3; head 13.9, 15.8, 18.1, 44.9.
+- The coordinator's kind (head only, `tests/platform/hub/coordinator/test_coordinator_timing.py`, 400 requests each in the same rounds): GET 15.9, 19.4, 23.3, 105.8; held 11.2, 14.1, 16.6, 31.6; delivered 16.0, 19.0, 23.9, 57.2; delivered again 12.6, 15.1, 20.0, 24.4.
+- The head is not slower than the base: its p50 and p95 are equal or lower on every route, its p99 within 1.5 ms; one request of 2,000 at the head (100.9 ms) and one of the coordinator's 1,600 (105.8 ms) went over 100 ms, single requests the base shows just below it (98.4 ms).
+- By the decision of 2026-12-16 in task 01a27f02 ("If the head is not slower than the base within noise, the outliers are the VM"), these single requests are the contention of the shared work VM and no violation.
+- Partly measured because a request over 100 ms was seen on a shared VM: a run on a dedicated machine would make it held.
 
 ## Findings
 
@@ -468,8 +471,8 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/device/minted-handovers/confirm` | device | plain | not measured |
 | GET | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
 | PUT | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
-| GET | `/v1/device/notices` | device | plain | violation [V12](#v12) |
-| POST | `/v1/device/notices/{id}` | device | plain | violation [V12](#v12) |
+| GET | `/v1/device/notices` | device | plain | partly measured [P4](#p4) |
+| POST | `/v1/device/notices/{id}` | device | plain | partly measured [P4](#p4) |
 | POST | `/v1/device/operations` | device | plain | not measured |
 | POST | `/v1/device/orchestrator-pairings` | device | plain | not measured |
 | POST | `/v1/device/outbox` | device | plain | open, section 5; violation [V2](#v2) |
