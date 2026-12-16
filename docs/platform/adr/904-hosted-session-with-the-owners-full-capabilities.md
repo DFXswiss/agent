@@ -557,9 +557,11 @@ For each party, what it can read of a private session and its credentials, so th
 devices" are the operator's runner devices and the central executor ([ADR-538](538-a-runner-is-only-hardware.md)).
 
 - Party: Hub and whoever operates the hub host
-  - Private session content (prompts, answers, files, work VM, bridge commands): Ciphertext and metadata only: IDs, times, sizes, operation types, audit actions, plaintext mirrors some features need (for example the release of a mailbox, [ADR-099](099-mailboxes-read-by-the-platform.md)) ([ADR-003](003-zero-knowledge-hub.md)), for the hub application.
+  - Private session content (prompts, answers, files, work VM, bridge commands): Ciphertext and metadata only: IDs, times, sizes, operation types, audit actions, plaintext mirrors some features need (for example the release of a mailbox, [ADR-099](099-mailboxes-read-by-the-platform.md)) ([ADR-003](003-zero-knowledge-hub.md)).
+    This holds for the hub application only.
     Whoever operates the hub host reaches what the next row says for session content too, since the hub host is the central executor's host since 2026-12-16 (D-538-2 as changed, [ADR-538](538-a-runner-is-only-hardware.md) §8, "Compromised hub host").
-  - Private credentials (vault items, mailbox, tokens): Ciphertext only, for the hub application.
+  - Private credentials (vault items, mailbox, tokens): Ciphertext only.
+    This holds for the hub application only.
     Since 2026-12-16 the hub host is the central executor's host (D-538-2 as changed, [ADR-538](538-a-runner-is-only-hardware.md) §8, "Compromised hub host").
     Whoever operates the hub host is therefore also an operator of the central executor's host and reaches what the next row says for it.
 - Party: Operator of the platform devices (people with administrator rights on runner hosts or the central executor's host)

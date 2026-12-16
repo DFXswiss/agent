@@ -154,6 +154,7 @@ sentence names devices of an organization itself, that sentence holds.
   session is placed on it.
   More than one central executor may run; the existing election of the measuring device picks one per owner for the
   periodic work, and any of them answers a request.
+  The decision of 2026-12-16 (D-538-2) names the hub host only; where a second executor would run is open for the owner, and none is installed on another host until then.
 - **"Sealed to the central executor".**
   Before P5 this means sealed to the device key of every certified central
   executor (one recipient entry each, as the wraps of 04-crypto.md §6.3), so a replaced executor loses nothing; from
@@ -1338,7 +1339,7 @@ path is removed only after every running session moved over by itself.
   This changes the threat model of D-538-2 of 2026-12-12, which had ruled the hub host out because a compromised hub host yielded ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003).
   What still separates the hub application from the central executor: separate processes under separate accounts, no shared key, and the central executor's keys and the credentials it opens never enter the hub's process, so the hub application stays blind as a process (section 1).
   What no longer separates them: the host boundary; root on the hub host, or a process that escapes to it from the hub, from the central executor or from a login VM, reaches both.
-  The zero knowledge towards the hub of [KONZEPT §5](../KONZEPT.md#k-5) holds for the hub application, not against whoever controls the hub host; the owner's decision of 2026-12-16 accepts this.
+  The zero knowledge towards the hub of [KONZEPT §5](../KONZEPT.md#k-5) holds for the hub application, not against whoever controls the hub host; the decision of 2026-12-16 places the executor there despite that reach.
 
 ### 9. Open decisions
 
@@ -1363,7 +1364,7 @@ path is removed only after every running session moved over by itself.
 - **D-538-2** Where the central executor runs - **decided by the owner on 2026-12-12, changed by the owner on 2026-12-16**: the central executor runs on the hub host, never on a runner device.
   The owner's words of 2026-12-16: "nein, zentrale stelle ist [the hub host], niemals ein runner" and "auf [the hub host] löuft der agent api, das ist der hub, das ist die zentrale".
   The decision of 2026-12-12 ("go" to the recommendation (c)) had placed it on a host of its own, neither the hub host nor any runner device, and had ruled out the options on the hub host because a compromised hub host would reach every credential and every organization key, against [§5](../KONZEPT.md#k-5).
-  The change of 2026-12-16 accepts that reach (section 8, "Compromised hub host").
+  The decision of 2026-12-16 places the executor there despite that reach (section 8, "Compromised hub host").
   The options were: (a) a process under its own account on
   the hub host; (b) a service VM on the hub host, which would need nested virtualization; (c) a host of its own that
   the platform operates, chosen with virtualization.
@@ -1574,6 +1575,7 @@ path is removed only after every running session moved over by itself.
 - Model traffic of every platform session passes the central executor's host, from P4 the workspace transfers and,
   with option (a) of D-538-3, from P7 all session content (prompts, events, checkpoints): its bandwidth and
   availability become a limit of the platform (more than one central executor, section 1).
+  The decision of 2026-12-16 (D-538-2) names the hub host only; where a second executor would run is open for the owner, and none is installed on another host until then.
 - New platform devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps
   stay for the devices that still run the old path.
   Devices of an organization keep their install steps until

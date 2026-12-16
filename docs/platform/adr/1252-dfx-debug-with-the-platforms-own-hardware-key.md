@@ -67,6 +67,7 @@ ADR-538 moves `dfx.debug` to the central executor (P4), which runs on the hub ho
 - **One executor holds the key:** ADR-538 allows more than one central executor, but the key is on one host.
   The executor that holds it reports the capability `dfx_hardware_key` with its health, and the hub routes `dfx.debug` only to that executor.
   While it is down, `dfx.debug` answers `upstream_error` ("the platform's hardware key is not reachable", retryable) and nothing else signs in; the spare key of section 4 can be registered and plugged into a second executor's host to remove that single point.
+  The decision of 2026-12-16 (D-538-2) names the hub host only; where a second executor would run is open for the owner, and none is installed on another host until then.
 - **No passthrough:** the key is not passed through into a VM (`agent-core`, a login VM or a work VM): the central executor is the runner program as a host process (ADR-538 section 1), so the signing stays on the host.
 - **The socket:** the central executor starts its own `ssh-agent` as its own service user, on a socket in a directory of that user with mode 0700, and loads only the YubiKey's slot 9a key into it with `ssh-add -s <libykcs11>`.
   ssh-agent serves only clients of its own uid (it refuses a peer with another uid whatever the file mode), so no group or second user can be given access; nothing listens on a network port, and no `ssh-add -c` confirmation is used, as nobody could confirm.
