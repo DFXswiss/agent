@@ -43,7 +43,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Partly measured: 7 rows.
 - Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - #1415 measured seven routes: the violation [V15](#v15) and the held calls [M16](#m16), [M17](#m17), [M18](#m18), [M19](#m19), [M20](#m20) and [M21](#m21).
-- #1423 measured the board's view, cards and lanes before and after their repair: the held calls of [M25](#m25).
+- #1423 measured the board's view, cards and lanes before and after their repair: the held calls of [M28](#m28).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 - Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
 - Partly measured: 4 rows.
@@ -481,7 +481,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - With every operation in one task the registration took about 118 ms (the attention's read of its task's operations, `agent_hub.attention.store`, which no production task meets at that size).
 - Measured: 2026-12-16 by #1384 (with #1371's change) with the timing test named in [V1](#v1), on a work VM with 4 cores; the figures of the build host follow when it runs the test.
 
-### M25
+### M28
 
 - Calls: the board's view, the cards of a column (first page of 50 and the next page) and the lanes (first page of 50 and the next page) of a board with three columns and the swimlane `epic`, read by the board's writer.
 - Measure: the hub's own recording (`agent_hub.http.timing`), a fresh recording per request; the route's request and the longest statement it owned.
@@ -947,10 +947,10 @@ Its figures with that change are [M16](#m16).
 | GET | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/boards/{board}/archive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | holds [M25](#m25) |
-| GET | `/v1/orgs/{org}/boards/{board}/lanes` | browser | plain | holds [M25](#m25) |
+| GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | holds [M28](#m28) |
+| GET | `/v1/orgs/{org}/boards/{board}/lanes` | browser | plain | holds [M28](#m28) |
 | POST | `/v1/orgs/{org}/boards/{board}/unarchive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | holds [M25](#m25) |
+| GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | holds [M28](#m28) |
 | GET | `/v1/orgs/{org}/catch-up` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/costs` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/costs/people/{user}` | browser | plain | not measured |
