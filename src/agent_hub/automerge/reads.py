@@ -18,9 +18,10 @@ reads the facts, so it is never named as the cause of facts the device did not r
 2. `not_tied` - the hub cannot tie the link to a pull request: no involvement row of the link carries a task link of
    `hub.core_pull_task` (the device names a pull request in the clear only for a core repository,
    `agent_hub.pulls.tasks.link_operation`, under the involvement row's ID). The link is sealed, so the hub cannot tell
-   why: a repository outside the core list (which waits for the owner's decision D-2 of ADR-1316), a person's row
-   (`involvement.ask`), rows written before `20261214110324_core_pulls`, or a device that does not send the pull
-   request. Detail: none.
+   why: a repository outside the core list, a person's row (`involvement.ask`), rows written before
+   `20261214110324_core_pulls`, or a device that does not send the pull request. Detail: none. The owner decided D-2
+   of ADR-1316 on 2026-12-15 (the hub's coordination covers every repository the hub's Apps are installed on); until
+   that is built, `not_tied` and `not_core` hold for a link outside the core list.
 3. `not_core` - the link's pull request is in a repository that is no longer on the core list (its rows are kept,
    E-66). Detail: none.
 4. The hub has no row of the pull request (`hub.core_pull`), and its reader cannot read the repository at all:

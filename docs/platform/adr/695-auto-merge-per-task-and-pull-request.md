@@ -372,7 +372,8 @@ A report of a candidate without facts carries why the device's read failed (`rea
 - `read_throttled` with `source` `device`: GitHub held the device's read by a rate limit (`rate_limited`, `429`, or `403` with no points left) - the incident's case; `read_failed` with `source` `device` for any other failure the device reported.
   The device's cause comes first, also for a link the hub cannot tie or of an unlisted repository: it is the cause of the missing facts.
 - `not_tied`: no involvement row of the link carries a task link of a core pull request, so the hub cannot tie the sealed link to a pull request it reads (ADR-1137) and cannot tell why.
-  It may be a repository outside the core list (the owner's decision D-2 of ADR-1316 on other repositories is open, and there is no fallback), a person's row, rows written before the core pull requests, or a device that does not send the pull request.
+  It may be a repository outside the core list, a person's row, rows written before the core pull requests, or a device that does not send the pull request.
+  The owner decided D-2 of ADR-1316 on 2026-12-15: the hub's coordination covers every repository the hub's Apps are installed on; until that is built, `not_tied` and `not_core` hold for a link outside the core list, and there is no fallback.
 - `not_core`: the link's pull request is in a repository that is no longer on the core list.
 - Without a cause from the device, the hub's reader only where it is what is missing, the hub's own row of the pull request: `read_failed` with `source` `hub` (no App, GitHub does not let the App read the repository, or the reader's newest read failed), `read_throttled` with `source` `hub` (the reader's guard holds every read), or `not_read_yet` (the period of its reconciliation).
 - `read_failed` with `source` `device` and no cause: the hub reads the pull request, but the device read no facts and named no cause (a runner before this addendum).
