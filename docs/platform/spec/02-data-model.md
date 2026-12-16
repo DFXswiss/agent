@@ -1186,6 +1186,12 @@ the column, so the migration writes no history row) keep every overwritten value
 - Table: `prompt_steps_by_time`
   - Columns: `only_row` boolean PK (always true), `since` timestamptz
   - Notes: one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered")
+- Table: `prompt_route_start` [AO]
+  - Columns: `session_id` uuid, `task_id` uuid, `created_at` timestamptz, `seq_mark` bigint (≥ 0), `sessions_before` integer (≥ 1), `recorded_at` timestamptz; PK (`session_id`, `seq_mark`, `sessions_before`); index (`task_id`, `created_at`, `session_id`)
+  - Notes: the starts of the prompt routing (ADR-1191, migration `20261215234412_prompt_route_start`): a main session whose predecessor ended (`stopped`/`failed`) and hands it nothing; the routing of the later sessions reads only the sessions and prompts from the newest start before them on (`agent_hub.sessions.prompts`, "Starts").
+    Each row keeps the fingerprint it was recorded with: `seq_mark` (the highest `scope_seq` of the task's prompt events in its workgroup's scope then; `scope_seq` is counted per scope) and `sessions_before` (the number of main sessions before it then); a reader uses a row only while no prompt event above the mark was received before it and the number of main sessions before it is the same.
+    Written in the transaction that creates the next main session or ends its predecessor, and by the job `prompts.route_starts` for the history; derived from the sessions, transitions, audit rows and prompt events, not exported; a missing or unusable row only makes the routing read more.
+    The routing reads a task's prompts from the partial index `event_task_prompt_route` of `event` and checks a row through `event_task_prompt_seq` (migration `20261215234413_prompt_route_start_index`)
 - Table: `metric_total`
   - Columns: (`entity_kind`,`entity_id`) PK, `entity_kind` CHECK in (`session`,`workvm`); `session_id` uuid, `task_id` uuid (indexed); `samples` bigint (≥ 1), `measured_seconds` bigint, `cpu_seconds` bigint, `cpu_core_seconds` double precision NULL, `cpu_peak` real NULL, `mem_seconds` bigint, `mem_byte_seconds` double precision NULL, `mem_peak_bytes` bigint NULL, `first_at`, `last_at` timestamptz,
     `net_tx_last` bigint NULL (≥ 0)

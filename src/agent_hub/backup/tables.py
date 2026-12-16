@@ -621,9 +621,15 @@ EXCLUDED: Mapping[str, str] = {
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
     ),
+    "prompt_route_start": (
+        "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
+        " transitions, audit rows and prompt events of the restored tasks: a restored hub stores them again (the job"
+        " prompts.route_starts for the tasks with a live main session, the next main session of every other task), and"
+        " until then the routing only reads more"
+    ),
 }
 
-EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "prompt_route_start"})
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 

@@ -599,6 +599,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " million per device and year, on the order of 150 MB per device and year with its index",
         ),
         "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
+        "prompt_route_start": (
+            "record",
+            "a start of the prompt routing per main session, again only when its fingerprint no longer holds (a prompt"
+            " or session added before it), append-only (ADR-1191)",
+        ),
         "operation_transition": ("record", "the state changes of an operation"),
         "access_observation": (
             "record",
