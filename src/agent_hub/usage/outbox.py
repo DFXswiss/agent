@@ -35,6 +35,13 @@ With `subscription_id` (KOR-69, ADR-090 section 4) the reading belongs to that f
 it is kept in `hub.subscription_quota` (`agent_hub.subscriptions.store.store_reading`; the newer fetch wins, a record
 that is gone or primary drops it silently) and touches neither the owner's windows nor its limit.
 
+With `family` (the owner's own subscription login of the second agent program, owner decision of 2026-12-14; only
+from a runner told `subscriptions.api >= 8`) the reading belongs to that record of the owner: it is kept in
+`hub.subscription_quota` with the record (`agent_hub.subscriptions.store.store_family_reading`; the newer fetch wins,
+an owner without such a record drops it silently) - windows, or `unreadable` for `unavailable: true` - and touches
+neither the first program's windows, its limit nor the samples of "My subscriptions". The hub decides from it under
+the family's own key (`agent_hub.models.outbox.quota_read`, `agent_hub.models.access.program_step`).
+
 Either form then keeps the sample of the measured subscription - the further one, or the owner's primary record - for
 the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-091 section 3c).
 
@@ -68,7 +75,7 @@ from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_devic
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
 from agent_hub.sessions import rows
 from agent_hub.subscriptions import accounts, history, need
-from agent_hub.subscriptions.store import store_reading
+from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.polling import polls_for, subscription_kinds
@@ -178,6 +185,17 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     ):
         raise HubError("forbidden")
     fetched = moment(body.fetched_at)
+    if body.family is not None:
+        windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
+        store_family_reading(
+            item.connection,
+            owner=UUID(body.owner_id),
+            family=body.family,
+            windows=windows,
+            fetched_at=fetched,
+            device=item.device,
+        )
+        return
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
     if body.account_ref is not None:
         accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)

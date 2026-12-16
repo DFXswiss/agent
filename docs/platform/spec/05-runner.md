@@ -3587,6 +3587,12 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
+- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the same polling device reads the quota of the owner's login like the first program's subscription, after the login's renewal in the same tick, only towards a hub with `subscriptions.api >= 8`.
+  It reads `GET config.PROGRAM_USAGE_URL` (`https://chatgpt.com/backend-api/wham/usage`, fixed in the code), the request the pinned program reads its windows with (tag `rust-v0.166.0`, `codex-rs/backend-client/src/client/rate_limit_resets.rs` lines 69-80 and 124-129).
+  It sends the header set of that client (`client.rs` lines 257 and 294-313): its `User-Agent` for the pinned version `config.PROGRAM_VERSION` (`program_quota.user_agent`), `Authorization: Bearer <access token>` and `ChatGPT-Account-Id: <account>`, and no `Accept` of its own.
+  The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`); the rules of the schedule are the first program's (900 s, `429`, 24 h after a refusal of the login unless a new login).
+  A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again after 900 s and never reported `unavailable`.
+  The items are `quota {owner_id, family: "openai", windows | unavailable, fetched_at}` without `subscription_id`, `account_ref`, `limited` and `need`; the hub keeps them with the record and decides from them under the family's own key `own:openai:<owner>` (03-api.md §6.1).
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
   (`agent_runner_device_model_spend_*`), operators only.
 - Tokens are never logged, never written to disk outside the encrypted credential record (and its sealed pending
