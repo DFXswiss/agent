@@ -1,5 +1,8 @@
-"""The test ADR-1191 section 7 requires: it fails when a single request of a route, or a statement behind it, takes
-longer than 100 ms, measured as section 2 says, at a volume like production's (rule E-87).
+"""A test that meets the requirement of ADR-1191 section 7 in part: it fails when a single request of a route of its
+table, or a statement behind it, takes longer than 100 ms, measured as section 2 says, at a volume like production's
+(rule E-87). Missing for the whole requirement: a workflow that runs it in CI, on a dedicated runner (CONTRIBUTING);
+the other routes (it measures 10 of the inventory's 519 route rows); a failure for the listed calls (`KNOWN_OVER`
+decides no verdict); cold cells with an empty page cache; and the tables its scene leaves empty ("The scene of a call").
 
 **The scene** (`scene.py`): one template task built through the hub's own helpers and copied in SQL to `TASKS` tasks,
 with `PAD_AUDIT` further audit rows, at the counts of production that `scene.PRODUCTION` names with their sources. The
