@@ -31,7 +31,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.monitoring.read import CPU_KINDS, LATEST_COLUMNS, PREVIOUS, cpu_state, sample_json
+from agent_hub.monitoring.read import CPU_KINDS, LATEST_COLUMNS, PREVIOUS, cpu_state, latest_select, sample_json
 from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
@@ -72,7 +72,7 @@ def fresh_samples(connection: Connection, now: datetime) -> list[tuple[str, str,
     sample beside the state of an older one."""
     width = len(LATEST_COLUMNS)
     rows = connection.execute(
-        f"SELECT n.entity_kind, n.entity_id, n.ts, {', '.join(f'n.{name}' for name in LATEST_COLUMNS)},"
+        f"SELECT n.entity_kind, n.entity_id, n.ts, {latest_select('n')},"
         " prev.ts, prev.net_rx_bytes, prev.net_tx_bytes FROM (SELECT DISTINCT ON (entity_kind, entity_id)"
         f" entity_kind, entity_id, ts, {', '.join(LATEST_COLUMNS)} FROM hub.metric_sample WHERE ts > %s"
         " ORDER BY entity_kind, entity_id, ts DESC) n"
