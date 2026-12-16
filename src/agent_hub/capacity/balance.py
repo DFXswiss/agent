@@ -40,9 +40,9 @@ the device within the round's interval (`rebalance.requested_lately`, any path),
 sessions judged per device and round.
 
 **What stays in place**: every running turn (`working`, `resuming`, and every other state but `idle`), a `suspended`
-session (it takes no place), a session with live work VMs, a subagent (a child is never moved by this step), a task bound to its device
-or chosen onto it by an operator, a task that moved within the cooldown, every session on a device without
-`capacity.move`, and every session where no eligible target improves the distribution.
+session (it takes no place), a session with live work VMs, a subagent (a child is never moved by this step), a task
+bound to its device or chosen onto it by an operator, a task that moved within the cooldown, every session on a device
+without `capacity.move`, and every session where no eligible target improves the distribution.
 """
 
 from __future__ import annotations
