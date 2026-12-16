@@ -5,22 +5,24 @@ Incident of 2026-12-15 (18:30-19:10 UTC): ten finished pull requests waited with
 why: the device's read of the facts with the spent shared installation failed while the hub's own reader was fine.
 When a candidate's report carries no facts (`agent_hub.automerge.store.decide`), the hub now names the cause from what
 the device reported of its failed read (`read_error` of the report, `Failure`: the device reports its own state and
-decides nothing) and from its own records of the link's pull request, the first that applies (`reason_of`). The hub's
-reader is named only where it is what is missing - the hub's own row of the pull request (rules 3 to 7); it never
+decides nothing) and from its own records of the link's pull request, the first that applies (`reason_of`). What the
+device reported comes first, whatever the hub can tie the link to: it is the cause of the missing facts. The hub's
+reader is named only where it is what is missing - the hub's own row of the pull request (rules 4 to 7); it never
 reads the facts, so it is never named as the cause of facts the device did not read.
 
-1. `not_tied` - the hub cannot tie the link to a pull request: no involvement row of the link carries a task link of
+1. The device reported why its read of the facts failed (`Failure`): `read_throttled` with `source` `device` when
+   GitHub held it by a rate limit (`code` `rate_limited`, HTTP `429`, or `403` with no points `remaining`), else
+   `read_failed` with `source` `device`; each with GitHub's `code`, HTTP `status`, the points `remaining`
+   (`x-ratelimit-remaining`) and the time GitHub resets them (`reset_at`), as far as the device named them - also for
+   a link the hub cannot tie (2) or of an unlisted repository (3).
+2. `not_tied` - the hub cannot tie the link to a pull request: no involvement row of the link carries a task link of
    `hub.core_pull_task` (the device names a pull request in the clear only for a core repository,
    `agent_hub.pulls.tasks.link_operation`, under the involvement row's ID). The link is sealed, so the hub cannot tell
    why: a repository outside the core list (which waits for the owner's decision D-2 of ADR-1316), a person's row
    (`involvement.ask`), rows written before `20261214110324_core_pulls`, or a device that does not send the pull
    request. Detail: none.
-2. `not_core` - the link's pull request is in a repository that is no longer on the core list (its rows are kept,
+3. `not_core` - the link's pull request is in a repository that is no longer on the core list (its rows are kept,
    E-66). Detail: none.
-3. The device reported why its read of the facts failed (`Failure`): `read_throttled` with `source` `device` when
-   GitHub held it by a rate limit (`code` `rate_limited`, HTTP `429`, or `403` with no points `remaining`), else
-   `read_failed` with `source` `device`; each with GitHub's `code`, HTTP `status`, the points `remaining`
-   (`x-ratelimit-remaining`) and the time GitHub resets them (`reset_at`), as far as the device named them.
 4. The hub has no row of the pull request (`hub.core_pull`), and its reader cannot read the repository at all:
    `read_failed` with `source` `hub` and the `code` `not_configured` (no App) or the repository's `read_error`
    (`not_installed`, `forbidden`, `alias_unmapped`).
@@ -152,10 +154,10 @@ def _unread_pull(read: Read) -> tuple[str, Detail]:
 def reason_of(read: Read, failure: Failure | None = None) -> tuple[str, Detail]:
     """The reason and its detail of a candidate without facts (module docstring, the first rule that applies);
     `failure` what the device reported of its failed read, None when it sent no cause."""
-    if not read.mapped or not read.listed:
-        return "not_tied" if not read.mapped else "not_core", {}
     if failure is not None:
         return "read_throttled" if failure.limited else "read_failed", failure.detail()
+    if not read.mapped or not read.listed:
+        return "not_tied" if not read.mapped else "not_core", {}
     if not read.pull_read:
         return _unread_pull(read)
     return "read_failed", {"source": "device"}

@@ -401,15 +401,16 @@ def test_the_devices_failed_read_names_the_reason_whatever_the_hubs_reader_does(
 ) -> None:
     """Review 1 of #1319: the incident's case is the device's failed read of the facts while the hub's reader is fine;
     what the device reported decides, also while the hub's reader is held or has no row of the pull request - the
-    hub's reader reads no facts and is never their cause."""
+    hub's reader reads no facts and is never their cause - and also for a link the hub cannot tie (a repository outside
+    the core list, a person's link, old rows) or of an unlisted repository: the device's cause is never dropped."""
     for read in (
         reads.Read(mapped=True, listed=True, reader="ok", pull_read=True),
         reads.Read(mapped=True, listed=True, reader="throttled", reader_reset_at=RESET),
         reads.Read(mapped=True, listed=True, reader="ok"),
+        reads.NOT_TIED,
+        reads.Read(mapped=True, listed=False),
     ):
         assert reads.reason_of(read, reads.Failure(**failure)) == (reason, detail)
-    # a link the hub cannot tie, or of an unlisted repository, stays that
-    assert reads.reason_of(reads.NOT_TIED, reads.Failure(**failure)) == ("not_tied", {})
 
 
 def test_a_report_with_the_devices_failed_read_is_decided_shown_and_audited(checkpoints: Checkpoints) -> None:
@@ -438,6 +439,27 @@ def test_a_report_with_the_devices_failed_read_is_decided_shown_and_audited(chec
     # a runner before ADR-1316 P5 sends no cause: the device's read failed, cause not named
     assert decided(checkpoints, merge_item(None)) == waiting("read_failed")
     assert shown(checkpoints)["detail"] == {"source": "device"}
+
+
+@pytest.mark.parametrize("tie", ["untied", "unlisted"])
+def test_the_devices_failed_read_is_named_for_a_link_the_hub_cannot_tie_or_no_longer_lists(
+    checkpoints: Checkpoints, tie: str
+) -> None:
+    """Review 1 of #1319 at a2afa61b: a link of a repository outside the core list, a person's link or old rows
+    (`untied`: no involvement row ties it to a core pull request) and a link of an unlisted repository: the device's
+    reported cause is the reason with its detail, not `not_tied` or `not_core` without one; without a cause they stay
+    `not_tied` and `not_core`."""
+    task, session, _identity = ready(checkpoints)
+    if tie == "unlisted":
+        core(checkpoints, task, session)
+        checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET unlisted_at = now()")
+    failed = {"code": "server_error", "status": 502, "remaining": 4200, "reset_at": HELD_RESET}
+    [answer] = full(checkpoints, item("clean", auto_merge={"facts": None, "attempt": None, "read_error": failed}))
+    assert (answer["state"], answer["reason"]) == ("waiting", "read_failed")
+    assert shown(checkpoints)["detail"] == {"source": "device", **failed}
+    assert read_rows(checkpoints)[-1]["read_source"] == "device"
+    assert decided(checkpoints, merge_item(None)) == waiting("not_tied" if tie == "untied" else "not_core")
+    assert shown(checkpoints)["detail"] == {}
 
 
 @pytest.mark.parametrize(
