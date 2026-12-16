@@ -95,7 +95,9 @@ rows with an opaque cursor (the position of the last row; a malformed cursor is 
 A row is `pr_link_row`: `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at, watch}`,
 exactly one of `session_id` and `linked_by` set. `outcome` (`merged` or `closed`) and `outcome_at` (GitHub's time of
 it) are what the device that registered the link reported (`agent_hub.tasks.completion`), both null while the pull
-request is open or nothing was reported (a person's link always): a client shows a link with an outcome as it is and
+request is open or nothing was reported (a person's link always); a merge the hub booked from the conflict watch
+before the device reported it carries the hub's time of the read until the device brings GitHub's (`completion.
+settle_watched`): a client shows a link with an outcome as it is and
 asks no device for its state (contracts/changes/PR-LINKS.md, rule E-58 of the concept, `KONZEPT.md#e-58`). `watch` is
 the merge state the conflict watch keeps for the link (ADR-608, `agent_hub.contexts.watch.watches`, null before its
 first report). These are the only things in clear about it; nothing about the pull request itself (repository,
