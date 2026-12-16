@@ -1,11 +1,18 @@
 // The placeholders of removed events (the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents): the answer of
 // `GET /v1/scopes/{scope}/removed-events` is parsed strictly, read into the slice `removed` when a chat opens and
 // again with every refresh (a failed read drops the task's placeholders, so the chat shows its events without them),
+// only down to the chat's floor, and for the range "Earlier" adds (ADR-086 section 1: never every page in a loop),
 // and each placeholder stands in the timeline where its event stood – also in
 // its session's chat, never in another's – as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“.
 import { describe, expect, it, vi } from 'vitest';
-import { chatList, openChat } from '../../../src/core/chat/actions';
-import { loadRemoved, nextBefore, parseRemoved, type RemovedEntry } from '../../../src/core/chat/removed';
+import { chatList, loadEarlierChat, openChat } from '../../../src/core/chat/actions';
+import {
+  loadRemoved,
+  loadRemovedBelow,
+  nextBefore,
+  parseRemoved,
+  type RemovedEntry,
+} from '../../../src/core/chat/removed';
 import { refreshShown } from '../../../src/core/store/focus';
 import { buildTimeline, REMOVED_KIND, removedItem, selectTimeline } from '../../../src/core/chat/timeline';
 import type { SessionNode } from '../../../src/core/sessions/tree';
@@ -150,6 +157,124 @@ describe('removed events', () => {
       `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000&before=4`,
     ]);
     expect(store.getState().removed.byTask[TASK]!.map((entry) => entry.scopeSeq)).toEqual([9, 8, 5, 4, 2]);
+  });
+
+  it('reads only down to the chat floor and stops once the next page lies below it', async () => {
+    const store = createStore();
+    const pages: Record<string, unknown> = {
+      '': { removed: [wire(9), wire(8)], next_before: 8 },
+      '8': { removed: [wire(5), wire(4)], next_before: 4 },
+      '4': { removed: [wire(2)], next_before: null },
+    };
+    const request = vi.fn((_method: string, path: string) => {
+      const before = new URL(path, 'https://hub').searchParams.get('before') ?? '';
+      return Promise.resolve(pages[before]);
+    });
+    await loadRemoved({ store, client: { request } } as unknown as TasksContext, WG, TASK, 5);
+    expect(request.mock.calls.map((call) => call[1])).toEqual([
+      `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000`,
+      `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000&before=8`,
+    ]);
+    expect(store.getState().removed.byTask[TASK]!.map((entry) => entry.scopeSeq)).toEqual([9, 8, 5]);
+    // a floor at the page's next_before: nothing older is shown, so no further page
+    request.mockClear();
+    await loadRemoved({ store, client: { request } } as unknown as TasksContext, WG, TASK, 8);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(store.getState().removed.byTask[TASK]!.map((entry) => entry.scopeSeq)).toEqual([9, 8]);
+  });
+
+  it('adds the range "Earlier" opens below the old floor', async () => {
+    const store = createStore();
+    const request = vi.fn().mockResolvedValue({ removed: [wire(4), wire(2)], next_before: 2 });
+    const context = { store, client: { request } } as unknown as TasksContext;
+    setRemoved(store, TASK, [placeholder(9)]);
+    await loadRemovedBelow(context, WG, TASK, 5, 3);
+    expect(request.mock.calls.map((call) => call[1])).toEqual([
+      `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000&before=5`,
+    ]);
+    expect(store.getState().removed.byTask[TASK]!.map((entry) => entry.scopeSeq)).toEqual([9, 4]);
+    // a floor that did not go down reads nothing
+    await loadRemovedBelow(context, WG, TASK, 3, 3);
+    expect(request).toHaveBeenCalledTimes(1);
+    // without an entry of the task the whole shown range is read
+    request.mockResolvedValueOnce({ removed: [wire(8), wire(2)], next_before: null });
+    await loadRemovedBelow(context, WG, 'task-2', 5, 0);
+    expect(request.mock.calls[1]![1]).toBe(`/v1/scopes/${WG}/removed-events?task=task-2&limit=1000`);
+    expect(store.getState().removed.byTask['task-2']!.map((entry) => entry.scopeSeq)).toEqual([8, 2]);
+  });
+
+  it('drops the entry when the added range fails, and writes nothing over a dropped entry or a sign-out', async () => {
+    const store = createStore();
+    setRemoved(store, TASK, [placeholder(9)]);
+    const failing = vi.fn().mockRejectedValue(new Error('unavailable'));
+    await loadRemovedBelow({ store, client: { request: failing } } as unknown as TasksContext, WG, TASK, 5, 0);
+    expect(store.getState().removed.byTask[TASK]).toBeUndefined();
+    // a refresh failed while the range was read: the range alone does not stand for the task
+    setRemoved(store, TASK, [placeholder(9)]);
+    const dropping = vi.fn(() => {
+      store.update('removed', () => ({ byTask: {} }));
+      return Promise.resolve({ removed: [wire(4)], next_before: null });
+    });
+    await loadRemovedBelow({ store, client: { request: dropping } } as unknown as TasksContext, WG, TASK, 5, 0);
+    expect(store.getState().removed.byTask[TASK]).toBeUndefined();
+    // a sign-out while the range was read, and a sign-out before it failed
+    setRemoved(store, TASK, [placeholder(9)]);
+    const signOut = vi.fn(() => {
+      store.reset();
+      setRemoved(store, TASK, [placeholder(7)]);
+      return Promise.resolve({ removed: [wire(4)], next_before: null });
+    });
+    await loadRemovedBelow({ store, client: { request: signOut } } as unknown as TasksContext, WG, TASK, 5, 0);
+    expect(store.getState().removed.byTask[TASK]).toEqual([placeholder(7)]);
+    const signOutFailing = vi.fn(() => {
+      store.reset();
+      setRemoved(store, TASK, [placeholder(6)]);
+      return Promise.reject(new Error('unavailable'));
+    });
+    setRemoved(store, TASK, [placeholder(9)]);
+    await loadRemovedBelow({ store, client: { request: signOutFailing } } as unknown as TasksContext, WG, TASK, 5, 0);
+    expect(store.getState().removed.byTask[TASK]).toEqual([placeholder(6)]);
+  });
+
+  it('reads the placeholders of the chat after its newest page, at its floor, and the range of "Earlier"', async () => {
+    const store = createStore();
+    putTasks(store, [task]);
+    let eventPages = 0;
+    const removedCalls: string[] = [];
+    const request = vi.fn((_method: string, path: string) => {
+      if (!path.includes('/removed-events')) {
+        eventPages += 1;
+        return Promise.resolve({ events: [], next_before: eventPages === 1 ? 50 : null, next_after: null, head: 60 });
+      }
+      removedCalls.push(path);
+      const before = new URL(path, 'https://hub').searchParams.get('before');
+      const pages: Record<string, unknown> = {
+        '': { removed: [wire(60), wire(55)], next_before: 55 },
+        '55': { removed: [wire(52), wire(40)], next_before: 40 },
+        '50': { removed: [wire(40), wire(7)], next_before: null },
+      };
+      return Promise.resolve(pages[before ?? '']);
+    });
+    const ingest = vi.fn().mockResolvedValue(undefined);
+    const context = { store, client: { request }, ingest } as unknown as TasksContext;
+    const list = chatList('org', WG, TASK);
+    const release = openChat(context, list);
+    await vi.waitFor(() => expect(store.getState().removed.byTask[TASK]).toBeDefined());
+    // the newest page's floor is 50: the second page reaches below it, so no third page is read
+    expect(removedCalls).toEqual([
+      `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000`,
+      `/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000&before=55`,
+    ]);
+    expect(store.getState().removed.byTask[TASK]!.map((entry) => entry.scopeSeq)).toEqual([60, 55, 52]);
+    // "Earlier" lowers the floor to 0 (nothing older): the range below 50 is read and added
+    await loadEarlierChat(context, list);
+    expect(removedCalls[2]).toBe(`/v1/scopes/${WG}/removed-events?task=${TASK}&limit=1000&before=50`);
+    expect(store.getState().removed.byTask[TASK]!.map((entry) => entry.scopeSeq)).toEqual([60, 55, 52, 40, 7]);
+    release();
+    // "Earlier" of a list without a task reads no placeholders
+    const calls = removedCalls.length;
+    await loadEarlierChat(context, { org: 'org', scope: WG, query: { kinds: ['prompt'] } });
+    expect(removedCalls).toHaveLength(calls);
   });
 
   it('stops at a next_before that does not go back, and keeps nothing when a later page fails', async () => {

@@ -28,6 +28,7 @@ the names in code; renaming requires an ADR.
    `storage-cleanup --apply --class browser-pictures` (the owner's apply; without `--apply` the command only counts): a row of kind `browser.action` through `hub.prune_browser`.
    Decided by the owner on 2026-12-15 ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents, migration `20261215135002_event_contents_cleanup`), run only by `storage-cleanup --apply --class event-contents-2026-12`:
    a row of kind `session.tool`, `operation.result`, `workvm.run` or `session.file` stored before 2026-12-14 with more than 8192 sealed bytes, through `hub.prune_event_contents`, which writes its placeholder into `event_removed` in the same statement.
+   With the owner's decisions there are three such exceptions for `hub.event` (terminal, browser pictures, event contents), each only through its own owner's function and each accounted for in `event_pruned`.
    Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
    refused.
 3. **Projections** (derived from the membership log, platform log and events) are updated in the same
@@ -1567,6 +1568,7 @@ turns a delete of the previous hub code into nothing.
 - Class: `E-46`
   - Meaning: screen content
   - Tables: `browser_live`, `request_picture` (the newest picture of a check for humans, relayed only), `event_pruned` (the counts of removed terminal and browser events; only grows)
+    `event_pruned` also counts the events the class `event-contents-2026-12` removed (the owner's decision of 2026-12-15, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents), which are no screen content.
 - Class: `3c`
   - Meaning: derived at runtime, the information is elsewhere
   - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,

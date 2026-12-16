@@ -34,7 +34,9 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
    against the configured root key, stored hashes), every membership log (L1-L8 against the founder's registered
    key, stored hashes, the org's head), every event (canonical header, the extracted columns, the author's
    signature E4, `scope_seq` gapless per scope up to `scope_head` but for the terminal events `event_pruned`
-   accounts for, `verify_events`), the whole audit chain from `seq` 1 and every
+   accounts for, `verify_events`; `event_pruned` also accounts for the browser events and the stored event contents
+   of before 2026-12-14 the cleanup classes removed, ADR-111 addendum 2026-12-15 on event contents), the whole audit
+   chain from `seq` 1 and every
    checkpoint (signature by the hub key, hash of its audit row);
 9. `insert`: the rows in the order of `agent_hub.backup.tables.RULES` (triggers stay enabled: rows are only
    inserted, append-only tables are never changed);
@@ -732,8 +734,10 @@ def verify_events(
 ) -> None:
     """Every event (in primary-key order), and `scope_seq` from 1 per scope up to the scope head without a gap but
     those the terminal cleanup accounted for (HOT-37, `hub.event_pruned`): per scope the kept events and the pruned
-    count make up the head, and the XOR of the kept seqs and the pruned XOR is the XOR of 1 to the head. Holds one
-    event and a few counters per scope."""
+    count make up the head, and the XOR of the kept seqs and the pruned XOR is the XOR of 1 to the head. The
+    event-contents cleanup (class `event-contents-2026-12`, ADR-111 addendum 2026-12-15 on event contents) and the
+    browser cleanup account in the same rows, so their gaps are checked the same way. Holds one event and a few
+    counters per scope."""
     counts: dict[str, int] = {}
     xors: dict[str, int] = {}
     last: dict[str, int] = {}

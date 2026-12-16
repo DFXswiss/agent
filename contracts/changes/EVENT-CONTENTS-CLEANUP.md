@@ -23,7 +23,9 @@ New action `read.scope.removed_events`: the read log of the route, with an empty
 
 ## Consumers
 
-- The web: the chat reads every page of the task's placeholders when it opens and again with every refresh after the live channel's resync, and shows each as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“ / "Entry removed (cleanup 2026-12)" where its event stood (a dim line in the tab "Claude Code"); a failed read drops the task's placeholders instead of keeping an old copy.
+- The web: the chat reads the task's placeholders newest first only down to its floor (the oldest event seq it shows), after its newest page when it opens and again with every refresh after the live channel's resync.
+  When "Earlier" lowers the floor, it reads the range below the old floor and adds it; it never reads every page in a loop (ADR-086 section 1).
+  It shows each placeholder as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“ / "Entry removed (cleanup 2026-12)" where its event stood (a dim line in the tab "Claude Code"); a failed read drops the task's placeholders instead of keeping an old copy.
 - The agent tool: `task show` and `task follow` read the same route and print each placeholder as an item of `events` with `kind` `event.removed`, the removed event's `removed_kind`, `ts` and `session`, and no content.
 
 ## Compatibility

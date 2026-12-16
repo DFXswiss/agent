@@ -4,11 +4,14 @@
 // 03-api.md section 4.4) – no content, no signature. The chat shows each as „Eintrag entfernt (Aufräumen 2026-12)“
 // where the event stood instead of a silent gap (`timeline.ts`, `removedItem`).
 //
-// `loadRemoved` reads every placeholder of the task when a chat opens and again with every refresh of the chat (after
-// the live channel's `resync`, `actions.ts` `openChat`) - pages of at most `REMOVED_MAX` (the hub's largest page),
-// newest first, following `next_before` until the hub names none - and keeps them in the slice `removed`; a hub without
-// the route, or any failure, drops what the slice held of the task (no old copy stands for the hub's state), and the
-// chat then shows its events without placeholders.
+// Like the chat's events (ADR-086 section 1), the placeholders are read only for the range the chat shows, never every
+// page in a loop: `loadRemoved` reads the task's placeholders at or above the chat's floor (`boundaryOf` of its page,
+// the oldest event seq it shows) when a chat opens and again with every refresh of the chat (after the live channel's
+// `resync`, `actions.ts` `openChat`) - pages of at most `REMOVED_MAX` (the hub's largest page), newest first, following
+// `next_before` only while it lies above the floor - and keeps them in the slice `removed`. When "Earlier" lowers the
+// floor, `loadRemovedBelow` reads the range between the old and the new floor and adds it. A hub without the route, or
+// any failure, drops what the slice held of the task (no old copy stands for the hub's state), and the chat then shows
+// its events without placeholders.
 import { isRecord } from '../registry';
 import { clearRemoved, setRemoved } from '../store/slices/removed';
 import type { TasksContext } from '../tasks/pull';
@@ -51,28 +54,65 @@ export function nextBefore(answer: unknown, before: number | null): number | nul
   return before === null || (next as number) < before ? (next as number) : null;
 }
 
-/** Reads every placeholder of `task` in the workgroup scope `wg`, newest page first and then each older page while the
- *  hub names `next_before`, into the slice `removed` (module comment). A page that fails drops the task's entry; a
- *  store that was reset (sign-out) meanwhile gets nothing. */
-export async function loadRemoved(context: TasksContext, wg: string, task: string): Promise<void> {
+/** The placeholders of `task` below `from` (null: from the newest) down to `floor`, newest page first; a page is read
+ *  only while the hub's `next_before` lies above the floor (older placeholders are below it). Null when the store was
+ *  reset (sign-out) meanwhile; a failed page throws. */
+async function readRange(
+  context: TasksContext,
+  wg: string,
+  task: string,
+  from: number | null,
+  floor: number,
+): Promise<RemovedEntry[] | null> {
   const generation = context.store.generation;
   const entries: RemovedEntry[] = [];
-  let before: number | null = null;
+  let before = from;
+  do {
+    const query = new URLSearchParams({ task, limit: String(REMOVED_MAX) });
+    if (before !== null) query.set('before', String(before));
+    const answer = await context.client.request(
+      'GET',
+      `/v1/scopes/${encodeURIComponent(wg)}/removed-events?${query.toString()}`,
+    );
+    if (context.store.generation !== generation) return null;
+    entries.push(...parseRemoved(answer).filter((entry) => entry.scopeSeq >= floor));
+    before = nextBefore(answer, before);
+  } while (before !== null && before > floor);
+  return entries;
+}
+
+/** Reads the placeholders of `task` in the workgroup scope `wg` at or above `floor` (the chat's floor; 0: the chat shows
+ *  every event) into the slice `removed`, replacing what it held (module comment). A page that fails drops the task's
+ *  entry; a store that was reset (sign-out) meanwhile gets nothing. */
+export async function loadRemoved(context: TasksContext, wg: string, task: string, floor = 0): Promise<void> {
+  const generation = context.store.generation;
   try {
-    do {
-      const query = new URLSearchParams({ task, limit: String(REMOVED_MAX) });
-      if (before !== null) query.set('before', String(before));
-      const answer = await context.client.request(
-        'GET',
-        `/v1/scopes/${encodeURIComponent(wg)}/removed-events?${query.toString()}`,
-      );
-      if (context.store.generation !== generation) return;
-      entries.push(...parseRemoved(answer));
-      before = nextBefore(answer, before);
-    } while (before !== null);
+    const entries = await readRange(context, wg, task, null, floor);
+    if (entries !== null) setRemoved(context.store, task, entries);
   } catch {
     if (context.store.generation === generation) clearRemoved(context.store, task);
-    return;
   }
-  setRemoved(context.store, task, entries);
+}
+
+/** "Earlier" lowered the chat's floor from `above` to `floor`: reads the placeholders of that range and adds them to the
+ *  ones the slice holds of `task`. Without an entry (none read yet, or the last read failed) the whole shown range is
+ *  read (`loadRemoved`); a failure drops the task's entry, as for `loadRemoved`. */
+export async function loadRemovedBelow(
+  context: TasksContext,
+  wg: string,
+  task: string,
+  above: number,
+  floor: number,
+): Promise<void> {
+  if (floor >= above) return;
+  if (context.store.getState().removed.byTask[task] === undefined) return loadRemoved(context, wg, task, floor);
+  const generation = context.store.generation;
+  try {
+    const entries = await readRange(context, wg, task, above, floor);
+    const known = context.store.getState().removed.byTask[task];
+    // an entry dropped meanwhile (a failed refresh) is not rebuilt from this range alone
+    if (entries !== null && known !== undefined) setRemoved(context.store, task, [...known, ...entries]);
+  } catch {
+    if (context.store.generation === generation) clearRemoved(context.store, task);
+  }
 }

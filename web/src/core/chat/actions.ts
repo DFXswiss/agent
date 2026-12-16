@@ -17,11 +17,12 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { show } from '../store/focus';
 import { keepPrompt, setLoad } from '../store/slices/chat';
+import { boundaryOf } from '../store/slices/pages';
 import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
 import { loadEarlier, openNewest, type PagedList, pagesKey, selectPages } from '../tasks/pages';
 import type { TasksContext } from '../tasks/pull';
 import { loadTask, prepareFollowUp, sendErrorCode, sendFollowUp } from '../tasks/send';
-import { loadRemoved } from './removed';
+import { loadRemoved, loadRemovedBelow } from './removed';
 import { chatQuery } from './timeline';
 
 export { CHAT_KINDS } from './timeline';
@@ -46,8 +47,8 @@ export function chatList(
 /**
  * A mounted chat view (task or session chat): its task/session counts as shown for the event reader (`focus.ts`), its
  * newest page is read, and read again after the live channel's `resync`. The returned function ends the view.
- * The placeholders of the task's removed events (`removed.ts`, the owner's decision of 2026-12-15) are read with it and
- * read again with every refresh, so the chat shows what the hub holds.
+ * The placeholders of the task's removed events (`removed.ts`, the owner's decision of 2026-12-15) are read after the
+ * newest page, down to the chat's floor only, and read again after every refresh, so the chat shows what the hub holds.
  */
 export function openChat(context: TasksContext, list: PagedList): () => void {
   const release = show(context.store, {
@@ -55,20 +56,29 @@ export function openChat(context: TasksContext, list: PagedList): () => void {
     key: pagesKey(list),
     ...(list.query.task !== undefined && { task: list.query.task }),
     ...(list.query.session !== undefined && { session: list.query.session }),
-    refresh: () => Promise.all([openNewest(context, list, true), placeholders(context, list)]),
+    refresh: () => openNewest(context, list, true).then(() => placeholders(context, list)),
   });
-  void openNewest(context, list);
-  void placeholders(context, list);
+  void openNewest(context, list).then(() => placeholders(context, list));
   return release;
 }
 
-/** Reads the placeholders of the list's task (none for a list without a task). */
-const placeholders = (context: TasksContext, list: PagedList): Promise<void> =>
-  list.query.task === undefined ? Promise.resolve() : loadRemoved(context, list.scope, list.query.task);
+/** The chat's floor: the oldest scope seq it shows (0: every event, `boundaryOf`). */
+const floorOf = (context: TasksContext, list: PagedList): number =>
+  boundaryOf(context.store.getState().pages[pagesKey(list)]);
 
-/** Reads the next older page of the chat (06-web.md section 5.2: "Earlier"). */
-export function loadEarlierChat(context: TasksContext, list: PagedList): Promise<void> {
-  return loadEarlier(context, list);
+/** Reads the placeholders of the list's task at or above the chat's floor (none for a list without a task). */
+const placeholders = (context: TasksContext, list: PagedList): Promise<void> =>
+  list.query.task === undefined
+    ? Promise.resolve()
+    : loadRemoved(context, list.scope, list.query.task, floorOf(context, list));
+
+/** Reads the next older page of the chat (06-web.md section 5.2: "Earlier") and the placeholders of the range it adds. */
+export async function loadEarlierChat(context: TasksContext, list: PagedList): Promise<void> {
+  const above = floorOf(context, list);
+  await loadEarlier(context, list);
+  if (list.query.task !== undefined) {
+    await loadRemovedBelow(context, list.scope, list.query.task, above, floorOf(context, list));
+  }
 }
 
 /** Loads the task and the newest page of its chat events; the load state is kept per task in the `chat` slice. */
