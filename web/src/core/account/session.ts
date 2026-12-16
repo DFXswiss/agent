@@ -490,9 +490,10 @@ export class AppSession {
    */
   activate(org: string): void {
     setActiveOrg(this.store, org);
-    this.#showings = [];
     if (this.store.getState().session.phase === 'unlocked') this.rememberOrg(org);
-    this.#connect(org);
+    // a showing still running keeps its channel (the shell activates the landing org on the way to the orchestrator
+    // page); the active org's channel runs once the last showing ended (`show`)
+    this.#connect(this.shownOrg ?? org);
   }
 
   /**

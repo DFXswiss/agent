@@ -317,6 +317,39 @@ describe('layout', () => {
     await waitFor(() => expect(harness.live.mock.calls.at(-1)![0]).toMatchObject({ org: other }));
   });
 
+  it('keeps the private org shown when an old link opens in a tab where no org is active yet', async () => {
+    let org = '';
+    const harness = await renderApp('/settings', {}, async (made) => {
+      org = (await onboard(made)).org!;
+    });
+    await screen.findByTestId('settings.page');
+    await waitFor(() => expect(harness.live).toHaveBeenCalledOnce());
+    // the landing org of this browser is another one (DFX); its channel ran last, but no org is active in this tab yet
+    const other = '0190f000-0000-7000-8000-0000000000dd';
+    act(() => harness.app.activate(other));
+    await waitFor(() => expect(harness.live).toHaveBeenCalledTimes(2));
+    act(() => harness.app.store.update('session', (session) => ({ ...session, activeOrg: null })));
+    vi.spyOn(harness.app, 'landingOrg').mockReturnValue(other);
+    const task = '0190f000-0000-7000-8000-0000000000e4';
+    const me = { id: harness.app.userId! } as never;
+    act(() =>
+      putTasks(harness.app.store, [
+        taskRow(
+          { org, wg: org, me },
+          { task_id: task, agent_profile: { name: 'orchestrator', operations: [], reads: 'all' } },
+        ) as TaskRow,
+      ]),
+    );
+    await act(async () => harness.router.navigate(`/o/${org}/t/${task}`));
+    await waitFor(() => expect(harness.router.state.location.pathname).toBe('/orchestrator'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // the landing org became the active one on the way, but the private org's channel was never left
+    expect(harness.app.store.getState().session.activeOrg).toBe(other);
+    expect(harness.app.shownOrg).toBe(org);
+    const streams = harness.live.mock.calls.map(([wiring]) => (wiring as { org: string }).org);
+    expect(streams).toEqual([org, other, org]);
+  });
+
   it('makes the private org active for its other tasks and for a task that cannot be read', async () => {
     let org = '';
     const harness = await renderApp('/settings', {}, async (made) => {

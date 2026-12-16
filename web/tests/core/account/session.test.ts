@@ -723,6 +723,18 @@ describe('AppSession', () => {
     page();
     await vi.waitFor(() => expect(order.at(-1)).toBe(`start ${prepared.org}`));
     expect(app.shownOrg).toBeNull();
+    // an org activated while a showing runs (the landing org on the way to the orchestrator page) becomes the active
+    // one, but the shown org keeps its channel until its showing ends
+    order.length = 0;
+    const redirect = app.show('private');
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start private'));
+    app.activate('landing');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(app.store.getState().session.activeOrg).toBe('landing');
+    expect(app.shownOrg).toBe('private');
+    expect(order).toEqual([`stop ${prepared.org}`, 'start private']);
+    redirect();
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start landing'));
     await app.signOut();
   });
 
