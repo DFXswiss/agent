@@ -132,6 +132,7 @@ AUTO_MERGE_REASONS = (
     "not_core",
     "not_read_yet",
     "unread",
+    "not_eligible",
     "closed",
     "draft",
     "fork",
@@ -159,7 +160,9 @@ AUTO_MERGE_REASONS = (
 """The closed list of `enums/auto-merge-reasons.json` (ADR-695 section 10 point 7), in the order the hub checks them."""
 AUTO_MERGE_KEYS = frozenset({"setting", "conditions", "effective", "state", "reason", "refusals", "updated_at"})
 """The keys of every `pr_link_auto_merge`; `detail` comes only with a reason without facts (contracts/changes/
-ADR-695.md, "Reasons without facts")."""
+ADR-695.md, "Reasons without facts"), `class_reason` only with `not_eligible` (ADR-1276)."""
+AUTO_MERGE_CLASS_REASONS = ("unread", "no_class", "not_asked")
+"""`auto_merge_class_reason` of contracts/api/objects.json (ADR-1276): why a head is in no class."""
 READ_DETAIL_KEYS = frozenset(
     {"source", "code", "status", "message", "at", "remaining", "reset_at", "reconcile_seconds"}
 )
@@ -287,10 +290,12 @@ def valid_conditions(value: object) -> bool:
 def valid_auto_merge(value: object) -> bool:
     """The link's `auto_merge` as the hub serves it (`pr_link_auto_merge` of contracts/api/objects.json): setting,
     conditions, the hub's decision `effective`, `state`, `reason` of the closed list, its `detail` where the hub names
-    one (absent otherwise), `refusals` and `updated_at`."""
+    one (absent otherwise), `refusals` and `updated_at`; optional `class_reason` of its closed list or null (ADR-1276,
+    absent from a hub before it)."""
     return (
         isinstance(value, dict)
-        and set(value) - {"detail"} == AUTO_MERGE_KEYS
+        and set(value) - {"detail", "class_reason"} == AUTO_MERGE_KEYS
+        and value.get("class_reason") in (None, *AUTO_MERGE_CLASS_REASONS)
         and value["setting"] in AUTO_MERGE_SETTINGS
         and valid_conditions(value["conditions"])
         and isinstance(value["effective"], bool)
@@ -349,7 +354,8 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
     """`Auto-merge: <state> - <reason>` of the hub's answer (the tool decides nothing, KONZEPT E-58): without a state
     the setting and whether the hub has it in effect; a reason without facts with the hub's detail (`read_detail_text`,
     ADR-1316 P5), for example `Auto-merge: waiting - read_throttled until 2026-12-15 19:13 UTC, GitHub: rate_limited,
-    HTTP 403, "API rate limit exceeded for installation ID 1."`; null without an `auto_merge` (an older hub)."""
+    HTTP 403, "API rate limit exceeded for installation ID 1."`; `not_eligible` with why the head is in no class
+    (`not_eligible: <class_reason>`, ADR-1276); null without an `auto_merge` (an older hub)."""
     if value is None:
         return None
     if value["state"] is None:
@@ -359,6 +365,8 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
         text = f"Auto-merge: {value['state']}"
     if value["reason"] is not None:
         text += f" - {value['reason']}"
+        if value["reason"] == "not_eligible" and value.get("class_reason") is not None:
+            text += f": {value['class_reason']}"
     detail = read_detail_text(value["detail"]) if value.get("detail") else ""
     if detail:
         text += f" {detail}"

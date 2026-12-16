@@ -523,7 +523,7 @@ def test_a_real_pull_request_from_a_fork_is_answered_and_left_alone_once_it_conf
     files = guest(tmp_path)
 
     async def body(r: R10) -> None:
-        sid, deliverer, watched = await fork_pull(r, draft=True)
+        sid, deliverer, watched = await fork_pull(r)  # a draft, as `fork_pull` always opens it
         await turn_ends(r, sid, EXCUSE)
         await moved_target.run_once(deliverer)
         [(to, _id, text, line)] = files.prompts

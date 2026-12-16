@@ -27,6 +27,8 @@ export class Store {
   #generation = 0;
   readonly #slices: readonly SliceRegistration[];
   readonly #listeners = new Set<Listener>();
+  /** The newest queued work per key (`queue`); no state, emptied by `reset`. */
+  readonly #queues = new Map<string, Promise<void>>();
 
   constructor(slices: readonly SliceRegistration[]) {
     this.#slices = slices;
@@ -58,8 +60,20 @@ export class Store {
   /** Every slice back to its initial state (sign-out: decrypted content and keys leave memory). */
   reset(): void {
     this.#generation += 1;
+    this.#queues.clear();
     this.#state = Store.#initial(this.#slices);
     for (const listener of [...this.#listeners]) listener();
+  }
+
+  /** Runs `work` after the work queued earlier under `key` in this store, one after another (`work` must not reject);
+   *  a `reset` starts every key afresh. Holds promises only, never a hub answer. */
+  queue(key: string, work: () => Promise<void>): Promise<void> {
+    const run = (this.#queues.get(key) ?? Promise.resolve()).then(work);
+    this.#queues.set(key, run);
+    void run.then(() => {
+      if (this.#queues.get(key) === run) this.#queues.delete(key);
+    });
+    return run;
   }
 
   /** Registers a listener for every update; returns the unsubscribe function. */

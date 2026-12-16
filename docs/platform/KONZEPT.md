@@ -2282,7 +2282,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
   `.agent/ci.json`, den Guard, den Treiber),
   wird nie automatisch gemerged.
-  Die Arbeitsweise `auto_merge` ist nie von selbst an; seit dem Entscheid des Owners vom 2026-12-14 merged der Hub aber jeden fertigen Pull Request in `develop` auch ohne sie (Nachtrag unten).
+  Die Arbeitsweise `auto_merge` ist nie von selbst an; seit dem Entscheid des Owners vom 2026-12-14 merged der Hub aber jeden fertigen Pull Request in `develop` auch ohne sie, seit dem 2026-12-15 nur in einer Klasse ohne Wirkung in Produktion (Nachträge unten).
 - **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
   Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor.
   Einschalten kann nur eine
@@ -2292,6 +2292,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „Wie der Task“ ist damit der Normalfall und heisst: der Hub merged, sobald der Pull Request fertig ist.
   „Aus“ bei einem Pull Request ist der ausdrückliche Verzicht einer Person, und der Schalter der Arbeitsgruppe ist der Notstopp.
   Releases, Pull Requests aus Forks und Änderungen geschützter Pfade bleiben bei einer Person.
+- **Nachtrag (Regel des Owners vom 2026-12-15):** „Auto-Merge ist nur für Tests, Funktionen hinter einem deaktivierten PRD-Schalter oder Bugfixes.“
+  Der Hub merged nur einen Pull Request, dessen Stand in einer Klasse ohne Wirkung in Produktion liegt; jeden anderen merged eine Person ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -2650,6 +2652,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Die zwei weiteren Entscheide vom 2026-12-15** setzen eigene Pull Requests um ([ADR-111](adr/111-bounded-hub-storage.md), zweiter Nachtrag 2026-12-15).
     Die vor dem 2026-12-14T00:00Z gespeicherten Inhalte der Ereignisse `session.tool`, `operation.result`, `workvm.run` und `session.file` über der Grenze ihrer Art werden gelöscht („Alles vor dem 14.12.“, #1303).
     Die Audit-Zeilen `read.device.pull`, `read.session.get_operation` und `read.session.get_subagent_result` der behobenen Fehler (#1128, #1019) werden mit einem neuen signierten Ankerpunkt gelöscht („Löschen mit neuem Ankerpunkt“, #1302).
+- **Ergänzt am 2026-12-15 – gespeicherte Ereignis-Inhalte von vor dem 14.12. werden gelöscht, mit Platzhalter:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „Event-Inhalte: Alle Events der Arten session.tool, operation.result, workvm.run und session.file, die vor dem 14.12.2026 00:00 UTC gespeichert wurden und grösser sind als die heutige Kürzungsgrenze ihrer Art, werden gelöscht – bei allen Tasks, auch laufenden (Owner: 'Alles vor dem 14.12.').
+    Umsetzung als Aufräum-Klasse des Hubs (storage-cleanup, mit Probelauf/dry run), keine Ad-hoc-SQL; die Lücke im Task-Verlauf soll im Web als 'Eintrag entfernt (Aufräumen 2026-12)' erkennbar sein statt still zu fehlen, soweit das ohne Signaturbruch der verbleibenden Events geht.“
+  - **Was:** eine Löschung gespeicherter Ereignisse, vom Auftraggeber entschieden, von Hand: die Aufräum-Klasse `event-contents-2026-12` von `agent-hub storage-cleanup` (Probelauf ohne `--apply`) entfernt jedes Ereignis der vier Arten,
+    das der Hub vor dem 2026-12-14 00:00 UTC gespeichert hat und dessen versiegelter Inhalt grösser als 8192 Byte ist, über die Datenbankfunktion `hub.prune_event_contents` (Migration `20261215135002_event_contents_cleanup`).
+    Der Hub öffnet kein Ereignis; die Klasse liest „die heutige Kürzungsgrenze ihrer Art“ deshalb als eine gespeicherte Grösse: 8192 Byte versiegelter Inhalt für alle vier Arten (Variante A).
+    Der Auftraggeber hat Variante A am 2026-12-15 („Keep 8192 bytes (A)“) und erneut am 2026-12-16 („Die Grössengrenze bleibt A (8192 Byte)“) bestätigt.
+    Das ist eine Lesart, keine Grenze des Codes: Der Runner kürzt heute bei `session.tool` drei Felder auf je 8192 Zeichen (bis etwa 148 KB versiegelt) und kürzte bei `workvm.run` bis 2026-12-12 die Ausgabe auf 8192 Zeichen; Ereignisse dieser Arten innerhalb dieser Zeichengrenzen, aber über 8192 Byte, werden ebenfalls entfernt.
+    Für `operation.result` und `session.file` kennt der heutige Schreiber keine Grenze.
+    Erwarteter Gewinn in der Produktion laut Messung des Auftraggebers etwa 8,5 GB (Hochrechnung); der Probelauf nennt die Zeilen und versiegelten Bytes je Art.
+  - **Bleibt:** jedes andere Ereignis als signiertes Original; die Signaturen der verbleibenden Ereignisse bleiben gültig, denn ein Ereignis signiert nur seinen eigenen Kopf und Inhalt.
+    Die Wiederherstellung prüft weiter jede Signatur und jede Lücke (`event_pruned`), die Audit-Kette ist nicht berührt.
+  - **Platzhalter:** Für jedes entfernte Ereignis bleibt eine Zeile in `hub.event_removed` (Stelle, Art, Zeit, Session, Autor, Grund `cleanup-2026-12`; kein Inhalt, keine Signatur); der Chat zeigt an seiner Stelle „Eintrag entfernt (Aufräumen 2026-12)“ ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15 zu den Ereignis-Inhalten; [Runbook hub-storage](runbooks/hub-storage.md) §3).
+  - **Zurück** nur aus einer Kopie von vor dem Lauf.
 
 <a id="e-67"></a>
 
@@ -4525,6 +4541,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     ihre Zeilen in `row_history` (`sel_kind` `none`) und die Anfrage-Nonces eines solchen Schlüssels (`owner_kind` `none`) – bleiben erhalten, gehen aber in keinen Export: sie gehören zu keiner Organisation, tragen eine Netzadresse oder IDs einer anderen Organisation und bleiben nur in der Datenbank des Hubs;
     ebenso geht `device_presence.inbox_drained` in keinen Export (live als NULL, in den Zeilen von `row_history` ohne den Schlüssel): die Spalte nennt Arbeitsgruppen anderer Organisationen, die ein Plattform-Gerät bedient, wird nur gelesen, solange das Gerät verbunden ist, und jedes Verbinden setzt sie zurück (reine Laufzeitbuchhaltung,
     im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien).
+    Ergänzt am 2026-12-15: Das Entfernen gespeicherter Ereignis-Inhalte von vor dem 2026-12-14 (`session.tool`, `operation.result`, `workvm.run`, `session.file` über 8192 Byte versiegelt;
+    `hub.prune_event_contents`, `agent-hub storage-cleanup --apply --class event-contents-2026-12`, mit Platzhalter in `hub.event_removed`) ist keine offene Abweichung: der Auftraggeber hat es entschieden ([E-66](#e-66), Ergänzung vom 2026-12-15).
     **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember;
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,

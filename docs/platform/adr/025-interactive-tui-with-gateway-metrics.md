@@ -188,6 +188,7 @@ and its sessions go on without those chat lines.
 **Stored events: the frontend shows what the database holds.**
 Events stored before this change are not deleted
 (E-66); whether old data is removed is the owner's separate decision.
+By the owner's decision of 2026-12-15 the class `event-contents-2026-12` removes, by hand, the `session.tool` and `session.file` events stored before 2026-12-14 above 8192 sealed bytes, each leaving a placeholder ([ADR-111](111-bounded-hub-storage.md) addendum 2026-12-15 on event contents).
 Readers do not check the `ref` of these kinds, so
 they stay readable, and the web shows them as stored (the owner's rule of 2026-12-10 in `CONTRIBUTING.md`, "The
 frontend shows what the database holds"): an older `session.file` that holds a

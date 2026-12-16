@@ -248,7 +248,15 @@ def test_my_subscriptions_count_only_the_held_tasks_in_the_workgroups_the_caller
     writer = keys.bill.scene.writer.id
     closed = str(uuid7())
     keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", closed, keys.org)
-    keys.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", closed, hidden)
+
+    def moved(task: str) -> None:
+        # a task of the closed workgroup: the hub gives every session its task's workgroup when it creates it
+        # (`agent_hub.sessions.lifecycle.create_main_session`) and never moves either, and the summary counts by the
+        # session's (`agent_hub.urgency.store.ORGS_HELD`), so the task and its sessions are placed there together
+        keys.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", closed, task)
+        keys.execute("UPDATE hub.session SET wg_id = %s WHERE task_id = %s", closed, task)
+
+    moved(hidden)
 
     def computed(*_args: Any) -> None:
         raise AssertionError("the summary computes the figure at the request")
@@ -258,7 +266,7 @@ def test_my_subscriptions_count_only_the_held_tasks_in_the_workgroups_the_caller
     [org] = _summary(keys)["urgency_holds"]["orgs"]
     assert (org["org_id"], org["held"]) == (keys.org, 1)
     # both in the closed workgroup: the organization is left out
-    keys.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", closed, readable)
+    moved(readable)
     assert _summary(keys)["urgency_holds"]["orgs"] == []
     # a member who reads every workgroup of the organization sees both
     keys.execute(

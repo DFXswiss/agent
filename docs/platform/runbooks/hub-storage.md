@@ -11,6 +11,9 @@ What leaves a live table moves into its archive
 `hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite is kept in
 `hub.row_history` (migration `20261210092540_row_history`).
 Since decision B of 2026-12-14 (`20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and `NOT_ARCHIVED`) the chunks of a checkpoint a newer complete checkpoint of its session supersedes, outbox receipts, request nonces and raw samples the rollup of their bucket took in are deleted without a copy.
+Since the owner's decision of 2026-12-15 the class `event-contents-2026-12` (section 3) deletes, by hand, the stored
+tool, operation result, run and file events of before 2026-12-14 above 8192 sealed bytes, each leaving a placeholder in
+`hub.event_removed`.
 Since the owner's decision of 2026-12-15 (ADR-111, second addendum 2026-12-15) the operator may also delete by hand, by class, the live checkpoints above 32 MiB sealed before 2026-12-11 and the logs taken before 2026-12-13 of tasks no session works on, with their archived chunks (section 3).
 The database therefore grows; section 6 says how to size the disk.
 
@@ -38,6 +41,9 @@ The database therefore grows; section 6 says how to size the disk.
     `workvm.run` and `test.run` no output and only the command's program name (with its size, SHA-256 and line count) since the owner decision of 2026-12-12 (before: the output's head and tail, 8192), the whole output in its log
   - Where: the runner before sealing
   - What is kept: the events (append-only)
+  - Removed by the owner's decision of 2026-12-15: the events of before 2026-12-14 above 8192 sealed bytes, by the class
+    `event-contents-2026-12` after the owner's dry-run decision (section 3); each leaves a placeholder in
+    `hub.event_removed`
 - Data: Outbox receipts
   - Bound of the live table: an hour, below the device's position
   - Where: job `outbox.prune_receipts` (10 min)
@@ -171,6 +177,15 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
   of `hub.device_response`, not cleaned, E-66) and the pictures inside the context checkpoints stored before that day
   (ADR-072 addendum).
 - `terminal` (`event`): every stored `session.terminal` event through `hub.prune_terminal` (rule E-46, ADR-111 §2).
+- `event-contents-2026-12` (`event`, the owner's decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents): every stored
+  `session.tool`, `operation.result`, `workvm.run` and `session.file` event the hub stored before 2026-12-14 00:00 UTC
+  whose sealed content is larger than 8192 bytes, of every task (running ones too), through
+  `hub.prune_event_contents`, accounted for in `event_pruned`.
+  `session.tool` and `session.file` go only at or below the audit job's cover; one above it stays until a later run.
+  Each removed event leaves a placeholder in `hub.event_removed`, which the chat shows as „Eintrag entfernt (Aufräumen
+  2026-12)“ where the event stood.
+  Its dry-run line adds `"kinds": {"<kind>": [rows, sealed bytes]}`; the sealed bytes are what its apply reports.
+  Expected on production: about 8.5 GB (the owner's extrapolation).
 
 The classes of the stored legacy follow the owner's decision of 2026-12-15 (ADR-111, second addendum 2026-12-15).
 A live class moves what it removes into the archives through the copy triggers, so name its archive class with it; an apply takes the live classes first:
@@ -178,6 +193,7 @@ A live class moves what it removes into the archives through the copy triggers, 
 - `checkpoint-oversized` (`context_object`): a live complete context checkpoint above 32 MiB of a closed or failed task, with its chunks; a reopened task starts from its messages (`context_missing`).
 - `checkpoint-oversized-idle` (`context_object`): the same for an idle task; its next prompt starts from the task's messages.
 - `log-stored` (`context_object`): a stored complete log of a closed, failed or idle task; the run's event stays.
+  The class `event-contents-2026-12` removes a `workvm.run` event stored before 2026-12-14 above 8192 sealed bytes and leaves its placeholder in `hub.event_removed`; `test.run` events stay.
 - `checkpoint-oversized-archive` (`context_chunk_removed`): the archived chunks of a context checkpoint above 32 MiB; the object's row stays.
 - `log-archive` (`context_chunk_removed`): the archived chunks of a log; the object's row stays.
 
@@ -231,7 +247,7 @@ How it runs:
 - Output, one JSON line each: `{"before": {database, tables, kinds}}`, then per class the dry run's
   `{"class", "table", "rows", "bytes", "reason"}` or the apply's `{"class", "table", "removed", "bytes", "seconds"}`,
   and after an apply `{"after": …}`.
-  The two event classes report in an apply the sealed bytes `event_pruned` counts.
+  The three event classes report in an apply the sealed bytes `event_pruned` counts.
   Keep the lines in the incident or change record: they are the measurement.
 - Exit codes: 0 done, 1 a class skipped for its lock, 2 configuration error (also `--apply` without `--class`, or with
   `--measure`), 3 database not reachable.
@@ -241,6 +257,11 @@ How it runs:
   count(*) FROM hub.event e WHERE e.scope_id = h.scope_id) + COALESCE(p.events, 0);` returns no row.
   A restore check of
   an export (`agent-hub restore` into an empty database) verifies the same with the XOR of the seqs.
+- After `--apply --class event-contents-2026-12`: `SELECT kind, count(*) FROM hub.event WHERE
+  hub.event_contents_2026_12(kind, size, received_at) GROUP BY kind;` names only `session.tool` and `session.file`
+  events above the audit job's cover (none once it caught up and the class ran again), the same scope check as above
+  returns no row, and `SELECT kind, count(*), sum(size) FROM hub.event_removed GROUP BY kind;` equals the dry run's
+  `kinds`.
 - The deletion cannot be undone: only a backup taken before it still holds the rows.
   For the terminal recordings,
   remove those backups too when their retention allows, so that no copy of the recordings is kept (rule E-46).

@@ -1,10 +1,10 @@
-# Auto-merge: the hub merges every finished pull request
+# Auto-merge: the hub merges every finished pull request of a class
 
 [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (KONZEPT E-60, accepted by the owner on 2026-12-11).
 The platform merges a pull request with auto-merge into an allowed base once every condition of ADR-695 §3 holds on
 exactly its current head; the hub decides, the device that watches the pull request reads the facts and carries the
 merge out with the organization's separate merge account (§10, decision D4).
-Since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default") it is on by default: the hub merges every finished pull request into `develop` without a setting or a mode.
+Since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default") it is on by default: the hub merges every finished pull request into `develop` without a setting or a mode, since ADR-1276 only one whose head is in a class (section "Only changes that alter nothing in production").
 Only the merge account (steps 1 to 3) is needed; until it is named, nothing merges and every pull request shows `no_merge_account`.
 Every step below fails closed: the pull request shows why it waits ("Auto-merge: waiting - <reason>").
 
@@ -73,7 +73,7 @@ Every pull request is a candidate by default; these settings matter only for the
 ## Markdown-only and tests-only pull requests (per repository)
 
 ADR-695, addendum of 2026-12-14: the classes of the trusted `.github/auto-merge.json` named a pull request whose every changed file is Markdown, or whose every changed file is a test file.
-Since the owner decision of the same day ("merge by default") every pull request is a candidate, and the class is only recorded in the audit (`change_class`) and named in the merge comment.
+Since the owner decision of the same day ("merge by default") every pull request is a candidate, and since ADR-1276 only a head in a class merges; the class is recorded in the audit (`change_class`) and named in the merge comment.
 The conditions of ADR-695 §3 stay the same.
 
 ```json
@@ -101,9 +101,18 @@ The conditions of ADR-695 §3 stay the same.
   document that sets rules (contribution and review rules, decisions, policies, specifications).
 - The file is a protected path: a person merges every change of it.
   A key the file does not know makes the whole file no classes (fail closed).
-- The pull request's link on the task shows the first missing condition, in a class or not.
+- The pull request's link on the task shows the first missing condition, in a class or not (in no class `not_eligible`, ADR-1276 below).
   After the merge of a head in a class the merge account comments on the pull request with the class and the head, and the task's audit row `pr.auto_merge` (`merged`) carries `change_class`.
 - A pull request set `off` is never merged.
+
+## Only changes that alter nothing in production (ADR-1276)
+
+[ADR-1276](../adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (owner's rule of 2026-12-15): every automatic merge needs a head in a class of the trusted `.github/auto-merge.json` (`tests`, with the Markdown records of `markdown`), also for a pull request set `on` or a task with the mode.
+A head in no class waits `not_eligible`, and the pull request shows why ("Auto-merge: waiting - not_eligible: <reason>"); the task's session is not told of it.
+A bug fix and a feature behind a switch that is off for `prd` are in no class the hub decides today (ADR-1276 section 3): a person merges them.
+- The device reads the class only for a link left `inherit` with its task's mode off (`by_class`); a link set `on` or of a task with the mode waits `not_eligible: not_asked`: set it back to `inherit`, or a person merges it.
+- The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the person who merges it marks it ready and starts them, with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
+- A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
 ## What the task is told
 
@@ -121,7 +130,8 @@ Nothing is told while a required light workflow has no run on the head and no ch
 
 ## Missing light checks
 
-A finished head with a clean Review 1 whose light checks never ran (no run of a workflow the trusted `lifecycle` requires, `platform-pr-check`) gets them started once: the hub orders the device to start `ci-after-review-1.yml` with `pr=<n>` with the merge account (audit event `dispatched`), and merges once they are green.
+A finished head in a class with a clean Review 1 whose light checks never ran (no run of a workflow the trusted `lifecycle` requires, `platform-pr-check`) gets them started once: the hub orders the device to start `ci-after-review-1.yml` with `pr=<n>` with the merge account (audit event `dispatched`), and merges once they are green.
+A head in no class waits `not_eligible` first and gets no start (ADR-1276).
 A red check never starts it; an order whose answer was lost is not repeated for the same head: a new head, or a person who starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), goes on.
 The hub's start is a `workflow_dispatch`, whose job condition always holds; the gate's script then reads the Review 1 block as strict JSON, so a spaced `"defects": 0` starts the light checks like the compact form (only the `issue_comment` trigger asks for the compact text).
 What still differs is how the poster is judged: the hub counts Review 1 as the guard does, a comment of the pull request's author, while the gate counts a comment of a person whose author association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`, or of an allowlisted platform App, and never another bot.
@@ -130,7 +140,7 @@ A second Review 1 comment of the same head and result is refused as `review_dupl
 
 ## Drafts
 
-A finished pull request that is still a draft is marked ready for review by the hub (ADR-695, owner decision of 2026-12-14, point 8 "Ready").
+A finished pull request in a class (ADR-1276) that is still a draft is marked ready for review by the hub (ADR-695, owner decision of 2026-12-14, point 8 "Ready").
 The hub orders it once per head, when the draft is the only thing that holds the merge: no person's draft hold, Review 1 and Review 2 clean on the head, no red check, no fork, no release, no protected path, a valid text and a merge method.
 The device marks it with the merge account (audit event `readied`), and the task is told once the mutation went through.
 When the call fails, the task is told instead that the pull request is still a draft, with the code (for example `GitHub 403`).
@@ -167,6 +177,15 @@ every pull request a person set `off`.
 - Shown: `release_base`, `protected_path`, `fork`
   - Meaning: never automatic
   - Remedy: a person merges
+- Shown: `not_eligible: no_class`
+  - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only (also a bug fix or a feature behind a switch that is off, which the hub does not decide yet)
+  - Remedy: a person merges it
+- Shown: `not_eligible: unread`
+  - Meaning: the device reported no class for the head (a runner before the classes)
+  - Remedy: update the runner; until then a person merges it
+- Shown: `not_eligible: not_asked`
+  - Meaning: the pull request is set `on`, or its task has the mode `auto_merge`; for such a link the device reads no class (rule E-88)
+  - Remedy: set the pull request's auto-merge back to `inherit` with the task's mode off, so the hub merges it by its class; otherwise a person merges it
 - Shown: `guard` for a pull request of a repository in `a38.guard_removed`
   - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red

@@ -237,6 +237,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("event_audit_cover", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
     # what the terminal cleanup removed per scope (HOT-37, ADR-111 section 2): the restore checks the gaps with it
     TableRule("event_pruned", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
+    # the placeholders of the events the class event-contents-2026-12 removed (owner's decision of 2026-12-15)
+    TableRule("event_removed", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)", append_only=True),
     TableRule("device_stream", DEVICE_ROWS),
     # the last contact of the org's devices (0095_device_presence_kept), ended at the export at the latest, and the
     # newest VM start queue of the devices it owns with the entries of its own tasks (rule E-66: no longer runtime
