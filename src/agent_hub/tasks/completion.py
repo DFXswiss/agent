@@ -613,6 +613,7 @@ def _report(
     for item, scope in ordered:
         if _oblige(connection, item, scope, now, kept=kept, repos=repos):
             moved.add(scope[2])
+    obligations.save_reviews(connection, kept)  # the facts of every item in one statement, before `holds_all` reads
     append_audits(connection, changed)  # in the order of the changes, with one lock and one read of the chain's head
     # a fix pull request that merged closes what it fixed
     settled = obligations.settle_all(connection, tasks, now)

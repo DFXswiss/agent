@@ -140,9 +140,14 @@ def test_receive_loop_stops_when_the_socket_is_closed_meanwhile() -> None:
 def test_sender_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[int] = []
 
+    statements: list[str] = []
+
     class Connection:
-        def execute(self, *_args: Any) -> None:
-            sent.append(1)
+        def execute(self, query: str, params: tuple[str, list[str]]) -> None:
+            # one statement per batch (`NOTIFY_ALL`), its messages in their order
+            statements.append(query)
+            assert params[0] == bus_module.STREAM_CHANNEL
+            sent.extend(1 for _ in params[1])
 
     class Pool:
         def __init__(self) -> None:
@@ -166,7 +171,24 @@ def test_sender_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     bus.send("after the end")
     bus._send_loop()
     assert pool.batches == [100, 50, 1, 1]  # everything queued before the stop is still sent
+    assert statements == [bus_module.NOTIFY_ALL] * 4
     assert bus_module.WAKE == ""
+
+
+def test_a_message_of_this_process_is_skipped_before_it_is_parsed() -> None:
+    """The listener skips a message this process sent (it delivered it at once) by the start `encode` gives it, before
+    parsing it; one of this instance in another form is still skipped after parsing, and one of another instance is
+    delivered."""
+    delivered: list[BusMessage] = []
+    bus = Bus({}, None, "me", on_event=print, on_message=delivered.append, on_gap=print)  # type: ignore[arg-type]
+    item = Published(audience=Audience("org", uuid.UUID("0193002d-0000-7000-8000-000000000001")), frame="task", data={})
+    own, other = bus_module.encode("me", item), bus_module.encode("other", item)
+    assert own.startswith(bus._own)
+    bus._dispatch(bus_module.STREAM_CHANNEL, own)
+    bus._dispatch(bus_module.STREAM_CHANNEL, json.dumps(json.loads(own)))  # the same message with spaces
+    assert delivered == []
+    bus._dispatch(bus_module.STREAM_CHANNEL, other)
+    assert [message.instance for message in delivered] == ["other"]
 
 
 def test_the_wake_of_stop_ends_the_listeners_wait_at_once() -> None:
