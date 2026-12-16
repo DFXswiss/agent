@@ -6,7 +6,11 @@ certificate and a live executor, so the route and the registration run `store.ca
 themselves. The tables the routes read are seeded first: `hub.operation` with `OPERATIONS` ended operations routed to
 the executor (default one million), each with one row in `hub.central_route` and `TRANSFERS_PER_OPERATION` rows in
 `hub.central_transfer` (a pre-check request, its answer, a result and its take), so a statement that read more than
-the record of its own operation would show. Then every route runs `RUNS` times on new operations of the scene, each
+the record of its own operation would show. The tables of the executor's routing (`store.candidates`) are seeded as
+well: `DEVICES` further certified platform devices (a few hundred, enrolled and certified in the platform log),
+`EXECUTORS` online central executors of the workgroup in all, and `MEMBERSHIP_ENTRIES` rows of `hub.membership_entry`
+over `ORGS` other organizations, some of them naming the executors as subject, which the self-join check of the
+candidates statement reads. Then every route runs `RUNS` times on new operations of the scene, each
 measured as ADR-1191 section 2 says, at the hub: from the request handed to the application (the outermost ASGI
 layer, `HubTime`) to the last byte of the answer handed to the transport. The bound is asserted for every single
 request, never a percentile; a failure names each request over the bound with its time and the route's max, p50 and
@@ -40,10 +44,14 @@ from tests.platform.hub.operations.test_central_transfers import (
     TAKE,
     Scene,
 )
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import Actor, new_id
 
 OPERATIONS = int(os.environ.get("AGENT_HUB_TRANSFER_VOLUME_OPERATIONS", "1000000"))
 TRANSFERS_PER_OPERATION = 4
+DEVICES = 300
+EXECUTORS = 3
+MEMBERSHIP_ENTRIES = 100_000
+ORGS = 1_000
 RUNS = 100
 BOUND_S = 0.100
 PATHS = frozenset({ROUTE, CHECKS, ANSWER, PEEK, TAKE, REDELIVER})
@@ -112,6 +120,32 @@ def seed(ops: Ops, scene: Scene, session: str) -> None:
     ops.desk.execute("ANALYZE hub.central_transfer")
 
 
+def seed_routing(ops: Ops, scene: Scene) -> list[Actor]:
+    """`DEVICES` certified platform devices, `EXECUTORS` online executors of the workgroup in all and
+    `MEMBERSHIP_ENTRIES` membership entries of `ORGS` other organizations (module docstring); the executors, the one
+    the routing names (the smallest ID) first."""
+    for _ in range(DEVICES):
+        ops.hub.clock.advance(5)  # the enrollments of a fleet come over time, within the anonymous rate limit
+        ops.fleet.platform_device()
+    found = sorted([scene.executor] + [scene.central() for _ in range(EXECUTORS - 1)], key=lambda actor: actor.id)
+    executors = [actor.id for actor in found]
+    ops.desk.execute(
+        "INSERT INTO hub.membership_entry (org_id, seq, entry_text, entry_hash, type, by_id, subject_id, received_at)"
+        " SELECT md5('org-' || (n %% %s))::uuid, n, '{}', md5('entry-' || n),"
+        " (ARRAY['member_add', 'device_assign', 'device_assign_org', 'grant'])[1 + n %% 4],"
+        " md5('by-' || (n %% 500))::uuid,"
+        " CASE WHEN n %% 100 = 0 THEN (%s::uuid[])[1 + (n / 100) %% %s] ELSE md5('subject-' || n)::uuid END,"
+        " now() - make_interval(secs => n) FROM generate_series(1, %s) AS n",
+        ORGS,
+        executors,
+        len(executors),
+        MEMBERSHIP_ENTRIES,
+    )
+    for table in ("membership_entry", "device", "org_member", "wg_device"):
+        ops.desk.execute(f"ANALYZE hub.{table}")
+    return found
+
+
 def figures(name: str, seconds: list[float]) -> dict[str, Any]:
     ordered = sorted(seconds)
     shown = {
@@ -142,13 +176,19 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
         plan(ops, transfers.RECORD, some),
     ):
         assert "Seq Scan" not in text, text
+    executors = seed_routing(ops, scene)
+    scene.executor = executors[0]  # the one the routing names
+    assert ops.desk.rows("SELECT count(*) >= %s FROM hub.membership_entry", MEMBERSHIP_ENTRIES) == [(True,)]
+    assert ops.desk.rows("SELECT count(*) >= %s FROM hub.device WHERE kind = 'platform'", DEVICES) == [(True,)]
     # the statement of `store.candidates`, which lost its `LIMIT 1`: it returns at most the present executors
-    plan(ops, store.candidates_sql(), UUID(ops.scene.wg), [scene.executor.id])
+    text = plan(ops, store.candidates_sql(), UUID(ops.scene.wg), [actor.id for actor in executors])
+    assert "Seq Scan on membership_entry" not in text, text
 
     hub_time = HubTime(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", hub_time)
     for _ in range(RUNS):
-        scene.heartbeat(scene.executor)  # a live executor's heartbeat, as its connection sends one
+        for executor in executors:  # a live executor's heartbeat, as its connection sends one
+            scene.heartbeat(executor)
         operation = new_id()
         scene.route(operation, session)  # a new route
         scene.route(operation, session)  # the same again

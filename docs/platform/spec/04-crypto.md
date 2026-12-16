@@ -1376,7 +1376,6 @@ The same section defines the pre-check answer and the git metadata answer for th
   The receiver writes nothing before every part opened in order and the whole plaintext matches `bytes` and `sha256`.
 - **Transport.**
   Small items pass the hub's transfer relay (03-api.md §4.16a); the chunked form travels over the archive channel between the session's runner and the central executor (03-api.md §4.16a, D-538-6 decided as option (a), ADR-538 §9), which carries the parts as they are.
-  The relay's bound of 256 KiB is measured on each value as it travels, its encoded text in the body: a result, pre-check answer or git metadata answer whose encoded value would exceed it takes the chunked form, and the relay never refuses a value merely for 192 to 256 KiB of plaintext.
 - **Not authenticated by the seal**, as §4.15b says for every item sealed to the boot key: what a result means is decided by the hub's registration of the operation, never by the fact that it opens; its origin is shown by the executor's signature above, which the runner checks.
 - **Vectors.**
   The step that builds this format adds its vectors to `contracts/vectors/`: a boot key, a device key with a `boot_sig` and one over another operation, a sealed result and its body, a re-delivered result, a pre-check answer, a git metadata answer and a large one of two parts, an archive of two parts with its key items and a large result of two parts.

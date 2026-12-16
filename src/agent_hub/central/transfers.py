@@ -46,9 +46,10 @@ so a receiver tells "not there yet" from "lost" by the hub's answer and applies 
 "Handed over" means an operation routed to a central executor at its registration that has a route of this protocol.
 
 **The bound of a value** (`VALUE_CHARS`): measured on the value as it travels, its encoded text in the body - an item's
-`content`, a seal, a key item. A value above it is refused with `params_invalid` and the reason `chunked_form`: such a
-result, pre-check answer or git metadata answer takes the chunked form over the archive channel (04-crypto.md section
-4.15f). The relay never refuses a value only because its plaintext lies between 192 and 256 KiB.
+`content`, a seal, a key item. A value above it is refused with `params_invalid` and its pointer; a result, a git
+metadata answer and a `gitstate` item get the reason `chunked_form`, since they take the chunked form over the archive
+channel (04-crypto.md section 4.15f), while a pre-check answer and a `params` item have no chunked path yet
+(`CHUNKED_KINDS`). The relay never refuses a value only because its plaintext lies between 192 and 256 KiB.
 
 **The format** of the items, seals, key items and signatures is the one of `agent_runner.central.handover` (04-crypto.md
 sections 4.15f and 4.15g, pull request #1357): an item is `{fields, content, keys}` with exactly one key entry and
@@ -83,7 +84,10 @@ VALUE_CHARS = 256 * 1024
 KEY_CHARS = 1024
 """The bound of a key entry or key item: one data key sealed to one recipient (04-crypto.md section 4.15f)."""
 CHUNKED = "chunked_form"
-"""The reason of a refusal of a value above `VALUE_CHARS`: it takes the chunked form over the archive channel."""
+"""The reason of a refusal of a value above `VALUE_CHARS` of a kind that takes the chunked form (`CHUNKED_KINDS`)."""
+CHUNKED_KINDS = frozenset({"gitstate", "result"})
+"""The kinds with a chunked path over the archive channel: a result and a git metadata answer down, a `gitstate` item
+up; a pre-check answer and a `params` item have none yet (the pull request of the pre-check decides it)."""
 GONE_AFTER = timedelta(minutes=30)
 """A re-delivery no executor answered within this time is `gone` (03-api.md section 4.16a): the executor keeps its
 own copy at least 30 minutes after the operation ended."""
@@ -197,13 +201,13 @@ def _write(
     connection.execute(INSERT, (operation, session, step, kind, device, executor, key, sig, at))
 
 
-def _decoded(value: str, pointer: str, limit: int = VALUE_CHARS) -> bytes:
+def _decoded(value: str, pointer: str, limit: int = VALUE_CHARS, *, chunked: bool = False) -> bytes:
     """A b64u value of the relay at `pointer`, at most `limit` encoded characters as it travels (module docstring):
-    above `VALUE_CHARS` `400 params_invalid` with the reason `chunked_form`, a value that is not canonical base64url or
-    empty `400 params_invalid`."""
+    above it `400 params_invalid`, with the reason `chunked_form` for a value of a kind that takes the chunked form
+    (`chunked`); a value that is not canonical base64url or empty `400 params_invalid`."""
     if len(value) > limit:
         detail: dict[str, Any] = {"pointers": [pointer]}
-        if limit == VALUE_CHARS:
+        if chunked:
             detail["reason"] = CHUNKED
         raise HubError("params_invalid", detail=detail)
     try:
@@ -282,7 +286,7 @@ def _check_items(items: Sequence[Mapping[str, Any]], operation: UUID, route_foun
             or fields["sender"] != SENDERS[fields["kind"]]
         ):
             raise HubError("params_invalid", detail={"pointers": [f"/items/{index}/fields"]})
-        _decoded(item["content"], f"/items/{index}/content")
+        _decoded(item["content"], f"/items/{index}/content", chunked=fields["kind"] in CHUNKED_KINDS)
         [key] = item["keys"]
         if (UUID(key["device"]), key["seq"]) != (route_found.executor_id, route_found.executor_seq):
             raise HubError("params_invalid", detail={"pointers": [f"/items/{index}/keys/0"]})
@@ -328,7 +332,7 @@ def _value(kind: str, sealed: str | None, key: Mapping[str, str] | None, sig: st
         raise HubError("params_invalid", detail={"pointers": ["/kind"]})
     value: dict[str, Any] = {}
     if sealed is not None:
-        _decoded(sealed, "/sealed")
+        _decoded(sealed, "/sealed", chunked=kind in CHUNKED_KINDS)
         value.update(sealed=sealed, sig=sig)
     if key is not None:
         _decoded(key["sealed"], "/key/sealed", KEY_CHARS)

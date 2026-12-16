@@ -356,7 +356,8 @@ def test_a_pre_check_request_must_fit_its_route(scene: Scene, ops: Ops) -> None:
 
 def test_the_bound_of_a_value_is_its_encoded_text(scene: Scene, ops: Ops) -> None:
     """A value of exactly the bound as it travels passes, also with 192 KiB of plaintext; one character more is
-    refused with the reason that names the chunked form."""
+    refused, with the reason that names the chunked form only where that form exists (a `gitstate` item, a result):
+    a `params` item and a pre-check answer have no chunked path yet."""
     session = scene.session()
     operation = new_id()
     scene.route(operation, session)
@@ -376,14 +377,25 @@ def test_the_bound_of_a_value_is_its_encoded_text(scene: Scene, ops: Ops) -> Non
     )
     assert response.status_code == 400
     assert response.json()["error"] == "params_invalid"
-    assert response.json()["detail"] == {"pointers": ["/items/0/content"], "reason": "chunked_form"}
+    assert response.json()["detail"] == {"pointers": ["/items/0/content"]}
+    large_gitstate = scene.item(operation, session, "gitstate", content=above)
+    response = scene.raw(
+        scene.device, CHECKS, {"operation_id": operation, "items": [scene.item(operation, session), large_gitstate]}
+    )
+    assert response.json()["detail"] == {"pointers": ["/items/1/content"], "reason": "chunked_form"}
     scene.answer(operation, "check", sealed=at_bound, sig=b64u(64))
     assert scene.peek(scene.device, operation, "check")["sealed"] == at_bound
     response = scene.raw(
         scene.executor, ANSWER, {"operation_id": operation, "kind": "check", "sealed": above, "sig": b64u(64)}
     )
     assert response.status_code == 400
+    assert response.json()["detail"] == {"pointers": ["/sealed"]}
+    handed, _session = scene.handed()
+    response = scene.raw(
+        scene.executor, ANSWER, {"operation_id": handed, "kind": "result", "sealed": above, "sig": b64u(64)}
+    )
     assert response.json()["detail"] == {"pointers": ["/sealed"], "reason": "chunked_form"}
+    assert scene.answer(handed, "result", sealed=at_bound, sig=b64u(64)).status_code == 200
 
 
 def test_the_pre_check_answer_reaches_the_session_device(scene: Scene, ops: Ops, published: MemoryPublisher) -> None:
