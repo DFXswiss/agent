@@ -36,6 +36,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/w/:wg/pulls',
     '/o/:org/pulls/all',
     '/o/:org/w/:wg/pulls/all',
+    '/o/:org/pulls/people',
+    '/o/:org/w/:wg/pulls/people',
     '/o/:org/pulls/obligations',
     '/o/:org/w/:wg/pulls/obligations',
   ],

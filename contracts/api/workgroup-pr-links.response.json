@@ -73,11 +73,51 @@
         "stale"
       ],
       "additionalProperties": false
+    },
+    "stale_people": {
+      "type": "array",
+      "description": "contracts/changes/PR-STALE-BY-PERSON.md: only with counts and only while the feature pulls_stale_by_person is on - per responsible person (person_id of the rows) the number of open links older than 24 hours, the most first, then by person_id; the numbers add up to counts.stale and every link has a person, so there is no entry without one; absent from an older hub",
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "person_id",
+          "count"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
     "items",
     "next_cursor"
+  ],
+  "anyOf": [
+    {
+      "description": "the first page of a workgroup's open list: counts, with stale_people while the feature pulls_stale_by_person is on",
+      "required": [
+        "counts"
+      ]
+    },
+    {
+      "description": "every other answer: no stale_people without counts (contracts/changes/PR-STALE-BY-PERSON.md)",
+      "properties": {
+        "items": {},
+        "next_cursor": {},
+        "titles": {},
+        "counts": {}
+      },
+      "additionalProperties": false
+    }
   ],
   "additionalProperties": false
 }

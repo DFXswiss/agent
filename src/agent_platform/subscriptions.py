@@ -1225,7 +1225,32 @@ class OwnNames:
         shown = {**entry, "own": own, "name": found.get("name")}
         if found.get("status") == "unverifiable":
             shown.update({key: found[key] for key in ("status", "code") if key in found})
+        elif own:
+            # the address of its account (null: the record names none) and what the page shows for it (`email_text`)
+            shown.update(email=found.get("email"), email_text=email_text(found))
         return shown if own else foreign_label(shown)
+
+
+EMAIL_UNKNOWN_TEXT = "e-mail unknown"
+"""What the page says for an own record that names no address of its account (`subscriptions.email.unknown` of
+`web/src/core/i18n/lazy/subscriptions.en.json`; held equal by `tests/platform/tool/test_session_decision_text.py`)."""
+NAME_EMAIL_TEXT = "{name} ({email})"
+"""A name with the address of its account, as the page writes it in running text (`subscriptions.name.email`)."""
+
+
+def email_text(found: dict[str, Any]) -> str | None:
+    """The address of an own record as the page shows it (`emailText` of `texts.ts`): its address, `EMAIL_UNKNOWN_TEXT`
+    for one that opened without one, None for one that does not verify or the tool does not know."""
+    if not found or found.get("status") == "unverifiable":
+        return None
+    email = found.get("email")
+    return email if isinstance(email, str) else EMAIL_UNKNOWN_TEXT
+
+
+def with_email(name: str, email: str | None) -> str:
+    """`name` with the address of its account in brackets (`fullName` of `texts.ts`); the name alone without an address
+    to show or when the name is the address."""
+    return name if email is None or email == name else NAME_EMAIL_TEXT.format(name=name, email=email)
 
 
 SERVED_TEXTS = ("subscription_id", "owner_id", "first_at", "last_at")
@@ -1397,6 +1422,9 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
         **{key: value for key, value in item.items() if key != "free_percent"},
         "own": bool(own),
         "name": own.get("name"),
+        # an own record's address (null: none) and what the page shows for it (`email_text`): it or "e-mail unknown"
+        "email": own.get("email") if email_text(own) is not None else None,
+        "email_text": email_text(own),
         "label": None if own else label,
         "net_free": None if free is None else subsummary.percent(free),
         "net_free_percent": free,
@@ -1418,7 +1446,8 @@ def access_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
     the page names it (`decision.unnamed`)."""
     if chosen is None:
         return _kind_text(found)
-    name = chosen["name"] or chosen["label"] or _said("unnamed")
+    # an own record by its name, else its address, with the address in brackets, as the page (`fullName`)
+    name = with_email(chosen["name"] or chosen["email"] or chosen["label"] or _said("unnamed"), chosen["email_text"])
     if found["wait"] is not None:
         why = chosen["reason"] if chosen["reason"] in WAITS_ON else "other"
         return _said(f"chosen.waits.{why}", name=name)

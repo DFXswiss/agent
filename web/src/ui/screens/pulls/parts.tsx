@@ -1,12 +1,14 @@
 // What the pull-request pages of a workgroup share (KOR-48, ADR-084; calm pages WP-6): the landing page
-// `/o/:org/pulls` (`/o/:org/w/:wg/pulls`), its full list `/o/:org/pulls/all` (`/o/:org/w/:wg/pulls/all`) and its list
-// of the merged pull requests whose reviews or fixes are pending `/o/:org/pulls/obligations`
-// (`/o/:org/w/:wg/pulls/obligations`, ADR-1153).
+// `/o/:org/pulls` (`/o/:org/w/:wg/pulls`), its full list `/o/:org/pulls/all` (`/o/:org/w/:wg/pulls/all`), every
+// responsible person of its pull requests older than 24 hours `/o/:org/pulls/people` (`/o/:org/w/:wg/pulls/people`,
+// PR-STALE-BY-PERSON) and its list of the merged pull requests whose reviews or fixes are pending
+// `/o/:org/pulls/obligations` (`/o/:org/w/:wg/pulls/obligations`, ADR-1153).
 //
 // - `usePullsScope`: the route's organization and workgroup (the default workgroup without `:wg`), whether the user may
 //   read it (a workgroup the user cannot read is "not found": existence is not revealed, 03-api.md section 1), whether
 //   the user may write in it (link, unlink, "Fix conflicts"), the workgroups the user reads (the default workgroup
-//   first, the others by ID) with their decrypted names, and the addresses of both pages of a workgroup.
+//   first, the others by ID) with their decrypted names, and the addresses of the landing page and its sub-pages of a
+//   workgroup (`path`).
 // - `Levels`: the workgroups as the level bar (one link per workgroup to the same page of that workgroup), shown when
 //   the user reads more than one.
 // - `ScopeGate`: the loading and "not found" states of the pages.
@@ -28,13 +30,15 @@ export interface PullsScope {
   readonly writer: boolean;
   readonly workgroups: readonly string[];
   readonly wgName: (id: string) => string;
-  /** The landing page of a workgroup, its full list with `all` (true or `'all'`), or with `'obligations'` its list of
-   *  the merged pull requests whose reviews or fixes are pending (ADR-1153). */
+  /** The landing page of a workgroup, its full list with `all` (true or `'all'`), with `'people'` every responsible
+   *  person of its pull requests older than 24 hours (PR-STALE-BY-PERSON), or with `'obligations'` its list of the
+   *  merged pull requests whose reviews or fixes are pending (ADR-1153). */
   readonly path: (wg: string, page?: boolean | PullsPage) => string;
 }
 
-/** A sub-page of the landing page: the full list, or the merged pull requests with an open obligation. */
-export type PullsPage = 'all' | 'obligations';
+/** A sub-page of the landing page: the full list, every responsible person of the old pull requests, or the merged pull
+ *  requests with an open obligation. */
+export type PullsPage = 'all' | 'people' | 'obligations';
 
 export type ScopeState =
   | { readonly kind: 'loading' }

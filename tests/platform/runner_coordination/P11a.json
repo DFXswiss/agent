@@ -1,0 +1,15 @@
+{
+  "ceiling": 4,
+  "tasks": {
+    "ci": "P11a"
+  },
+  "routes": {
+    "agent_runner.ci.links": {
+      "/v1/device/pr-links/{wg}/{epoch}/{tag}": "P11a"
+    }
+  },
+  "github": {
+    "agent_runner.ci.github": "P11a",
+    "agent_runner.ci.setup": "P11a"
+  }
+}

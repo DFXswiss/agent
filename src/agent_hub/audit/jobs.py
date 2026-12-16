@@ -1,5 +1,5 @@
 """Background jobs of the audit area (ADR-027 section 4): the hourly signed checkpoint of the audit head
-(02-data-model.md section 2.9, `agent_hub.audit.checkpoint`), the summary rows of the session's own events
+(02-data-model.md section 2.9, `agent_hub.audit.checkpoint`), the summary rows of the events of `BATCHED_KINDS`
 (`agent_hub.audit.eventbatch`, ADR-063 section 4) and the stored verification of the chain that
 `GET /v1/orgs/{org}/audit/verify` answers (`agent_hub.audit.verification`, ADR-1191 section 4).
 

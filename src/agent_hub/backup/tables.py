@@ -233,7 +233,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("key_wrap", SCOPE_ROWS),
     TableRule("scope_head", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
     TableRule("event", ORG_ROWS, append_only=True),
-    # how far the audit job summarised the session's own events of the org's scopes (ADR-063 section 4)
+    # how far the audit job summarised the events of `BATCHED_KINDS` of the org's scopes (ADR-063 section 4)
     TableRule("event_audit_cover", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
     # what the terminal cleanup removed per scope (HOT-37, ADR-111 section 2): the restore checks the gaps with it
     TableRule("event_pruned", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),

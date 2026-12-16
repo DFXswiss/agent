@@ -1,0 +1,41 @@
+{
+  "ceiling": 16,
+  "tasks": {
+    "github_budgets": "P12",
+    "github_events": "P12",
+    "github_operator_users": "P12",
+    "telegram": "P12"
+  },
+  "requests": {
+    "telegram.link": "P12"
+  },
+  "steps": {
+    "mode_drivers": "P12",
+    "telegram": "P12"
+  },
+  "hints": {
+    "github_events": "P12"
+  },
+  "routes": {
+    "agent_runner.github.events": {
+      "/v1/device/github-events": "P12"
+    },
+    "agent_runner.modes.drivers": {
+      "/v1/device/tasks/{}/modes/{}/driver": "P12"
+    },
+    "agent_runner.telegram.bridge": {
+      "/v1/device/credentials/{}/{}": "P12",
+      "/v1/device/telegram/{}": "P12"
+    },
+    "agent_runner.telegram.inbound": {
+      "/v1/device/sessions/{}/orchestrator": "P12"
+    },
+    "agent_runner.telegram.linking": {
+      "/v1/device/credentials/{}/{}": "P12"
+    }
+  },
+  "github": {
+    "agent_runner.github.budgets": "P12",
+    "agent_runner.github.events": "P12"
+  }
+}

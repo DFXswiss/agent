@@ -1,0 +1,17 @@
+{
+  "items": [],
+  "next_cursor": null,
+  "counts": {
+    "open": 1,
+    "conflict": 0,
+    "untold": 0,
+    "waiting": 0,
+    "stale": 0
+  },
+  "stale_people": [
+    {
+      "person_id": "01930033-0000-7000-8000-000000000006",
+      "count": 0
+    }
+  ]
+}

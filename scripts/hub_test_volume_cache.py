@@ -13,7 +13,8 @@ schema or the code that writes it changes. `scripts/hub_test_server.py --volume-
   community key) and the hub's signing key (`signing.key`: the hub signs audit checkpoints with it); `pg_dump` and
   `pg_restore` of the server's major version (`tool`);
 - an entry is used for `MAX_AGE` (the data set is placed relative to the time it was made: tasks 26 to 30 days back,
-  charges 2 days, pull-request links 1 day, messages over 20 days, invitations open for 20 days; no hub window (the
+  charges 2 days, pull-request links half 3 days and half 2 hours back (24 hours lies between them), messages over 20
+  days, invitations open for 20 days; no hub window (the
   24 h of the situation view's done group, the billing days) has a seeded row near its edge); older ones and all
   but the `KEEP` used last are removed, never one used within `PROTECT`; a data set shrunk by `VOLUME_COUNTS` is
   never stored;

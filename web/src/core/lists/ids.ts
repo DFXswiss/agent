@@ -40,6 +40,8 @@ export const LIST_IDS = [
   'task.queue',
   'community.messages',
   'pulls',
+  // every responsible person of the open pull requests older than 24 hours of a workgroup (PR-STALE-BY-PERSON)
+  'pulls.people',
   'task.pulls',
   // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
   'task.glance.pulls',

@@ -714,7 +714,7 @@ packages change one file:
   - Waits for: –
   - Parallel with: –
 - Package: converted (WP-6, the pull requests)
-  - Routes: `/o/:org/pulls`, `/o/:org/w/:wg/pulls` and their sub-pages `/o/:org/pulls/all`, `/o/:org/w/:wg/pulls/all`
+  - Routes: `/o/:org/pulls`, `/o/:org/w/:wg/pulls` and their sub-pages `/o/:org/pulls/all`, `/o/:org/w/:wg/pulls/all`, `/o/:org/pulls/people`, `/o/:org/w/:wg/pulls/people`
   - Waits for: –
   - Parallel with: –
 

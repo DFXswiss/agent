@@ -112,6 +112,7 @@ LISTED = {
         "tests/platform/test_prerequisites.py",
         "tests/platform/test_release_ancestry.py",
         "tests/platform/test_review_hold.py",
+        "tests/platform/test_runner_coordination.py",
         "tests/platform/test_runner_decides_nothing.py",
         "tests/platform/test_runner_only_hosts_vms.py",
         "tests/platform/test_skeleton.py",

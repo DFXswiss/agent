@@ -494,7 +494,8 @@ class Starter:
                 **vm_choice(desired),
             )
         except RunnerError as exc:
-            raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
+            reason = exc.code if exc.code in VM_REASONS else "vm_start_failed"
+            raise StartFailed(reason, failure.vm_details(reason, exc.name)) from None
         except PoolTimeout:
             raise  # a busy store: the start takes the steps up again (`STORE_ATTEMPTS`)
         except Exception as exc:

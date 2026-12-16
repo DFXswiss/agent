@@ -304,6 +304,8 @@ TABLES = {
         "created_at",
         "done_at",
         "reported_at",
+        # 20261215135430_auto_merge_attempt_unclear: the head key of the head the hub ordered the attempt for
+        "head_key",
     ],
     # 0010 (KOR-08, ADR-047): scope queues of the outbox
     "outbox_held": [

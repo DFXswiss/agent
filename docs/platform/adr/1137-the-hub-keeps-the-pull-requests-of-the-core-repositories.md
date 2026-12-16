@@ -1,6 +1,7 @@
 # ADR-1137: The hub itself keeps the complete, current pull request state of the core repositories
 
 Status: Proposed (2026-12-14)
+Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): the reader stays read-only; the hub's state of the pull requests becomes the source of every coordination (work packages P2, P3, P5, P8), and a write credential on the hub is the owner's open decision D-1.
 
 - [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no (the legacy design's hub reads GitHub itself; the platform rules this changes are listed under "Rules this decision changes")

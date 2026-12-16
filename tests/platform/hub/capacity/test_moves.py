@@ -10,9 +10,6 @@ clients); the device's answers are outbox items as the runner of step 2 sends th
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -25,12 +22,11 @@ from pydantic import ValidationError
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import jobs as capacity_jobs
 from agent_hub.capacity import marks, rebalance, room
-from agent_hub.config import ConfigError, load_config
+from agent_hub.config import load_config
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.db.pool import transaction
 from agent_hub.failover import sweep, watchdog
 from agent_hub.monitoring.read import STALE_SECONDS
-from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import placement
 from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import PushContext
@@ -83,7 +79,7 @@ CLASS_TYPES = {
 
 
 class Moves:
-    """The scene with the gate on (module docstring)."""
+    """The scene (module docstring)."""
 
     def __init__(self, desk: Desk, fleet: Fleet) -> None:
         self.desk = desk
@@ -237,17 +233,6 @@ class Moves:
         )
         assert [status for _seq, status, _error in statuses] == ["ok"], statuses
 
-    @contextmanager
-    def gate(self, on: bool) -> Iterator[None]:
-        """The hub's gate `AGENT_HUB_CAPACITY_MOVE` switched to `on` for the block."""
-        state = self.desk.hub.app.state
-        before = state.hub
-        state.hub = replace(before, config=replace(before.config, capacity_move=on))
-        try:
-            yield
-        finally:
-            state.hub = before
-
     def routed(self, task: str) -> dict[str, prompts.Routed]:
         with self.desk.hub.pool.connection() as connection:
             return prompts.routing(connection, [task])
@@ -263,17 +248,12 @@ class Moves:
 
 
 @pytest.fixture
-def moves(world: World, fleet: Fleet) -> Iterator[Moves]:
-    """The scene with both devices online and bound to the org, `S` short, and the hub's gate on."""
+def moves(world: World, fleet: Fleet) -> Moves:
+    """The scene with both devices online and bound to the org, `S` short (the moves need no gate, ADR-1284)."""
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device, SHORT)
     desk.online(desk.scene.other_device, ROOM)
-    found = Moves(desk, fleet)
-    state = desk.hub.app.state
-    original = state.hub
-    state.hub = replace(original, config=replace(original.config, capacity_move=True))
-    yield found
-    state.hub = original
+    return Moves(desk, fleet)
 
 
 def reconciles(published: MemoryPublisher, device: Actor) -> int:
@@ -284,14 +264,16 @@ def reconciles(published: MemoryPublisher, device: Actor) -> int:
     )
 
 
-# --- the gate, the job, the device state ---
+# --- no gate, the job, the device state ---
 
 
-def test_the_gate_is_a_switch_of_the_hub() -> None:
-    assert load_config(hub_environ()).capacity_move is False
-    assert load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="1")).capacity_move is True
-    with pytest.raises(ConfigError, match="AGENT_HUB_CAPACITY_MOVE must be 0 or 1"):
-        load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="on"))
+def test_the_former_gate_is_a_retired_setting() -> None:
+    """ADR-1284 (a bug fix never sits behind a switch): `AGENT_HUB_CAPACITY_MOVE` is no setting any more; an older
+    configuration that still sets it starts and names it once as retired."""
+    found = load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="1"))
+    assert found.retired == ("AGENT_HUB_CAPACITY_MOVE",)
+    assert not hasattr(found, "capacity_move")
+    assert load_config(hub_environ()).retired == ()
 
 
 def test_the_transition_body_names_a_cut_only_on_the_end_of_a_move() -> None:
@@ -321,69 +303,10 @@ def test_the_job_is_registered() -> None:
     assert [(job.name, job.interval_seconds) for job in capacity_jobs.JOBS] == [("capacity.rebalance", 15.0)]
 
 
-def test_without_the_gate_nothing_moves_and_nothing_is_listed(moves: Moves) -> None:
-    task, session = moves.task()
-    moves.make_short()
-    state = moves.desk.hub.app.state
-    gated = state.hub
-    state.hub = replace(gated, config=replace(gated.config, capacity_move=False))
-    try:
-        assert moves.run() == 0
-        assert "capacity_move" not in moves.state(moves.short)
-        moves.prompt(task)
-        assert moves.mark(session).requested_at is None
-    finally:
-        state.hub = gated
-    assert moves.state(moves.short)["capacity_move"] == {"api": 1}
-
-
-def _waiting_notices(moves: Moves) -> list[tuple[str, str, str]]:
-    return [
-        (str(row[0]), str(row[1]), str(row[2]))
-        for row in moves.desk.rows(
-            "SELECT recipient_id, task_id, ref FROM hub.notification WHERE kind = 'prompt.waiting_for_device'"
-            " ORDER BY created_at, ref"
-        )
-    ]
-
-
-def test_turning_the_gate_off_with_an_open_mark_strands_nothing(moves: Moves) -> None:
-    """The gate goes off while a mark is open: the device lists no `release`, the session's prompts are pending there
-    again (device state, withdrawal, offline notice), an operation is accepted, the end of a turn of a task with
-    `move_after_turn` writes nothing, and the job still clears the mark after its timeout."""
-    task, session = moves.task()
-    later, working = moves.task(state="working")
-    moves.make_short()
-    assert moves.run() == 1
-    assert (moves.mark(session).open, moves.mark(working).requested_at) == (True, None)
-    moves.desk.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", moves.now(), later)
-    with moves.gate(False):
-        follow = moves.prompt(task)
-        listed = moves.state(moves.short)
-        assert "capacity_move" not in listed
-        assert [entry.get("release") for entry in listed["sessions"]] == [None] * len(listed["sessions"])
-        assert follow in moves.pending(moves.short)
-        with moves.desk.hub.pool.connection() as connection:
-            assert marks.held(connection, [session], gate=False) == set()
-            assert prompts.device_pending(connection, moves.short.id) == [follow]
-            assert prompts.device_holder(connection, moves.short.id, task, follow) == session
-        response = moves.ops.register(moves.ops.request(session, "github.comment"))
-        assert response.status_code == 200, response.text
-        moves.idle(working)
-        assert moves.mark(working).requested_at is None
-        assert moves.desk.rows("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", later) == [(True,)]
-        notification_signals.bind(moves.context)
-        try:
-            moves.desk.offline(moves.short)
-            notification_signals.on_presence("device.presence", {"device_id": UUID(moves.short.id), "online": 0})
-            notification_signals.wait()
-        finally:
-            notification_signals.bind(None)
-        assert _waiting_notices(moves) == [(moves.desk.scene.writer.id, task, follow)]
-        moves.desk.hub.clock.advance(marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW)
-        assert moves.run() == 0
-    assert not moves.mark(session).open
-    assert moves.mark(working).requested_at is None
+def test_the_device_state_always_names_the_moves(moves: Moves) -> None:
+    """No gate (ADR-1284): every device state carries `capacity_move` and `queue_move`."""
+    listed = moves.state(moves.short)
+    assert (listed["capacity_move"], listed["queue_move"]) == ({"api": 1}, {"api": 1})
 
 
 def test_an_idle_task_on_a_short_device_is_asked_to_release(moves: Moves, published: MemoryPublisher) -> None:
@@ -837,13 +760,15 @@ def test_a_held_back_prompt_is_withdrawn_once_the_device_holds_it_again(moves: M
     assert moves.run() == 1
     follow = moves.prompt(task)
     # the device announced `prompt.withdraw` on its live channel (`agent_hub.device.features`)
-    moves.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw"], moves.short.id)
+    moves.desk.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw", "capacity.move"], moves.short.id
+    )
     response = moves.desk.scene.writer.browser.post(f"/v1/tasks/{task}/prompts/{follow}/withdraw", json={})
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "withdrawing"
     with moves.desk.hub.pool.connection() as connection:
-        assert prompts.device_pending(connection, moves.short.id, gate=True) == []
-        assert prompts.device_holder(connection, moves.short.id, task, follow, gate=True) is None
+        assert prompts.device_pending(connection, moves.short.id) == []
+        assert prompts.device_holder(connection, moves.short.id, task, follow) is None
     report = moves.outbox.audit(
         moves.outbox.position(moves.short) + 1,
         "session.prompt_withdrawn",
@@ -856,8 +781,8 @@ def test_a_held_back_prompt_is_withdrawn_once_the_device_holds_it_again(moves: M
     moves.answer(session, "busy")
     assert moves.state(moves.short)["prompt_queue"]["withdrawn"] == [follow]
     with moves.desk.hub.pool.connection() as connection:
-        assert prompts.device_pending(connection, moves.short.id, gate=True) == [follow]
-        assert prompts.device_holder(connection, moves.short.id, task, follow, gate=True) == session
+        assert prompts.device_pending(connection, moves.short.id) == [follow]
+        assert prompts.device_holder(connection, moves.short.id, task, follow) == session
     report = moves.outbox.audit(
         moves.outbox.position(moves.short) + 1,
         "session.prompt_withdrawn",
@@ -913,7 +838,7 @@ def test_the_end_of_a_turn_reads_the_mark_again_under_the_locks(moves: Moves) ->
     moves.desk.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", moves.now(), task)
     with transaction(moves.desk.hub.pool) as connection:
         online = moves.context.config.device_online_seconds
-        prepared = rebalance.prepare_after_turn(connection, session, moves.now(), gate=True, online=online)
+        prepared = rebalance.prepare_after_turn(connection, session, moves.now(), online=online)
         assert prepared is not None
         assert prepared.plan is not None
         connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task,))
@@ -1140,7 +1065,7 @@ def _running_only(moves: Moves, task: str) -> tuple[Any, str]:
 
 
 def test_a_running_only_prompt_to_a_waiting_released_session_is_held(moves: Moves) -> None:
-    """Review 1 of 1120a1f6: the mark is open and the gate on while the main session is `idle`, so a `running_only`
+    """Review 1 of 1120a1f6: the mark is open while the main session is `idle`, so a `running_only`
     prompt is held like any other (200, no prompt to the device, no session now); the end of the move creates the next
     session, which takes it."""
     task, session = moves.task()
@@ -1224,7 +1149,7 @@ def test_a_prompt_after_a_persons_stop_while_stopping_for_the_move_gets_a_sessio
         ("stopping", marks.REASON)
     ]
     with moves.desk.hub.pool.connection() as connection:
-        assert marks.held(connection, [session], gate=True) == set()
+        assert marks.held(connection, [session]) == set()
         assert not marks.moving(connection, task)
     follow = moves.prompt(task)
     found = moves.mains(task)
@@ -1612,22 +1537,21 @@ def test_a_waiting_turn_without_an_effect_is_cut_and_repeated_on_the_target(move
     assert listed["sessions"][0]["resume_from"] == session
 
 
-def _gate_off_while_stopping(moves: Moves, task: str, session: str, cut: str | None) -> tuple[str, str]:
-    """The device begins to end the released session (`stopping`/`device_short`, naming the cut), then the gate goes
-    off, a follow-up arrives and the device ends the session: the follow-up and the next session (main sessions of the
-    task checked on the way)."""
+def _follow_up_while_stopping(moves: Moves, task: str, session: str, cut: str | None) -> tuple[str, str]:
+    """The device begins to end the released session (`stopping`/`device_short`, naming the cut), a follow-up arrives
+    and the device ends the session: the follow-up and the next session (main sessions of the task checked on the
+    way)."""
     extra = {} if cut is None else {"cut": True, "prompt_event_id": cut}
     seq = moves.outbox.position(moves.short) + 1
     moves.outbox.statuses(moves.outbox.transition(seq, session, "stopping", marks.REASON, **extra))
-    with moves.gate(False):
-        with moves.desk.hub.pool.connection() as connection:
-            assert marks.held(connection, [session], gate=False) == {session}
-        follow = moves.prompt(task)
-        assert [(row[0], row[1]) for row in moves.mains(task)] == [(session, "stopping")]
-        assert follow not in moves.pending(moves.short)
-        seq = moves.outbox.position(moves.short) + 1
-        statuses = moves.outbox.statuses(moves.outbox.transition(seq, session, "stopped", marks.REASON, **extra))
-        assert [status for _seq, status, _error in statuses] == ["ok"], statuses
+    with moves.desk.hub.pool.connection() as connection:
+        assert marks.held(connection, [session]) == {session}
+    follow = moves.prompt(task)
+    assert [(row[0], row[1]) for row in moves.mains(task)] == [(session, "stopping")]
+    assert follow not in moves.pending(moves.short)
+    seq = moves.outbox.position(moves.short) + 1
+    statuses = moves.outbox.statuses(moves.outbox.transition(seq, session, "stopped", marks.REASON, **extra))
+    assert [status for _seq, status, _error in statuses] == ["ok"], statuses
     found = moves.mains(task)
     assert [(row[1], row[2], row[3]) for row in found] == [
         ("stopped", moves.short.id, None),
@@ -1636,14 +1560,14 @@ def _gate_off_while_stopping(moves: Moves, task: str, session: str, cut: str | N
     return follow, found[1][0]
 
 
-def test_a_follow_up_while_a_cut_session_stops_with_the_gate_off_still_repeats_the_cut(moves: Moves) -> None:
-    """Review 1 of ebf0ca3: the gate goes off while a cut session is `stopping` with `device_short`. The follow-up is
-    held all the same (the end creates the next session, whatever the gate says): it creates no session of its own,
-    and the end's next session repeats the cut turn before it, continues the cut session and names the move."""
+def test_a_follow_up_while_a_cut_session_stops_still_repeats_the_cut(moves: Moves) -> None:
+    """Review 1 of ebf0ca3: a follow-up while a cut session is `stopping` with `device_short` is held (the end creates
+    the next session): it creates no session of its own, and the end's next session repeats the cut turn before it,
+    continues the cut session and names the move."""
     task, session, prompt = _cut_scene(moves)
     assert moves.run() == 1
     assert moves.answer(session, "cutting")[0][1] == "ok"
-    follow, successor = _gate_off_while_stopping(moves, task, session, prompt)
+    follow, successor = _follow_up_while_stopping(moves, task, session, prompt)
     assert [p.event_id for p in moves.routed(task)[successor].pending] == [prompt, follow]
     row = moves.desk.session(successor)
     assert (row["failover_of"], row["cut"]) == (session, True)
@@ -1652,13 +1576,13 @@ def test_a_follow_up_while_a_cut_session_stops_with_the_gate_off_still_repeats_t
     ]
 
 
-def test_a_follow_up_while_a_released_session_stops_with_the_gate_off_completes_the_move(moves: Moves) -> None:
+def test_a_follow_up_while_a_released_session_stops_completes_the_move(moves: Moves) -> None:
     """The same for a plain release: the end's next session on the target takes the follow-up and names the move."""
     task, session = moves.task()
     moves.make_short()
     assert moves.run() == 1
     assert moves.answer(session, "releasing")[0][1] == "ok"
-    follow, successor = _gate_off_while_stopping(moves, task, session, None)
+    follow, successor = _follow_up_while_stopping(moves, task, session, None)
     assert [p.event_id for p in moves.routed(task)[successor].pending] == [follow]
     assert moves.desk.session(successor)["cut"] is False
     assert [r[3] for r in audit_rows(moves.desk, "task.moved")] == [

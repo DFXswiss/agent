@@ -363,7 +363,8 @@ class Resumer:
                 session.org_id, session.wg_id, prefer=prefer, bond=bond, task_id=session.task_id, **vm_choice(desired)
             )
         except RunnerError as exc:
-            raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
+            reason = exc.code if exc.code in VM_REASONS else "vm_start_failed"
+            raise StartFailed(reason, failure.vm_details(reason, exc.name)) from None
 
     async def _resume(
         self, session: LocalSession, desired: Desired, row: VmRow, amend: Amend | None, made: list[str]

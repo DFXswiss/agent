@@ -445,14 +445,17 @@ def _close_all(
     connection: Connection, closing: Sequence[tuple[TaskRow, list[tuple[Any, ...]]]], now: datetime, effects: Effects
 ) -> None:
     """Book the tasks the rule holds for as completed (module docstring), each step of a close once for all of them
-    (ADR-1191): close them (`taskstate.close_tasks`), stop their sessions (`service.stop_sessions_all`), append the
-    audit rows of each task - its sessions' and its `task.close` - in the order of the tasks, and send the `task` frame
-    of each with the rows read together."""
+    (ADR-1191): close them (`taskstate.close_tasks`), stop their sessions (`service.stop_sessions_all`), refresh their
+    attention records once after both (`attention_store.refresh_all`: closing and stopping each refreshed them before,
+    so a completing page derived every record of its tasks three times), append the audit rows of each task - its
+    sessions' and its `task.close` - in the order of the tasks, and send the `task` frame of each with the rows read
+    together."""
     from agent_hub.tasks.service import stop_sessions_all  # noqa: PLC0415 - the service is the tasks area's writer
 
-    closed = close_tasks(connection, [task for task, _pulls in closing], now, HUB, effects)
+    closed = close_tasks(connection, [task for task, _pulls in closing], now, HUB, effects, refresh=False)
     stopped: list[AuditRow] = []
-    stop_sessions_all(connection, closed, now, HUB, effects, audits=stopped)
+    stop_sessions_all(connection, closed, now, HUB, effects, audits=stopped, derive=False)
+    attention_store.refresh_all(connection, [task.id for task in closed], now, effects)
     audits: list[AuditRow] = []
     for task, (_task, pulls) in zip(closed, closing, strict=True):
         last = max(pulls, key=lambda row: (row[3], row[4]))
