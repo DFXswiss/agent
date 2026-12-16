@@ -22,6 +22,14 @@
 -- (the remaining estimate of a task, else its original one, in seconds) or `tasks` (the number of tasks). Existing
 -- boards take `tasks`, a constant default that needs no rewrite of their rows.
 --
+-- Cost: the two ADD COLUMN of hub.task take its ACCESS EXCLUSIVE lock for the rest of the transaction of the pending
+-- migrations (no read or write of a task until its commit). Neither rewrites a row (NULL, no default); the CHECK of
+-- `points` reads every row once (24.6 to 31.5 ms at 200,000 tasks) and the foreign key of `sprint_id` checks nothing
+-- on a column of NULLs (0.9 to 3.7 ms), measured three times each by #1393 on a work VM with PostgreSQL 16; the
+-- rest of this file touches no row of hub.task. Its two indexes are built without that lock, concurrently, after the
+-- transaction (`20261216170512_sprint_task_indexes`). A deploy holds the tasks for these milliseconds plus what the
+-- other pending migrations of the same transaction take.
+--
 -- The trigger `task_tree_sprint` keeps a task's sprint valid for every writer - this release, the previous hub code
 -- during a rollout and after a rollback (invariant 6) - and whatever the feature switch says (invariant 10); it runs
 -- after `task_tree` (triggers of one event fire in the order of their names), so it reads the topic `task_tree` gave a
@@ -92,10 +100,7 @@ CREATE UNIQUE INDEX sprint_active ON hub.sprint (board_id) WHERE state = 'active
 
 ALTER TABLE hub.task ADD COLUMN sprint_id uuid NULL REFERENCES hub.sprint (id);
 ALTER TABLE hub.task ADD COLUMN points integer NULL CONSTRAINT task_points CHECK (points BETWEEN 0 AND 999);
--- the tasks of a sprint by rank (the backlog, a sprint's page, the board of the active sprint, the capacity count)
-CREATE INDEX task_sprint ON hub.task (sprint_id, rank) WHERE sprint_id IS NOT NULL;
--- the backlog of a topic: its open tasks in no sprint by rank
-CREATE INDEX task_backlog ON hub.task (topic_id, rank) WHERE sprint_id IS NULL AND status <> 'completed';
+-- the indexes of the tasks of a sprint and of a topic's backlog: `20261216170512_sprint_task_indexes`, concurrently
 
 CREATE FUNCTION hub.task_tree_sprint() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
