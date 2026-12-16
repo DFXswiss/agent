@@ -617,7 +617,6 @@ Every route of the hub, one row per route and method (`HEAD` of a `GET` left out
 Auth is the route's auth class, kind the kind the hub's request timing gives its requests.
 `POST /v1/device/central-checks/route` is changed by #1384 (open on 2026-12-16): its answer names `channel`, the executor's newest archive channel address, read by the statement `channel.NEWEST` on the index (`executor_id`, `id` DESC) of `hub.central_channel`.
 Its figures with that change are [M30](#m30).
-Its figures with that change are [M30](#m30).
 
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
