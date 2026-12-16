@@ -18,21 +18,18 @@ one recipient:
 - `sig` = Ed25519 of the platform root over `P‖"central-secret-sig\0"‖canonical({...fields, sealed})`: the operator
   authors every central secret; a recipient and the hub take none the root did not sign.
 
-The image builds of the CI controller's loop (ADR-538 section 4c point 1, step P4, question Q3) add three kinds, each
-named by the operator (`NAME_RE`), with a body of its own (`BODIES`):
+The image builds of the CI controller's loop (ADR-538 section 4c point 1, step P4, question Q3) add two kinds, each
+named by the operator (`NAME_RE`), with a body of its own (`BODIES`, checked by `body_refusal` before the operator CLI
+seals and when the central executor opens):
 
 - `registry_token`, named by the registry host (`HOST_RE`, for Docker Hub `registry-1.docker.io`): `{secret, username,
   token_host}` - the token with read and write on the images of the build rules, the account it belongs to and the
   host of the registry's token service;
 - `github_app`, named by the App's slug: `{secret, app_id}` - a private key of the GitHub App in PEM form (`pem`) and
-  the App's numeric ID;
-- `build_rule`, named by a label: `{rule}` - `{repo, branch, app, registry, image, tag, cpus}` (`rule_refusal`), or
-  null once the rule is removed.
+  the App's numeric ID.
 
-`rule_refusal` is the one check of a build rule: the operator CLI applies it before it seals and the central executor
-when it opens (the copy of this module), so neither takes a rule on a production branch or a name that may resolve to
-one (`BRANCH_PRODUCTION`), a channel tag `latest` or of the form of a commit SHA (`TAG_RESERVED`), or cores that are
-no size of the package catalogue (`SIZE_INVALID`; the caller passes the sizes, `vm_size.ALL_SIZES` of its side).
+The build rules themselves name no secret: they are root-signed records in clear at the hub
+(`agent_hub.central.buildrule`).
 
 The operator CLI seals (`seal`, `agent-hub platform secret`); the hub only verifies (`verify`) and stores; the central
 executor opens (`agent_runner.relay.secrets`). The runner devices of the platform receive none (ADR-538 section 5:
@@ -43,7 +40,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from typing import Any, cast
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -57,24 +54,22 @@ from agent_runner.crypto.keys import ed25519_sign, ed25519_verify_b64u
 
 LABEL = b"central-secret\x00"
 LABEL_SIG = b"central-secret-sig\x00"
-REGISTRY_TOKEN, GITHUB_APP, BUILD_RULE = "registry_token", "github_app", "build_rule"
+REGISTRY_TOKEN, GITHUB_APP = "registry_token", "github_app"
 KINDS = {
     "platform_model_key": "platform",
     "platform_management_key": "management",
     "operator_subscription": None,
     REGISTRY_TOKEN: None,
     GITHUB_APP: None,
-    BUILD_RULE: None,
 }
 """The kinds and their fixed name (None: the operator names it, `NAME_RE` - the label of the pool entry, the registry
-host, the App's slug or the label of the build rule)."""
+host or the App's slug)."""
 BODIES = {
     "platform_model_key": frozenset({"secret"}),
     "platform_management_key": frozenset({"secret"}),
     "operator_subscription": frozenset({"secret", "owner", "expires_at"}),
     REGISTRY_TOKEN: frozenset({"secret", "username", "token_host"}),
     GITHUB_APP: frozenset({"secret", "app_id"}),
-    BUILD_RULE: frozenset({"rule"}),
 }
 """The names a body of each kind may hold (module docstring)."""
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -93,86 +88,12 @@ PEM_RE = re.compile(r"^-----BEGIN [A-Z ]{1,40}-----\n(?:[A-Za-z0-9+/=]{1,76}\n){
 takes 51 lines, so the sealed body stays within the 6144 bytes `hub.central_secret` takes)."""
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 """A token of a `registry_token` body: printable characters without blank."""
-REPO_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
-BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){0,9}$")
-"""A branch of a build rule: segments of letters, digits, `.`, `_` and `-` that start with a letter or digit."""
-IMAGE_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*$")
-"""An image repository `<namespace>/<name>` of a build rule (at most `MAX_IMAGE` characters)."""
-MAX_IMAGE = 255
-TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
-COMMIT_TAG_RE = re.compile(r"^(?:[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$")
-"""A tag of the form of a commit SHA (SHA-1 or SHA-256): the commit tags the executor writes, never a channel tag."""
-RESERVED_TAGS = frozenset({"latest"})
-"""Channel tags no build rule names (compared case-insensitively): production may follow `latest`."""
-PRODUCTION = frozenset({"main", "master"})
-"""The branches of production, never built (compared case-insensitively)."""
-REF_FORMS = frozenset({"refs", "heads", "tags", "remotes"})
-"""First segments of a name that resolves as a ref rather than as the plain branch name (`refs/heads/main`,
-`heads/main`), never a build rule's branch (compared case-insensitively)."""
-SYMBOLIC_RE = re.compile(r"^(?:[a-z]+_)*head$")
-"""Symbolic refs (`HEAD`, `FETCH_HEAD`, `ORIG_HEAD`, ...; `HEAD` names the default branch, which is production), never
-a build rule's branch (compared case-insensitively)."""
-RULE_NAMES = frozenset({"repo", "branch", "app", "registry", "image", "tag", "cpus"})
-RULE_INVALID, BRANCH_PRODUCTION, TAG_RESERVED, SIZE_INVALID = (
-    "build_rule_invalid",
-    "build_branch_production",
-    "build_tag_reserved",
-    "vm_size_invalid",
-)
-"""The codes of `rule_refusal`."""
 BODY_INVALID = "body_invalid"
-"""The code of a body of `build_body_refusal` that is no body of its kind."""
-
-
-def _branch_refusal(branch: object) -> str | None:
-    if not isinstance(branch, str) or BRANCH_RE.fullmatch(branch) is None:
-        return RULE_INVALID
-    if ".." in branch or branch.endswith((".", ".lock")):
-        return RULE_INVALID
-    folded = branch.casefold()
-    if folded in PRODUCTION or folded.split("/")[0] in REF_FORMS or SYMBOLIC_RE.fullmatch(folded) is not None:
-        return BRANCH_PRODUCTION
-    return None
-
-
-def _tag_refusal(tag: object) -> str | None:
-    if not isinstance(tag, str) or TAG_RE.fullmatch(tag) is None:
-        return RULE_INVALID
-    if tag.casefold() in RESERVED_TAGS or COMMIT_TAG_RE.fullmatch(tag) is not None:
-        return TAG_RESERVED
-    return None
+"""The code of a body of `body_refusal` that is no body of its kind."""
 
 
 def _matches(value: object, *patterns: re.Pattern[str]) -> bool:
     return isinstance(value, str) and all(pattern.fullmatch(value) is not None for pattern in patterns)
-
-
-def _names_fit(data: Mapping[str, Any]) -> bool:
-    """The repository, the image, the App's slug and the registry host of a rule have their form."""
-    repo, image = data["repo"], data["image"]
-    return (
-        _matches(repo, REPO_RE)
-        and str(repo).split("/")[1] not in (".", "..")
-        and _matches(image, IMAGE_RE)
-        and len(str(image)) <= MAX_IMAGE
-        and _matches(data["app"], NAME_RE)
-        and _matches(data["registry"], NAME_RE, HOST_RE)
-    )
-
-
-def rule_refusal(rule: object, sizes: Collection[int]) -> str | None:
-    """The code a build rule is refused with (module docstring), None for a rule that may be built; `sizes` are the
-    cores of the package catalogue."""
-    if not isinstance(rule, Mapping) or set(rule) != RULE_NAMES:
-        return RULE_INVALID
-    data = cast(Mapping[str, Any], rule)
-    found = _branch_refusal(data["branch"]) or _tag_refusal(data["tag"])
-    if found is None and not _names_fit(data):
-        found = RULE_INVALID
-    cpus = data["cpus"]
-    if found is None and (isinstance(cpus, bool) or not isinstance(cpus, int) or cpus not in sizes):
-        found = SIZE_INVALID
-    return found
 
 
 def pem(text: str) -> str | None:
@@ -204,16 +125,12 @@ def _secret_refusal(kind: str, data: Mapping[str, Any]) -> str | None:
     return None if fits else BODY_INVALID
 
 
-def build_body_refusal(kind: str, body: object, sizes: Collection[int]) -> str | None:
-    """The code the body of a `registry_token`, `github_app` or `build_rule` secret is refused with (module
-    docstring), None for a body that may be sealed or taken; `sizes` as for `rule_refusal`."""
-    if not isinstance(body, Mapping) or kind not in (REGISTRY_TOKEN, GITHUB_APP, BUILD_RULE):
+def body_refusal(kind: str, body: object) -> str | None:
+    """`BODY_INVALID` for a body of a `registry_token` or `github_app` secret that does not fit (module docstring), None
+    for a body that may be sealed or taken."""
+    if not isinstance(body, Mapping) or kind not in (REGISTRY_TOKEN, GITHUB_APP):
         return BODY_INVALID
     data = cast(Mapping[str, Any], body)
-    if kind == BUILD_RULE:
-        if set(data) != BODIES[BUILD_RULE]:
-            return BODY_INVALID
-        return None if data["rule"] is None else rule_refusal(data["rule"], sizes)
     return _secret_refusal(kind, data) if "secret" in data else BODY_INVALID
 
 

@@ -63,14 +63,20 @@
     },
     {
       "adaptations": [],
+      "copy": "src/agent_runner/crypto/centralsecrets/buildrule.py",
+      "sha256": "eff536d205a67eca1841ff26b47bfa3d8f4b6a2cd85d73d95765230ddc15e7c3",
+      "source": "src/agent_hub/central/buildrule.py"
+    },
+    {
+      "adaptations": [],
       "copy": "src/agent_runner/crypto/centralsecrets/secretformat.py",
-      "sha256": "9a17f7fbab4c86aa0911468fa06559e6b18b5f19fba92ff77c3edf4b071baaa0",
+      "sha256": "e24c387f2838f93dc8ae0106eee436ec115f9ba157763a158711a8d75cea20f2",
       "source": "src/agent_hub/central/secretformat.py"
     },
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/centralsecrets/vectors.py",
-      "sha256": "4009e8e51f0a5c98cbc23f9de5463c37b0d763d1d30e4c5cbc2b6b24fef88519",
+      "sha256": "02ec1f938754f7ada8c781545cddeda1f7d6821f0ee324f57ec45d0c4ad455b4",
       "source": "src/agent_hub/central/vectors.py"
     },
     {

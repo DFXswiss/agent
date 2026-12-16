@@ -16,19 +16,20 @@ values in memory only:
   by the secret's ID, with the label as its name (`import_pool`). From then on the hub orders it as a subscription of
   the organization (`source: shared`, ADR-788) and the relay serves it from that record; no token file is read.
 
-The image builds of the CI controller's loop (ADR-538 section 4c point 1, step P4, question Q3) add three kinds, held
-here for the executor's loop of the build rules:
+The image builds of the CI controller's loop (ADR-538 section 4c point 1, step P4, question Q3) add two kinds, held
+here for the credential steps of the builds the hub orders:
 
 - `registry_token` - the token of a registry with its account and the host of its token service, by the registry host
   (`registry_token`);
-- `github_app` - the private key of a GitHub App with the App's numeric ID, by the App's slug (`github_app`);
-- `build_rule` - a build rule of the operator by its label (`build_rules`); a rule on a production branch, with a
-  reserved channel tag or with cores that are no size of the package catalogue is refused when it is opened
-  (`secretformat.build_body_refusal`, the operator's own check, with the code as the reason), so it never exists here.
+- `github_app` - the private key of a GitHub App with the App's numeric ID, by the App's slug (`github_app`).
+
+A body of either kind that does not fit is refused when it is opened (`secretformat.body_refusal`, the operator's own
+check, with its code as the reason). The build rules are no central secrets: they are root-signed records at the hub
+(`agent_runner.crypto.centralsecrets.buildrule`).
 
 `verify_open(root, device, kem, item)` checks the root's signature, the recipient and the form and opens the body;
 anything else is refused with its reason and logged by ID. `CentralSecrets` holds the newest opened version of every
-secret; a removed secret (`secret: null`, `rule: null`) is held as removed.
+secret; a removed secret (`secret: null`) is held as removed.
 """
 
 from __future__ import annotations
@@ -41,7 +42,6 @@ from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_runner import vm_size
 from agent_runner.crypto import hpke
 from agent_runner.crypto.centralsecrets import secretformat
 from agent_runner.crypto.encoding import P, b64u_decode, canonical
@@ -53,9 +53,9 @@ TARGET = "/v1/device/central-secrets"
 LABEL = b"central-secret\x00"
 LABEL_SIG = b"central-secret-sig\x00"
 MODEL_KEY, MANAGEMENT_KEY, SUBSCRIPTION = "platform_model_key", "platform_management_key", "operator_subscription"
-REGISTRY, APP, RULE = secretformat.REGISTRY_TOKEN, secretformat.GITHUB_APP, secretformat.BUILD_RULE
-KINDS = {MODEL_KEY: "platform", MANAGEMENT_KEY: "management", SUBSCRIPTION: None, REGISTRY: None, APP: None, RULE: None}
-BUILD_KINDS = frozenset({REGISTRY, APP, RULE})
+REGISTRY, APP = secretformat.REGISTRY_TOKEN, secretformat.GITHUB_APP
+KINDS = {MODEL_KEY: "platform", MANAGEMENT_KEY: "management", SUBSCRIPTION: None, REGISTRY: None, APP: None}
+BUILD_KINDS = frozenset({REGISTRY, APP})
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -81,7 +81,7 @@ class Opened:
     name: str
     version: int
     value: str | None
-    """The secret: a token, a key or (`github_app`) a private key in PEM form; None for a build rule."""
+    """The secret: a token, a key or (`github_app`) a private key in PEM form."""
     owner: str | None = None
     expires_at: str | None = None
     username: str | None = None
@@ -90,16 +90,14 @@ class Opened:
     """`registry_token`: the host of the registry's token service."""
     app_id: int | None = None
     """`github_app`: the App's numeric ID."""
-    rule: Mapping[str, Any] | None = None
-    """`build_rule`: the rule `{repo, branch, app, registry, image, tag, cpus}` (None: removed)."""
 
     def __repr__(self) -> str:
         return f"Opened(kind={self.kind!r}, name={self.name!r}, version={self.version}, value=<redacted>)"
 
     @property
     def removed(self) -> bool:
-        """The operator removed the secret or the rule (module docstring)."""
-        return self.rule is None if self.kind == RULE else self.value is None
+        """The operator removed the secret (module docstring)."""
+        return self.value is None
 
 
 def _fields(item: Mapping[str, Any]) -> dict[str, Any]:
@@ -123,14 +121,11 @@ def _fields(item: Mapping[str, Any]) -> dict[str, Any]:
 def _build_body(fields: Mapping[str, Any], body: object) -> Opened:
     """The opened secret of a kind of the image builds (module docstring); `Refused` with the operator's code."""
     kind = str(fields["kind"])
-    refusal = secretformat.build_body_refusal(kind, body, vm_size.ALL_SIZES)
+    refusal = secretformat.body_refusal(kind, body)
     if refusal is not None:
         raise Refused(refusal)
-    assert isinstance(body, dict)  # `build_body_refusal` takes only a mapping, and JSON gives a dict
+    assert isinstance(body, dict)  # `body_refusal` takes only a mapping, and JSON gives a dict
     opened = Opened(fields["id"], kind, fields["name"], fields["version"], None)
-    if kind == RULE:
-        rule = body["rule"]
-        return opened if rule is None else replace(opened, rule=dict(rule))
     secret = body["secret"]
     if secret is None:
         return opened
@@ -246,10 +241,6 @@ class CentralSecrets:
     def github_app(self, slug: str) -> Opened | None:
         """The private key and the ID of the GitHub App `slug` (module docstring), None without one."""
         return self._present(APP, slug)
-
-    def build_rules(self) -> list[Opened]:
-        """The build rules that exist (module docstring), in the order the hub listed them."""
-        return [item for (kind, _name), item in self.held.items() if kind == RULE and not item.removed]
 
     async def import_pool(self, store: Store) -> int:
         """Write every pool secret whose version this daemon has not written yet into the further subscription of

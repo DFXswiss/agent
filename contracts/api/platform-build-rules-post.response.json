@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-build-rules-post.response.json",
+  "title": "POST /v1/platform/build-rules response",
+  "description": "stored, kept (the same item again), stale (below the newest stored version), conflict (another item for a stored version) or refused with its reason (the content check, a conflict with another rule in force, or a label another rule in force holds).",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "result": {
+      "type": "string",
+      "enum": [
+        "stored",
+        "kept",
+        "stale",
+        "conflict",
+        "refused"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "build_rule_invalid",
+        "build_branch_production",
+        "build_tag_reserved",
+        "vm_size_invalid",
+        "build_rule_conflict",
+        "label_taken"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "version",
+    "result"
+  ],
+  "additionalProperties": false
+}

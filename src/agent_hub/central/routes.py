@@ -9,7 +9,9 @@
 - `POST /v1/device/relay-grants` (`device:session`): the session grants a central executor issued for the central
   model relay (ADR-538 section 3a, `agent_hub.central.relay`);
 - `POST|GET /v1/platform/central-secrets` (`root`) and `GET /v1/device/central-secrets` (a central executor): the
-  operator's secrets sealed to the central executors (ADR-538 section 5, `agent_hub.central.secrets`).
+  operator's secrets sealed to the central executors (ADR-538 section 5, `agent_hub.central.secrets`);
+- `POST|GET /v1/platform/build-rules` (`root`): the operator's root-signed build rules of the image builds, stored in
+  clear (ADR-538 section 4c point 1, `agent_hub.central.build_rules`).
 
 After a stored certificate every active platform device gets the hint `reconcile`, so it reads the flag of its desired
 state (`central`) without waiting for the next reconcile.
@@ -48,7 +50,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
-from agent_hub.central import minted, relay, renewals, secrets, store, transfers
+from agent_hub.central import build_rules, minted, relay, renewals, secrets, store, transfers
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.http.context import Context, HubContext
@@ -189,8 +191,8 @@ class SecretItem(Closed):
         StrictStr,
         Field(
             pattern=(
-                r"^(platform_model_key|platform_management_key|operator_subscription|registry_token|github_app"
-                r"|build_rule)$"
+                r"^(platform_model_key|platform_management_key|operator_subscription|registry_token"
+                r"|github_app)$"
             )
         ),
     ]
@@ -227,6 +229,44 @@ async def post_secrets(context: Context, body: SecretsRequest) -> dict[str, Any]
 @router.get("/v1/platform/central-secrets", auth="root", right="root", read_resource="platform.central_secrets")
 async def get_secrets(context: Context) -> dict[str, Any]:
     return await _run(context, secrets.listing)
+
+
+class BuildRuleBody(Closed):
+    repo: StrictStr
+    branch: StrictStr
+    app: StrictStr
+    registry: StrictStr
+    image: StrictStr
+    tag: StrictStr
+    cpus: StrictInt
+    timeout_seconds: StrictInt
+    max_bytes: StrictInt
+
+
+class BuildRuleItem(Closed):
+    id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    version: Annotated[StrictInt, Field(ge=1, le=2**31 - 1)]
+    label: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
+    rule: BuildRuleBody | None
+    created_at: Annotated[StrictStr, Field(pattern=TIME_PATTERN)]
+    sig: Annotated[StrictStr, Field(pattern=SECRET_SIG_PATTERN)]
+
+
+class BuildRuleRequest(Closed):
+    item: BuildRuleItem
+
+
+@router.post("/v1/platform/build-rules", auth="root", right="root")
+async def post_build_rule(context: Context, body: BuildRuleRequest) -> dict[str, Any]:
+    """One version of a root-signed build rule (ADR-538 section 4c point 1, `agent_hub.central.build_rules`)."""
+    now, root = context.clock(), context.config.platform_root_key
+    item = body.item.model_dump()
+    return await _run(context, lambda connection: build_rules.store(connection, root, item, now))
+
+
+@router.get("/v1/platform/build-rules", auth="root", right="root", read_resource="platform.build_rules")
+async def get_build_rules(context: Context) -> dict[str, Any]:
+    return await _run(context, build_rules.listing)
 
 
 @router.get("/v1/device/central-secrets", auth="device", right="device:session", read_resource="device.central_secrets")

@@ -2002,7 +2002,8 @@
    "MAX_ITEMS": "answer"
   },
   "src/agent_hub/central/routes.py": {
-   "SEALED_MAX": "size"
+   "SEALED_MAX": "size",
+   "max_bytes": "setting"
   },
   "src/agent_hub/automerge/store.py": {
    "MAX_REFUSALS": "retry"
@@ -2071,11 +2072,21 @@
   },
   "src/agent_hub/central/secretformat.py": {
    "MAX_APP_ID": "integer",
-   "MAX_IMAGE": "external",
    "MAX_VERSION": "integer"
   },
   "src/agent_runner/crypto/centralsecrets/secretformat.py": {
    "MAX_APP_ID": "integer",
+   "MAX_VERSION": "integer"
+  },
+  "src/agent_hub/central/buildrule.py": {
+   "MAX_BYTES_DEFAULT": "setting",
+   "MAX_BYTES_RANGE": "setting",
+   "MAX_IMAGE": "external",
+   "MAX_VERSION": "integer"
+  },
+  "src/agent_runner/crypto/centralsecrets/buildrule.py": {
+   "MAX_BYTES_DEFAULT": "setting",
+   "MAX_BYTES_RANGE": "setting",
    "MAX_IMAGE": "external",
    "MAX_VERSION": "integer"
   },
@@ -4220,6 +4231,21 @@
   },
   "contracts/api/device-central-secrets-get.response.json": {
    "/properties/secrets/maxItems": "answer"
+  },
+  "contracts/api/platform-build-rules-get.response.json": {
+   "/properties/rules/maxItems": "answer"
+  },
+  "contracts/api/platform-build-rules-post.request.json": {
+   "/$defs/build_rule/properties/version/maximum": "integer",
+   "/$defs/rule/properties/cpus/maximum": "integer",
+   "/$defs/rule/properties/max_bytes/maximum": "setting",
+   "/$defs/rule/properties/timeout_seconds/maximum": "time"
+  },
+  "contracts/api/platform-build-rules-post.response.json": {
+   "/properties/version/maximum": "integer"
+  },
+  "contracts/audit/build_rule.put.json": {
+   "/properties/version/maximum": "integer"
   },
   "contracts/api/device-relay-grants-post.request.json": {
    "/properties/items/maxItems": "answer"

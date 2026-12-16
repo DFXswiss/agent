@@ -89,17 +89,34 @@ def test_the_build_file_is_the_runner_section() -> None:
     assert BUILD_VECTOR.read_text(encoding="utf-8") == render(vectors.SECTIONS[1])
 
 
-def test_the_executor_opens_the_build_records_and_refuses_the_same_rules() -> None:
-    from agent_runner import vm_size  # noqa: PLC0415
+def test_the_executor_opens_the_secrets_of_the_builds() -> None:
     from agent_runner.relay.secrets import verify_open  # noqa: PLC0415
 
     root = b64u_decode(BUILD_DOCUMENT["root_public"])
     kem = X25519PrivateKey.from_private_bytes(b64u_decode(BUILD_DOCUMENT["executor_private"]))
     for entry in BUILD_DOCUMENT["items"]:
-        opened = verify_open(root, entry["item"]["device"], kem, entry["item"])
-        if opened.kind == "build_rule":
-            assert opened.rule == entry["body"]["rule"]
-        else:
-            assert opened.value == entry["body"]["secret"]
-    for case in BUILD_DOCUMENT["refused_rules"]:
-        assert secretformat.rule_refusal(case["rule"], vm_size.ALL_SIZES) == case["code"]
+        assert verify_open(root, entry["item"]["device"], kem, entry["item"]).value == entry["body"]["secret"]
+
+
+RULE_VECTOR = VECTOR.with_name("build-rule.json")
+RULE_DOCUMENT: dict[str, Any] = json.loads(RULE_VECTOR.read_text(encoding="utf-8"))
+
+
+def test_the_rule_file_is_the_runner_section() -> None:
+    """ADR-538 section 4c point 1: the root-signed build rules (04-crypto.md section 4.15h)."""
+    assert RULE_VECTOR.read_text(encoding="utf-8") == render(vectors.SECTIONS[2])
+
+
+def test_the_executor_verifies_the_rules_and_refuses_the_same_ones() -> None:
+    from agent_runner import vm_size  # noqa: PLC0415
+    from agent_runner.crypto.centralsecrets import buildrule  # noqa: PLC0415
+
+    root = b64u_decode(RULE_DOCUMENT["root_public"])
+    for item in RULE_DOCUMENT["items"]:
+        assert buildrule.verify(root, item) == item
+    with pytest.raises(CryptoError):
+        buildrule.verify(root, {**RULE_DOCUMENT["items"][0], "version": 3})
+    for case in RULE_DOCUMENT["refused_rules"]:
+        assert buildrule.rule_refusal(case["rule"], vm_size.ALL_SIZES) == case["code"]
+    for case in RULE_DOCUMENT["conflicts"]:
+        assert buildrule.conflict(case["rule"], case["others"]) == case["code"]

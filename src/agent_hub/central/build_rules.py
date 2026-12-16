@@ -1,0 +1,123 @@
+"""The operator's build rules at the hub (ADR-538 section 4c point 1, step P4, question Q3; 03-api.md section 4.16a;
+the format: `agent_hub.central.buildrule`, 04-crypto.md section 4.15i).
+
+A build rule names no secret, and the hub schedules the builds (rule E-88), so the hub stores the rules in clear; the
+platform root signs every version, so the hub cannot name what is built or where it is pushed:
+
+- **Store** (`store`, `POST /v1/platform/build-rules`, root): the item must carry the root's signature
+  (`params_invalid` otherwise). A version below the newest stored version of the same rule is `stale`; the same item
+  again changes nothing (`kept`); another item for a stored version is `conflict`. A rule the content check refuses
+  (`buildrule.rule_refusal`) or that conflicts with another rule in force (`buildrule.conflict`, one image and tag
+  once, one image from one repository only), or a label another rule in force holds (`label_taken`), is `refused` with
+  its `reason`. Rows are appended and never changed or deleted (E-66); the newest version of a rule counts, and a
+  version with `rule` null removes it. One store at a time takes the hub's lock of the build rules (`LOCK`), so two
+  operators' writes cannot both pass the check across the rules.
+- **Listing** (`listing`, `GET /v1/platform/build-rules`, root): the newest version of every rule, removed ones
+  included, as the signed items, so the operator CLI renews a rule under its ID and checks across the rules before it
+  signs, and anyone can check the root's signature.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any, cast
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from agent_hub import vm_size
+from agent_hub.audit import recorder
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.central import buildrule
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.errors import HubError
+
+Connection = psycopg.Connection[Any]
+STORED, KEPT, STALE, CONFLICT, REFUSED = "stored", "kept", "stale", "conflict", "refused"
+LABEL_TAKEN = "label_taken"
+LOCK = 538_0004
+"""The transaction lock of the build rules (`store`)."""
+
+NEWEST = (
+    "SELECT DISTINCT ON (id) id, version, label, rule, created_at, sig FROM hub.build_rule ORDER BY id, version DESC"
+)
+ROW = "SELECT label, rule, created_at, sig FROM hub.build_rule WHERE id = %s AND version = %s"
+INSERT = (
+    "INSERT INTO hub.build_rule (id, version, label, rule, created_at, sig, stored_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+)
+
+
+def _time(value: datetime) -> str:
+    return value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z"
+
+
+def _item(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "id": str(row[0]),
+        "version": int(row[1]),
+        "label": row[2],
+        "rule": row[3],
+        "created_at": _time(cast(datetime, row[4])),
+        "sig": b64u_encode(bytes(row[5])),
+    }
+
+
+def _newest(connection: Connection) -> list[dict[str, Any]]:
+    return [_item(row) for row in connection.execute(NEWEST).fetchall()]
+
+
+def _audit(connection: Connection, now: datetime, result: str, version: int) -> None:
+    detail: dict[str, str | int | bool | None] = {"result": result, "version": version}
+    row = AuditRow(at=now, actor_kind="operator", action="build_rule.put", result="ok", detail=detail)
+    append_audit(connection, row)
+
+
+def _refusal(checked: Mapping[str, Any], newest: list[dict[str, Any]]) -> str | None:
+    """Why a rule in force cannot be stored (module docstring), None when it may."""
+    rule = checked["rule"]
+    if rule is None:
+        return None
+    reason = buildrule.rule_refusal(rule, vm_size.ALL_SIZES)
+    others = [item for item in newest if item["id"] != checked["id"] and item["rule"] is not None]
+    if reason is None and any(item["label"] == checked["label"] for item in others):
+        reason = LABEL_TAKEN
+    return reason or buildrule.conflict(rule, [item["rule"] for item in others])
+
+
+def store(connection: Connection, root_key: bytes, item: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+    """Store one version of a rule (module docstring): `{id, version, result}` and, for `refused`, `reason`."""
+    try:
+        checked = buildrule.verify(root_key, item)
+    except CryptoError:
+        raise HubError("params_invalid") from None
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+    answer: dict[str, Any] = {"id": checked["id"], "version": checked["version"]}
+    newest = _newest(connection)
+    current = next((found for found in newest if found["id"] == checked["id"]), None)
+    found = connection.execute(ROW, (checked["id"], checked["version"])).fetchone()
+    if found is not None:
+        same = (found[0], found[1], bytes(found[3])) == (checked["label"], checked["rule"], b64u_decode(checked["sig"]))
+        answer["result"] = KEPT if same else CONFLICT
+    elif current is not None and checked["version"] < current["version"]:
+        answer["result"] = STALE
+    elif (reason := _refusal(checked, newest)) is not None:
+        answer.update({"result": REFUSED, "reason": reason})
+    else:
+        created = datetime.fromisoformat(checked["created_at"].replace("Z", "+00:00"))
+        rule = None if checked["rule"] is None else Jsonb(checked["rule"])
+        row = (checked["id"], checked["version"], checked["label"], rule, created, b64u_decode(checked["sig"]), now)
+        connection.execute(INSERT, row)
+        answer["result"] = STORED
+    if answer["result"] == STORED:
+        _audit(connection, now, STORED, checked["version"])
+    else:
+        recorder.unchanged()
+    return answer
+
+
+def listing(connection: Connection) -> dict[str, Any]:
+    """The newest version of every rule as its signed item (module docstring), by label."""
+    return {"rules": sorted(_newest(connection), key=lambda item: (item["label"], item["id"]))}

@@ -1340,9 +1340,12 @@ the column, so the migration writes no history row) keep every overwritten value
   - Columns: `device_id` PK, `announced_at`
   - Notes: platform devices that announced a management key (`dfx_key_state`, ADR-081 §7); target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), P3): only central executors announce it, never a runner device
 - Table: `central_secret`
-  - Columns: PK (`id`, `version`, `device_id`), `kind` (`platform_model_key`, `platform_management_key`, `operator_subscription`, `registry_token`, `github_app`, `build_rule`), `name`, `created_at`, `sealed` bytea, `sig` bytea (64 bytes), `stored_at`; writer grants SELECT, INSERT (hub migration `20261212130514_central_secrets`)
-  - Kinds of the image builds: `registry_token`, `github_app` and `build_rule` (ADR-538 §4c, hub migration `20261216094507_central_secret_build_kinds`)
+  - Columns: PK (`id`, `version`, `device_id`), `kind` (`platform_model_key`, `platform_management_key`, `operator_subscription`, `registry_token`, `github_app`), `name`, `created_at`, `sealed` bytea, `sig` bytea (64 bytes), `stored_at`; writer grants SELECT, INSERT (hub migration `20261212130514_central_secrets`)
+  - Kinds of the image builds: `registry_token` and `github_app` (ADR-538 §4c, hub migration `20261216102453_central_build_records`)
   - Notes: the operator's secrets sealed to the central executors (ADR-538 §5; 04-crypto.md §4.15e): one row per version and recipient, ciphertext only, signed by the root; appended, never changed or deleted (E-66); the newest version of a secret counts (`agent_hub.central.secrets`)
+- Table: `build_rule`
+  - Columns: PK (`id`, `version`), `label`, `rule` jsonb (null: the rule was removed), `created_at`, `sig` bytea (64 bytes), `stored_at`; writer grants SELECT, INSERT (hub migration `20261216102453_central_build_records`)
+  - Notes: the operator's build rules of the image builds (ADR-538 §4c; 04-crypto.md §4.15i), in clear because the hub schedules the builds (E-88), each version signed by the root; appended, never changed or deleted (E-66); the newest version of a rule counts (`agent_hub.central.build_rules`)
 - Table: `relay_key`
   - Columns: PK `id` bigserial, `session_id` → `session`, `device_id`, `boot_key` bytea (32 bytes), `reported_at`; writer grants SELECT, INSERT (hub migration `20261212130513_relay_grants`)
   - Notes: the public boot keys runners reported for their sessions (outbox item `relay_key`, ADR-538 §3a): appended, never changed or deleted (E-66); the newest row of a session counts (`agent_hub.central.relay`)

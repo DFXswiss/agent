@@ -679,6 +679,8 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | PUT | `/v1/personal-rules/{id}` | browser | plain | open, section 5 |
 | GET | `/v1/platform/central` | root | plain | not measured |
 | POST | `/v1/platform/central` | root | plain | not measured |
+| GET | `/v1/platform/build-rules` | root | plain | not measured |
+| POST | `/v1/platform/build-rules` | root | plain | not measured |
 | GET | `/v1/platform/central-secrets` | root | plain | not measured |
 | POST | `/v1/platform/central-secrets` | root | plain | not measured |
 | PUT | `/v1/platform/devices/{device}/pause` | browser | plain | not measured |

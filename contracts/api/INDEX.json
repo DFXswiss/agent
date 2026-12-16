@@ -5659,6 +5659,40 @@
     },
     {
       "method": "GET",
+      "path": "/v1/platform/build-rules",
+      "name": "platform-build-rules-get",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-build-rules-get.request.json",
+      "response": "api/platform-build-rules-get.response.json",
+      "read_resource": "platform.build_rules",
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/build-rules",
+      "name": "platform-build-rules-post",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-build-rules-post.request.json",
+      "response": "api/platform-build-rules-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/central-secrets",
       "name": "device-central-secrets-get",
       "section": "4.16a",

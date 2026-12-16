@@ -2873,24 +2873,26 @@ from GitHub with the guard's real check against `agent_doubles.ci.github`), the 
 [ADR-865](../adr/865-container-images-of-branch-heads.md) decided the image builds of branch heads; [ADR-538](../adr/538-a-runner-is-only-hardware.md) section 4c moves them to the central executor, because rule [E-78](../KONZEPT.md#e-78) allows no build rule and no registry token on a device.
 GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repository follow a channel tag of its image by a pull agent of their own, outside this repository.
 
-1. **Central records** (ADR-538 section 4c point 1): the build rules, the registry token and the private key of the GitHub App are central secrets of the kinds `build_rule`, `registry_token` and `github_app` ([04-crypto.md](04-crypto.md) §4.15e).
-   The operator writes them with `agent-hub platform secret --kind build-rule|registry|github-app`, signed by the platform root and sealed to every valid central executor; the runbook [central-executor.md](../runbooks/central-executor.md) names the steps.
-   A build rule names `repo`, `branch`, `app` (the slug of a `github_app` record), `registry` (the host of a `registry_token` record), `image`, `tag` and `cpus`.
-   The operator's command refuses before it seals, and the central executor refuses when it opens, with one check (`agent_hub.central.secretformat.rule_refusal`):
+1. **Records** (ADR-538 section 4c point 1): the registry token and a private key of the GitHub App are central secrets of the kinds `registry_token` and `github_app` ([04-crypto.md](04-crypto.md) §4.15e), written with `agent-hub platform secret --kind registry|github-app` and sealed to every valid central executor.
+   The build rules name no secret: the hub schedules the builds (rule E-88), so they are records in clear at the hub, each version signed by the platform root (04-crypto.md §4.15i), written with `agent-hub platform build-rule` and stored in `hub.build_rule`; the runbook [central-executor.md](../runbooks/central-executor.md) names the steps.
+   A build rule names `repo`, `branch`, `app` (the slug of a `github_app` record), `registry` (the host of a `registry_token` record), `image`, `tag`, `cpus`, `timeout_seconds` (default 3600) and `max_bytes` (default 8 GiB).
+   The operator's command refuses before it signs, the hub before it stores and the central executor before it builds, with one check (`agent_hub.central.buildrule.rule_refusal`):
    - a rule on `main`, `master`, `HEAD` or a name that may resolve to another branch (first segment `refs`, `heads`, `tags` or `remotes`, or a symbolic ref; any case) with `build_branch_production`;
    - a channel tag `latest` or of the form of a commit SHA with `build_tag_reserved`;
    - cores that are no size of the package catalogue with `vm_size_invalid`.
-   The central executor holds the opened records in memory only (`agent_runner.relay.secrets.CentralSecrets`: `build_rules`, `registry_token`, `github_app`).
+   The operator's command and the hub also refuse a rule whose image and tag, or whose image from another repository, another rule in force names (`build_rule_conflict`).
+   The central executor holds the opened secrets in memory only (`agent_runner.relay.secrets.CentralSecrets`: `registry_token`, `github_app`).
 2. **The CI controller on the pool device builds nothing** (ADR-538 section 4c point 7): `agent-ci install` refuses `build=` and `build_cpus=` of `--repository`, and `agent-ci registry set` is refused, both with `build_rule_central`.
    A configuration that still names build rules or registries (`builds`, `build_cpus`, `build_size`, `build_max_bytes`, `build_timeout_seconds` of an entry, `registries`) is read without them and starts with the warning `ci.build_rules_ignored`, so a device keeps running.
    The controller sweeps the image archives an earlier version left in `<base>/images/`; `agent-ci uninstall --purge` removes a registry token an earlier version wrote below `<base>/registry/`.
 3. **The build command and the checks of an archive** stay the platform's.
    The fixed command of `agent_runner.ci.build` is `docker buildx build --platform linux/arm64 --file Dockerfile --build-arg GIT_COMMIT=<sha> --provenance=false --output type=oci,dest=/var/agent-image/image.tar .` with the BuildKit image pinned in `images/versions.json`, and no credential.
    The checks and the push are those of `agent_runner.ci.publish` (`check_archive`, `Publisher.state`, `Publisher.retag`, `Publisher.publish`).
-   The loop of the build rules at the central executor, the build VM the hub orders and the archives over the archive channel are ADR-538 section 4c points 2 to 5.
+   The loop of the build rules at the hub, the credential steps of the central executor on the hub's orders, the build VM and the archives over the archive channel are ADR-538 section 4c points 2 to 5.
 
 Tests:
-- `tests/platform/hub/central/test_build_secrets.py`: the records, the operator's command and the executor's refusals;
+- `tests/platform/hub/central/test_build_secrets.py`: the two secrets, the operator's command and the executor's refusals;
+- `tests/platform/hub/central/test_build_rules.py`: the build rules, the hub's store and refusals, and the operator's command;
 - `tests/platform/runner/ci/test_build.py`: the command and an older configuration;
 - `test_install_builds.py`: the refusals, the warning and the strip check;
 - `test_publish.py`: archive checks and the push against `agent_doubles.ci.registry`, and the build op in `test_area.py`.

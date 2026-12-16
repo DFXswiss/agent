@@ -1,0 +1,229 @@
+{
+  "conflicts": [
+    {
+      "code": null,
+      "others": [
+        {
+          "app": "agent-ci",
+          "branch": "develop",
+          "cpus": 4,
+          "image": "example-org/example-api",
+          "max_bytes": 8589934592,
+          "registry": "registry-1.docker.io",
+          "repo": "example-org/example-api",
+          "tag": "beta",
+          "timeout_seconds": 3600
+        }
+      ],
+      "rule": {
+        "app": "agent-ci",
+        "branch": "staging",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "stg",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "code": "build_rule_conflict",
+      "others": [
+        {
+          "app": "agent-ci",
+          "branch": "develop",
+          "cpus": 4,
+          "image": "example-org/example-api",
+          "max_bytes": 8589934592,
+          "registry": "registry-1.docker.io",
+          "repo": "example-org/example-api",
+          "tag": "beta",
+          "timeout_seconds": 3600
+        }
+      ],
+      "rule": {
+        "app": "agent-ci",
+        "branch": "staging",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "code": "build_rule_conflict",
+      "others": [
+        {
+          "app": "agent-ci",
+          "branch": "develop",
+          "cpus": 4,
+          "image": "example-org/example-api",
+          "max_bytes": 8589934592,
+          "registry": "registry-1.docker.io",
+          "repo": "example-org/example-api",
+          "tag": "beta",
+          "timeout_seconds": 3600
+        }
+      ],
+      "rule": {
+        "app": "agent-ci",
+        "branch": "staging",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/other",
+        "tag": "stg",
+        "timeout_seconds": 3600
+      }
+    }
+  ],
+  "description": "04-crypto.md section 4.15i, ADR-538 section 4c point 1: a build rule and its removal signed by the root, and the rules the operator's command, the hub and the central executor refuse",
+  "items": [
+    {
+      "created_at": "2026-12-16T10:00:00.000Z",
+      "id": "01a27e33-0000-7000-8000-0000000000c3",
+      "label": "example-api-beta",
+      "rule": {
+        "app": "agent-ci",
+        "branch": "develop",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "timeout_seconds": 3600
+      },
+      "sig": "I6z8eRbBLLt_LWGlzUSaKlfMSi8JHzbXiMfJALbi8hP-iakxrI25aUhDZTHnpL7Ye5I7US7osE4P7drGgESAAQ",
+      "version": 1
+    },
+    {
+      "created_at": "2026-12-16T11:00:00.000Z",
+      "id": "01a27e33-0000-7000-8000-0000000000c3",
+      "label": "example-api-beta",
+      "rule": null,
+      "sig": "nNM21FCdqRf-W_nJgu7awC1otrJf3nfRtKfM0oyw1QrtmBWUJ1GAPhF7MP3ckJnO24z6FXWL1lETybzMqyGzCA",
+      "version": 2
+    }
+  ],
+  "refused_rules": [
+    {
+      "code": "build_branch_production",
+      "rule": {
+        "app": "agent-ci",
+        "branch": "main",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "code": "build_branch_production",
+      "rule": {
+        "app": "agent-ci",
+        "branch": "refs/heads/develop",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "code": "build_branch_production",
+      "rule": {
+        "app": "agent-ci",
+        "branch": "HEAD",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "code": "build_tag_reserved",
+      "rule": {
+        "app": "agent-ci",
+        "branch": "develop",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "latest",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "code": "build_tag_reserved",
+      "rule": {
+        "app": "agent-ci",
+        "branch": "develop",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "0000000000000000000000000000000000000000",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "code": "vm_size_invalid",
+      "rule": {
+        "app": "agent-ci",
+        "branch": "develop",
+        "cpus": 3,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "code": "build_rule_invalid",
+      "rule": {
+        "app": "agent-ci",
+        "branch": "develop",
+        "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "timeout_seconds": 59
+      }
+    },
+    {
+      "code": "build_rule_invalid",
+      "rule": {
+        "app": "agent-ci",
+        "branch": "develop",
+        "cpus": 4,
+        "image": "Example/Api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "timeout_seconds": 3600
+      }
+    }
+  ],
+  "root_public": "F0VTtFbd38aQjsqxwQH-arIeK6oGF3lbfUOmNIKZP9U"
+}
