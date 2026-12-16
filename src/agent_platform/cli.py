@@ -43,6 +43,7 @@ from agent_platform import (
     rules,
     session,
     sessions,
+    taskci,
     tasks,
     tickets,
     trust,
@@ -630,6 +631,12 @@ def cmd_task_follow(account: Account, args: argparse.Namespace, context: Context
     return tasks.task_follow(account, args.task, args.after, args.wait)
 
 
+def cmd_task_ci(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return taskci.task_ci(
+        account, args.task, job=args.job, run=args.run, log=args.log, limit=args.limit, before=args.before
+    )
+
+
 def cmd_task_wait(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return tasks.task_wait(account, args.task, args.timeout)
 
@@ -1009,6 +1016,25 @@ def _task_commands(tree: Tree) -> None:
     sub.add_argument(
         "--timeout", type=int, default=tasks.WAIT_DEFAULT_S, help="seconds to wait at most (0-3600, default 600)"
     )
+
+
+def _task_ci_command(tree: Tree) -> None:
+    """`task ci` (`agent_platform.taskci`; ADR-080 clarification of 2026-12-16), in the group of `_task_commands`."""
+    sub = tree.add(
+        tree.group("task", "tasks (sealed and opened on this computer)"),
+        "ci",
+        with_account(cmd_task_ci),
+        "the platform's CI checks of the task's pull requests: state, exit code, failure tail",
+        example="agent-platform task ci --task <task_id> [--job <check_id|job_id>] [--run <run>] [--log]",
+        words="ci checks prüfung fehlgeschlagen rot log ausgabe warum failed red output why job check status",
+        then="agent-platform task ci --task <task_id> --job <check_id>",
+    )
+    sub.add_argument("--task", required=True)
+    sub.add_argument("--job", help="a check (ck-<12 hex>, the check_id of a ci.job audit row) or its job (j-<12 hex>)")
+    sub.add_argument("--run", help="only this run (one head as the CI controller followed it)")
+    sub.add_argument("--log", action="store_true", help="add the failure tail of each red check (last 8 KiB, masked)")
+    sub.add_argument("--limit", type=int, help=f"ci.check events to read from the newest (default {taskci.LIMIT})")
+    sub.add_argument("--before", type=int, help="next_before of the previous call: older checks")
 
 
 def _filter_arguments(sub: Parser) -> None:
@@ -1451,6 +1477,7 @@ def build_parser() -> Parser:
     _claude_commands(tree)
     _org_commands(tree)
     _task_commands(tree)
+    _task_ci_command(tree)
     for module in registry.MODULES:
         module(tree)
     return parser

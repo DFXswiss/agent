@@ -3545,6 +3545,14 @@ covers that.
   - Decides: the central model relay and the operator's central secrets run only in a central executor (`RELAY_URL`, `RELAY_LISTEN`; ADR-538 section 1: a principal of the platform, never a runner device): it issues and ends grants as the hub lists the sessions, serves the hub's current order, takes the newest version of a secret and reports one quota reading per access per `WINDOW_S`.
     No runner device runs it.
   - Package: -
+- ID: MQ-55
+  - Risk: low
+  - Verdict: stays
+  - Kind: measure-decide
+  - Where: `src/agent_runner/central/buildrun.py` `configured`, `builds_step` (setting `CENTRAL_BUILDS`)
+  - Decides: the image builds' steps run only in a central executor whose setting `CENTRAL_BUILDS` is on and whose archive channel is set up (ADR-538 section 4c point 9); it carries out each step the hub orders once per attempt and reports it - what, when and which head come from the hub.
+    No runner device runs it; a runner device only builds what the hub placed on it (`src/agent_runner/ci/central_build.py`).
+  - Package: -
 - ID: RV-04
   - Risk: low
   - Verdict: moves
@@ -4892,16 +4900,27 @@ covers that.
   - Items: SE-61
 - Module: `src/agent_runner/central/__init__.py`
   - Items: none - docstring only
+- Module: `src/agent_runner/central/buildrun.py`
+  - Items: MQ-55
+- Module: `src/agent_runner/central/builds.py`
+  - Items: none - the central executor's steps of an image build as the hub orders them (ADR-538 section 4c): the rule's signature and version, the head, the registry's state, the push; the hub decides which step, the executor checks and carries it out
+- Module: `src/agent_runner/central/buildseams.py`
+  - Items: none - the inputs other pull requests build (the rule's verification, the records, the archive channel); nothing is chosen
 - Module: `src/agent_runner/central/handover.py`
   - Items: none - crypto: the sealed formats of an operation handed to a central executor and the runner's signature over the boot key (ADR-538 step P4; 04-crypto.md sections 4.15f and 4.15g); seal, open, sign and verify only, nothing is chosen
 - Module: `src/agent_runner/central/minted.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P4): a runner device seals and sends the hash of a GitHub token it minted and carries out the hub's answer; the executor keeps what verifies and confirms it; nothing is chosen
+- Module: `src/agent_runner/central/operations.py`
+  - Items: none - the central executor's part of the operation protocol (ADR-538 section 4b, step P4 part 3): it answers what the hub lists or names for it and seals to the keys of its verified platform log; its copies stay in memory the protocol's 30 minutes while the process lives (lost on restart until the persistent table); nothing is chosen
 - Module: `src/agent_runner/central/reconcile.py`
   - Items: none - registers the reconcile step that calls `central/minted.py` with the desired state; nothing is chosen
 - Module: `src/agent_runner/central/renewals.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P2): a runner device seals and sends a pending renewal and carries out the hub's answer; nothing is chosen
 - Module: `src/agent_runner/central/role.py`
   - Items: none - reads the hub's flag and the root-signed central certificates, which it checks against the verified platform log and the device's own keys (a cryptographic check, ADR-820 section 3 item 3); whether this installation is a central executor follows from that check alone, with no setting of its own
+- Module: `src/agent_runner/central/session.py`
+  - Items: none - the session device's part of the operation protocol (ADR-538 section 4b, step P4 part 4): it carries values between the guest and the hub's transfer relay and takes the routed executor only when its own certificate check confirms it (ADR-820 section 3 item 3)
+  - It waits, asks again or ends exactly as the hub's answer says (`pending`, `lost`, `gone`); no time of its own, nothing is chosen
 - Module: `src/agent_runner/cfpages/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/cfpages/access.py`
@@ -4936,6 +4955,8 @@ covers that.
   - Items: MQ-05
 - Module: `src/agent_runner/ci/budgets.py`
   - Items: none - reports the controller's GitHub budgets, its App's webhook events and its open pull requests per owner through the runner to the hub and keeps the view the hub answers (ADR-1051; the hub decides)
+- Module: `src/agent_runner/ci/central_build.py`
+  - Items: none - carries out a central image build the hub placed on this device and reports it (ADR-538 section 4c point 3); what, when and where come from the hub
 - Module: `src/agent_runner/ci/build.py`
   - Items: none - the one fixed build command of ADR-865 section 3 (format)
 - Module: `src/agent_runner/ci/controller.py`
@@ -4958,6 +4979,8 @@ covers that.
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
   - Items: MQ-17
+- Module: `src/agent_runner/ci/tail.py`
+  - Items: none - masks the known forms of a secret and cuts the last 8 KiB of a red check's output for its sealed event (format; owner decision of 2026-12-16, ADR-080)
 - Module: `src/agent_runner/ci/tasks.py`
   - Items: MQ-15, MQ-16
 - Module: `src/agent_runner/cli.py`
@@ -5839,6 +5862,8 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/queries/analysis_api.py`
   - Items: CT-41
+- Module: `src/agent_runner/queries/ci.py`
+  - Items: none - verifies and opens the task's `ci.check` events the hub answers and passes them on in the hub's order, without grouping or ranking (format, transport)
 - Module: `src/agent_runner/queries/common.py`
   - Items: CT-38, CT-41
 - Module: `src/agent_runner/queries/consumers.py`

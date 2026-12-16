@@ -1512,6 +1512,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   and is kept instead of the volume's; 13 §6.1); a
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped.
+  A stopped VM whose slot another VM holds is deleted without the mark `deleting`, which holds the slot (`runner.workvm deleted ... slot_held=true`); when Lima fails it stays stopped, and its release answers `upstream_error`.
   A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
   its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),
   and at a restart.
@@ -3451,7 +3452,8 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   Each direct request holds one of the VM's model-request slots of the first program's gateway until its answer
   ended (`529 overloaded` when none is free), a request that can make the agent act is forwarded only in a confirmed
   turn (`403 turn_unconfirmed`, journaled), and the provisioning's budget applies (`429 budget_exceeded`).
-  The relay form keeps its checks at the relay (§10.2a), and a start in it on an access of the second program's family
+  The relay form of the second program passes the same checks in the gateway: the slot, the turn gate and the budget (`relay_gateway._gated`), as the first program's gateway keeps every check in both of its forms (ADR-538 §3a step 5).
+  The relay checks the grant and the order on top (§10.2a), and a start in the relay form on an access of the second program's family
   makes the check of production logs as on the direct path (`model.ordered._relay`).
 - **Usage.**
   As the first program's gateway journals one `usage` record per forwarded request (§10.4,
@@ -3463,7 +3465,10 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself
   (`gateway.Gateway._refuse`): the runner sends no `access_observation` for it and starts no quota read
   (`model.orders.observation`, `model.usage.handle`).
-  The relay form journals none: the relay reports.
+  The relay form of the second program journals the same `usage` record per request, its own answers with `gateway_refusal` (ADR-538 §3a step 7: the usage of a request for billing stays the guest's usage record).
+  The relay reports only what the provider answered about the access (`access_observation`, `quota`) and never tokens, and the runner sends no `access_observation` of a relayed session (`model.usage.handle`, `model.relay.relayed`), so nothing counts twice.
+  Known gap, issue #1398: the relay form of the relay-only program journals no usage, and the relay reports none either, so its requests are not counted; it also skips the slot, the turn gate and the budget.
+  This breaks ADR-538 §3a steps 5 and 7 and is no rule: the fix needs a usage meter for that wire in the guest, then the same `relay_gateway._gated` path.
 - **Renewal and withdrawal.**
   As for the first program (§2.6): a new record version is provisioned, a deleted record is
   withdrawn (the withdrawn body names the family's wire).
@@ -5571,6 +5576,8 @@ The device decides nothing (rule E-76); the hub decides every use.
 The runner's part of the operation protocol of ADR-538 §4b; the formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16a and §8.3.
 It applies to a platform device only (devices of an organization: ADR-538 §6, D-538-1).
 It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold for every session.
+The central executor's side is built in `agent_runner.central.operations` (part 3 of P4) and not wired yet, since no reconcile step calls it: it answers the pre-checks of `central.checks`, delivers a result and its git metadata answer sealed and signed with its own copies, posts a result whose post failed again from its copy, and serves `central.redeliveries` from them.
+Until the execution of a handed-over operation follows, it answers every pre-check without a central pre-check of its type `rejected` with `upstream_error`, keeps its copies only in the daemon's memory, and refuses what needs the archive channel; the execution part adds its reconcile step, after the persistent table of the copies.
 
 - **Which session.**
   The runner hands a session's credential operations over only while its guest reported a boot key (`runner.session.boot_key`) and runs the guest change `ADR-538-P4-transfer`, and only towards a hub with `limits.api` 6, which it then announces `central.handover` to.
@@ -5612,6 +5619,11 @@ It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold f
 - **Outcome reads and the branch keeper.**
   They are coordination and run on the hub by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9; ADR-538 §4b points 6 and 7); this section gives the runner no part in them.
   Until those packages are built, the runner reports outcomes and runs the keeper of §12.1 as today; who writes the keeper's merge commit is ADR-1316 D-4, and only if it is the central executor does the runner carry the keeper's sealed export and import over the archive channel.
+
+The session device's side of the points above is built in `agent_runner.central.session` (part 4 of P4) and not wired yet, since nothing calls it.
+It covers the route with the device's own check of the named executor at its `seq`, the hand-over of its key, the guest's `params` item with the runner's `gitstate` item and the pre-check answer.
+It also gives the fields of a registration with `handover`, and delivers the git metadata answer and the result through the guest, with `redeliver` and `gone` as above.
+Until the wiring follows (the registration at the hub, `central.transfers`, the guest's export with the checks of step 3 on its metadata, the writing of the held git metadata into the store), §12 holds for every session; a value in the chunked form waits for the archive channel.
 
 ## 13. Subagents (ADR-088, ADR-038)
 

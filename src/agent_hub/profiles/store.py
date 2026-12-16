@@ -96,7 +96,9 @@ def effective_many(
     """The effective profile of each of `session_ids` (module docstring) in one query, by session ID as text; an
     unknown session is left out. A main session of a task whose handling is `orchestrator` (ADR-1012 section 2) gets
     the built-in `task_orchestrator` as its innermost snapshot, computed from the task's handling when it is read and
-    never stored, so no child inherits it; `computed` False leaves it out."""
+    never stored, so no child inherits it; `computed` False leaves it out. The task of each session of a chain is read
+    by its key (`OFFSET 0` keeps the subquery from becoming a join the planner may answer with a scan of every task: it
+    takes a recursive chain for thousands of rows, ADR-1191)."""
     rows = connection.execute(
         "WITH RECURSIVE chain AS ("
         " SELECT id AS start, id, parent_session_id, task_id, agent_profile, 0 AS up FROM hub.session"
@@ -105,8 +107,8 @@ def effective_many(
         " FROM hub.session p JOIN chain c ON p.id = c.parent_session_id)"
         " SELECT c.start, c.agent_profile, t.agent_profile,"
         " c.up = 0 AND c.parent_session_id IS NULL AND t.handling = 'orchestrator'"
-        " FROM chain c JOIN hub.task t ON t.id = c.task_id"
-        " ORDER BY c.start, c.up",
+        " FROM chain c JOIN LATERAL (SELECT agent_profile, handling FROM hub.task WHERE id = c.task_id OFFSET 0) t"
+        " ON true ORDER BY c.start, c.up",
         ([str(item) for item in session_ids],),
     ).fetchall()
     chains: dict[str, list[tuple[Any, Any, bool]]] = {}

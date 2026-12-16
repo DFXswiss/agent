@@ -244,6 +244,8 @@ class RateGuard:
     remaining: int | None = None
     reset_at: float | None = None
     hold_until: float | None = None
+    limit: int | None = None
+    """The account's quota per window as GitHub's last answer named it (`x-ratelimit-limit`), shown only."""
 
     def observe(self, remaining: int, reset_at: float) -> None:
         """Take a reading of an answer, monotonic against answers that arrive out of order: a later window
@@ -487,6 +489,7 @@ class GitHubApp:
 
     def _observe(self, headers: httpx.Headers) -> None:
         remaining, reset = _int(headers.get("x-ratelimit-remaining")), _int(headers.get("x-ratelimit-reset"))
+        self.guard.limit = _int(headers.get("x-ratelimit-limit")) or self.guard.limit
         if remaining is not None and reset is not None:
             self.guard.observe(remaining, _bounded(float(reset), self._clock()))
 

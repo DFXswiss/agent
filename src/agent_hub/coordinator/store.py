@@ -1,0 +1,187 @@
+"""The facts and the driver state of the working mode `coordinator` (ADR-1417 section 2).
+
+- `candidates`: the tasks with the mode on that are not closed, in turn by their IDs.
+- `facts`: what the hub holds of the task's pull request - ADR-1137's central state (`hub.core_pull`, `hub.core_repo`,
+  `hub.core_review`, `hub.core_pull_task`) - and of its newest main session (`hub.session`). The task's pull request is
+  the highest number among the pull requests it opened (`created`) or names in its title; a task without one, or one
+  whose pull request the hub does not keep (a repository its reader does not list), has no facts.
+- `step`: one decision of one task in the caller's transaction: the mode's row of `hub.task_mode` is taken
+  `FOR UPDATE SKIP LOCKED` (a row another transaction holds is decided by the next pass, nothing waits), the machine
+  decides (`machine.decide`), a changed state is written to `driver_state` and a new step is audited
+  `task.mode_driver {mode, step}` by the hub, last in the transaction - both through the record's own writer
+  (`agent_hub.modes.store.keep_hub_driver`). The hub deletes nothing (E-66): the row's history keeps every earlier
+  state (`hub.keep_row`).
+- `delivered`: the device's outcome `delivered` of a job (`agent_hub.notices.coordinator`).
+
+A person's `on` clears the driver state (`agent_hub.modes.store.switch_on`), so the machine starts over; `off` keeps it
+and the machine no longer runs.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.autofix import store as autofix
+from agent_hub.automerge import hubfacts
+from agent_hub.crypto.ids import uuid7
+from agent_hub.features import Switches
+from agent_hub.modes import store as modes
+from agent_hub.sessions.taskstate import TaskRow
+
+from . import machine
+
+Connection = psycopg.Connection[Any]
+MODE = "coordinator"
+TURN_ENDED = ("idle", "suspended")
+"""The states of the task's newest main session in which its turn has ended."""
+_ROW = (
+    "SELECT tm.driver_state, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM hub.task_mode tm"
+    " JOIN hub.task t ON t.id = tm.task_id WHERE tm.task_id = %s AND tm.mode = %s AND tm.state = 'on'"
+    " AND t.state <> 'closed' FOR UPDATE OF tm SKIP LOCKED"
+)
+_PULL = (
+    "SELECT p.id, r.full_name, p.number, p.state, p.head_sha, p.draft, p.labels, coalesce(r.private, true),"
+    " p.mergeable,"
+    " coalesce(p.mergeable IS NOT NULL AND p.mergeable_head_sha = p.head_sha AND p.mergeable_current, false),"
+    " p.repo_id, coalesce(f.checks_read, false),"
+    # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
+    " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
+    " r.read_failure FROM hub.core_pull_task ct"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
+    " AND r.unlisted_at IS NULL ORDER BY p.number DESC, p.read_at DESC LIMIT 1"
+)
+
+
+def checks_of(found: dict[str, Any] | None) -> str:
+    """The checks of the head as auto-merge judges them (`hub.core_pull_facts`, ADR-1316 P5), `found` the facts only
+    while auto-merge itself may decide on them (`hubfacts.fresh` and read checks; else None), never the raw rollup of
+    `hub.core_pull.ci`: `failure` only when a check of the head is red (`red_checks`, the A38 verdicts left out),
+    `success` only when every check ran and passed (`checks`) and the light checks of the trusted lifecycle have a run
+    (`light_missing` false); everything else - pending checks, missing, stale or unread facts - is `pending`."""
+    if found is None:
+        return "pending"
+    if found.get("red_checks") is True:
+        return "failure"
+    if found.get("checks") == "success" and found.get("light_missing") is False:
+        return "success"
+    return "pending"
+
+
+_REVIEWS = (
+    "SELECT DISTINCT ON (run) run, result, comment_id, at FROM hub.core_review WHERE repo_id = %s AND number = %s"
+    " AND head_sha = %s ORDER BY run, at DESC, comment_id DESC"
+)
+_SESSION = (
+    "SELECT state, device_id FROM hub.session WHERE task_id = %s AND depth = 0"
+    " ORDER BY created_at DESC, id DESC LIMIT 1"
+)
+
+
+@dataclass(frozen=True)
+class Stepped:
+    """One decision: the new step, and the device to tell of a new job (None: no new job, or no session runs)."""
+
+    step: str
+    device: UUID | None
+
+
+_CANDIDATES = (
+    "SELECT tm.task_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id WHERE tm.mode = %s"
+    " AND tm.state = 'on' AND t.state <> 'closed' AND tm.task_id > %s ORDER BY tm.task_id LIMIT %s"
+)
+FIRST = UUID(int=0)
+
+
+def candidates(connection: Connection, limit: int, after: UUID = FIRST) -> list[UUID]:
+    """At most `limit` tasks with the mode on that are not closed, in the order of their IDs from the one after `after`
+    on, going round to the first ones when fewer follow: a pass that names the last task of the pass before as `after`
+    takes every task in turn, whether its state changed or not, so none starves (`jobs.sweep`)."""
+    rows = connection.execute(_CANDIDATES, (MODE, after, limit)).fetchall()
+    found = [cast(UUID, row[0]) for row in rows]
+    if len(found) < limit and after != FIRST:
+        more = connection.execute(_CANDIDATES, (MODE, FIRST, limit - len(found))).fetchall()
+        found += [cast(UUID, row[0]) for row in more if row[0] not in found]
+    return found
+
+
+def facts(
+    connection: Connection, task_id: UUID, switches: Switches | None, now: datetime
+) -> tuple[machine.Facts, UUID | None] | None:
+    """The facts of the task's pull request and the device of its newest main session (module docstring)."""
+    pull = connection.execute(_PULL, (task_id,)).fetchone()
+    if pull is None:
+        return None
+    pull_id, repo, number, state, head, draft, labels, private, mergeable, current, repo_id, read = pull[:12]
+    usable = read and hubfacts.fresh((head, *pull[12:]), now)
+    ci = checks_of(cast(dict[str, Any], pull[13]) if usable else None)
+    reviews = {
+        row[0]: machine.Review(result=row[1], comment_id=row[2], at=row[3])
+        for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
+    }
+    session, device = connection.execute(_SESSION, (task_id,)).fetchone() or (None, None)
+    merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
+    found = machine.Facts(
+        repo=repo,
+        number=number,
+        open=state == "open",
+        head=head,
+        draft=draft,
+        labels=tuple(labels),
+        private=private,
+        mergeable=merge,
+        ci=ci,
+        review1=reviews.get(1),
+        review2=reviews.get(2),
+        turn_ended=session in TURN_ENDED,
+        fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
+    )
+    return found, device
+
+
+def _now(now: datetime) -> datetime:
+    """The time as the driver state keeps it (milliseconds, `format_time`)."""
+    return now.replace(microsecond=now.microsecond // 1000 * 1000)
+
+
+def step(connection: Connection, task_id: UUID, now: datetime, switches: Switches | None) -> Stepped | None:
+    """One decision of the task (module docstring); None when nothing changed or another transaction holds the row."""
+    row = connection.execute(_ROW, (task_id, MODE)).fetchone()
+    if row is None:
+        return None
+    now = _now(now)
+    before = machine.State.of(row[0])
+    read = facts(connection, task_id, switches, now)
+    after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()))
+    if after == before:
+        return None
+    task = TaskRow(*row[1:])
+    modes.keep_hub_driver(connection, task, MODE, after.json(now), now=now, audited=after.step != before.step)
+    told = after.order is not None and after.order != before.order
+    return Stepped(after.step, read[1] if read is not None and told else None)
+
+
+def delivered(
+    connection: Connection, task_id: UUID, order_id: UUID, session_id: UUID, now: datetime, *, device: UUID
+) -> bool:
+    """The job `order_id` of the task reached the session: its `delivered_at` is set once and audited by the device
+    (`task.mode_driver` with the current step); whether it changed (False: the mode is off, the job is no longer the
+    task's current one, or it was delivered before)."""
+    row = connection.execute(_ROW.replace(" SKIP LOCKED", ""), (task_id, MODE)).fetchone()
+    if row is None:
+        return False
+    state = machine.State.of(row[0])
+    order = state.order
+    if order is None or order.id != order_id or order.delivered_at is not None:
+        return False
+    order = replace(order, delivered_at=_now(now), session_id=session_id)
+    task = TaskRow(*row[1:])
+    stored = {**row[0], "order": order.json()}
+    modes.keep_hub_driver(connection, task, MODE, stored, now=now, audited=True, device=device)
+    return True

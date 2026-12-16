@@ -13,6 +13,7 @@ import {
   runParam,
   runState,
   selectCiRuns,
+  TAIL_MAX,
 } from '../../../src/core/ci/checks';
 import { HIDDEN_KINDS } from '../../../src/core/chat/timeline';
 import { createStore } from '../../../src/core/store';
@@ -46,6 +47,7 @@ const body = (overrides: Partial<Record<keyof CiCheck, unknown>> = {}): CiCheck 
     exit_code: 0,
     summary: { passed: 3, failed: 0, skipped: null, errors: null },
     log: { object_id: '0190f000-0000-7000-8000-00000000f001', bytes: 10, stored_bytes: 10, truncated: false },
+    tail: null,
     ...overrides,
   }) as CiCheck;
 
@@ -102,11 +104,23 @@ describe('parseCiCheck', () => {
       body({ log: '<script>alert(1)</script>' }),
       { ...body(), command: 'pytest' },
       { ...body(), queued_at: undefined },
+      body({ tail: '' }),
+      body({ tail: 'x'.repeat(TAIL_MAX + 1) }),
+      body({ tail: 5 }),
       null,
       'x',
+      [],
     ]) {
       expect(parseCiCheck(bad)).toBeNull();
     }
+  });
+
+  it('reads the failure tail of a red check, and an event of an older runner without the field as null', () => {
+    const red = body({ state: 'failed', exit_code: 1, tail: 'FAIL x\nTOKEN=[masked]\n' });
+    expect(parseCiCheck(red)).toEqual(red);
+    const { tail: _left, ...older } = body();
+    expect(parseCiCheck(older)).toEqual(body({ tail: null }));
+    expect(parseCiCheck(body({ tail: 'x'.repeat(TAIL_MAX) }))?.tail).toHaveLength(TAIL_MAX);
   });
 });
 

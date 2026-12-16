@@ -124,6 +124,9 @@
     "agent_runner.bulkio": {
       "IDLE_S": "bound"
     },
+    "agent_runner.central.operations": {
+      "KEEP_S": "format"
+    },
     "agent_runner.central_models.checks": {
       "HTTP_TIMEOUT": "transport"
     },
