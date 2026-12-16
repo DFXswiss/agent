@@ -222,6 +222,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.model_credential',
   'read.device.monitor.check',
   'read.device.monitor.run',
+  'read.device.notices',
   'read.device.orchestrator',
   'read.device.personal_rules',
   'read.device.platform_key',

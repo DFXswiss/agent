@@ -2294,6 +2294,42 @@
       "owner": "ADR-1088"
     },
     {
+      "method": "GET",
+      "path": "/v1/device/notices",
+      "name": "device-notices",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:any"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-notices.request.json",
+      "response": "api/device-notices.response.json",
+      "read_resource": "device.notices",
+      "streaming": false,
+      "owner": "ADR-1316"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/notices/{id}",
+      "name": "device-notice-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:any"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-notice-post.request.json",
+      "response": "api/device-notice-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1316"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/platform-join",
       "name": "device-platform-join-post",
@@ -5406,25 +5442,6 @@
       "request_kind": "body",
       "request": "api/device-monitor-interval-put.request.json",
       "response": "api/device-monitor-interval-put.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-940"
-    },
-    {
-      "method": "PUT",
-      "path": "/v1/device/monitor/notices/{notice}",
-      "name": "device-monitor-notice-put",
-      "section": "6.1",
-      "auth": "device",
-      "rights": [
-        "device:any"
-      ],
-      "path_params": {
-        "notice": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/device-monitor-notice-put.request.json",
-      "response": "api/device-monitor-notice-put.response.json",
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-940"

@@ -12,6 +12,7 @@
     "metrics": "execution:support",
     "model_fallback": "execution:session",
     "model_relay": "credential",
+    "notices": "execution:support",
     "operations": "execution:session",
     "operator_subscriptions": "credential",
     "prompts": "execution:session",
@@ -85,6 +86,7 @@
     "fix_order_now": "execution:support",
     "hello": "execution:support",
     "log": "execution:support",
+    "notice_now": "execution:support",
     "ping": "execution:session",
     "prompt": "execution:session",
     "reconcile": "execution:support",
@@ -186,6 +188,9 @@
     },
     "agent_runner.monitor.turns": {
       "/v1/device/tasks/{}/monitor/turns/{}": "execution:session"
+    },
+    "agent_runner.notices.delivery": {
+      "/v1/device/notices": "execution:support"
     },
     "agent_runner.operations.register": {
       "/v1/device/operations": "execution:session"
