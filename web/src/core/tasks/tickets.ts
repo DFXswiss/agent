@@ -161,6 +161,14 @@ export interface HubFields {
   readonly urgency?: Urgency;
   readonly assignee_id?: string | null;
   readonly topic_id?: string | null;
+  /** The fields of work management (ADR-906 sections 1 and 2; the task page of WM-08), sent only while the hub has it
+   *  on: an own status and a resolution, the type and the own type, the parent and an epic's colour. */
+  readonly status_id?: string | null;
+  readonly resolution_id?: string | null;
+  readonly issue_type?: string;
+  readonly type_id?: string | null;
+  readonly parent_id?: string | null;
+  readonly color?: string | null;
 }
 
 /** A captured task ready to send; keep it to retry with the same IDs. */
