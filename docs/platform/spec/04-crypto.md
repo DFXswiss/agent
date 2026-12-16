@@ -1320,7 +1320,7 @@ until P6.
   `contracts/vectors/central-secret.json` (the section `agent_hub.central.vectors`, copied to the runner as
   `agent_runner.crypto.centralsecrets.vectors`): one item with fixed keys, its opened body, and the refused cases.
 
-### 4.15f Operation result sealed to the boot key **(ADR-538 §4b, step P4: the formats built, carried by the hub's relay; runner and guest not yet; rule E-62)**
+### 4.15f Operation result sealed to the boot key **(ADR-538 §4b, step P4: the formats built, carried by the hub's relay; the guest's part built; the runner not yet; rule E-62)**
 
 The whole result of an operation a central executor ran for a handed-over session, sealed to the guest's boot key (§4.15b) and carried by the hub's transfer relay and the session's runner, neither of which can open it (03-api.md §4.16a).
 The same section defines the pre-check answer and the git metadata answer for the session's runner, the executor's signatures over every value it gives that runner, and the chunked form of a large archive, result or git metadata in both directions.
@@ -1391,7 +1391,7 @@ The guest's part is built with the guest change `ADR-538-P4-transfer` (`agent_gu
   The large git metadata answer names its descriptor inside its seal, and a descriptor that does not belong to its key item is refused with `decrypt_failed`.
   The parts of the vectors hold a few bytes each; the format bounds a part at 1 MiB and does not require it to be full.
 
-### 4.15g Item sealed by the guest to the central executor **(ADR-538 §4b, step P4: the format built, carried by the hub's relay; runner and guest not yet; rule E-62)**
+### 4.15g Item sealed by the guest to the central executor **(ADR-538 §4b, step P4: the format built, carried by the hub's relay; the guest's part built; the runner not yet; rule E-62)**
 
 Content a handed-over operation needs and the stored form leaves out, sealed to the one central executor the hub named for the operation (03-api.md §4.16a, `central-checks/route`): before P5 to its device `kem`; from P5 to the central platform key.
 The format is built in `agent_runner.central.handover` (`seal_item`, `check_item`, `open_item`, `envelope`, `open_envelope`).

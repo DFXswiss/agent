@@ -6,6 +6,7 @@
   "type": "object",
   "properties": {
     "sealed": {
+      "type": "string",
       "$ref": "../common.json#/$defs/b64u",
       "maxLength": 262144
     }

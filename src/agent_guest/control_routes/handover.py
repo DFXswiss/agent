@@ -126,6 +126,8 @@ def seal_params(context: ControlContext, request: Request) -> Response:
         item = handover.seal_item(found.executor, operation_id, session_id, body)
     except handover.TooLarge:
         raise HttpError("size_exceeded") from None
+    except ValueError:  # a value body JSON cannot encode: a number out of range, a lone surrogate
+        raise HttpError("request_invalid", detail=["/params"]) from None
     return json_response({"item": item})
 
 

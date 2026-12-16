@@ -124,9 +124,14 @@ def test_encodings_and_the_parser_refuse_every_other_form() -> None:
     assert handover.canonical({"b": 1, "a": "x"}) == b'{"a":"x","b":1}'
     assert handover.body_json({"a": "ä"}) == '{"a":"ä"}'.encode()
     assert handover.parse(b'{"a":[1]}', "/p") == {"a": [1]}
-    for bad_json in (b"{", b"NaN", b'{"a":Infinity}', b"\xff", b"[" * 100_000 + b"]" * 100_000):
+    for bad_json in (b"{", b"NaN", b'{"a":Infinity}', b"\xff", b"[" * 100_000 + b"]" * 100_000, *UNENCODABLE):
         with pytest.raises(handover.Invalid):
             handover.parse(bad_json, "/p")
+
+
+UNENCODABLE = (b'{"a":1,"a":2}', b'{"a":1e400}', b'{"a":"\\ud800"}')
+"""Plaintexts the runner's parser refuses or body JSON cannot encode again: a repeated key, a number out of range and
+a lone surrogate."""
 
 
 def test_an_item_is_bounded_by_its_encoded_content() -> None:
@@ -455,6 +460,26 @@ def test_a_result_opens_or_is_stale(ws: Session, context: ControlContext, contro
     assert reply.json() == {"state": "stale", "boot_key": context.boot_key.public_text}
     reply = control_client.request("POST", BASE + "/result", {"sealed": seal_for(context, "web.request", {})})
     assert (reply.status, reply.json()["detail"]["pointers"]) == (400, ["/sealed"])
+    # a repeated key, a number out of range, a lone surrogate: refused as the runner's parser refuses them, never 503
+    fields = runner.result_fields(executor=EXECUTOR, operation_id=OP, session_id=SID, recipient=runner.BOOT)
+    for plaintext in UNENCODABLE_RESULTS:
+        sealed = hpke.seal(context.boot_key.public, runner.result_info(fields), plaintext)
+        reply = control_client.request("POST", BASE + "/result", {"sealed": handover.b64u(sealed)})
+        assert (reply.status, reply.json()["detail"]["pointers"]) == (400, ["/sealed"])
+
+
+UNENCODABLE_RESULTS = (
+    b'{"result":1,"result":2,"type":"github.comment"}',
+    b'{"result":1e400,"type":"github.comment"}',
+    b'{"result":"\\ud800","type":"github.comment"}',
+)
+
+
+def test_params_that_body_json_cannot_encode_are_refused(ws: Session, control_client: ControlClient) -> None:
+    put_executor(control_client, executor_identity(), "web.request")
+    for raw_body in (b'{"params":{"a":1e400}}', b'{"params":{"a":"\\ud800"}}'):
+        reply = control_client.request("POST", BASE + "/params", raw=raw_body)
+        assert (reply.status, reply.json()["detail"]["pointers"]) == (400, ["/params"])
 
 
 def test_an_archive_is_imported_into_the_workspace(
@@ -516,6 +541,7 @@ def test_a_large_result_comes_in_parts(ws: Session, context: ControlContext, con
     for plaintext, expected in (
         (body_json({"result": {"body": "x" * 9000}, "type": "web.request"}), 200),
         (body_json({"result": {}, "type": "github.comment"}), 400),
+        *((plaintext.replace(b"github.comment", b"web.request"), 400) for plaintext in UNENCODABLE_RESULTS),
         (b"[1]", 400),
     ):
         pieces = runner.split(plaintext, 4096)

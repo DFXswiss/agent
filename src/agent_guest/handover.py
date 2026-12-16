@@ -36,7 +36,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import IO, Any, Protocol
 
-from agent_guest import bootkey
+from agent_guest import bootkey, routing
 
 
 class Readable(Protocol):
@@ -121,17 +121,16 @@ def encoded_bytes(raw: bytes) -> int:
 
 
 def parse(raw: bytes, pointer: str) -> Any:
-    """JSON of an opened plaintext; anything that does not parse - also a nesting too deep for the parser
-    (``RecursionError``, issue #1367 of the hub's and runner's parser) - is ``Invalid``."""
-
-    def refuse(_name: str) -> object:
-        raise ValueError
-
+    """JSON of an opened plaintext, as strict as the runner's ``parse_json`` (04-crypto.md section 1): the guest's
+    strict parser (``routing.parse_json``: UTF-8, no repeated key, no ``NaN``/``Infinity``, a nesting too deep refused
+    as well, issue #1367), and only a value body JSON can encode again - a number out of range (``1e400``) or a lone
+    surrogate is refused here, never handed on to an answer that cannot carry it. Anything else is ``Invalid``."""
     try:
-        return json.loads(raw.decode("utf-8"), parse_constant=refuse)
-    except (ValueError, RecursionError):
-        pass
-    raise Invalid(pointer)
+        value = routing.parse_json(raw)
+        body_json(value)
+    except ValueError:  # UnicodeDecodeError and UnicodeEncodeError included
+        raise Invalid(pointer) from None
+    return value
 
 
 @dataclass(frozen=True)
