@@ -54,9 +54,11 @@
 # marker, or held it before the edit (`changes.body.from`, so editing the marker out of a record judges again); (c) a
 # run of one of the six workflows on staging of this repository is requested, in progress or completed, also a run that
 # names no pull request (a manual run), so a suite shows `running` while it runs; (d) a person dispatches it on main
-# (Actions -> release gate -> Run workflow, branch main); (e) the schedule, every 15 minutes on the default branch,
-# because GitHub does not promise a `workflow_run` event for a run that the workflow token dispatched, so a suite the
-# gate started is judged at the latest 15 minutes after it ended. Every other event gives a skipped job. Every judging
+# (Actions -> release gate -> Run workflow, branch main); (e) the schedule, four times an hour off the full hour on the
+# default branch, because GitHub does not promise a `workflow_run` event for a run that the workflow token dispatched,
+# so a suite the gate started is normally judged within about 15 minutes after it ended; GitHub may delay or drop a
+# scheduled run (the status then stays pending), and a dispatch of the gate on main judges at once. Every other event
+# gives a skipped job. Every judging
 # run starts the missing heavy suites of the staging head, looks up the open release pull requests staging -> main of
 # this repository through the API, judges each, posts the statuses that changed and ends green; with none it posts
 # nothing. (b), (c) and (e) run the workflow file of the default branch, (a) the one of the pull request's merge commit
@@ -124,7 +126,7 @@ on:
     types: [requested, in_progress, completed]
   workflow_dispatch:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "7,22,37,52 * * * *"
 
 permissions:
   actions: write

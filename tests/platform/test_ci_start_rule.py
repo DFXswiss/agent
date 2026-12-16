@@ -92,7 +92,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
-    RELEASE_GATE_FILE: "4f6233bfc7288a6901f44ae2addcf37043d00b058eada2d4b4b446062c679193",
+    RELEASE_GATE_FILE: "0a98d6791d61329aaa504679953cf47e9407905f58bb66e9f44b63f090fddde7",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -112,7 +112,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "1fd67507bca8abb19f8cc901b183dc3cef220ec04f34a0686ccded197f24e6fc",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "fe08c2222be2b8c569b1bd34d7d51e65d4197e2f949d7945a3f75f03b8e44350",
+    f"{WF}{RELEASE_GATE_FILE}": "6c00ec49571d6ce4e03324ecdcc7b0b4db44387039f06905116144eeb7bff18e",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -399,8 +399,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": RELEASE_GATE_FOLLOW_TYPES},
         "workflow_dispatch": {},
         # GitHub promises no `workflow_run` for a run the workflow token dispatched: the schedule judges a suite the
-        # gate started at the latest 15 minutes after it ended (ADR-1065 section 8)
-        "schedule": {"cron": ["*/15 * * * *"]},
+        # gate started normally within about 15 minutes, off the full hour (ADR-1065 section 8)
+        "schedule": {"cron": ["7,22,37,52 * * * *"]},
     },
     "platform-runner.yml": MANUAL_ONLY,
     "platform-static.yml": LIGHT_TRIGGER_SET,

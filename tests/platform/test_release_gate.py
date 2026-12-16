@@ -1382,8 +1382,8 @@ def test_the_gate_runs_on_every_event_that_can_change_an_item() -> None:
     assert on["workflow_run"] == {"workflows": names, "types": ["requested", "in_progress", "completed"]}
     assert on["workflow_dispatch"] is None
     # Review 1 finding 3: GitHub promises no `workflow_run` for a run the workflow token dispatched, so the schedule
-    # judges a started suite at the latest 15 minutes after it ended
-    assert on["schedule"] == [{"cron": "*/15 * * * *"}]
+    # normally judges a started suite within about 15 minutes; off the full hour, when GitHub delays schedules most
+    assert on["schedule"] == [{"cron": "7,22,37,52 * * * *"}]
     condition = normal(data["jobs"]["gate"]["if"])
     assert condition.startswith("github.event_name == 'schedule' || ")
     assert "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')" in condition

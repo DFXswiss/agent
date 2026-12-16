@@ -164,8 +164,11 @@ So, overriding ADR-863 and ADR-902 for the newest staging head and the sentences
 - The gate starts the heavy suites: every judging run dispatches, on GitHub Actions with the workflow token, each heavy
   suite that has no counted run at the newest staging head, once per head; a newer head gets its own runs, and the
   older head's run is cancelled by the newer run of the same suite.
-- GitHub promises no `workflow_run` event for a run the workflow token dispatched, so the gate also runs every 15
-  minutes on a schedule and judges a suite it started at the latest 15 minutes after the suite ended.
+- GitHub promises no `workflow_run` event for a run the workflow token dispatched, so the gate also runs four times an
+  hour on a schedule, off the full hour, and normally judges a suite it started within about 15 minutes after the suite
+  ended.
+- GitHub may delay or drop a scheduled run; the status then stays `pending`, and a dispatch of the gate on `main`
+  judges at once.
 - A run of the gate that breaks anywhere sets the overall status of every open release pull request it can read to
   `pending` before it ends red, so a run it superseded never leaves an older `success` standing.
 - The required run of the release pull request judges and posts like every other run and ends green; only a run that
