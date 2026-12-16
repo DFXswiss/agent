@@ -44,7 +44,11 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Measured: 2026-12-16, by #1341 at its final code (head 517dbfd); KONZEPT part D, row "Die Routen des Routings der Prompts nach Pull Request #1190".
 - Repair: none yet; #1341 (merged 2026-12-16) repaired the warm cell (296 ms before).
 - Changed by #1384 (open on 2026-12-16): the section `central` of `central.api` 3 adds the lists `checks` and `redeliveries` for a central executor and `transfers` for a device that announced `central.handover` (`agent_hub.central.device_state`), three statements on partial indexes of `hub.central_transfer` and one of `hub.central_channel`, each at most 500 rows.
-- Its figures are not measured yet: they come from the timing test `tests/platform/hub/operations/test_central_transfers_timing.py` of #1384 on the build host, at one million operations, and are entered here when it has run.
+- #1384 also bounds the field `routed` of every platform device (`device_state.ROUTED`, two new partial indexes of migration `20261216141431_operation_routed_window_indexes`): it read every routed operation of the device, 165 ms at one million.
+- Its figures with #1384 (head after d31e016), from the timing test `tests/platform/hub/operations/test_central_transfers_timing.py` at one million operations of one device: 200 requests of the executor and the device, median 30.1 ms, p99 50.6 ms, slowest 55.0 ms, 0 over 100 ms.
+- The statements behind them (`EXPLAIN ANALYZE`): `checks` 4.1 ms, `redeliveries` 0.01 ms, `transfers` 1.4 ms in its window and 2.4 ms (generic plan 1.9 ms) with all two million values in it, `routed` 2.0 ms (generic plan 1.5 ms), `channel.NEWEST` 0.02 ms.
+- Measured: 2026-12-16 by #1384 on a work VM with 4 cores and a stock PostgreSQL 16, through the hub's application in a test process (ADR-1191 section 2, per request); the figures of the build host follow when it runs the test.
+- In four further runs on that VM, single requests of the test's routes (also of routes #1384 does not change) took 102 to 777 ms, each in its `COMMIT`, while every median stayed below 36 ms and every p99 below 58 ms: the build host's run decides.
 
 ### V2
 
@@ -55,7 +59,7 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Measured: 2026-12-16 by #1341 (head 517dbfd); the `move_after_turn` cell 2026-12-15 by #1190 (head 422a84d, merged 2026-12-15); KONZEPT part D, same row as V1.
 - Repair: none yet.
 - Changed by #1384 (open on 2026-12-16): the new item `central_channel {url, at}` of a central executor, appended to `hub.central_channel` after the role check `agent_hub.central.store.is_executor`; no other item changes.
-- Its figures are not measured yet: they come from the timing test of #1384 named in V1, on the build host, and are entered here when it has run.
+- Its figures with #1384, from the timing test named in V1 (200 pushes of the item `central_channel`, 10,000 addresses seeded): median 11.1 ms, p99 19.3 ms, slowest 96.7 ms, 0 over 100 ms; measured as in V1.
 
 ### V3
 
@@ -172,6 +176,12 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
 - Measured by #1300 (merged 2026-12-15).
+
+### M8
+
+- Call: `POST /v1/device/central-checks/route` (#1384: the answer names `channel` by `channel.NEWEST`), at one million operations routed to the executor, 300 certified platform devices, three executors and 10,000 channel addresses.
+- 200 requests (a new route and the same again): median 9.8 ms, p99 16.0 ms, slowest 18.6 ms; `channel.NEWEST` 0.02 ms, the statement of the candidates 0.16 ms.
+- Measured: 2026-12-16 by #1384 with the timing test named in [V1](#v1), on a work VM with 4 cores; the figures of the build host follow when it runs the test.
 
 ## Partly measured
 
@@ -291,7 +301,7 @@ A search of the routes the app is built from found no other route with a body li
 Every route of the hub, one row per route and method (`HEAD` of a `GET` left out), as `python scripts/hub_routes.py` prints them, with the state described in [How it is kept](#how-it-is-kept).
 Auth is the route's auth class, kind the kind the hub's request timing gives its requests.
 `POST /v1/device/central-checks/route` is changed by #1384 (open on 2026-12-16): its answer names `channel`, the executor's newest archive channel address, read by the statement `channel.NEWEST` on the index (`executor_id`, `id` DESC) of `hub.central_channel`.
-Its row stays `not measured` until the timing test of #1384 named in [V1](#v1) has run on the build host; then it gets an entry here with its figures.
+Its figures with that change are [M8](#m8).
 
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
@@ -428,7 +438,7 @@ Its row stays `not measured` until the timing test of #1384 named in [V1](#v1) h
 | GET | `/v1/device/attachments/{object}/chunks/{index}` | device | plain | open, section 5 |
 | POST | `/v1/device/auto-merge-attempts` | device | plain | not measured |
 | POST | `/v1/device/central-checks` | device | plain | not measured |
-| POST | `/v1/device/central-checks/route` | device | plain | not measured |
+| POST | `/v1/device/central-checks/route` | device | plain | holds [M8](#m8) |
 | GET | `/v1/device/central-secrets` | device | plain | not measured |
 | POST | `/v1/device/central-transfers/answer` | device | plain | not measured |
 | POST | `/v1/device/central-transfers/peek` | device | plain | not measured |

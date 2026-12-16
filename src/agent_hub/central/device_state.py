@@ -103,20 +103,48 @@ REDELIVERIES = (
 )
 """The open requests for re-delivery of an executor (module docstring; index `central_transfer_redeliver`)."""
 TRANSFERS = (
-    "SELECT t.operation_id, t.kind, t.executor_id, c.url, t.at FROM hub.central_transfer t"
-    " LEFT JOIN LATERAL (SELECT h.url FROM hub.central_channel h WHERE h.executor_id = t.executor_id"
-    " ORDER BY h.id DESC LIMIT 1) c ON true"
-    " WHERE t.device_id = %s AND t.step = 'came' AND t.kind <> 'params' AND t.at > %s"
-    " AND NOT EXISTS (SELECT 1 FROM hub.central_transfer a WHERE a.operation_id = t.operation_id AND a.id > t.id"
-    " AND ((a.step IN ('came', 'taken') AND a.kind = t.kind)"
+    "SELECT o.operation_id, o.kind, o.executor_id, c.url, o.at FROM ("
+    "SELECT t.id, t.operation_id, t.kind, t.executor_id, t.at FROM hub.central_transfer t"
+    " LEFT JOIN LATERAL (SELECT a.id FROM hub.central_transfer a WHERE a.operation_id = t.operation_id"
+    " AND a.id > t.id AND ((a.step IN ('came', 'taken') AND a.kind = t.kind)"
     " OR (t.kind = 'check' AND a.step = 'came' AND a.kind = 'params')"
-    " OR (t.kind <> 'check' AND a.step = 'redeliver')))"
+    " OR (t.kind <> 'check' AND a.step = 'redeliver')) ORDER BY a.id LIMIT 1) z ON true"
+    " WHERE t.device_id = %s AND t.step = 'came' AND t.kind <> 'params' AND t.at > %s AND z.id IS NULL"
     " AND (t.kind <> 'check' OR EXISTS (SELECT 1 FROM hub.session s WHERE s.id = t.session_id"
     " AND s.device_id = t.device_id))"
-    " ORDER BY t.at, t.id LIMIT %s"
+    " ORDER BY t.at, t.id LIMIT %s) o"
+    " LEFT JOIN LATERAL (SELECT h.url FROM hub.central_channel h WHERE h.executor_id = o.executor_id"
+    " ORDER BY h.id DESC LIMIT 1) c ON true"
+    " ORDER BY o.at, o.id"
 )
-"""The values that came for a session's device and it has not taken (module docstring; index
-`central_transfer_device`)."""
+"""The values that came for a session's device and it has not taken (module docstring). Bounded on its own, however
+many values are open (E-87, ADR-1191): the rows are walked in order on the index `central_transfer_device` and the walk
+stops at the page; whether a later record closes a row is one probe of the index `central_transfer_operation`
+(`operation_id`, `id`) per row, a lateral subquery with `LIMIT 1` that the planner can neither pull up nor turn into a
+hash anti join over the whole table (it does so with a `NOT EXISTS`, whose limit it drops); and the channel address is
+joined only to the rows of the page."""
+
+
+ROUTED = (
+    "SELECT r.id, r.executor_id, r.state, r.error_code, r.result_event_id FROM ("
+    "(SELECT id, executor_id, state, error_code, result_event_id, decided_at, true AS open FROM hub.operation"
+    " WHERE device_id = %s AND executor_id IS NOT NULL AND state IN ('accepted', 'executing')"
+    " ORDER BY decided_at, id LIMIT %s)"
+    " UNION ALL"
+    " (SELECT id, executor_id, state, error_code, result_event_id, decided_at, false AS open FROM hub.operation"
+    " WHERE device_id = %s AND executor_id IS NOT NULL AND finished_at > %s AND finished_at < %s"
+    " AND state NOT IN ('accepted', 'executing'))) r"
+    " ORDER BY r.open DESC, r.decided_at, r.id LIMIT %s"
+)
+"""A device's operations routed to a central executor that are open or finished within `ROUTED_WINDOW` (module
+docstring), at most `PAGE`: the open ones first, each group oldest first. Each half is a range of its own index
+(migration `20261216141431_operation_routed_window_indexes`): the open ones of `operation_routed_open` in the order
+of the list, cut at the page; the finished ones of `operation_routed_finished` within the window, which bounds them.
+Both on purpose for the generic plan a prepared statement keeps after its first runs: the finished half has no order
+and no limit of its own (with them, it walks `operation_routed` by decision time through every routed operation of the
+device), and its window is a range with an upper bound one window after the hub's time, which excludes nothing the hub
+wrote (with a lower bound alone, a generic plan takes a third of the table for it and reads it whole). The states are
+those of `OPEN`."""
 
 
 def _text(value: object) -> str | None:
@@ -206,12 +234,9 @@ def _transfers(request: StateRequest) -> list[dict[str, Any]]:
 
 
 def _routed(request: StateRequest) -> list[dict[str, Any]]:
-    rows = request.connection.execute(
-        "SELECT id, executor_id, state, error_code, result_event_id FROM hub.operation"
-        " WHERE device_id = %s AND executor_id IS NOT NULL AND (state = ANY(%s) OR finished_at > %s)"
-        " ORDER BY (state = ANY(%s)) DESC, decided_at, id LIMIT %s",
-        (request.device_id, OPEN, request.now - ROUTED_WINDOW, OPEN, PAGE),
-    ).fetchall()
+    since, until = request.now - ROUTED_WINDOW, request.now + ROUTED_WINDOW
+    params = (request.device_id, PAGE, request.device_id, since, until, PAGE)
+    rows = request.connection.execute(ROUTED, params).fetchall()
     return [
         {
             "operation_id": str(row[0]),

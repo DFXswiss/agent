@@ -36,6 +36,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg import sql
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.central import channel, device_state, store, transfers
@@ -97,15 +98,18 @@ class HubTime:
 
 
 def seed(ops: Ops, scene: Scene, session: str) -> None:
-    """`OPERATIONS` ended operations of `session` routed to the executor, with their routes and records."""
+    """`OPERATIONS` ended operations of `session` routed to the executor, with their routes and records, one per second
+    back from the hub's own clock (the clock every list reads its window against), so only the newest of them fall
+    inside the relay's 30 minutes (`transfer.KEEP`), as in production."""
     task, wg = ops.scene.sessions[session]
     org = ops.desk.rows("SELECT org_id::text FROM hub.session WHERE id = %s", session)[0][0]
     owner = ops.desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)[0][0]
     ops.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
         " created_at, decided_at, finished_at, executor_id)"
-        f" SELECT {V7}, %s, %s, %s, %s, %s, %s, 'github.commit', 'succeeded', now() - make_interval(secs => n),"
-        " now() - make_interval(secs => n), now() - make_interval(secs => n), %s FROM generate_series(1, %s) n",
+        f" SELECT {V7}, %s, %s, %s, %s, %s, %s, 'github.commit', 'succeeded', c.at - make_interval(secs => n),"
+        " c.at - make_interval(secs => n), c.at - make_interval(secs => n), %s"
+        " FROM generate_series(1, %s) n CROSS JOIN (SELECT %s::timestamptz AS at) c",
         org,
         wg,
         task,
@@ -114,6 +118,7 @@ def seed(ops: Ops, scene: Scene, session: str) -> None:
         owner,
         scene.executor.id,
         OPERATIONS,
+        ops.hub.clock(),
     )
     ops.desk.execute(
         "INSERT INTO hub.central_route (operation_id, session_id, device_id, type, executor_id, executor_seq,"
@@ -186,6 +191,51 @@ def plan(ops: Ops, query: str, *params: object) -> str:
     return text
 
 
+def generic_plan(ops: Ops, query: str, *params: object) -> str:
+    """The plan of `query` as a prepared statement plans it once it keeps a generic plan (`plan_cache_mode`
+    `force_generic_plan`), run with `params`; on one connection of the hub's pool, which it leaves as it found it."""
+    text = query
+    for number in range(1, query.count("%s") + 1):
+        text = text.replace("%s", f"${number}", 1)
+    with ops.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+        connection.execute(f"PREPARE generic_probe AS {text}")
+        try:  # `EXECUTE` takes no bind parameters: the values go in as quoted literals
+            values = sql.SQL(", ").join(sql.Literal(value) for value in params)
+            command = sql.SQL("EXPLAIN (ANALYZE, BUFFERS) EXECUTE generic_probe({})").format(values)
+            rows = connection.execute(command).fetchall()
+        finally:
+            connection.execute("DEALLOCATE generic_probe")
+    found = "\n".join(str(row[0]) for row in rows)
+    print(f"generic plan:\n{found}")
+    return found
+
+
+def execution_ms(text: str) -> float:
+    """The `Execution Time` of an `EXPLAIN ANALYZE` plan, in milliseconds."""
+    [line] = [line for line in text.splitlines() if line.startswith("Execution Time:")]
+    return float(line.split()[2])
+
+
+def assert_bounded_lists(ops: Ops, device: UUID) -> None:
+    """The lists of the session's device are bounded on their own, in the plan of a single run and in the generic plan
+    a prepared statement takes after its first runs: `transfers` also when every seeded value lies inside the window (a
+    million open pre-check answers and a million results the device took - the walk stops at the page), and `routed`
+    of a device whose million routed operations ended, each half on its own index."""
+    every = (device, ops.hub.clock() - 1000 * KEEP, device_state.PAGE)
+    for text in (plan(ops, device_state.TRANSFERS, *every), generic_plan(ops, device_state.TRANSFERS, *every)):
+        assert "Seq Scan on central_transfer" not in text, text
+        assert "Anti Join" not in text, text
+        assert execution_ms(text) < BOUND_S * 1000, text
+    now = ops.hub.clock()
+    since, until = now - device_state.ROUTED_WINDOW, now + device_state.ROUTED_WINDOW
+    routed = (device, device_state.PAGE, device, since, until, device_state.PAGE)
+    for text in (plan(ops, device_state.ROUTED, *routed), generic_plan(ops, device_state.ROUTED, *routed)):
+        assert "operation_routed_open" in text, text
+        assert "operation_routed_finished" in text, text
+        assert execution_ms(text) < BOUND_S * 1000, text
+
+
 @pytest.mark.timing
 def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     scene = Scene(ops)  # real platform devices, a real central certificate: nothing of the routing is replaced
@@ -209,6 +259,7 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
     ):
         assert "Seq Scan on central_transfer" not in text, text
         assert "Seq Scan on central_channel" not in text, text
+    assert_bounded_lists(ops, UUID(scene.device.id))
     scene.executor = executors[0]  # the one the routing names
     assert ops.desk.rows("SELECT count(*) >= %s FROM hub.membership_entry", MEMBERSHIP_ENTRIES) == [(True,)]
     assert ops.desk.rows("SELECT count(*) >= %s FROM hub.device WHERE kind = 'platform'", DEVICES) == [(True,)]
