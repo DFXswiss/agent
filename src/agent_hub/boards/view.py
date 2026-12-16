@@ -164,6 +164,18 @@ def _cards(board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: As
     return sql, params
 
 
+WORK_MEM = "32MB"
+"""The memory of the board's statements in their transaction (`roomy`): the cards of a topic of 40,000 tasks with their
+column, lane and category fit, so neither the view's one read nor the groupings and sorts spill to disk (measured: the
+default of 4 MB wrote the view's 40,000 rows to temporary files twice, as `agent_hub.monitoring.capacity` found for its
+grouping)."""
+
+
+def roomy(connection: Connection) -> None:
+    """`WORK_MEM` for the rest of the request's transaction."""
+    connection.execute("SELECT pg_catalog.set_config('work_mem', %s, true)", (WORK_MEM,))
+
+
 ViewFigures = tuple[dict[str, int], list[tuple[str, str]], dict[str, int], list[dict[str, Any]], int, dict[str, int]]
 """`(counts per column, first cards as (column, task) by column and rank, counts per category, the first lanes, the
 number of lanes, WIP counts per column)` of a view."""
@@ -187,20 +199,20 @@ def _view_figures(
     elif asked.lane is not None:
         shown.append(f"{lane} = %s")
         shown_params.append(asked.lane)
+    roomy(connection)
     found = connection.execute(
         f"WITH c AS MATERIALIZED (SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category,"
         f" ({' AND '.join(shown)}) AS shown FROM hub.task t{STATUS_MAP}"
         f" JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key) ON k.key = {STATUS_KEY}"
         f"{LANE_JOIN.get(board['swimlane'], '')} WHERE t.topic_id = %s),"
-        " v AS (SELECT * FROM c WHERE shown),"
-        " g AS (SELECT lane, count(*) AS n FROM v GROUP BY lane)"
+        " g AS (SELECT lane, count(*) AS n FROM c WHERE shown GROUP BY lane)"
         " SELECT (SELECT COALESCE(jsonb_object_agg(column_id, n), '{}')"
-        " FROM (SELECT column_id, count(*) AS n FROM v GROUP BY column_id) x),"
+        " FROM (SELECT column_id, count(*) AS n FROM c WHERE shown GROUP BY column_id) x),"
         " (SELECT COALESCE(jsonb_agg(jsonb_build_array(f.column_id, f.id) ORDER BY f.column_id, f.rank), '[]')"
-        " FROM unnest(%s::text[]) AS live(column_id) CROSS JOIN LATERAL (SELECT v.column_id, v.id, v.rank FROM v"
-        " WHERE v.column_id = live.column_id ORDER BY v.rank LIMIT %s) f),"
+        " FROM unnest(%s::text[]) AS live(column_id) CROSS JOIN LATERAL (SELECT c.column_id, c.id, c.rank FROM c"
+        " WHERE c.shown AND c.column_id = live.column_id ORDER BY c.rank LIMIT %s) f),"
         " (SELECT COALESCE(jsonb_object_agg(category, n), '{}')"
-        " FROM (SELECT category, count(*) AS n FROM v GROUP BY category) x),"
+        " FROM (SELECT category, count(*) AS n FROM c WHERE shown GROUP BY category) x),"
         " (SELECT COALESCE(jsonb_agg(jsonb_build_array(lane, n) ORDER BY (lane IS NULL), n DESC, lane), '[]')"
         " FROM (SELECT lane, n FROM g ORDER BY (lane IS NULL), n DESC, lane LIMIT %s) x),"
         " (SELECT count(*) FROM g),"
@@ -324,13 +336,18 @@ def _lanes(
     if board["swimlane"] == store.NO_LANE:
         return [], 0
     grouped = f"SELECT lane, count(*) AS n FROM ({cards}) c GROUP BY lane"
-    total = cast(tuple[int], connection.execute(f"SELECT count(*) FROM ({grouped}) g", params).fetchone())[0]
+    # the page and the number of all lanes from one grouping (the window counts before the page's place and limit)
     page = "" if after is None else " WHERE ((lane IS NULL)::int, -n, COALESCE(lane, '')) > (%s, %s, %s)"
     found = connection.execute(
-        f"SELECT lane, n FROM ({grouped}) g{page} ORDER BY (lane IS NULL), n DESC, lane LIMIT %s",
+        f"SELECT lane, n, total FROM (SELECT lane, n, count(*) OVER () AS total FROM ({grouped}) g) w{page}"
+        " ORDER BY (lane IS NULL), n DESC, lane LIMIT %s",
         (*params, *(after or ()), limit),
     ).fetchall()
-    return [{"key": NO_VALUE if lane is None else lane, "count": count} for lane, count in found], total
+    if found:
+        total = int(found[0][2])
+    else:  # a page after the last lane names none, so the number comes on its own
+        total = cast(tuple[int], connection.execute(f"SELECT count(*) FROM ({grouped}) g", params).fetchone())[0]
+    return [{"key": NO_VALUE if lane is None else lane, "count": count} for lane, count, _total in found], total
 
 
 def encode_cursor(data: dict[str, Any]) -> str:
@@ -406,6 +423,7 @@ def column_cards(
     after = None if cursor is None else _card_cursor(connection, org, readable, cursor)
     cards, params = _cards(board, org, readable, asked)
     with task_query.bounded(connection, True):
+        roomy(connection)
         total = cast(
             tuple[int],
             connection.execute(f"SELECT count(*) FROM ({cards}) c WHERE column_id = %s", (*params, column)).fetchone(),
@@ -436,6 +454,7 @@ def lanes(
     after = None if cursor is None else _lane_cursor(cursor)
     cards, params = _cards(board, org, readable, asked)
     with task_query.bounded(connection, True):
+        roomy(connection)
         found, total = _lanes(connection, board, cards, params, after=after, limit=limit + 1)
     shown = found[:limit]
     more = len(found) > limit

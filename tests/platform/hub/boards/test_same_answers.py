@@ -80,9 +80,31 @@ def _before_view_figures(
         (*params, view.CARDS),
     ).fetchall()
     categories = dict(connection.execute(f"SELECT category, count(*) FROM ({cards}) c GROUP BY category", params))
-    lanes, total = view._lanes(connection, board, cards, params, after=None, limit=view.LANES)
+    lanes, total = _before_lanes(connection, board, cards, params, after=None, limit=view.LANES)
     wip = _before_wip(connection, board, org)
     return counts, [(str(column), str(task)) for column, task in first], categories, lanes, total, wip
+
+
+def _before_lanes(
+    connection: Any,
+    board: dict[str, Any],
+    cards: str,
+    params: list[Any],
+    *,
+    after: tuple[int, int, str] | None,
+    limit: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """A page of the lanes as develop 1ae552d read it: the number of all lanes and the page in two statements."""
+    if board["swimlane"] == "none":
+        return [], 0
+    grouped = f"SELECT lane, count(*) AS n FROM ({cards}) c GROUP BY lane"
+    total = connection.execute(f"SELECT count(*) FROM ({grouped}) g", params).fetchone()[0]
+    page = "" if after is None else " WHERE ((lane IS NULL)::int, -n, COALESCE(lane, '')) > (%s, %s, %s)"
+    found = connection.execute(
+        f"SELECT lane, n FROM ({grouped}) g{page} ORDER BY (lane IS NULL), n DESC, lane LIMIT %s",
+        (*params, *(after or ()), limit),
+    ).fetchall()
+    return [{"key": view.NO_VALUE if lane is None else lane, "count": count} for lane, count in found], total
 
 
 def _before_wip(connection: Any, board: dict[str, Any], org: UUID) -> dict[str, int]:
@@ -127,7 +149,15 @@ def _everything(desk: Desk, actor: Actor, boards: Sequence[str], lanes: Sequence
                 found[f"{board}/{lane}/{entry['column_id']}"] = _pages(
                     actor, f"{base}/columns/{entry['column_id']}/cards", limit="2", **asked
                 )
-        found[f"{board}/lanes"] = _pages(actor, f"{base}/lanes", limit="1")
+        lane_pages = _pages(actor, f"{base}/lanes", limit="1")
+        found[f"{board}/lanes"] = lane_pages
+        last = lane_pages[-1]["lanes"]
+        if last:  # a page after the last lane: none, and the number of all lanes
+            key = last[-1]["key"]
+            after = view.encode_cursor(
+                {"e": int(key == view.NO_VALUE), "n": last[-1]["count"], "k": "" if key == view.NO_VALUE else key}
+            )
+            found[f"{board}/lanes/after"] = ok(actor.browser.get(f"{base}/lanes", params={"cursor": after}))
     return found
 
 
@@ -204,6 +234,7 @@ def test_the_board_answers_what_it_answered_before(desk: Desk, monkeypatch: pyte
     with monkeypatch.context() as before:
         before.setattr(view, "_cards", _before_cards)
         before.setattr(view, "_view_figures", _before_view_figures)
+        before.setattr(view, "_lanes", _before_lanes)
         then = taken()
     assert now == then
     # the scene is what it claims: every kind of card is on the boards, and the reader's answers tell no unseen task
