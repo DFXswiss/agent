@@ -109,7 +109,9 @@ class AgentPlatformAlerts(unittest.TestCase):
 
     def test_dashboards(self):
         uids = sorted(yaml.safe_load(path.read_text())["uid"] for path in DASHBOARDS)
-        self.assertEqual(uids, ["agent-platform-devices", "agent-platform-sessions", "agent-platform-vms"])
+        self.assertEqual(
+            uids, ["agent-platform-devices", "agent-platform-hub", "agent-platform-sessions", "agent-platform-vms"]
+        )
 
 
 if __name__ == "__main__":

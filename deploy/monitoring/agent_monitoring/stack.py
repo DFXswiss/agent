@@ -6,7 +6,8 @@
 1. Prometheus has a series with `server=NAME` for every metric name of the runner textfile (`# TYPE` lines).
 2. Grafana: the data source `prometheus` is healthy; the three dashboards are provisioned in the folder `Agent
    platform`; every panel query and every variable query returns data through Grafana (`/api/ds/query`, variables
-   replaced by `.+`, `$__rate_interval` by `1m`).
+   replaced by `.+`, `$__rate_interval` by `1m`). The hub's dashboard (`HUB_DASHBOARD_UIDS`) is not checked here:
+   the test stack reads the runner's textfile only.
 3. Grafana: the nine rules of the alert file are provisioned in the folder `Infrastructure`, each has been evaluated
    without error, and every rule of `--expect-active` is pending or firing.
 

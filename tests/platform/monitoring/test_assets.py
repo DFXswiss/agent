@@ -58,7 +58,7 @@ DASHBOARD_SCHEMA: dict[str, Any] = {
                             "type": {"const": "query"},
                             "query": {
                                 "type": "string",
-                                "pattern": r"^label_values\(agent_runner_[a-z_]+(\{.*\})?, [a-z]+\)$",
+                                "pattern": r"^label_values\(agent_(runner|hub)_[a-z_]+(\{.*\})?, [a-z]+\)$",
                             },
                             "datasource": {"const": {"type": "prometheus", "uid": "prometheus"}},
                         },
@@ -73,7 +73,7 @@ DASHBOARD_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "required": ["id", "title", "type", "gridPos", "datasource", "targets"],
                 "properties": {
-                    "type": {"enum": ["stat", "timeseries"]},
+                    "type": {"enum": ["stat", "timeseries", "table"]},
                     "datasource": {"const": {"type": "prometheus", "uid": "prometheus"}},
                     "gridPos": {
                         "type": "object",
@@ -263,7 +263,7 @@ def asset_queries() -> list[str]:
 # -- dashboards ------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("uid", assets.DASHBOARD_UIDS)
+@pytest.mark.parametrize("uid", [*assets.DASHBOARD_UIDS, *assets.HUB_DASHBOARD_UIDS])
 def test_dashboard_schema_and_layout(uid: str) -> None:
     data = assets.dashboard(uid)
     jsonschema.validate(data, DASHBOARD_SCHEMA)
@@ -316,7 +316,43 @@ def test_dashboard_files_are_canonical_json() -> None:
     for path in sorted(assets.DASHBOARD_DIR.glob("*.json")):
         text = path.read_text(encoding="utf-8")
         assert text == json.dumps(json.loads(text), indent=2, ensure_ascii=False) + "\n", path.name
-    assert sorted(path.stem for path in assets.DASHBOARD_DIR.glob("*.json")) == sorted(assets.DASHBOARD_UIDS)
+    assert sorted(path.stem for path in assets.DASHBOARD_DIR.glob("*.json")) == sorted(
+        (*assets.DASHBOARD_UIDS, *assets.HUB_DASHBOARD_UIDS)
+    )
+
+
+def test_the_hub_dashboard_shows_what_broke_the_bound() -> None:
+    """ADR-1191 section 7: the operator's view of the routes and statements over 100 ms, on the metrics the hub writes;
+    the routes and statements the alarms name apart from the open calls and the other work, which are only shown."""
+    data = assets.dashboard("agent-platform-hub")
+    written = "\n".join(timing.prom_lines(timing.Timings().snapshot()))
+    names = set(re.findall(r"^# TYPE (\S+) ", written, re.MULTILINE))
+    names |= {f"{name}_{suffix}" for name in names for suffix in ("bucket", "sum", "count")}
+    names.add("agent_hub_textfile_timestamp_seconds")  # the variable `server` (agent_hub.storage.textfile)
+    for query in assets.dashboard_queries(data):
+        assert set(HUB_METRIC_RE.findall(query)) <= names, query
+    panels = {panel["title"]: panel for panel in data["panels"]}
+    assert all(panel["type"] == "table" for panel in panels.values())
+
+    def exprs(title: str) -> list[str]:
+        return [target["expr"] for target in panels[title]["targets"]]
+
+    routes = exprs("Routes over 100 ms (alarmed)")
+    open_calls = exprs("Open calls of ADR-1191 section 5 over 100 ms (shown, not alarmed)")
+    assert all("unless on (method, route) agent_hub_request_open_call" in expr for expr in routes)
+    assert all("and on (method, route) agent_hub_request_open_call" in expr for expr in open_calls)
+    assert timing.BUDGET_SECONDS == 0.1
+    for found in (routes, open_calls):
+        assert all("[$__range])) > 0.1 " in expr for expr in found)
+        assert any("histogram_quantile(0.5," in expr for expr in found)
+        assert any("histogram_quantile(0.95," in expr for expr in found)
+    owner = '"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"'
+    requests = exprs("Statements of requests over 100 ms (alarmed)")
+    work = exprs("Statements of jobs and other work over 100 ms (shown, not alarmed)")
+    assert all(f"owner=~{owner}" in expr and "group_left (sql)" in expr for expr in requests)
+    assert all(f"owner!~{owner}" in expr and "group_left (sql)" in expr for expr in work)
+    statement_rule = rules(alert_doc())["agent-hub-statement-over-budget"]["data"][0]["model"]["expr"]
+    assert f"owner=~{owner}" in statement_rule  # the dashboard and the alarm split the owners the same way
 
 
 # -- alert rules -----------------------------------------------------------------------------------------------------
