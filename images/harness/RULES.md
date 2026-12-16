@@ -768,66 +768,16 @@ look for a way around the refusal: report the case to the person.
 
 ## The full test suite runs only after Review 1
 
-The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports no
-defect (`docs/a38.md` of DFXswiss/agent, "Full suite after Review 1").
-Before that, run only targeted tests: the tests
-of the changed files, named by file or test ID.
-A new head needs a new Review 1 comment before its next full run.
-
-- The order: quick checks and targeted tests; Review 1 until it finds no defect, then its comment for the final head
-  (`github.comment` with `"a38_review": true`); only then the full suite and the local CI report of that head.
-  Review 2
-  may run in parallel to the full suite or after it.
-- The full suite is `agent a38 run`, `agent a38 job`, the command of a job of the A38 manifest, a CI script that runs
-  them under any file name, and the CI checks of the pull request.
-  A whole test directory is no targeted test.
-- The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) until a
-  Review 1 comment of the head the task fetched with `github.bundle` was posted through `github.comment`.
-  Its own CI
-  checks of a pull request head, light and heavy, are released by that comment, or by a defect-free first-run Review 1
-  comment of the pull request's author on exactly that head that the A38 guard counts, whichever device posted it.
-  The
-  A38 guard refuses a local CI report whose run started before that comment.
-  Only the release pull request of a
-  repository's release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run
-  without that hold, because each of its commits was reviewed in its own pull request.
-- No CI before Review 1 (DFXswiss/agent ADR-902, for its GitHub workflows and the platform checks of agent.dfx.swiss):
-  on a pull request no run that takes a runner starts before a Review 1 comment names its current head - no light
-  check, no signal or guard job, no platform check; the label `ci` does not lift that, and a new commit voids it until a
-  Review 1 comment names the new head.
-  Then only the light checks (format, lint, types, build, unit tests without
-  services) start automatically, a draft only with the label `ci`.
-  On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
-  If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
-  The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
-  The CI controller polls, so
-  for the checks of `.agent/ci.json` either order works.
-  Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
-  The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
-  So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
-  Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
-  `/agent-ci run <head sha> [<check> ...]` as a pull request comment).
-  A newer commit cancels the CI of the older one.
-  Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
-  branch) keep their light checks without a Review 1 comment.
-  A pull request becomes ready on its light checks alone;
-  that a heavy suite did not run is no failure and no defect of the change, and checks that wait for Review 1 are no
-  defect either.
-  Never merge or ask for the merge of a pull request whose light checks did not pass on its head.
-  Never
-  set a label to start a heavy suite, and never start one yourself: start it by hand, or post the platform command,
-  only when a person asks you to.
-- A pull request that changes only markdown files runs no suite at all.
-- A later head that only merged the base or only changed Markdown since the last reviewed head gets one reduced review,
-  not two full runs (`docs/a38.md` of DFXswiss/agent, "Reduced review of a later head").
-  In a clone of the head from `github.bundle` (with the base and the last reviewed head), run `agent a38 review-scope
-  --repo <clone> --reviewed <head of the last Review 2> --head <head> --base-sha <base> --pr <n> --prompt <file>`.
-  When it prints the class `merge` or `markdown`, start one review subagent with the text of that file as its prompt
-  and post its defect-free result as the Review 1 comment of the head; the earlier Review 2 stays valid, and the guard
-  decides that from the commits.
-  For the class `full`, run Review 1 and Review 2 in full as before.
-  With the working mode `auto_merge`, also run Review 2 in full on a `merge` head: auto-merge still asks for a
-  Review 2 that names the head itself.
+The platform runs the pull-request process of every task (working mode `coordinator`, ADR-1417): it orders Review 1,
+Review 2, the full suite, the CI and the closing comment and gives you each of them as a job (section "Working mode:
+coordinator").
+Until a job names more, run only targeted tests: the tests of the changed files, named by file or test ID.
+The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) until a
+Review 1 comment of the head was posted, and it refuses the label `ci` from you before a defect-free Review 1 comment
+names the current head (`label_forbidden`).
+Never merge or ask for the merge of a pull request whose light checks did not pass on its head.
+Never set a label to start a heavy suite, and never start one yourself: start it by hand, or post the platform command,
+only when a person asks you to.
 
 ## A task that changes a repository
 
@@ -1133,8 +1083,8 @@ finds something new.
 
 ## Working mode: coordinator
 
-A person chose that the platform runs the pull-request process of this task (ADR-1417): the hub decides every step -
-the reviews, the CI, the conflicts, the closing comment and Ready - and you write the code.
+The platform runs the pull-request process of every task (ADR-1417): the hub decides every step - the reviews, the
+CI, the conflicts, the closing comment and Ready - and you write the code.
 
 1. Open the draft pull request as section "A task that changes a repository" says and do the work of the instruction.
    Then end your turn; never start the reviews, wait for checks or decide what comes next yourself.
@@ -1143,8 +1093,8 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    fix red checks, resolve a conflict, post the closing comment, or ask the person.
    Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
 3. Never merge, close or replace the pull request, and never open a second one for the same change.
-4. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above
-   apply again.
+4. You may switch the mode off (`task.mode` with `on: false`) only when the person asks for it; then you order the
+   reviews and the CI yourself as the repository's rules say.
 
 ## Process analysis
 

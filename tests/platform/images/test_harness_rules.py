@@ -373,43 +373,15 @@ MANDATORY = [
     # ADR-692: the repository re-runs a run held for Review 1 itself, a limited number of times
     "Never re-run a run held for Review 1: the repository re-runs it itself once the Review 1 comment of its head"
     " exists",
-    # ADR-655: the full test suite of a pull request runs only after its defect-free Review 1 comment
+    # ADR-655, ADR-902, ADR-983, ADR-1145: since ADR-1417 the hub orders the reviews, the full suite and the CI of every
+    # task and gives the session each of them as a job; the rules keep what the platform enforces on the session
     "## The full test suite runs only after Review 1",
-    "The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports"
-    " no defect",
-    "A new head needs a new Review 1 comment before its next full run.",
-    "Review 2 may run in parallel to the full suite or after it.",
+    "The platform runs the pull-request process of every task (working mode `coordinator`, ADR-1417)",
+    "Until a job names more, run only targeted tests: the tests of the changed files, named by file or test ID.",
     "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`)",
-    "The A38 guard refuses a local CI report whose run started before that comment.",
-    # ADR-902 (superseding the start parts of ADR-889): no CI before Review 1 - nothing that takes a runner and no
-    # platform check before the head's Review 1 comment, the label ci does not lift it, a new commit voids it; then only
-    # light checks (a draft with ci), heavy suites only by hand, a newer commit cancels the older CI; only the release
-    # pull requests keep their light checks; that a heavy suite did not run is no defect
-    "No CI before Review 1 (DFXswiss/agent ADR-902, for its GitHub workflows and the platform checks of"
-    " agent.dfx.swiss)",
-    "on a pull request no run that takes a runner starts before a Review 1 comment names its current head",
-    "the label `ci` does not lift that, and a new commit voids it until a Review 1 comment names the new head.",
-    "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.",
-    # ADR-983: the platform refuses the label ci from every agent and bot until a defect-free Review 1 names the head
-    "Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform"
-    " refuses every operation of an agent, task, subagent or bot that would add `ci`",
-    "So an agent sets `ci` on a draft only after that comment",
-    # ADR-1145: the platform dispatches the gate when it adds ci, and a second Review 1 of the same head is refused
-    "the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI"
-    " controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever"
-    " set the label (ADR-1145).",
-    "The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same"
-    " kind for the same head with the same result (`review_duplicate`, ADR-1145).",
-    "it sets `ci` right before the comment, so the gate finds the label (ADR-1145).",
-    "The CI controller polls, so for the checks of `.agent/ci.json` either order works.",
-    "Heavy suites never start automatically",
-    "the platform command `/agent-ci run <head sha> [<check> ...]`",
-    "A newer commit cancels the CI of the older one.",
-    "Only the bot-opened release pull requests",
-    "A pull request becomes ready on its light checks alone;",
-    "that a heavy suite did not run is no failure and no defect of the change",
+    "it refuses the label `ci` from you before a defect-free Review 1 comment names the current head",
+    "Never merge or ask for the merge of a pull request whose light checks did not pass on its head.",
     "Never set a label to start a heavy suite, and never start one yourself",
-    "Its own CI checks of a pull request head, light and heavy, are released by that comment",
     "Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902);",
     "In DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there;",
 ]
