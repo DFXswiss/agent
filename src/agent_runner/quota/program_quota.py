@@ -16,7 +16,8 @@ owner that is due:
   login is read at once);
 - **how**: `GET` with the header set the pinned program's own client sends (tag `rust-v0.166.0`,
   `codex-rs/backend-client/src/client.rs` lines 257 and 294-313): its `User-Agent` (`user_agent`, the form of
-  `codex-rs/login/src/auth/default_client.rs` lines 152-178 for the pinned version `config.PROGRAM_VERSION`),
+  `codex-rs/login/src/auth/default_client.rs` lines 152-178 for the pinned version `config.PROGRAM_VERSION`, with the
+  host's operating system as the client's `os_info` names it, `os_part`: a Linux distribution by `/etc/os-release`),
   `Authorization: Bearer <access token>` and `ChatGPT-Account-Id: <account>` (the record's account,
   `provision.owner_account`) - no `Accept` of its own; 8 s timeout, no redirects. The record is opened for this
   request only (`credentials.cache.opened`); the token and the account are never logged, stored or put into an error
@@ -36,6 +37,7 @@ from __future__ import annotations
 import platform
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -65,17 +67,78 @@ ORIGINATOR = "codex_cli_rs"
 TERMINAL = "unknown"
 """The terminal word of the `User-Agent` without a terminal (`codex-rs/terminal-detection/src/lib.rs` line 192): the
 daemon has none."""
-OS_NAMES = {"Darwin": "Mac OS", "Linux": "Linux"}
-"""`platform.system()` -> the operating system's name in the `User-Agent` (`os_info::Type`)."""
+OS_NAMES = {"Darwin": "Mac OS"}
+"""`platform.system()` -> the operating system's name in the `User-Agent` for a system that is no Linux (`os_info::Type`
+`Macos`, shown `Mac OS`); a Linux host is named by its distribution (`LINUX_TYPES`)."""
+OS_RELEASE = Path("/etc/os-release")
+LINUX_TYPES = {
+    "almalinux": "AlmaLinux",
+    "alpine": "Alpine Linux",
+    "amzn": "Amazon Linux AMI",
+    "arch": "Arch Linux",
+    "centos": "CentOS",
+    "debian": "Debian",
+    "fedora": "Fedora",
+    "linuxmint": "Linux Mint",
+    "ol": "Oracle Linux",
+    "opensuse-leap": "openSUSE",
+    "opensuse-tumbleweed": "openSUSE",
+    "rhel": "Red Hat Enterprise Linux",
+    "rocky": "Rocky Linux",
+    "sles": "SUSE Linux Enterprise Server",
+    "ubuntu": "Ubuntu",
+}
+"""`ID` of `/etc/os-release` -> the name `os_info` shows for it (its `linux/file_release.rs`, the `ID` match, and the
+`Display` of `os_type.rs`), for the common distributions; any other `ID` - and a host without the file - is `Linux`
+without a version."""
+LINUX = "Linux"
 
 
-def user_agent() -> str:
+def _release(path: Path) -> dict[str, str]:
+    """The `KEY=value` lines of an `os-release` file (quotes removed); empty when it cannot be read."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    found: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and key and not key.startswith("#"):
+            found[key] = value.strip().strip("\"'")
+    return found
+
+
+def os_version(text: str) -> str:
+    """`os_info::Version::from_string` shown (its `version.rs`): `Unknown` for an empty string, `major.minor.patch`
+    for a semantic version of at most three numbers (missing parts 0: `24.04` -> `24.4.0`, `12` -> `12.0.0`), else
+    the string itself."""
+    if not text:
+        return "Unknown"
+    parts = text.strip().split(".")
+    while parts and parts[-1] == "":
+        parts.pop()  # `split_terminator`: no empty part after a final dot
+    numbers = parts[:1] + (parts[1:] + ["0", "0"])[:2]
+    if not parts or len(parts) > 3 or not all(part.isascii() and part.isdigit() for part in numbers):
+        return text
+    return ".".join(str(int(part)) for part in numbers)
+
+
+def os_part(os_release: Path = OS_RELEASE) -> str:
+    """The operating system of the `User-Agent` as `os_info` names it (module docstring): on Linux the distribution
+    and its `VERSION_ID` (`LINUX_TYPES`, `os_version`), else `Linux`; on macOS `Mac OS <version>`."""
+    system = platform.system()
+    if system == "Linux":
+        release = _release(os_release)
+        name = LINUX_TYPES.get(release.get("ID", ""))
+        return LINUX if name is None else f"{name} {os_version(release.get('VERSION_ID', ''))}"
+    version = platform.mac_ver()[0] if system == "Darwin" else platform.release()
+    return f"{OS_NAMES.get(system, system or 'Unknown')} {version or 'Unknown'}"
+
+
+def user_agent(os_release: Path = OS_RELEASE) -> str:
     """The `User-Agent` the pinned client sends: `<originator>/<version> (<os> <os version>; <architecture>)
     <terminal>` (`default_client.rs` lines 152-178), for the pinned version (`config.PROGRAM_VERSION`) on this host."""
-    system = platform.system()
-    version = platform.mac_ver()[0] if system == "Darwin" else platform.release()
-    name = OS_NAMES.get(system, system or "Unknown")
-    host = f"{name} {version or 'Unknown'}; {platform.machine() or 'unknown'}"
+    host = f"{os_part(os_release)}; {platform.machine() or 'unknown'}"
     return f"{ORIGINATOR}/{PROGRAM_VERSION} ({host}) {TERMINAL}"
 
 
