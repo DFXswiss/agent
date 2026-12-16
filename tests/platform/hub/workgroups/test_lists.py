@@ -12,9 +12,11 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import runner_version
 from agent_hub.events.paging import encode_cursor
 from agent_hub.scheduler.core import LOAD_KEYS as MEASUREMENT_KEYS
 from agent_hub.workgroups import read
+from tests.platform.hub.conftest import CURRENT_RUNNER_VERSION
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import CAPACITY, LOAD, Desk
@@ -296,6 +298,12 @@ def test_org_devices(world: World, fleet: Fleet) -> None:
                 "serves": {"orgs": 1, "joined_by_itself": False, "sessions": 0, "vms": 0},
                 # ADR-1006: no platform operator retired it
                 "retired": None,
+                # KONZEPT E-89 (#1299): the runner the test device reported, this release's, meets the minimum
+                "runner_version": {
+                    "state": "ok",
+                    "running": CURRENT_RUNNER_VERSION,
+                    "expected": runner_version.MINIMUM,
+                },
             }
         ]
     }
