@@ -45,6 +45,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.central import channel, device_state, store, transfers
 from agent_hub.central.transfer import KEEP
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_central_transfers import (
     ANSWER,
@@ -57,6 +58,7 @@ from tests.platform.hub.operations.test_central_transfers import (
 )
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import item as outbox_item
+from tests.platform.hub.quiet import quiet
 
 OPERATIONS = int(os.environ.get("AGENT_HUB_TRANSFER_VOLUME_OPERATIONS", "1000000"))
 TASKS = 620
@@ -78,6 +80,20 @@ CHANNELS = 10_000
 """Rows of `hub.central_channel` seeded over the executors (ADR-538 section 4b point 3): one executor reports its
 address once per change of its setting and daemon start, so this is far above what production holds."""
 PATHS = frozenset({ROUTE, CHECKS, ANSWER, PEEK, TAKE, REDELIVER, REGISTER, STATE, OUTBOX})
+SEEDED = (
+    "hub.task",
+    "hub.session",
+    "hub.operation",
+    "hub.central_route",
+    "hub.central_transfer",
+    "hub.membership_entry",
+    "hub.device",
+    "hub.org_member",
+    "hub.wg_device",
+    "hub.central_channel",
+)
+"""The tables `seed` (with `seed_sessions`) and `seed_routing` fill, quieted before the measurement
+(`tests/platform/hub/quiet.py`)."""
 V7 = (
     "(substr(md5(random()::text), 1, 12) || '7' || substr(md5(random()::text), 1, 3) || '8'"
     " || substr(md5(random()::text), 1, 15))::uuid"
@@ -299,7 +315,9 @@ def register_each_kind(scene: Scene, hub_time: HubTime, session: str, operation:
 
 
 @pytest.mark.timing
-def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_protocol_holds_the_bound_at_production_volume(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scene = Scene(ops)  # real platform devices, a real central certificate: nothing of the routing is replaced
     session = scene.session()
     seed(ops, scene, session)
@@ -328,6 +346,7 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
     # the statement of `store.candidates`, which lost its `LIMIT 1`: it returns at most the present executors
     text = plan(ops, store.candidates_sql(), UUID(ops.scene.wg), [actor.id for actor in executors])
     assert "Seq Scan on membership_entry" not in text, text
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
 
     hub_time = HubTime(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", hub_time)

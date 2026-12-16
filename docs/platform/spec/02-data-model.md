@@ -468,6 +468,8 @@ all ended, or its own agent; NULL while it is open and for a task closed before 
 `pr_link.outcome` text NULL
 (`merged`, `closed`), `pr_link.outcome_at` (GitHub's time of it) and `pr_link.outcome_seen_at` (the hub's time of the
 device's report) record what became of a pull request a task opened (check `pr_link_outcome`: all three or none).
+An outcome the hub booked from the conflict watch before the device reported it has the hub's time of the watch's read
+as `outcome_at` and the hub's time of the booking as `outcome_seen_at`, until the device's report brings GitHub's time.
 The hub serves `outcome` and `outcome_at` on every link row and counts a task's links on its row (`pr_links`, and
 `pr_open` = those whose `outcome` is NULL; contracts/changes/PR-LINKS.md); nothing of it is stored twice.
 
@@ -1346,8 +1348,13 @@ the column, so the migration writes no history row) keep every overwritten value
   - Columns: `device_id` PK, `announced_at`
   - Notes: platform devices that announced a management key (`dfx_key_state`, ADR-081 §7); target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), P3): only central executors announce it, never a runner device
 - Table: `central_secret`
-  - Columns: PK (`id`, `version`, `device_id`), `kind` (`platform_model_key`, `platform_management_key`, `operator_subscription`), `name`, `created_at`, `sealed` bytea, `sig` bytea (64 bytes), `stored_at`; writer grants SELECT, INSERT (hub migration `20261212130514_central_secrets`)
+  - Columns: PK (`id`, `version`, `device_id`), `kind` (`platform_model_key`, `platform_management_key`, `operator_subscription`, `registry_token`, `github_app`), `name`, `created_at`, `sealed` bytea, `sig` bytea (64 bytes), `stored_at`; writer grants SELECT, INSERT (hub migration `20261212130514_central_secrets`)
+  - Kinds of the image builds: `registry_token` and `github_app` (ADR-538 §4c, hub migration `20261216102453_central_build_records`)
   - Notes: the operator's secrets sealed to the central executors (ADR-538 §5; 04-crypto.md §4.15e): one row per version and recipient, ciphertext only, signed by the root; appended, never changed or deleted (E-66); the newest version of a secret counts (`agent_hub.central.secrets`)
+- Table: `build_rule`
+  - Columns: PK (`id`, `version`), `label`, `removed` boolean (true: the version that ends the rule), `rule` jsonb (null exactly when `removed`), `created_at`, `sig` bytea (64 bytes), `stored_at`; index `build_rule_label` (`label`, `version` DESC); writer grants SELECT, INSERT (hub migration `20261216102453_central_build_records`)
+  - Notes: the operator's build rules of the image builds (ADR-538 §4c; 04-crypto.md §4.15i), in clear because the hub schedules the builds (E-88), each version signed by the root; appended, never changed or deleted (E-66); the newest version of a rule counts (`agent_hub.central.build_rules`)
+  - Label: a label belongs to one ID for good - the hub refuses a version whose label a version of another ID ever carried (`label_taken`, read through `build_rule_label`) and a version that renames its ID's rule (`label_changed`), so a removed rule comes back under its own ID
 - Table: `central_build`
   - Columns: PK (`id`, `seq`), `rule_id`, `version`, `label`, `image`, `head` (40 hex), `state` (`waiting`, `judge`, `fetch`, `placing`, `building`, `upload`, `publish`, `superseded`, `published`, `retagged`, `unchanged`, `failed`, `error`), `reason` NULL, `executor_id` NULL, `device_id` NULL, `placements` (0-4), `retries` (0-5), `size` NULL, `sha256` NULL, `at`, `n` bigserial UNIQUE;
     index `central_build_rule` (`rule_id`, `n` DESC); writer grants SELECT, INSERT (hub migration `20261216134418_central_builds`)

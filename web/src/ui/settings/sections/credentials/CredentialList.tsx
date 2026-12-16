@@ -1,7 +1,8 @@
 // The stored credentials (06-web.md section 8.2): kind, version, last change and what may be shown of it (GitHub login,
 // subscription e-mail, mailbox address and host, the API URL and the number of released workgroups of the DFX debug
 // sign-in, the KAS login – never a token, key, password, signature or wallet address), unverifiable records with their
-// code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches). The Telegram
+// code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches). An expired
+// subscription token says why the platform cannot renew it (the section's login then reads "Log in again"). The Telegram
 // bot is named only, with a link to its one place, the section "Telegram" on "Connections", which disconnects it.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -11,7 +12,6 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import type { CredentialEntry } from '../../../../core/store/slices/credentials';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
-import { useNow } from '../../../countdown/useNow';
 import { useAppEnv } from '../../../shell/context';
 import { pagePath, sectionAnchor } from '../../pages';
 import { useReason } from '../github/reason';
@@ -91,7 +91,8 @@ function ProgramExpiry({
 }
 
 /** Origin ("long-lived token" / "from the Claude Code login", ADR-056 section 7) and expiry of a subscription token;
- *  an expired token is highlighted. */
+ *  an expired token is highlighted, with why the platform cannot renew it (the section's one control of the login then
+ *  reads "Log in again"). */
 function SubscriptionOrigin({
   summary,
   now,
@@ -110,14 +111,19 @@ function SubscriptionOrigin({
       </span>
       {expires !== null &&
         (expired ? (
-          <span
-            className="font-semibold text-red-800"
-            role="alert"
-            data-testid="credentials.item.claude_subscription.expiry"
-            data-expired
-          >
-            {t('credentials.list.expired', { time: formatEventTime(expires, { locale, timeZone, now }) })}
-          </span>
+          <>
+            <span
+              className="font-semibold text-red-800"
+              role="alert"
+              data-testid="credentials.item.claude_subscription.expiry"
+              data-expired
+            >
+              {t('credentials.list.expired', { time: formatEventTime(expires, { locale, timeZone, now }) })}
+            </span>
+            <span className="text-sm text-gray-700" data-testid="credentials.item.claude_subscription.why">
+              {t(`credentials.list.renew.why.${summary.origin}`)}
+            </span>
+          </>
         ) : (
           <span
             className="text-sm text-gray-700"
@@ -134,9 +140,12 @@ function SubscriptionOrigin({
 export function CredentialList({
   entries,
   onChanged,
+  now,
 }: {
   readonly entries: readonly CredentialEntry[];
   readonly onChanged: () => void;
+  /** The section's running clock (ms): an expiry turns into "Expired" while the page is open. */
+  readonly now: number;
 }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -154,7 +163,6 @@ export function CredentialList({
   const [deleting, setDeleting] = useState<CredentialKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const now = useNow(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const confirm = async (kind: CredentialKind) => {
     setBusy(true);

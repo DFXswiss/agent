@@ -811,11 +811,12 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: → session incl. transitions, usage, device, vm, parent, children and `undelivered_control {action,at,since,reason}` (null without one): a stop or interrupt that has not taken effect two online windows of a device (60 s by default) after the hub accepted it, `reason` `device_offline` or `not_carried_out` (CONTROL-DELIVERY);
     `device_online` (whether the session's device is online now, null without one; TASK-SESSION-FACTS); and `subscriptions {access, current: {subscription_id, owner_id, primary}|null, served: [{subscription_id, owner_id, primary, first_at, last_at, requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, tokens, token_share}], unattributed_tokens, decision}` (ADR-103 §5;
     `decision` ADR-818 §8, only in this answer: why the session runs on its model access - the newest row of `hub.access_decision` for it, null for a session the hub never decided for:
-    `{seq, trigger, decided_at, applied, kind, source, wait, reason, chosen, most_free, in_flight, candidates}` with `chosen` the subscription of the organization it was placed on (else null), `most_free` whether the session runs on it (it was eligible and the order has no wait),
-    it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another became freer, and for a session that waits on a used-up one), `in_flight` whether the starts in flight decided (`most_free` holds by the rank, and another eligible candidate had a higher free figure:
-    the sessions placed on that one since its reading put it behind the chosen one, ADR-818 §4) and `candidates` every other one the decision looked at, the eligible ones first in the order of the choice (the rank descending, ties by key;
-    then those without a figure by the fewest placements), each `{source: shared|file, subscription_id? | label?, eligible, reason, free_percent, measured_at, placements, rank, until}`.
-    `free_percent` is the figure "net free" of `GET /v1/me/subscriptions/summary` (`figure.free_percent`) the decision was made with, `placements` the sessions placed on it since that reading and `rank` the figure less 10 points each; no client computes a figure.
+    `{seq, trigger, decided_at, applied, kind, source, wait, reason, chosen, most_free, in_flight, candidates}` with `chosen` the subscription of the organization it was placed on (else null, also on the owner's own subscription), `most_free` whether the session runs on it (it was eligible and the order has no wait),
+    it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another became freer, and for a session that waits on a used-up one),
+    `in_flight` false for every decision since the amendment of 2026-12-16 of ADR-818 (before it: whether the penalty of the starts in flight put a freer candidate behind the chosen one)
+    and `candidates` every other one the decision looked at, the eligible ones first in the order of the choice (the figure descending; at an equal figure the fewest placements, then the key;
+    then those without a figure by the fewest placements), each `{source: own|shared|file, subscription_id? | label?, eligible, reason, free_percent, measured_at, placements, rank, until}` - `own` the owner's own subscription, listed without a name while the walk compared it or excluded it as refused (`blocked`) or needing a login (`token`).
+    `free_percent` and `rank` of an eligible candidate are its selection figure, the share left of its 5-hour window times the share left of its week, unrounded (ADR-818 §3); of an excluded one the figure "net free" of `GET /v1/me/subscriptions/summary`; `placements` the sessions placed on it since that reading, which only break a tie; no client computes a figure.
     A subscription carries its name only where the pages show it to the reader - `subscription_id` for the reader's own record and for one the list of `GET /v1/me/subscriptions` shows the reader (ADR-703, ADR-788),
     `label` of a token file for an active member of the session's organization while the platform log grants it the operator's subscriptions (as `GET /v1/orgs/{org}/quotas`) - and is listed without one otherwise; never an owner or a sealed name;
     `agent_hub.models.explain`): every Claude subscription record that served the session from `hub.subscription_usage`, the latest use first (times exact to five minutes, `token_share` of the session's tokens), `current` the one of the latest use while `access` (the session's `model_access`) is `subscription` and the session has not ended, else null,
@@ -3574,6 +3575,12 @@ judges only the newest of each device, the one with the highest `seq`.
 - Method and path: `POST /v1/platform/central-secrets`
   - Auth, right: root
   - Answer: body `{items}` (1-100 items of 04-crypto.md §4.15e) → `{results: [{id, device, version, result}]}`: `stored`, `kept`, `not_central`, `stale` or `conflict` (below); a bad signature `400 params_invalid`; audit `central_secret.put` `{stored, kept, refused}` when one was stored; hint `reconcile` to every executor that got one
+- Method and path: `GET /v1/platform/build-rules` **(step P4)**
+  - Auth, right: root
+  - Answer: `{rules: [item]}`: the newest version of every build rule as its root-signed item of 04-crypto.md §4.15i, removed rules included, by label (ADR-538 §4c; read resource `platform.build_rules`)
+- Method and path: `POST /v1/platform/build-rules` **(step P4)**
+  - Auth, right: root
+  - Answer: body `{item}` (04-crypto.md §4.15i) → `{id, version, result, reason?}`: `stored`, `kept`, `stale`, `conflict` or `refused` with its reason (below); a bad signature `400 params_invalid`; audit `build_rule.put` `{result, version}` when it was stored
 - Method and path: `GET /v1/device/central-secrets`
   - Auth, right: device:session
   - Answer: `{secrets}`: the items of the newest versions sealed to the asking device, only for a valid central executor that announced `central.secrets` (read resource `device.central_secrets`)
@@ -3718,6 +3725,13 @@ of a stored version and recipient `conflict`; `GET /v1/platform/central-secrets`
 `platform.central_secrets`) lists the newest version of every secret without its ciphertext; `GET
 /v1/device/central-secrets` (read `device.central_secrets`) gives a valid central executor that announced
 `central.secrets` the items of the newest versions sealed to it, any other device none.
+The kinds are `platform_model_key`, `platform_management_key`, `operator_subscription` and, for the image builds of ADR-538 §4c (step P4), `registry_token` and `github_app` (hub migration `20261216102453_central_build_records`); the hub stores and lists them alike and opens none.
+**The build rules** (ADR-538 §4c point 1, step P4): `POST /v1/platform/build-rules` (root) stores one version `{item: {id, version, label, removed, rule, created_at, sig}}` of a build rule signed by the platform root (04-crypto.md §4.15i), in clear in `hub.build_rule`, appended and never changed (E-66).
+It answers `{id, version, result}`: `stored`, `kept` (the same item again), `stale` (below the newest version) or `conflict` (another item of a stored version).
+A rule it does not take is `refused` with `reason`: the content check (`build_branch_production`, `build_tag_reserved`, `vm_size_invalid`, `build_rule_invalid`).
+The checks across the rules refuse with `build_rule_conflict` (the image and tag, the image from another repository, or the branch of the same repository of another rule in force), `label_taken` (a version of another ID ever carried the label: a label belongs to one ID for good), `label_changed` (the version renames its rule) or `task_unknown` (the rule's fixed task does not exist).
+An item the root did not sign is `params_invalid`.
+`GET /v1/platform/build-rules` (root, read `platform.build_rules`) lists the newest version of every rule as its signed item, removed rules (`removed` true, `rule` null) included, by label.
 The hub names `secrets` only
 while such an executor is online (the presence rule of the routing, §8.3) and holds the newest version of both the
 platform key and the management key (metadata of `hub.central_secret`); before the operator imported both, every
@@ -4360,6 +4374,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Outcomes the watch settles (ADR-608, amendment of 2026-12-12, point 6): no device reports here the link a device made from its session's `github.merge_base` row (`POST /v1/device/pr-involvement`, role `resolved_conflicts`, while the session neither created nor adopted the pull request);
     the hub's job `contexts.pr_watch_outcomes` (every 60 s) books its outcome from the conflict watch's kept state instead - `merged` or `closed` at the hub's time of the read that saw it, `open` again for a later `clean` or `conflict` read of a link it booked `closed` - audited `pr.outcome {epoch, outcome}` with the hub as actor, followed by the same completion of the task;
     an outcome recorded at or after the watch's read wins over that read.
+    The same job books the watch's `merged` or `closed` of every other link of a session while its device has not reported it yet (HOT-53, 2026-12-16); a merged link of that kind keeps its task open with `waiting` `reviews` until its device reported the review facts at the merged head.
+    Reconciliation: the hub's job `contexts.pulls_done` (every 60 s) applies the completion again to every open task whose pull requests all ended, on which no session runs or starts, whose attention record is `done` or `blocked`, which nobody reopened since its last outcome and that has no open obligation, so a task closes also when no report arrives after its agent went idle.
     [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-62](../KONZEPT.md#e-62), step P1, built; §4.16a): a device named in a valid central certificate may also report for sessions that ran on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (checked as for its own sessions), since the outcome reads move to the central executor with P4
 - Endpoint: `POST /v1/device/relay-grants` **(ADR-538)**
   - Right: device:session

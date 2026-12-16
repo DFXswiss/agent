@@ -146,8 +146,8 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): �
   and logs; the `operator_quota` snapshot lists the token files only (records are measured per record, §4).
   (Amended
   by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 to §4 and §6, 2026-12-08: the hub walks this
-  order and chooses within the pool - the most free quota by the figure of "My subscriptions", less the starts in
-  flight -, and it keeps the blocks and the exhaustion.)
+  order and chooses within the pool, and it keeps the blocks and the exhaustion; since the amendment of 2026-12-16
+  the highest product of the 5-hour and the week share wins, the starts in flight only break a tie.)
   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-14: the block of a record also ends when its current version is shown to work after the block - a readable reading or an answered request -, unless it is confirmed by an earlier end of a block of the same version within 24 hours and a session placed since that end, which only a new version ends.)
   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-14: a `401`/`403` of a record blocks only the record version the session's gateway held, and a refusal of a version a later write replaced blocks nothing.)
 - A use switched off (new version without the organization) withdraws the subscription at the next renewal: a bound

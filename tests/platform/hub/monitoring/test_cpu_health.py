@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.monitoring import read
+from agent_hub.monitoring import read, stream
 from agent_hub.monitoring.rollup import roll_up
 from tests.platform.hub.monitoring.support import Watch
 
@@ -132,6 +132,65 @@ def test_cpu_series_and_rollups(watch: Watch) -> None:
             (vm,),
         ).fetchone()
     assert row == (0.5, 0.75, 0.375, 12.5, 0.5, 30)
+
+
+def test_the_cores_of_a_work_vm_without_a_host_value(watch: Watch) -> None:
+    """A work VM whose host process the runner cannot read (slot accounts) has no `cpu_ratio`; its cores are the busy
+    share measured inside the guest times its vCPUs (`rollup.cores`), in the raw series and in the rollup alike; a
+    sample with a host value keeps it; a sample with neither has none, never 0."""
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    start = watch.now().replace(second=0, microsecond=0) - timedelta(minutes=10)
+    age = (watch.now() - start).total_seconds() - 1
+    guest = {**CPU, "cpu_ratio": None, "cpus": 4}
+    watch.sample("workvm", "wvm-0f1f1f1f", watch.own, session=session, age=age, **{**guest, "cpu_busy_ratio": 0.25})
+    watch.sample(
+        "workvm", "wvm-0f1f1f1f", watch.own, session=session, age=age - 20, **{**guest, "cpu_busy_ratio": 0.75}
+    )
+    # a minute later: the host value, then neither value
+    watch.sample(
+        "workvm", "wvm-0f1f1f1f", watch.own, session=session, age=age - 60, **{**CPU, "cpu_ratio": 1.5, "cpus": 4}
+    )
+    watch.sample("workvm", "wvm-0f1f1f1e", watch.own, session=session, age=age, **{**guest, "cpu_busy_ratio": None})
+
+    def series(entity: str) -> list[Any]:
+        query = {
+            "entity_kind": "workvm",
+            "entity_id": entity,
+            "metric": "cpu_ratio",
+            "from": format_time(start),
+            "to": format_time(start + timedelta(minutes=2)),
+            "step": "60",
+        }
+        response = watch.member.browser.get("/v1/monitoring/series", params=query)
+        assert response.status_code == 200, response.text
+        return [value for _, value in response.json()["points"]]
+
+    # (1 + 3) / 2 cores in the first minute, the host's 1.5 in the second
+    assert series("wvm-0f1f1f1f") == [2.0, 1.5]
+    assert series("wvm-0f1f1f1e") == [None, None]
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+        # the samples may fall into one or two 5-minute buckets: weighted by their samples
+        rows = connection.execute(
+            "SELECT entity_id, sum(cpu_ratio_avg::float8 * samples) / sum(samples), max(cpu_ratio_max)"
+            " FROM hub.metric_rollup WHERE entity_kind = 'workvm' GROUP BY entity_id ORDER BY entity_id"
+        ).fetchall()
+    assert rows == [("wvm-0f1f1f1e", None, None), ("wvm-0f1f1f1f", pytest.approx((1.0 + 3.0 + 1.5) / 3), 3.0)]
+
+
+def test_the_overview_and_the_live_frames_show_the_cores_of_the_charts(watch: Watch) -> None:
+    """The row of a work VM without a host value shows the cores of the charts (`read.latest_select`), in the overview
+    and in the live frames alike, so the row and its chart never disagree; a host value stays as it came."""
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("workvm", "wvm-3a3a3a3a", watch.own, session=session, **{**CPU, "cpu_ratio": None, "cpus": 4})
+    watch.sample("workvm", "wvm-3b3b3b3b", watch.own, session=session, **{**CPU, "cpu_ratio": 0.75, "cpus": 4})
+    expected = {"wvm-3a3a3a3a": pytest.approx(0.4), "wvm-3b3b3b3b": 0.75}
+    found = {item["workvm_id"]: item["latest"]["cpu_ratio"] for item in overview(watch)["workvms"]}
+    assert found == expected
+    with watch.hub.pool.connection() as connection:
+        frames = stream.fresh_samples(connection, watch.now())
+    live = {entity: item["sample"]["cpu_ratio"] for kind, entity, item in frames if kind == "workvm"}
+    assert live == expected
 
 
 def test_a_rollup_over_subnormal_values(watch: Watch) -> None:

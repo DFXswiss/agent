@@ -160,6 +160,10 @@
       "TOKEN_KEEP_S": "transport",
       "TOKEN_MARGIN_S": "transport"
     },
+    "agent_runner.crypto.centralsecrets.buildrule": {
+      "TIMEOUT_DEFAULT": "format",
+      "TIMEOUT_RANGE": "format"
+    },
     "agent_runner.crypto.hpke": {
       "_key_schedule": "crypto"
     },

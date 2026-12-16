@@ -24,6 +24,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
+- Routes: 524 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
+- Measured per request: 27 rows - 13 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 14 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside; #1397 adds [M10](#m10), [M11](#m11) and [M12](#m12)).
+- Partly measured: 6 rows.
+- Not measured: 370 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
 - Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
 - Partly measured: 5 rows.
@@ -38,10 +42,15 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Measured per request: 19 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 that held in every measured cell.
 - Partly measured: 7 rows.
 - Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- #1415 measured seven routes: the violation [V14](#v14) and the held calls [M10](#m10), [M11](#m11), [M12](#m12), [M13](#m13), [M14](#m14) and [M15](#m15).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 - Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
 - Partly measured: 4 rows.
 - Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Routes: 522 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
+- Measured per request: 24 rows - 13 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 11 held (section [Held](#held)).
+- Partly measured: 6 rows.
+- Not measured: 371 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 
 ## Violations
@@ -282,7 +291,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The one request of 100.5 ms with the course came in the third run of 3668aa3; 60 further requests with the course gave a median of 29.8 ms and a slowest of 63.3 ms (the base 26.5 and 53.4 ms), none over 100 ms: the read in the transaction took 14 to 25 ms of the slowest of them and the computation 3 to 4 ms; the cause of the one request is not examined further.
 - These figures do not touch the case of 200 subscriptions over 90 days above.
 
-### V12
+### V14
 
 - Call: `GET /v1/me/attention/summary` at the volume of `tests/platform/hub/models/test_subscription_summary_program_timing.py` named in [V11](#v11).
 - Cells over 100 ms: warm, the slowest of 20 single requests: 127.3 ms on develop 1ae552d, in the one run #1403 made there.
@@ -304,6 +313,16 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Before: 1,000 requests, median 31.3 ms, p99 47.4 ms, slowest 50.9 ms, measured by #1300 (merged 2026-12-15) on its scene, as the entry M6 (held) until run 9.
 - The volume test's runs 1 to 7 read a page that led with the tasks V7 had just created, as the org's founder, not the declared scene, so they are no evidence, either way: run 1 1 of 20, 101.3 ms; run 2 0 of 20, 48.6 ms; run 3 0 of 20, 33.9 ms; run 5 2 of 370, 111.6 ms; run 6 0 of 370, 84.5 ms; run 7 1 of 370, 115.7 ms (warm).
 - Not known: whether its requests over 100 ms are the code or the machine (run 9: about 88 ms of the slowest outside its statements, its machine's baseline twice run 8's; run 10: about 98 ms outside them, no statement over 14 ms); a run on a dedicated runner decides.
+- Repair: none yet.
+
+### V14
+
+- Call: `GET /v1/monitoring/runner-usage` (`range=5h`) while the rollup pass has never run, so the whole window is read from the raw samples.
+- Cells over 100 ms: that state, warm, 20 requests: median 211.6 ms, slowest 248.0 ms, 20 of 20 with #1415; median 164.9 ms, slowest 188.9 ms, 20 of 20 before it (#1415 counts the work VMs that counted 0 before).
+- With the rollups and back-fills done and the pass 10 minutes back, as production runs, it holds: `1h` median 25.4 ms, slowest 29.0 ms; `5h` median 34.3 ms, slowest 44.8 ms; `24h` median 27.0 ms, slowest 29.9 ms (before #1415: slowest 19.9, 30.0 and 22.9 ms).
+- Volume: 150 sessions and 150 work VMs of one organization, each sampled every 15 s for 7 hours (504,000 raw samples).
+- Measured: 2026-12-16 by #1415, through the hub's application in a test process on a work VM with 4 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
+- Owner's decision: on 2026-12-16 the owner ordered #1415 finished and merged with this state slower, its repair in a pull request of its own (the order is quoted in #1415).
 - Repair: none yet.
 
 ## Held
@@ -378,31 +397,83 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The route through the in-process test client: 30 requests, median 8.5 ms, p95 10.4 ms, slowest 26.4 ms; 0 over 100 ms.
 - Its statement (`agent_hub.device.ci.task_checks`): newest page median 2.7 ms, p95 3.2 ms, slowest 3.4 ms, an older page median 2.6 ms, slowest 3.2 ms, 50 each; the plan is a bitmap AND of `event_kind_ref` and `event_task` with a top-N sort, 669 buffers.
 - Measured: 2026-12-16 by #1420, which adds the route.
-### M8
+
+### M10
 
 - Call: `PUT /v1/device/tasks/{task}/modes/{mode}/driver`, beside 202,000 ended main sessions, 220,000 delivered monitor notices and 2,000 hosted orchestrators of other users (`tests/platform/hub/modes/test_driver_timing.py`).
 - Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base 5f61542 (its merge base) and head, four rounds, 100 warm requests per path and run (a copy of `_measure` that keeps every request's duration), so 400 per path and side; p50, p95, p99 and slowest in ms; 0 of 1,600 over 100 ms.
 - A mode with a device driver (the report kept): base 13.4, 16.6, 23.8, 28.4; head 12.4, 15.1, 19.0, 69.8.
 - A mode without one (`auto_merge`): base, where it was kept, 13.5, 16.9, 31.0, 64.9; head, where it is refused `404` before any database statement (ADR-1417), 8.0, 9.0, 9.3, 12.6.
 
-### M8
+### M11
 
 - Call: `POST /v1/device/central-builds/steps` with a report that moves a build from `judge` to `fetch` (a new row and its audit row): 100 requests, median 11.6 ms, p99 17.7 ms, slowest 18.7 ms; 0 of 100 over 100 ms.
 - Volume: 200 rules with 10,000 builds in 60,000 rows (production builds a handful of rules), 1,000,000 audit rows.
 - Measured: 2026-12-16 by #1419 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/centralbuilds/test_routes_timing.py` on a work VM with 4 cores.
 
-### M9
+### M12
 
 - Call: `POST /v1/device/central-builds/reports` with a report that moves a build from `building` to `upload`: 100 requests, median 10.9 ms, p99 26.3 ms, slowest 46.8 ms; 0 of 100 over 100 ms.
-- Volume and measurement: as M8.
+- Volume and measurement: as M11.
+
+### M10
+
+- Call: `GET /v1/monitoring/series` of a work VM's `cpu_ratio` over 6 hours, step 60 s, from the raw samples: 20 warm requests, median 9.3 ms, slowest 13.1 ms (before #1415: median 9.3 ms, slowest 11.2 ms).
+- Volume and source: as V14, measured by #1415.
+
+### M11
+
+- Call: `GET /v1/monitoring/overview`: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run.
+- Volume and source: as V14, measured by #1415.
+
+### M12
+
+- Call: `GET /v1/monitoring/runner-hours` (`range=24h`): 20 warm requests, median 7.5 ms, slowest 10.1 ms (before #1415: median 7.6 ms, slowest 9.5 ms).
+- Volume and source: as V14, measured by #1415; the worst case of the route is in [08-monitoring.md section 6.3a](spec/08-monitoring.md#63a-used-device-capacity-per-hour-feature-start_device_capacity-adr-1291).
+
+### M13
+
+- Call: `GET /v1/monitoring/capacity` of an organization with 10 devices: 20 warm requests each, before #1415 → with it.
+- While the rollup pass has never run: `1h` median 5.8 → 3.8 ms, slowest 7.8 → 4.9 ms; `5h` median 9.4 → 7.5 ms, slowest 11.1 → 8.5 ms.
+- With the rollups and back-fills done and the pass 10 minutes back: `1h` median 7.0 → 6.6 ms, slowest 10.4 → 7.7 ms; `5h` median 9.0 → 8.9 ms, slowest 11.6 → 9.5 ms; `24h` median 9.0 → 8.9 ms, slowest 10.7 → 11.3 ms.
+- Volume: as V14, and the 10 devices of the organization sampled every 15 s for 7 hours (16,800 more raw samples).
+- Measured: 2026-12-16 by #1415, through the hub's application in a test process on a work VM with 2 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
 
 ### M14
+
+- Call: `GET /v1/platform/fleet` with 12 devices and 150 running work VMs: 20 warm requests each, before #1415 → with it.
+- While the rollup pass has never run: median 17.4 → 16.6 ms, slowest 20.9 → 21.3 ms.
+- With the rollups and back-fills done and the pass 10 minutes back: median 18.4 → 19.1 ms, slowest 21.5 → 22.5 ms.
+- Volume and source: as M13.
+
+### M15
+
+- Call: `GET /v1/device/workgroups/{wg}/metrics` of a work VM's `cpu_ratio` over 6 hours, step 60 s, from the raw samples: 20 warm requests, median 7.9 ms, slowest 9.6 ms (before #1415: median 10.3 ms, slowest 12.4 ms).
+- Volume and source: as V14, measured by #1415 on a work VM with 2 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
+
+### M10
+
+- Call: `POST /v1/platform/central-secrets` with one new version of a `registry_token` (stored, with its audit row): 100 requests, median 10.5 ms, p99 16.0 ms, slowest 18.1 ms; 0 of 100 over 100 ms.
+- Volume and measurement: as M11.
+
+### M11
+
+- Call: `GET /v1/platform/build-rules` (the newest version of every build rule): 100 requests, median 8.5 ms, p99 12.8 ms, slowest 14.3 ms; 0 of 100 over 100 ms.
+- Volume: 201 rules in 2,100 versions (production holds a handful), 200 central secrets in 2,000 versions, 100,000 tasks, 1,000,000 audit rows.
+- Measured: 2026-12-16 by #1397 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/central/test_build_rules_timing.py` on a work VM with 4 cores.
+
+### M12
+
+- Call: `POST /v1/platform/build-rules` with one new version of a rule (stored, with its audit row): 100 requests, median 13.0 ms, p99 18.3 ms, slowest 23.4 ms; 0 of 100 over 100 ms.
+- Volume and measurement: as M11; the reads of a label's versions use the index `build_rule_label`, those of an ID's versions the primary key.
+
+### M16
 
 - Call: `POST /v1/device/central-checks/route` (#1384: the answer names `channel` by `channel.NEWEST`), at one million operations routed to the executor, 300 certified platform devices, three executors and 10,000 channel addresses.
 - 200 requests per run (a new route and the same again), three runs: median 6.2 to 8.9 ms, p99 11.7 to 15.2 ms, slowest 19.1 ms; `channel.NEWEST` 0.02 ms, the statement of the candidates 0.16 ms.
 - Measured: 2026-12-16 by #1384 with the timing test named in [V1](#v1), on a work VM with 4 cores; the figures of the build host follow when it runs the test.
 
-### M15
+### M17
 
 - Call: `POST /v1/device/operations`, the registration of an operation (#1371: with `handover` it reads the operation's newest route and the executors that may take it, `agent_hub.central.store.route_operation`), at one million operations spread over 8,680 sessions in 620 tasks as in [V1](#v1).
 - 100 requests of each kind per run, three runs: with the hand-over median 14.1 to 19.5 ms, p99 31.3 to 31.9 ms, slowest 35.3 ms; a hand-over without a route (`params_lost`) 11.6 to 16.5 ms, p99 20.3 to 27.4 ms, slowest 30.5 ms; without a hand-over 12.1 to 16.1 ms, p99 18.4 to 25.5 ms, slowest 31.0 ms; 0 over 100 ms.
@@ -545,7 +616,7 @@ A search of the routes the app is built from found no other route with a body li
 Every route of the hub, one row per route and method (`HEAD` of a `GET` left out), as `python scripts/hub_routes.py` prints them, with the state described in [How it is kept](#how-it-is-kept).
 Auth is the route's auth class, kind the kind the hub's request timing gives its requests.
 `POST /v1/device/central-checks/route` is changed by #1384 (open on 2026-12-16): its answer names `channel`, the executor's newest archive channel address, read by the statement `channel.NEWEST` on the index (`executor_id`, `id` DESC) of `hub.central_channel`.
-Its figures with that change are [M14](#m14).
+Its figures with that change are [M16](#m16).
 
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
@@ -681,10 +752,10 @@ Its figures with that change are [M14](#m14).
 | GET | `/v1/device-requests/{id}` | browser | plain | not measured |
 | GET | `/v1/device/attachments/{object}/chunks/{index}` | device | plain | open, section 5 |
 | POST | `/v1/device/auto-merge-attempts` | device | plain | not measured |
-| POST | `/v1/device/central-builds/reports` | device | plain | holds [M9](#m9) |
-| POST | `/v1/device/central-builds/steps` | device | plain | holds [M8](#m8) |
+| POST | `/v1/device/central-builds/reports` | device | plain | holds [M12](#m12) |
+| POST | `/v1/device/central-builds/steps` | device | plain | holds [M11](#m11) |
 | POST | `/v1/device/central-checks` | device | plain | not measured |
-| POST | `/v1/device/central-checks/route` | device | plain | holds [M14](#m14) |
+| POST | `/v1/device/central-checks/route` | device | plain | holds [M16](#m16) |
 | GET | `/v1/device/central-secrets` | device | plain | not measured |
 | POST | `/v1/device/central-transfers/answer` | device | plain | not measured |
 | POST | `/v1/device/central-transfers/peek` | device | plain | not measured |
@@ -719,7 +790,7 @@ Its figures with that change are [M14](#m14).
 | PUT | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
 | GET | `/v1/device/notices` | device | plain | partly measured [P4](#p4) |
 | POST | `/v1/device/notices/{id}` | device | plain | partly measured [P4](#p4) |
-| POST | `/v1/device/operations` | device | plain | holds [M15](#m15) |
+| POST | `/v1/device/operations` | device | plain | holds [M17](#m17) |
 | POST | `/v1/device/orchestrator-pairings` | device | plain | not measured |
 | POST | `/v1/device/outbox` | device | plain | open, section 5; violation [V2](#v2) |
 | GET | `/v1/device/personal-rules/{owner}` | device | plain | not measured |
@@ -749,7 +820,7 @@ Its figures with that change are [M14](#m14).
 | GET | `/v1/device/tasks/{task}` | device | plain | not measured |
 | GET | `/v1/device/tasks/{task}/ci` | device | plain | holds [M9](#m9) |
 | PUT | `/v1/device/tasks/{task}/modes/{mode}` | device | plain | not measured |
-| PUT | `/v1/device/tasks/{task}/modes/{mode}/driver` | device | plain | holds [M8](#m8) |
+| PUT | `/v1/device/tasks/{task}/modes/{mode}/driver` | device | plain | holds [M10](#m10) |
 | PUT | `/v1/device/tasks/{task}/monitor/check` | device | plain | not measured |
 | GET | `/v1/device/tasks/{task}/monitor/check/{version}` | device | plain | not measured |
 | PUT | `/v1/device/tasks/{task}/monitor/interval` | device | plain | not measured |
@@ -763,7 +834,7 @@ Its figures with that change are [M14](#m14).
 | POST | `/v1/device/vault/items/{id}/use` | device | plain | not measured |
 | WEBSOCKET | `/v1/device/vnc/{request}` | device | websocket | open, section 5 |
 | GET | `/v1/device/workgroups/{wg}/audit` | device | plain | not measured |
-| GET | `/v1/device/workgroups/{wg}/metrics` | device | plain | not measured |
+| GET | `/v1/device/workgroups/{wg}/metrics` | device | plain | holds [M15](#m15) |
 | GET | `/v1/device/workgroups/{wg}/operations` | device | plain | not measured |
 | GET | `/v1/device/workgroups/{wg}/tasks` | device | plain | not measured |
 | GET | `/v1/device/workgroups/{wg}/usage` | device | plain | not measured |
@@ -799,7 +870,7 @@ Its figures with that change are [M14](#m14).
 | POST | `/v1/me/approval-passkeys/register/begin` | browser | plain | not measured |
 | POST | `/v1/me/approval-passkeys/register/finish` | browser | plain | not measured |
 | DELETE | `/v1/me/approval-passkeys/{credential_id}` | browser | plain | not measured |
-| GET | `/v1/me/attention/summary` | browser | plain | violation [V12](#v12) |
+| GET | `/v1/me/attention/summary` | browser | plain | violation [V14](#v14) |
 | GET | `/v1/me/audit` | browser | plain | not measured |
 | GET | `/v1/me/bundles/recovery` | browser | plain | not measured |
 | PUT | `/v1/me/bundles/{slot}` | browser | plain | not measured |
@@ -837,12 +908,12 @@ Its figures with that change are [M14](#m14).
 | GET | `/v1/me/telegram` | browser | plain | not measured |
 | GET | `/v1/me/vault-confirmations` | browser | plain | not measured |
 | GET | `/v1/modes` | browser | plain | not measured |
-| GET | `/v1/monitoring/capacity` | browser | plain | not measured |
+| GET | `/v1/monitoring/capacity` | browser | plain | holds [M13](#m13) |
 | GET | `/v1/monitoring/job` | browser | plain | not measured |
-| GET | `/v1/monitoring/overview` | browser | plain | not measured |
-| GET | `/v1/monitoring/runner-hours` | browser | plain | not measured |
-| GET | `/v1/monitoring/runner-usage` | browser | plain | not measured |
-| GET | `/v1/monitoring/series` | browser | plain | not measured |
+| GET | `/v1/monitoring/overview` | browser | plain | holds [M11](#m11) |
+| GET | `/v1/monitoring/runner-hours` | browser | plain | holds [M12](#m12) |
+| GET | `/v1/monitoring/runner-usage` | browser | plain | violation [V14](#v14) |
+| GET | `/v1/monitoring/series` | browser | plain | holds [M10](#m10) |
 | GET | `/v1/monitors` | browser | plain | not measured |
 | GET | `/v1/notifications` | browser | plain | not measured |
 | POST | `/v1/notifications/read` | browser | plain | not measured |
@@ -942,13 +1013,15 @@ Its figures with that change are [M14](#m14).
 | PUT | `/v1/personal-rules/{id}` | browser | plain | open, section 5 |
 | GET | `/v1/platform/central` | root | plain | not measured |
 | POST | `/v1/platform/central` | root | plain | not measured |
+| GET | `/v1/platform/build-rules` | root | plain | holds [M11](#m11) |
+| POST | `/v1/platform/build-rules` | root | plain | holds [M12](#m12) |
 | GET | `/v1/platform/central-secrets` | root | plain | not measured |
-| POST | `/v1/platform/central-secrets` | root | plain | not measured |
+| POST | `/v1/platform/central-secrets` | root | plain | holds [M10](#m10) |
 | PUT | `/v1/platform/devices/{device}/pause` | browser | plain | not measured |
 | POST | `/v1/platform/devices/{device}/retire` | browser | plain | not measured |
 | PUT | `/v1/platform/devices/{device}/vm-class` | browser | plain | not measured |
 | GET | `/v1/platform/enrollments` | root | plain | not measured |
-| GET | `/v1/platform/fleet` | browser | plain | not measured |
+| GET | `/v1/platform/fleet` | browser | plain | holds [M14](#m14) |
 | GET | `/v1/platform/github-budgets` | browser | plain | not measured |
 | GET | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks` | browser | plain | not measured |

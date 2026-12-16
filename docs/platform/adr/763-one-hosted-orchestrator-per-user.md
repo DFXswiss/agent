@@ -90,6 +90,15 @@ The index of 0088 on
   Code".
   The texts in German and English say "your orchestrator" in the singular.
 
+### 3a. The page belongs to no organization (owner's order of 2026-12-16)
+The owner's words: "wenn ich zum orchestrator wechsle, auf agent.dfx.swiss dann soll dadurch nicht automatisch mein workspace wechseln. mein orchestrator soll workspace übergreifend sein, das bedeutet auch dass ich ihn benutzen kann ohne dass oben rechts auf private orga gewechselt wird".
+- `/orchestrator` shows the running orchestrator's task itself, on "Claude Code" unless the address names a tab; it never navigates to `/o/<private org>/t/<task>`.
+- Opening and using the page never changes the selected organization: the org switcher, the remembered org and the sections of the active org stay where the user had them.
+- While the task is shown, the live channel of the private organization runs without making it active (`AppSession.show`), and the frames of that channel belong to the private organization (`session.liveOrg`); leaving the page runs the active org's channel again.
+- A click on a link of the page to the orchestrator's own task stays at `/orchestrator`, and "← Tasks" leads to the start page of the selected organization.
+- An old link `/o/<private org>/t/<task>` to the orchestrator's task, known by its built-in profile `orchestrator`, is redirected to `/orchestrator` with its search and never makes the private org active.
+- A link of the page to another task, or to another page of an organization (a session, the full list of pull requests), is an explicit click into that organization: it opens at its normal address and makes that organization the selected one, since a page of an organization works with that organization's rights, keys and live channel.
+
 ### 4. Users who already have several (the owner decides; none on production, §2a)
 Nothing is closed or deleted automatically.
 Until the owner decides, the hub names one of them - the newest whose task
