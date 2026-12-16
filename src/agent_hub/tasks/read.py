@@ -230,8 +230,12 @@ def _by_rank(
             raise HubError("request_invalid", detail={"pointers": ["/before"]})
         clauses.append("t.rank > %s")
         params.append(held[0])
+    # the page's tasks by rank first, then their columns with the figures of their links read once for the whole page
+    # (`rows.pr_links_join`): the same rows as one read per row, without scanning the links three times per row (WM-08)
     found = connection.execute(
-        f"SELECT {rows.TASK_COLUMNS} FROM hub.task t WHERE {' AND '.join(clauses)} ORDER BY t.rank LIMIT %s",
+        f"WITH page AS MATERIALIZED (SELECT t.id, t.rank FROM hub.task t WHERE {' AND '.join(clauses)}"
+        f" ORDER BY t.rank LIMIT %s) SELECT {rows.task_columns('pl')} FROM page JOIN hub.task t ON t.id = page.id"
+        f" {rows.pr_links_join('page', 'pl')} ORDER BY page.rank",
         (*params, limit + 1),
     ).fetchall()
     page = found[:limit]

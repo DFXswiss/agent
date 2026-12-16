@@ -417,23 +417,32 @@ def list_logs(connection: Connection, task: TaskRow, *, before: str | None, limi
     }
 
 
+_CHILDREN_SUMS = (
+    "SELECT c.parent_id, sum(c.estimate_seconds) AS original, sum(c.remaining_seconds) AS remaining,"
+    " COALESCE(sum(w.spent), 0) AS spent"
+    " FROM hub.task c JOIN hub.task p ON p.id = c.parent_id AND p.wg_id = c.wg_id"
+    " LEFT JOIN LATERAL (SELECT sum(l.seconds) AS spent FROM hub.work_log l"
+    " WHERE l.task_id = c.id AND l.voided_at IS NULL) w ON TRUE"
+    " WHERE c.parent_id = ANY(%(tasks)s::uuid[]) GROUP BY c.parent_id"
+)
+"""The sums over the children of each of `tasks` that has a child (`_sums`)."""
+
+
+def _children(original: int | None, remaining: int | None, used: int | None) -> dict[str, Any]:
+    """The sums over a task's children (`_sums`) from the values of `_CHILDREN_SUMS` (all null: no child)."""
+    return {
+        "original": None if original is None else int(original),
+        "remaining": None if remaining is None else int(remaining),
+        "spent": 0 if used is None else int(used),
+    }
+
+
 def _sums(connection: Connection, tasks: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
     """The sums over the children of each task: `{original, remaining, spent}` - the two estimates summed over the
     children that hold one (null when none does), the time spent over their live logs (0 without any)."""
-    found: dict[UUID, dict[str, Any]] = {task: {"original": None, "remaining": None, "spent": 0} for task in tasks}
-    for parent, original, remaining, used in connection.execute(
-        "SELECT c.parent_id, sum(c.estimate_seconds), sum(c.remaining_seconds), COALESCE(sum(w.spent), 0)"
-        " FROM hub.task c JOIN hub.task p ON p.id = c.parent_id AND p.wg_id = c.wg_id"
-        " LEFT JOIN LATERAL (SELECT sum(l.seconds) AS spent FROM hub.work_log l"
-        " WHERE l.task_id = c.id AND l.voided_at IS NULL) w ON TRUE"
-        " WHERE c.parent_id = ANY(%s::uuid[]) GROUP BY c.parent_id",
-        (list(tasks),),
-    ).fetchall():
-        found[parent] = {
-            "original": None if original is None else int(original),
-            "remaining": None if remaining is None else int(remaining),
-            "spent": int(used),
-        }
+    found: dict[UUID, dict[str, Any]] = {task: _children(None, None, None) for task in tasks}
+    for parent, original, remaining, used in connection.execute(_CHILDREN_SUMS, {"tasks": list(tasks)}).fetchall():
+        found[parent] = _children(original, remaining, used)
     return found
 
 
@@ -447,20 +456,22 @@ def children_sums(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> 
 
 
 def total_sums(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> Mapping[UUID, Any]:
-    """`time_total` of the per-reader object: each task's own figures plus those of its children."""
-    children = _sums(connection, tasks)
+    """`time_total` of the per-reader object: each task's own figures plus those of its children, in one statement
+    (the children's sums of `_sums` joined to the tasks' own figures)."""
     own = {
         row[0]: row[1:]
         for row in connection.execute(
             "SELECT t.id, t.estimate_seconds, t.remaining_seconds, COALESCE((SELECT sum(l.seconds) FROM hub.work_log l"
-            " WHERE l.task_id = t.id AND l.voided_at IS NULL), 0) FROM hub.task t WHERE t.id = ANY(%s::uuid[])",
-            (list(tasks),),
+            " WHERE l.task_id = t.id AND l.voided_at IS NULL), 0), s.original, s.remaining, s.spent"
+            f" FROM hub.task t LEFT JOIN ({_CHILDREN_SUMS}) s ON s.parent_id = t.id"
+            " WHERE t.id = ANY(%(tasks)s::uuid[])",
+            {"tasks": list(tasks)},
         ).fetchall()
     }
     found: dict[UUID, Any] = {}
     for task in tasks:
-        original, remaining, used = own[task]
-        sums = children[task]
+        original, remaining, used, *children = own[task]
+        sums = _children(*children)
         found[task] = {
             "original": _plus(original, sums["original"]),
             "remaining": _plus(remaining, sums["remaining"]),

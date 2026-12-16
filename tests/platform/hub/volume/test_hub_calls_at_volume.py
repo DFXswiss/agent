@@ -50,7 +50,7 @@ request each, `agent_hub.http.timing`, probed on 2026-12-16), in the order the c
 | V6 | prompts of `Own.v6_task` (a template, `other_device`) | that task | - |
 | V8 | prompts of `Own.v8_task` (a template, `other_device`), withdrawn | that task's queue | - |
 | V12 | - | as `reader`: `wg`'s tasks by newest activity | `restore_activity`, page |
-| M7 | - | `wg`'s newest tasks (`WG_PAGE`) | `assert_created_page`: copies with histories |
+| V16 | - | `wg`'s newest tasks (`WG_PAGE`) | `assert_created_page`: copies with histories |
 | M8 | - | the writer's host bridge | - |
 | V7 | tasks and sessions in `wg` (`LAST`) | `wg` and its devices | - |
 | all | the presence of every device (`online`) | - | `assert_online` |
@@ -70,7 +70,7 @@ of read in `scene.py`, "The copy and how it differs"):
   rights; on no rows per-task probes of 7 tables, the device's VM start queue in a time window and a range over the
   workgroup's open pull request links (`pr_link` with `pr_link_watch`, `pr_involvement`, `auto_merge_state`).
 - V8: its task's queue and sessions; `wg` for the writer's rights; on no rows one point lookup (`agent`).
-- V12 and M7: `wg`'s tasks (their pages); on no rows per-task probes for each listed task (`pr_link`, `task_key`,
+- V12 and V16: `wg`'s tasks (their pages); on no rows per-task probes for each listed task (`pr_link`, `task_key`,
   `task_mode`, `monitor`, `work_log`; V12 also `task_pin`, and point lookups of `operation` and `agent`).
 - M8: its user; on no rows `host_bridge` and `host_release` per user.
 - V7: `wg` - every device of it (42: the scene's two and the 40 of `scene.fleet`, which carry every session of the
@@ -88,15 +88,15 @@ of `wg`, and their writes move their tasks' activity, which orders V12's page: `
 each V12 request and asserts the page's tasks. V7 writes into `wg` itself, as a new task in production does - its
 scheduler reads and rights checks need the production-like workgroup (a workgroup of V7's own tasks would be a small
 database, no proof: ADR-1191 section 6) - and its tasks enter V1's batch (when placed on the measured device), V12's
-and M7's pages: **the order** - V7 is the last row of `CALLS` (`LAST`), and `measured_in_order` asserts that it is and
+and V16's pages: **the order** - V7 is the last row of `CALLS` (`LAST`), and `measured_in_order` asserts that it is and
 that nothing is measured after its cells; its own later requests see its earlier tasks, as in production. Small
 without being a proof's object: `other_device` carries only the sessions of V2, V6 and V8, and their statements read
 it by point lookups alone (above), so its size is no part of their figures; the device's tables they read on no rows
 (V2 its VMs, V6 its VM start queue) are empty for every device of the scene (above). Every writing call appends to
 the global tables (the audit chain, the events of its scope), which no call reads as a page. So what the assertions
 enforce is this: before each measured request every device is online, V1's batch, V3's queue and V4's session are as
-built, V12's and M7's pages are the built pages (M7's of copies with the template's history), and V7 runs last.
-Until #1382's sixth round V7 created its tasks in `wg` before V8, V12 and M7 were measured, so M7's page was V7's new
+built, V12's and V16's pages are the built pages (V16's of copies with the template's history), and V7 runs last.
+Until #1382's sixth round V7 created its tasks in `wg` before V8, V12 and V16 were measured, so V16's page was V7's new
 tasks and V12's page led with them; V2's transitions went to `live`, which V4 then read; V6's follow-ups went to the
 template task, whose queue V8 then used. In the sixth round V7 created its tasks in a second workgroup of its own,
 whose scheduler reads saw one device without sessions: no proof (#1382's seventh round).
@@ -196,7 +196,7 @@ OWNED_TEMPLATES = 2
 STARTS_TASKS = starts.TASKS_MAX
 """The tasks V12's page lists (`agent_hub.sessions.starts.TASKS_MAX`)."""
 WG_PAGE = 50
-"""The tasks M7 asks for (`limit`)."""
+"""The tasks V16 asks for (`limit`)."""
 BASELINE_N = 200
 """Statements of each kind of the machine baseline (module docstring, "The machine baseline")."""
 BASELINE_TRIVIAL = "SELECT 1"
@@ -240,7 +240,7 @@ class Declared:
     activity_page: list[str]
     created_page: list[str]
     task_transitions: int
-    """The template task's transitions: the history every task of M7's page has."""
+    """The template task's transitions: the history every task of V16's page has."""
     state_sessions: int
     """The sessions V1's answer lists for the built batch (`Bench.check_state`)."""
     queue_prompts: int
@@ -429,16 +429,16 @@ class Bench:
         ]
 
     def assert_created_page(self) -> None:
-        """M7's declared state: its page is the newest copied tasks, each with the template's task history."""
+        """V16's declared state: its page is the newest copied tasks, each with the template's task history."""
         page = self.created_page()
-        assert page == self.expect.created_page, "M7's page differs from the built scene's"
+        assert page == self.expect.created_page, "V16's page differs from the built scene's"
         short = self.one(
             "SELECT count(*) FROM (SELECT t.id FROM hub.task t LEFT JOIN hub.task_transition x ON x.task_id = t.id"
             " WHERE t.id = ANY(%s::uuid[]) GROUP BY t.id HAVING count(x.task_id) < %s) s",
             page,
             self.expect.task_transitions,
         )
-        assert short == 0, f"{short} tasks of M7's page lack the template's history"
+        assert short == 0, f"{short} tasks of V16's page lack the template's history"
 
     # --- the calls ---
 
@@ -464,7 +464,7 @@ class Bench:
     def new_task(self, _prepared: Any) -> httpx.Response:
         """A task of `wg`, the production-like workgroup: its scheduler reads every device of `wg` (the scene's two and
         the 40 of `fleet`) with each device's sessions, which together are every session of the scene. Its tasks enter
-        V1's batch, V12's and M7's pages, so V7 is measured last (`LAST`)."""
+        V1's batch, V12's and V16's pages, so V7 is measured last (`LAST`)."""
         return self.desk.create(self.desk.scene.writer)
 
     def waiting_prompt(self) -> str:
@@ -519,7 +519,7 @@ class Bench:
 
     def check_tasks(self, _prepared: Any, response: httpx.Response) -> None:
         found = len(response.json()["tasks"])
-        assert found == WG_PAGE, f"M7 listed {found} tasks, not {WG_PAGE}"
+        assert found == WG_PAGE, f"V16 listed {found} tasks, not {WG_PAGE}"
 
     def check_host(self, _prepared: Any, response: httpx.Response) -> None:
         assert isinstance(response.json(), dict), "M8's answer is no object"
@@ -577,7 +577,7 @@ CALLS = (
         check=Bench.check_starts,
     ),
     Call(
-        "M7",
+        "V16",
         "GET",
         "/v1/workgroups/{wg}/tasks",
         Bench.workgroup_tasks,
@@ -589,7 +589,7 @@ CALLS = (
 )
 """The calls in the order they are measured (`measured_in_order`); V7 is the last row (`LAST`)."""
 LAST = "V7"
-"""The call measured last: its tasks enter `wg`, so they enter V1's batch, V12's and M7's pages and the scheduler's
+"""The call measured last: its tasks enter `wg`, so they enter V1's batch, V12's and V16's pages and the scheduler's
 reads of every later call (module docstring, "The order"); nothing is measured after it (asserted)."""
 
 
