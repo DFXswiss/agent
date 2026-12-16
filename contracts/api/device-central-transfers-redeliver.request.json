@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-central-transfers-redeliver.request.json",
+  "title": "POST /v1/device/central-transfers/redeliver request",
+  "description": "The device the session of a handed-over operation that ended runs on now asks for its result again (03-api.md section 4.16a, ADR-538 section 4b point 3): the session's current boot key and the requesting device's signature over it (label handover-boot, 04-crypto.md section 4.15f), which the hub only hands on to the executor.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "boot_key": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    },
+    "boot_sig": {
+      "$ref": "../common.json#/$defs/b64u_64"
+    }
+  },
+  "required": [
+    "operation_id",
+    "boot_key",
+    "boot_sig"
+  ],
+  "additionalProperties": false
+}

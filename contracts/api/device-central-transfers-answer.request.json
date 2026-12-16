@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-central-transfers-answer.request.json",
+  "title": "POST /v1/device/central-transfers/answer request",
+  "description": "A value of the central executor for the session's device (03-api.md section 4.16a, ADR-538 section 4b point 3; 04-crypto.md section 4.15f): check - the pre-check answer, a seal with its signature; gitstate - the git metadata answer, a seal with its signature or, above 256 KiB, only the key item of its chunked form; result - the result sealed to the boot key with its signature and optionally the key item of its data key; result_gone - nothing, the answer to a re-delivery the executor can no longer serve. Every signature is the executor's central-answer-sig, which the hub hands on unchanged; the body is at most 256 KiB.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "kind": {
+      "enum": [
+        "check",
+        "gitstate",
+        "result",
+        "result_gone"
+      ]
+    },
+    "sealed": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "minLength": 2,
+      "maxLength": 349526
+    },
+    "key": {
+      "$ref": "#/$defs/key_item"
+    },
+    "sig": {
+      "$ref": "../common.json#/$defs/b64u_64"
+    }
+  },
+  "required": [
+    "operation_id",
+    "kind"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "key_item": {
+      "type": "object",
+      "description": "the key item of a data key, signed by the executor under central-answer-sig with the kind key (04-crypto.md section 4.15f)",
+      "properties": {
+        "sealed": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "minLength": 43,
+          "maxLength": 1024
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "sealed",
+        "sig"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

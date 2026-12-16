@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-central-transfers-peek.request.json",
+  "title": "POST /v1/device/central-transfers/peek request",
+  "description": "The receiver reads a value of the transfer relay without taking it (03-api.md section 4.16a): params for the central executor, check, gitstate and result for the session's device.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "kind": {
+      "enum": [
+        "params",
+        "check",
+        "gitstate",
+        "result"
+      ]
+    }
+  },
+  "required": [
+    "operation_id",
+    "kind"
+  ],
+  "additionalProperties": false
+}

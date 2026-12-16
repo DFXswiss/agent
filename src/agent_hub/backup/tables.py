@@ -349,6 +349,10 @@ RULES: tuple[TableRule, ...] = (
     # 3a): appended, never changed (E-66)
     TableRule("relay_key", SESSION_ROWS, append_only=True),
     TableRule("relay_grant", SESSION_ROWS, append_only=True),
+    # the routes and the record of the transfer relay of the org's handed-over operations, metadata only (ADR-538
+    # section 4b): appended, never changed (E-66)
+    TableRule("central_route", SESSION_ROWS, append_only=True),
+    TableRule("central_transfer", SESSION_ROWS, append_only=True),
     TableRule("access_decision", ORG_ROWS, append_only=True),
     # what the org's sessions observed of their model accesses and the limits the hub keeps from it (ADR-818 section
     # 6): the append-only record of the observations, and the limits with their ends
