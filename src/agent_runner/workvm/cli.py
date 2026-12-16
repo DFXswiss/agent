@@ -33,12 +33,6 @@ killed before the new anchor loads, and the anchor blocks them entirely (HOT-57)
 (`step=watcher state=ok egress=<utunN|->`); otherwise it ends with `workvm_firewall_install <reason>`
 (`watcher_not_unloaded`, `watcher_not_running`, `watcher_down`, `anchor_mismatch`, ...). `status` and `firewall check`
 name a watcher without a fresh state first (`watcher_down`; `watcher_unhooked`, `watcher_unordered`).
-`--unattributed-guard on|off` installs or removes the unattributed guard of `firewall` (spec 13 section 6.6); without
-it `install` keeps what the installed anchor file holds (none on a new device), so the release's own `workvm install`
-never changes it, and refuses an anchor file it cannot read (`workvm_install_failed anchor_unreadable`). When the
-guard changes, every slot process ends first, while the old anchor holds (`step=unattributed action=enable|disable
-stopped=yes`; `on|off ... stopped=no` otherwise); `--plan` prints `unattributed=on|off|enable|disable`. `check`,
-`status` and the runner expect the guard exactly when the installed anchor file holds it.
 
 `render`, `check` and `status` read the slot UIDs with `/usr/bin/id -u`; `check` and `status` read the filter through
 `sudo -n` (the exact read commands of the sudoers rule) unless run as root and print
@@ -189,11 +183,6 @@ def register(subparsers: Any) -> None:
     install.add_argument("--quota-gib", type=int, required=True, help="quota of the APFS volume of the slot homes")
     install.add_argument("--bandwidth-mbit", type=int, default=BANDWIDTH_MBIT, help="per slot and direction")
     install.add_argument("--plan", action="store_true", help="print what would change, change nothing")
-    install.add_argument(
-        "--unattributed-guard",
-        choices=("on", "off"),
-        help="drop new connections pf attributes to no account (spec 13 section 6.6); default: as installed, else off",
-    )
     install.set_defaults(handler=cmd_install)
     uninstall = actions.add_parser("uninstall", help="remove everything install created and check it is gone (root)")
     uninstall.add_argument("--keep-volume", action="store_true", help="keep the APFS volume of the slot homes")
@@ -205,9 +194,6 @@ def register(subparsers: Any) -> None:
     render = fw_actions.add_parser("render", help="print the anchor text for the slot accounts")
     render.add_argument("--egress", metavar="utunN", help="tunnel interface of the internet pass rule (default none)")
     render.add_argument("--bandwidth-mbit", type=int, default=BANDWIDTH_MBIT, help="per slot and direction")
-    render.add_argument(
-        "--unattributed-guard", choices=("on", "off"), help="with or without the guard; default: as installed, else off"
-    )
     render.set_defaults(handler=cmd_firewall_render)
     check = fw_actions.add_parser("check", help="compare the live filter with the rendered anchor")
     check.set_defaults(handler=cmd_firewall_check)
@@ -272,12 +258,7 @@ def _boundary(ctx: Any, machine: Machine, slots: Sequence[firewall.Slot], proble
         status = firewall.Status(tuple(problems), None)
     else:
         run = machine.run
-        status = firewall.check(
-            run if _root(ctx) else firewall.sudo_run(run),
-            slots,
-            BANDWIDTH_MBIT,
-            unattributed=_installed_unattributed(machine, strict=False),
-        )
+        status = firewall.check(run if _root(ctx) else firewall.sudo_run(run), slots, BANDWIDTH_MBIT)
         watcher = firewall.state_problem(machine.watcher_state())
         if watcher is not None:
             status = firewall.Status((watcher, *status.problems), status.egress, status.table_missing)
@@ -292,43 +273,10 @@ def _boundary(ctx: Any, machine: Machine, slots: Sequence[firewall.Slot], proble
     return EXIT_FAILURE if status.problems else EXIT_OK
 
 
-def _installed_unattributed(machine: Machine, *, strict: bool) -> bool:
-    """Whether the installed anchor file holds the unattributed guard (`firewall.unattributed_installed`). No file:
-    not installed. A file that cannot be read: not installed for a check (the live guard then does not match, fail-
-    closed), refused for `install` (`strict`), which must not drop a guard it cannot see."""
-    try:
-        return firewall.unattributed_installed(machine.read_file(firewall.ANCHOR_PATH))
-    except FileNotFoundError:
-        return False
-    except (OSError, UnicodeError) as error:
-        if strict:
-            raise RunnerError("workvm_install_failed", "anchor_unreadable") from error
-        return False
-
-
-def _unattributed(args: argparse.Namespace, machine: Machine) -> bool:
-    """The guard `install` renders: the option when given, else what the installed anchor file holds - so a release's
-    `workvm install` without the option keeps the guard an operator installed on this device, and installs none
-    elsewhere."""
-    if args.unattributed_guard is not None:
-        return bool(args.unattributed_guard == "on")
-    return _installed_unattributed(machine, strict=True)
-
-
-def _change(before: bool, after: bool) -> str:
-    """`on` / `off` when the guard stays as installed, `enable` / `disable` when this install changes it."""
-    if before == after:
-        return "on" if after else "off"
-    return "enable" if after else "disable"
-
-
 def cmd_firewall_render(args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
     _require_slots(config)
-    machine = default_machine()
-    text = firewall.render(
-        _slots(config, machine.run), args.egress, args.bandwidth_mbit, unattributed=_unattributed(args, machine)
-    )
+    text = firewall.render(_slots(config, default_machine().run), args.egress, args.bandwidth_mbit)
     if ctx.out.json_mode:
         ctx.out.fact("workvm.firewall.anchor", {"text": text})
     else:
@@ -500,8 +448,7 @@ def _print_plan(args: argparse.Namespace, ctx: Any, config: Config, machine: Mac
     out.fact("workvm.plan", {"step": "accounts", "count": len(slots), "create": missing})
     out.fact("workvm.plan", {"step": "wrapper", "path": accounts.WRAPPER_PATH})
     out.fact("workvm.plan", {"step": "sudoers", "path": accounts.SUDOERS_PATH})
-    unattributed = _unattributed(args, machine)
-    for step in firewall.install_plan(slots, args.bandwidth_mbit, unattributed=unattributed):
+    for step in firewall.install_plan(slots, args.bandwidth_mbit):
         out.fact("workvm.plan.firewall", _step_fact(step))
     out.fact(
         "workvm.plan",
@@ -510,7 +457,6 @@ def _print_plan(args: argparse.Namespace, ctx: Any, config: Config, machine: Mac
             "pf_conf": "untouched",
             "anchor": firewall.ANCHOR,
             "hook": "ok" if not problems else "missing",
-            "unattributed": _change(_installed_unattributed(machine, strict=True), unattributed),
         },
     )
     for code in problems:
@@ -536,10 +482,6 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
         return _print_plan(args, ctx, config, machine, problems)
     if problems:
         raise RunnerError("workvm_firewall_unhooked", problems[0])
-    # read before anything changes: an anchor file that cannot be read refuses the install, so a guard is never
-    # dropped unseen (`_installed_unattributed`)
-    installed_guard = _installed_unattributed(machine, strict=True)
-    unattributed = _unattributed(args, machine)
 
     action, repaired = _install_volume(machine, args.quota_gib)
     # the daemon may mount this volume back itself (`volume.keep_in_place`): its two commands, by this volume's UUID
@@ -580,11 +522,8 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     out.fact("workvm.install", {"step": "sudoers", "path": accounts.SUDOERS_PATH})
     _stop_slots(run, [account for account, _ in retired])
     out.fact("workvm.install", {"step": "retired", "count": len(retired)})
-    _guard_change(run, out, names, installed_guard, unattributed)
 
-    plan = firewall.install_plan(
-        slots, args.bandwidth_mbit, retired=[uid for _, uid in retired], unattributed=unattributed
-    )
+    plan = firewall.install_plan(slots, args.bandwidth_mbit, retired=[uid for _, uid in retired])
     # the maintenance daemon leaves the watcher alone while it is reloaded and verified (`firewall.watcher_lock`)
     with machine.watcher_lock():
         firewall.apply(plan, run, machine.write_file, machine.read_file, machine.remove_file, sleep=machine.sleep)
@@ -598,21 +537,10 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
             args.bandwidth_mbit,
             machine.sleep,
             retired=[uid for _, uid in retired],
-            unattributed=unattributed,
         )
     out.fact("workvm.install", {"step": "watcher", "state": "ok", "egress": status.egress or "-"})
     out.fact("workvm.install", {"result": "ok", "slots": len(slots)})
     return EXIT_OK
-
-
-def _guard_change(run: firewall.Run, out: Any, names: Sequence[str], before: bool, after: bool) -> None:
-    """When this install adds or removes the unattributed guard, end every slot process first: a flow a slot opened
-    under the other filter would keep its pf state past the new rules (a state is never checked against the rules
-    again), so every work VM ends while the old anchor still holds, and their sockets close with them."""
-    change = _change(before, after)
-    if before != after:
-        _stop_slots(run, names)
-    out.fact("workvm.install", {"step": "unattributed", "action": change, "stopped": before != after})
 
 
 def _retired(config: Config, run: firewall.Run, count: int) -> list[tuple[str, int]]:

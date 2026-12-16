@@ -53,9 +53,25 @@ def live_rules(uid: int, port: int, egress: str | None = EGRESS) -> list[str]:
     return [*rules, f"block return out quick all user = {uid}"]
 
 
-def live_anchor(egress: str | None = EGRESS) -> str:
+def live_guard(egress: str | None = EGRESS) -> str:
+    """The unattributed guard as pfctl prints it (unoptimized)."""
+    where = f"on ! {egress} " if egress else ""
+    return (
+        "block drop out quick proto tcp from any to <workvm_blocked> user = unknown flags S/SA\n"
+        "block drop out quick proto udp from any to <workvm_blocked> user = unknown\n"
+        f"block drop out quick {where}proto tcp all user = unknown flags S/SA\n"
+        f"block drop out quick {where}proto udp all user = unknown\n"
+    )
+
+
+def live_slots(egress: str | None = EGRESS) -> str:
+    """The slot rules alone as pfctl prints them: the anchor an installation before the guard loaded."""
     rules = [*live_rules(601, 47200, egress), *live_rules(602, 47201, egress)]
     return "\n".join(rules) + "\n"
+
+
+def live_anchor(egress: str | None = EGRESS) -> str:
+    return live_slots(egress) + live_guard(egress)
 
 
 LIVE_ANCHOR = live_anchor()
@@ -118,9 +134,11 @@ def test_render_follows_the_spec_rule_order_per_slot() -> None:
         "block return out quick user 601",
         "# slot 01 agentwvm01",
     ]
-    assert text.endswith("block return out quick user 602\n")
-    # every filter rule names a slot account: the rest of the device is untouched by the anchor
-    assert all(" user " in line for line in text.splitlines() if line.startswith(("pass", "block")))
+    rules = [line for line in text.splitlines() if line.startswith(("pass", "block"))]
+    # every filter rule names a slot account, except the four rules of the unattributed guard at the end
+    assert all(" user 60" in line for line in rules[:-4])
+    assert rules[-5] == "block return out quick user 602"
+    assert all(line.endswith("user unknown") for line in rules[-4:])
 
 
 def test_render_fail_closed_has_no_internet_rule() -> None:
@@ -133,13 +151,13 @@ def test_render_fail_closed_has_no_internet_rule() -> None:
         "pass out quick on lo0 proto tcp from 127.0.0.1 to 127.0.0.1 port 47201 user 602 flags S/SA keep state",
         "pass out quick on lo0 proto tcp from 127.0.0.1 port 47201 to 127.0.0.1 user 602 no state",
     ]
-    assert text.endswith("block return out quick user 602\n")
+    assert text.endswith("block drop out quick proto udp from any to any user unknown\n")
 
 
 def test_render_up_template_is_the_rendered_text_with_the_placeholder() -> None:
     template = firewall.render_up_template(SLOTS, 500)
     assert template.replace("@EGRESS@", EGRESS) == rendered()
-    assert template.count("@EGRESS@") == 3
+    assert template.count("@EGRESS@") == 5  # the header, a pass rule per slot, the guard's two rules off the tunnel
 
 
 def test_resolvers_are_two_public_addresses() -> None:
@@ -164,10 +182,12 @@ def test_blocked_ranges_are_the_special_purpose_ranges() -> None:
         assert cidr in firewall.BLOCKED_V6
 
 
-def test_render_without_slots_holds_only_the_table() -> None:
+def test_render_without_slots_holds_the_table_and_the_guard() -> None:
     text = firewall.render([], None, 1)
-    assert "user" not in text
-    assert text.rstrip().endswith("}")
+    rules = [line for line in text.splitlines() if line.startswith(("pass", "block"))]
+    assert len(rules) == 4
+    assert all(line.endswith("user unknown") for line in rules)
+    assert "table <workvm_blocked> persist" in text
 
 
 @pytest.mark.parametrize(
@@ -297,9 +317,12 @@ def test_check_detects_an_anchor_mismatch(live: str) -> None:
     assert firewall.check(FakeRun(answers), SLOTS, 500).problems == ("anchor_mismatch",)
 
 
-def test_check_without_slots_accepts_an_empty_anchor() -> None:
+def test_check_without_slots_needs_the_guard() -> None:
+    """Without slots the anchor still holds the unattributed guard: an empty anchor is missing protection."""
     answers = healthy()
     answers[("/sbin/pfctl", "-a", ANCHOR, "-sr")] = (0, "")
+    assert firewall.check(FakeRun(answers), [], 500).problems == ("anchor_missing",)
+    answers[("/sbin/pfctl", "-a", ANCHOR, "-sr")] = (0, live_guard(None))
     assert firewall.check(FakeRun(answers), [], 500) == firewall.Status((), None)
     answers[("/sbin/pfctl", "-a", ANCHOR, "-sr")] = (0, LIVE_ANCHOR)
     assert firewall.check(FakeRun(answers), [], 500).problems == ("anchor_mismatch",)
@@ -365,7 +388,8 @@ def test_preflight_needs_the_hook_and_reads_only() -> None:
 
 # `pfctl -a com.apple/000.agent.workvm -sr` of one slot as loaded on a test device whose client interface is utun4
 # (KOR-29 rehearsal 2026-11-24): pfctl's optimizer regroups the rules by protocol and prints its own state options.
-PF_LOADED = """\
+PF_LOADED = (
+    """\
 pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 47200 user = 601 flags S/SA keep state
 pass out quick on lo0 inet proto tcp from 127.0.0.1 port = 47200 to 127.0.0.1 user = 601 no state
 block return out quick on lo0 proto tcp all user = 601
@@ -379,6 +403,8 @@ pass out quick on utun4 proto udp all user = 601 keep state (max 4096, source-tr
 max-src-conn-rate 2000/10, if-bound, adaptive.start 2454, adaptive.end 4908, src.track 10)
 block return out quick all user = 601
 """.replace("\\\n", "")
+    + live_guard("utun4")
+)
 # `pfctl -t workvm_blocked -T show` as pf prints it: indented, hosts without a length, mapped addresses dotted
 PF_TABLE = "".join(
     f"   {entry}\n"
@@ -530,10 +556,11 @@ def run_watcher(
     anchor_empty_at: Sequence[int] = (),
     unordered_at: Sequence[int] = (),
     client_seconds: int = 5,
-    unattributed: bool = False,
+    log_guard: bool = False,
 ) -> str:
     """Run the watcher for `rounds` rounds; round i answers `warp[i]` / `route[i]` and the main ruleset `mains[i]`
-    (default `LIVE_MAIN`); in the rounds of `anchor_empty_at` the anchor reads empty. Returns the stub log."""
+    (default `LIVE_MAIN`); in the rounds of `anchor_empty_at` the anchor reads empty. Returns the stub log, with the
+    guard's tunnel rules of every load (`  guard: ...`) when `log_guard`."""
     (tmp_path / "warp").write_text("".join(f"{line}\n" for line in warp))
     (tmp_path / "route").write_text("".join(f"{line}\n" for line in route))
     for index in range(rounds):
@@ -589,7 +616,7 @@ echo "pfctl $*" >> "{log}"
 if [ "$5" = - ]; then
   text=$(cat)
   printf \'%s\\n\' "$text" | sed \'s/^/  stdin: /\' | grep "pass out quick on utun" | head -1 >> "{log}"
-  printf \'%s\\n\' "$text" | grep " on ! " | sed \'s/^/  guard: /\' >> "{log}"
+  [ {int(log_guard)} = 1 ] && printf \'%s\\n\' "$text" | grep " on ! " | sed \'s/^/  guard: /\' >> "{log}"
 fi
 fails=$(cat "{tmp_path}/pf_fails")
 if [ "$1" = -q ] && [ "$fails" -gt 0 ]; then echo $((fails - 1)) > "{tmp_path}/pf_fails"; exit 1; fi
@@ -597,8 +624,8 @@ exit 0
 ''',
     )
     pkill = _stub(tmp_path / "pkill", f'echo "pkill $*" >> "{log}"\n')
-    (tmp_path / "down").write_text(firewall.render(SLOTS, None, 500, unattributed=unattributed))
-    (tmp_path / "up").write_text(firewall.render_up_template(SLOTS, 500, unattributed=unattributed))
+    (tmp_path / "down").write_text(rendered(None))
+    (tmp_path / "up").write_text(firewall.render_up_template(SLOTS, 500))
     script = firewall.watch_script(
         SLOTS,
         warp_cli,
@@ -1053,14 +1080,15 @@ def test_read_state_takes_only_a_fresh_file(tmp_path: Path) -> None:
 
 def test_render_blocks_retired_accounts_entirely() -> None:
     text = firewall.render(SLOTS, EGRESS, 500, retired=[640, 620])
-    lines = text.splitlines()
+    lines = text.splitlines()[: -(GUARD_RULES + 2)]  # the guard (two comment lines and its rules) comes last
     assert lines[-4:] == [
         "# retired slot account",
         "block return out quick user 620",
         "# retired slot account",
         "block return out quick user 640",
     ]
-    assert firewall.render_up_template(SLOTS, 500, [620]).endswith("block return out quick user 620\n")
+    up = firewall.render_up_template(SLOTS, 500, [620])
+    assert up.index("block return out quick user 620\n") < up.index("user unknown")
     assert firewall.render(SLOTS, EGRESS, 500) == rendered()  # without retired accounts unchanged
 
 
@@ -1110,7 +1138,8 @@ def test_retired_uids_reads_the_install_anchor_file() -> None:
 def test_install_plan_passes_the_retired_accounts_to_every_anchor_file() -> None:
     plan = firewall.install_plan(SLOTS, 500, retired=[620])
     for step in (plan[0], plan[2], plan[4]):
-        assert step.content.endswith("block return out quick user 620\n")
+        assert "block return out quick user 620\n" in step.content
+        assert step.content.count(" user unknown") == GUARD_RULES
 
 
 def test_apply_uninstall_removes_files_and_the_legacy_lines() -> None:
@@ -1249,19 +1278,24 @@ def decide(anchor: str, packet: Packet) -> str:
     return "none"
 
 
-def guarded(egress: str | None = EGRESS) -> str:
-    return firewall.render(SLOTS, egress, 500, unattributed=True)
+GUARD_RULES = 4
+
+
+def without_guard(text: str) -> str:
+    """A rendered anchor without the guard: what an installation before it rendered (its slot rules are unchanged)."""
+    kept = [line for line in text.splitlines() if "user unknown" not in line and "guard" not in line]
+    return "\n".join(kept) + "\n"
 
 
 def watcher_loads(egress: str) -> str:
     """What the watcher loads for `egress`: the up template with the placeholder replaced (its `sed`)."""
-    return firewall.render_up_template(SLOTS, 500, unattributed=True).replace(firewall.EGRESS_TOKEN, egress)
+    return firewall.render_up_template(SLOTS, 500).replace(firewall.EGRESS_TOKEN, egress)
 
 
 def test_without_the_guard_the_documented_leak_stays() -> None:
-    """The per-account filter alone: a slot packet pf attributes is refused, the same packet unattributed matches no
-    rule of the anchor and goes on to the client's anchor (spec 13 section 6.6)."""
-    anchor = rendered()
+    """The per-account filter alone (an installation before the guard): a slot packet pf attributes is refused, the
+    same packet unattributed matches no rule of the anchor and goes on to the client's anchor (spec 13 section 6.6)."""
+    anchor = without_guard(rendered())
     assert decide(anchor, Packet("lo0", LOOPBACK, 22, 601)) == "return"
     assert decide(anchor, Packet("lo0", LOOPBACK, 22, None)) == "none"
     assert decide(anchor, Packet("lo0", SITE, 22, None)) == "none"
@@ -1288,11 +1322,11 @@ def test_without_the_guard_the_documented_leak_stays() -> None:
 def test_the_guard_drops_every_unattributed_new_connection_to_the_host_the_lan_and_off_the_tunnel(
     packet: Packet,
 ) -> None:
-    assert decide(guarded(), packet) == "drop"
+    assert decide(rendered(), packet) == "drop"
 
 
 def test_the_guard_keeps_the_approved_internet_through_the_tunnel() -> None:
-    anchor = guarded()
+    anchor = rendered()
     assert decide(anchor, Packet(EGRESS, PUBLIC, 443, None)) == "none"
     assert decide(anchor, Packet(EGRESS, PUBLIC, 53, None, proto="udp")) == "none"
     assert decide(anchor, Packet(EGRESS, PUBLIC, 443, 601)) == "pass"
@@ -1304,7 +1338,7 @@ def test_the_guard_leaves_control_traffic_and_other_accounts_alone() -> None:
     """The runner's own connections (attributed to its account) and the slots' pinned SSH path decide as before;
     replies and RSTs (no SYN) of unattributed sockets are not touched; an unattributed SYN of a control connection is
     dropped, not refused, so its sender sends it again and the retry is looked up again."""
-    anchor = guarded()
+    anchor = rendered()
     runner = 501
     assert decide(anchor, Packet("lo0", LOOPBACK, 47200, runner)) == "none"
     assert decide(anchor, Packet("en0", PUBLIC, 443, runner)) == "none"
@@ -1322,18 +1356,15 @@ def test_the_guard_holds_through_every_tunnel_transition() -> None:
     """Connected on utun4; the client drops (routes back on en0) before the watcher reacts; the watcher loads the
     fail-closed anchor; the client comes back on another interface before the watcher reloads; the watcher loads it."""
     up4 = watcher_loads("utun4")
-    assert up4 == guarded("utun4")
+    assert up4 == rendered("utun4")
     assert decide(up4, Packet("utun4", PUBLIC, 443, None)) == "none"
-    # disconnected, the old anchor still loaded: nothing unattributed leaves on the physical interface
     assert decide(up4, Packet("en0", PUBLIC, 443, None)) == "drop"
     assert decide(up4, Packet("en0", PUBLIC, 443, 601)) == "return"
-    # fail-closed anchor: nothing unattributed opens a connection anywhere, not even on the stale tunnel
-    down = guarded(None)
+    down = rendered(None)
     for iface in ("en0", "utun4", "lo0"):
         assert decide(down, Packet(iface, PUBLIC, 443, None)) == "drop"
         assert decide(down, Packet(iface, PUBLIC, 53, None, proto="udp")) == "drop"
         assert decide(down, Packet(iface, PUBLIC, 443, 601)) == "return"
-    # reconnected on utun7 while the anchor still names utun4: closed until the watcher reloads
     assert decide(up4, Packet("utun7", PUBLIC, 443, None)) == "drop"
     assert decide(up4, Packet("utun7", PUBLIC, 443, 601)) == "return"
     up7 = watcher_loads("utun7")
@@ -1344,70 +1375,67 @@ def test_the_guard_holds_through_every_tunnel_transition() -> None:
 
 def test_the_guard_needs_no_slot_uid() -> None:
     """Without any readable slot account the guard still holds: its rules name no account."""
-    anchor = firewall.render([], None, 500, unattributed=True)
+    anchor = firewall.render([], None, 500)
     assert decide(anchor, Packet("lo0", LOOPBACK, 22, None)) == "drop"
     assert decide(anchor, Packet("lo0", LOOPBACK, 22, 601)) == "none"
 
 
-def test_render_with_the_guard_appends_its_rules_and_marker() -> None:
-    text = guarded()
-    assert text.startswith(rendered().splitlines()[0])
+def test_every_rendering_ends_with_the_guard() -> None:
+    text = rendered()
     assert text.splitlines()[1] == (
         "# Egress: internet only on utun4. Every rule names a slot account except the unattributed guard at the end."
     )
     assert text.splitlines()[-6:] == [
-        "# unattributed guard: on",
+        "# unattributed guard (spec 13 section 6.6), the same on every device",
         "# packets pf attributes to no account: none to the host, the LAN or a special range, none off the tunnel",
         "block drop out quick proto tcp from any to <workvm_blocked> flags S/SA user unknown",
         "block drop out quick proto udp from any to <workvm_blocked> user unknown",
         "block drop out quick on ! utun4 proto tcp from any to any flags S/SA user unknown",
         "block drop out quick on ! utun4 proto udp from any to any user unknown",
     ]
-    assert guarded(None).splitlines()[-2:] == [
+    assert rendered(None).splitlines()[-2:] == [
         "block drop out quick proto tcp from any to any flags S/SA user unknown",
         "block drop out quick proto udp from any to any user unknown",
     ]
-    template = firewall.render_up_template(SLOTS, 500, unattributed=True)
-    assert template.count(firewall.EGRESS_TOKEN) == 5
-    # without the guard the text is the per-account filter's, byte for byte (what every other device keeps)
-    assert rendered().splitlines()[1] == (
-        "# Egress: internet only on utun4. Every rule names a slot account;"
-        " the rest of the device is not filtered here."
-    )
-    assert "unknown" not in rendered()
-    assert firewall.UNATTRIBUTED_MARKER not in rendered()
+    retired = firewall.render(SLOTS, None, 500, [700])
+    assert retired.index("block return out quick user 700") < retired.index("user unknown")
+    assert firewall.render_up_template(SLOTS, 500).count(" user unknown") == GUARD_RULES
 
 
-def test_unattributed_installed_reads_the_marker_line() -> None:
-    assert firewall.unattributed_installed(guarded(None))
-    assert firewall.unattributed_installed("  # unattributed guard: on  \n")
-    assert not firewall.unattributed_installed(rendered(None))
-    assert not firewall.unattributed_installed("# unattributed guard: on, not\n")
-    assert not firewall.unattributed_installed("")
-
-
-def live_guard(egress: str | None = EGRESS) -> str:
-    """The guard as pfctl prints it."""
-    where = f"on ! {egress} " if egress else ""
-    return (
-        "block drop out quick proto tcp from any to <workvm_blocked> user = unknown flags S/SA\n"
-        "block drop out quick proto udp from any to <workvm_blocked> user = unknown\n"
-        f"block drop out quick {where}proto tcp all user = unknown flags S/SA\n"
-        f"block drop out quick {where}proto udp all user = unknown\n"
-    )
+def check_live(live: str) -> tuple[str, ...]:
+    answers = healthy()
+    answers[firewall.READ_COMMANDS[1]] = (0, live)
+    return firewall.check(FakeRun(answers), SLOTS, 500).problems
 
 
 @pytest.mark.parametrize("egress", [EGRESS, None])
-def test_check_expects_the_guard_exactly_when_installed(egress: str | None) -> None:
-    answers = healthy()
-    answers[firewall.READ_COMMANDS[1]] = (0, live_anchor(egress) + live_guard(egress))
-    assert firewall.check(FakeRun(answers), SLOTS, 500, unattributed=True) == firewall.Status((), egress)
-    # a guard the installation does not hold, and a missing guard it holds: both fail closed
-    assert firewall.check(FakeRun(answers), SLOTS, 500).problems == ("anchor_mismatch",)
-    assert firewall.check(FakeRun(healthy()), SLOTS, 500, unattributed=True).problems == ("anchor_mismatch",)
+def test_check_refuses_the_anchor_of_an_installation_before_the_guard(egress: str | None) -> None:
+    """Upgrade: the new runner checks before `workvm install` loaded the new anchor; the old anchor lacks the guard and
+    is `anchor_mismatch` - no new work VM starts, running ones are torn down - until the install loads it."""
+    assert check_live(live_slots(egress)) == ("anchor_mismatch",)
+    assert check_live(live_anchor(egress)) == ()
+    with pytest.raises(RunnerError) as caught:
+        firewall.verify(
+            FakeRun({**healthy(), firewall.READ_COMMANDS[1]: (0, live_slots(egress))}),
+            lambda: "ok utun4",
+            SLOTS,
+            500,
+            lambda _s: None,
+        )
+    assert (caught.value.code, caught.value.name) == ("workvm_firewall_install", "anchor_mismatch")
 
 
-def optimized_down(*, guard: bool) -> str:
+def test_check_refuses_a_partial_guard() -> None:
+    for rule in live_guard().splitlines():
+        assert check_live(LIVE_ANCHOR.replace(rule + "\n", "")) == ("anchor_mismatch",)
+
+
+def test_check_finds_a_guard_bound_to_another_tunnel() -> None:
+    """The guard's `on ! utunN` is compared with its interface: a guard left for an older tunnel does not pass."""
+    assert check_live(live_slots() + live_guard("utun9")) == ("anchor_mismatch",)
+
+
+def optimized_down() -> str:
     """The fail-closed anchor as pfctl loads it after its ruleset optimizer (`pfctl -nv` on the devices): each slot's
     lo0, table and port 25 blocks and the guard's two table blocks are gone, covered by the later blocks."""
     rules = [
@@ -1416,34 +1444,20 @@ def optimized_down(*, guard: bool) -> str:
         for line in live_rules(uid, port, None)
         if line.startswith("pass") or line == f"block return out quick all user = {uid}"
     ]
-    if guard:
-        rules += [
-            "block drop out quick proto tcp all user = unknown flags S/SA",
-            "block drop out quick proto udp all user = unknown",
-        ]
+    rules += [
+        "block drop out quick proto tcp all user = unknown flags S/SA",
+        "block drop out quick proto udp all user = unknown",
+    ]
     return "\n".join(rules) + "\n"
 
 
-def check_live(live: str, *, guard: bool) -> tuple[str, ...]:
-    answers = healthy()
-    answers[firewall.READ_COMMANDS[1]] = (0, live)
-    return firewall.check(FakeRun(answers), SLOTS, 500, unattributed=guard).problems
-
-
-@pytest.mark.parametrize("guard", [False, True])
-def test_check_accepts_the_optimized_fail_closed_anchor(guard: bool) -> None:
-    live = optimized_down(guard=guard)
-    assert live.count("user = unknown") == (2 if guard else 0)
-    assert check_live(live, guard=guard) == ()
-    # the unoptimized text is accepted as well (a pfctl without the optimizer)
-    assert check_live(live_anchor(None) + (live_guard(None) if guard else ""), guard=guard) == ()
+def test_check_accepts_the_optimized_fail_closed_anchor() -> None:
+    live = optimized_down()
+    assert live.count("user = unknown") == 2
+    assert check_live(live) == ()
+    assert check_live(live_anchor(None)) == ()  # the unoptimized text as well (a pfctl without the optimizer)
     status = firewall.verify(
-        FakeRun({**healthy(), firewall.READ_COMMANDS[1]: (0, live)}),
-        lambda: "ok -",
-        SLOTS,
-        500,
-        lambda _s: None,
-        unattributed=guard,
+        FakeRun({**healthy(), firewall.READ_COMMANDS[1]: (0, live)}), lambda: "ok -", SLOTS, 500, lambda _s: None
     )
     assert status == firewall.Status((), None)
 
@@ -1458,18 +1472,20 @@ def test_check_accepts_the_optimized_fail_closed_anchor(guard: bool) -> None:
     ],
 )
 def test_check_rejects_an_omission_from_the_optimized_fail_closed_anchor(drop: str) -> None:
-    live = optimized_down(guard=True).replace(drop + "\n", "")
-    assert live != optimized_down(guard=True)
-    assert check_live(live, guard=True) == ("anchor_mismatch",)
+    live = optimized_down().replace(drop + "\n", "")
+    assert live != optimized_down()
+    assert check_live(live) == ("anchor_mismatch",)
 
 
 def test_check_rejects_the_guard_with_only_its_table_rules_fail_closed() -> None:
     """The table rules are redundant only beside the rules for every interface: alone they do not stand for them."""
-    live = optimized_down(guard=False) + (
+    live = optimized_down().replace(
+        "block drop out quick proto tcp all user = unknown flags S/SA\n"
+        "block drop out quick proto udp all user = unknown\n",
         "block drop out quick proto tcp from any to <workvm_blocked> user = unknown flags S/SA\n"
-        "block drop out quick proto udp from any to <workvm_blocked> user = unknown\n"
+        "block drop out quick proto udp from any to <workvm_blocked> user = unknown\n",
     )
-    assert check_live(live, guard=True) == ("anchor_mismatch",)
+    assert check_live(live) == ("anchor_mismatch",)
 
 
 @pytest.mark.parametrize(
@@ -1485,23 +1501,19 @@ def test_check_rejects_the_guard_with_only_its_table_rules_fail_closed() -> None
 def test_check_rejects_an_omission_from_the_tunnel_anchor(drop: str) -> None:
     """With the tunnel the pass rule ends the run of blocks and the guard's `on ! utunN` covers no table rule: nothing
     is redundant, every rule must be loaded."""
-    full = LIVE_ANCHOR + live_guard()
-    assert drop + "\n" in full
-    assert check_live(full, guard=True) == ()
-    assert check_live(full.replace(drop + "\n", ""), guard=True) == ("anchor_mismatch",)
+    assert drop + "\n" in LIVE_ANCHOR
+    assert check_live(LIVE_ANCHOR) == ()
+    assert check_live(LIVE_ANCHOR.replace(drop + "\n", "")) == ("anchor_mismatch",)
 
 
 @pytest.mark.parametrize(
     ("rule", "changed"),
     [
-        # direction
         (
             "block drop out quick proto tcp all user = unknown flags S/SA",
             "block drop in quick proto tcp all user = unknown flags S/SA",
         ),
-        # quick
         ("block drop out quick proto udp all user = unknown", "block drop out proto udp all user = unknown"),
-        # SYN flags: without them the guard would also drop replies and RSTs
         (
             "block drop out quick proto tcp all user = unknown flags S/SA",
             "block drop out quick proto tcp all user = unknown",
@@ -1510,32 +1522,30 @@ def test_check_rejects_an_omission_from_the_tunnel_anchor(drop: str) -> None:
             "block drop out quick proto tcp all user = unknown flags S/SA",
             "block drop out quick proto tcp all user = unknown flags S/SAFR",
         ),
-        # the slots' own rules: direction and quick
         ("block return out quick all user = 601", "block return out all user = 601"),
         ("block return out quick all user = 602", "block return in quick all user = 602"),
     ],
 )
 def test_check_compares_direction_quick_and_the_guards_syn_flags(rule: str, changed: str) -> None:
-    live = optimized_down(guard=True)
+    """Direction, `quick` and the guard's SYN match (without it the guard would also drop replies and RSTs)."""
+    live = optimized_down()
     assert rule + "\n" in live
-    assert check_live(live.replace(rule + "\n", changed + "\n"), guard=True) == ("anchor_mismatch",)
+    assert check_live(live.replace(rule + "\n", changed + "\n")) == ("anchor_mismatch",)
 
 
 def test_check_compares_direction_and_quick_of_the_tunnel_guard() -> None:
-    full = LIVE_ANCHOR + live_guard()
     rule = "block drop out quick on ! utun4 proto tcp all user = unknown flags S/SA"
     for changed in (rule.replace(" out ", " in "), rule.replace(" quick", ""), rule.replace(" flags S/SA", "")):
-        assert check_live(full.replace(rule, changed), guard=True) == ("anchor_mismatch",)
+        assert check_live(LIVE_ANCHOR.replace(rule, changed)) == ("anchor_mismatch",)
 
 
 def test_redundant_names_exactly_what_the_optimizer_may_leave_out() -> None:
-    down = firewall._rule_signatures(guarded(None))
-    left_out = firewall._redundant(down)
+    left_out = firewall._redundant(firewall._rule_signatures(rendered(None)))
     assert sum(left_out.values()) == 2 * 5 + 2  # per slot: lo0 tcp and udp, table tcp and udp, port 25; the guard: 2
     assert {sig[5] for sig in left_out} == {"601", "602", "unknown"}
     assert all(sig[0] == "block" for sig in left_out)
     assert ("block", "", "", "tcp", "", "unknown", "workvm_blocked", "out", "quick", "S/SA") in left_out
-    assert firewall._redundant(firewall._rule_signatures(guarded())) == collections.Counter()
+    assert firewall._redundant(firewall._rule_signatures(rendered())) == collections.Counter()
 
 
 def test_signatures_carry_direction_quick_and_the_flags_of_block_rules_only() -> None:
@@ -1547,13 +1557,6 @@ def test_signatures_carry_direction_quick_and_the_flags_of_block_rules_only() ->
     assert firewall._signatures("block return in user 601")[0][7:] == ("in", "", "")
 
 
-def test_check_finds_a_guard_bound_to_another_tunnel() -> None:
-    """The guard's `on ! utunN` is compared with its interface: a guard left for an older tunnel does not pass."""
-    answers = healthy()
-    answers[firewall.READ_COMMANDS[1]] = (0, LIVE_ANCHOR + live_guard("utun9"))
-    assert firewall.check(FakeRun(answers), SLOTS, 500, unattributed=True).problems == ("anchor_mismatch",)
-
-
 def test_interface_reads_a_negation() -> None:
     assert firewall._interface(["block", "out", "on", "!", "utun4"]) == "!utun4"
     assert firewall._interface(["block", "out", "on", "!"]) == "!"
@@ -1561,26 +1564,16 @@ def test_interface_reads_a_negation() -> None:
     assert firewall._interface(["block", "out"]) == ""
 
 
-def test_install_plan_with_the_guard_checks_every_file_before_it_loads() -> None:
-    plan = firewall.install_plan(SLOTS, 500, unattributed=True)
+def test_install_plan_checks_every_guarded_file_before_it_loads() -> None:
+    plan = firewall.install_plan(SLOTS, 500)
     written = {step.path: step.content for step in plan if step.action == "write"}
-    assert written[firewall.ANCHOR_PATH] == guarded(None)
-    assert written[firewall.ANCHOR_SAMPLE_PATH] == guarded(firewall.SAMPLE_INTERFACE)
-    assert written[firewall.ANCHOR_UP_PATH] == firewall.render_up_template(SLOTS, 500, unattributed=True)
+    for path in (firewall.ANCHOR_PATH, firewall.ANCHOR_SAMPLE_PATH, firewall.ANCHOR_UP_PATH):
+        assert written[path].count(" user unknown") == GUARD_RULES
+    assert written[firewall.ANCHOR_SAMPLE_PATH] == rendered(firewall.SAMPLE_INTERFACE)
     checks = [index for index, step in enumerate(plan) if step.action == "run" and "-n" in step.argv]
     load = plan.index(InstallStep("run", argv=(firewall.PFCTL, "-a", ANCHOR, "-f", firewall.ANCHOR_PATH)))
     assert len(checks) == 2
     assert max(checks) < load
-
-
-def test_verify_requires_the_guard_it_installed() -> None:
-    answers = healthy()
-    answers[firewall.READ_COMMANDS[1]] = (0, LIVE_ANCHOR + live_guard())
-    status = firewall.verify(FakeRun(answers), lambda: "ok utun4", SLOTS, 500, lambda _s: None, unattributed=True)
-    assert status == firewall.Status((), EGRESS)
-    with pytest.raises(RunnerError) as caught:
-        firewall.verify(FakeRun(healthy()), lambda: "ok utun4", SLOTS, 500, lambda _s: None, unattributed=True)
-    assert (caught.value.code, caught.value.name) == ("workvm_firewall_install", "anchor_mismatch")
 
 
 def test_watcher_loads_the_guard_on_the_tunnel_and_fail_closed(tmp_path: Path) -> None:
@@ -1591,7 +1584,7 @@ def test_watcher_loads_the_guard_on_the_tunnel_and_fail_closed(tmp_path: Path) -
         [CONNECTED, "Status update: Disconnected", CONNECTED],
         ["utun4", "", "utun7"],
         rounds=3,
-        unattributed=True,
+        log_guard=True,
     )
     assert [line for line in log.splitlines() if line.startswith(("pfctl -q", "  guard"))] == [
         f"pfctl -q -a {ANCHOR} -f -",
@@ -1602,5 +1595,5 @@ def test_watcher_loads_the_guard_on_the_tunnel_and_fail_closed(tmp_path: Path) -
         "  guard: block drop out quick on ! utun7 proto tcp from any to any flags S/SA user unknown",
         "  guard: block drop out quick on ! utun7 proto udp from any to any user unknown",
     ]
-    assert firewall.unattributed_installed((tmp_path / "down").read_text())
+    assert (tmp_path / "down").read_text() == rendered(None)
     assert (tmp_path / "state.seen").read_text() == "ok utun7\n"

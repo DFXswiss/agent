@@ -197,28 +197,19 @@ def test_boundary_status_names_the_watcher_before_the_filter() -> None:
     )
 
 
-def test_boundary_status_expects_the_guard_the_installed_file_names(tmp_path: Path) -> None:
-    """Spec 13 section 6.6: the runner, `doctor` and `workvm status` expect the unattributed guard exactly when the
-    installed anchor file holds it - read every check, so an install that adds or removes it needs no restart."""
-    slots = [firewall.Slot(index, account, 601 + index, port) for index, account, port in SLOTS]
+def test_boundary_status_fails_closed_on_an_anchor_without_the_guard() -> None:
+    """Upgrade (spec 13 section 6.6): the new runner starts before the release's `workvm install` loads the anchor with
+    the unattributed guard; the anchor of the older installation is `anchor_mismatch`, so no work VM starts and none
+    stays until the install loaded the guard."""
     key = (*SUDO, "/sbin/pfctl", "-a", "com.apple/000.agent.workvm", "-sr")
-    guarded = {**healthy(), key: (0, firewall.render(slots, "utun4", service.BANDWIDTH_MBIT, unattributed=True))}
-    with_guard = firewall.render(slots, None, service.BANDWIDTH_MBIT, unattributed=True)
-    without = firewall.render(slots, None, service.BANDWIDTH_MBIT)
-
-    def status(answers: Answers, text: str) -> tuple[str, ...]:
-        found = service.boundary_status(SLOTS, FakeRun(answers), watching(), lambda: text)
-        assert found is not None
-        return found.problems
-
-    assert status(guarded, with_guard) == ()
-    assert status(healthy(), without) == ()
-    assert status(healthy(), with_guard) == ("anchor_mismatch",)
-    assert status(guarded, without) == ("anchor_mismatch",)
-    assert status(guarded, "") == ("anchor_mismatch",)  # an unreadable file (`_anchor_text`) expects none
-    path = tmp_path / "agent.workvm"
-    path.write_text(with_guard)
-    assert firewall.unattributed_installed(service._anchor_text(str(path)))
+    current = healthy()[key][1]
+    older = "\n".join(line for line in current.splitlines() if "user unknown" not in line) + "\n"
+    assert current.count("user unknown") == 4
+    status = service.boundary_status(SLOTS, FakeRun({**healthy(), key: (0, older)}), watching())
+    assert status is not None
+    assert status.problems == ("anchor_mismatch",)
+    ok, _, _ = check({**healthy(), key: (0, older)})
+    assert ok is False
 
 
 def test_boundary_status_refuses_a_slot_the_anchor_refuses() -> None:

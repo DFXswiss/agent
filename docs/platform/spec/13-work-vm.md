@@ -752,8 +752,9 @@ pass  out quick on utunN proto { tcp udp } from any to any user U keep state \
       (if-bound, max 4096, max-src-conn 2048, max-src-conn-rate 2000/10)   # only while the client is connected
 block return out quick user U
 ```
-Every rule names a slot account: the device's own traffic (runner, hub, remote access) and the client's own rules are
-never affected, and there are no device-wide rules (ICMP of the device is governed by the client's default deny).
+Every rule above names a slot account: the device's own traffic (runner, hub, remote access) and the client's own rules
+are never affected by them (ICMP of the device is governed by the client's default deny).
+The only rules that name no account are those of the unattributed guard at the end of the anchor (section 6.6).
 Because our anchor is evaluated first and decides every TCP and UDP packet of a slot account with a `quick` rule, the
 client's `pass out quick … to <private network>` never applies to them.
 ICMP is not matched by pf's `user`, and the
@@ -889,9 +890,9 @@ disconnected - the internet with the site's address.
 The operator decided on 2026-11-24 to run work VMs on this
 filter all the same; a boundary by interface is left to a later package.
 
-Unattributed guard (opt-in per device, off by default): `agent-runner workvm install --unattributed-guard on` appends to the anchor, after the slot and retired rules:
+Unattributed guard (the same on every device with work VMs, no option and no setting): every anchor `install` renders ends, after the slot and retired rules, with:
 ```
-# unattributed guard: on
+# unattributed guard (spec 13 section 6.6), the same on every device
 block drop out quick proto tcp from any to <workvm_blocked> flags S/SA user unknown
 block drop out quick proto udp from any to <workvm_blocked> user unknown
 block drop out quick on ! utunN proto tcp from any to any flags S/SA user unknown   # without a tunnel: no `on`
@@ -901,10 +902,9 @@ block drop out quick on ! utunN proto udp from any to any user unknown
   Packets pf attributes to the runner, root or any other account that is no slot also match no slot rule; the guard does not cover them.
 - The rules are not tied to an account: they also drop a new connection of a device process whose lookup failed once, which its sender repeats (TCP SYN again, UDP clients again); replies, established flows, RSTs of the kernel, ICMP and inbound connections are not affected, forwarded new connections off the tunnel are.
 - The guard is part of every anchor file `install` writes (fail-closed, sample and up template), so the watcher loads it at boot and with every tunnel change; with `on ! utunN` a tunnel that changed its interface stays closed until the watcher loads the new one.
-- The line `# unattributed guard: on` of `/etc/pf.anchors/agent.workvm` records the choice: `install` without the option keeps it (the release's own install changes nothing), an unreadable file refuses the install (`anchor_unreadable`), and `check` (runner, `doctor`, `workvm status`) expects the guard exactly when the file holds the line, else `anchor_mismatch`.
+- `check` (runner, `doctor`, `workvm status`) and `verify` always expect the guard: an anchor without it - loaded by an installation before it - is `anchor_mismatch`, an empty one `anchor_missing`, so a device whose runner is newer than its installation starts no work VM until the release's `workvm install` has loaded the guard (fail-closed); the runner's restart has ended its work VMs before.
 - pfctl's ruleset optimizer leaves out a block rule that a later block rule of the same run of block rules covers; on the fail-closed anchor that is each slot's lo0, table and port 25 blocks and the guard's two table rules (seen with `pfctl -nv` on the devices: 4 guard rules with a tunnel, 2 without).
   `check` compares direction, `quick`, interface (with `!`), protocol, port, user, table and the flags of block rules, accepts exactly the omissions such a covering rule makes redundant, and refuses every other missing or additional rule.
-- Switching the guard on or off ends every slot process first, while the old anchor holds (`step=unattributed action=enable|disable stopped=yes`), so no flow keeps a pf state from the other filter.
 - It does not cover a packet pf attributes to another account, a pf state from before, pf disabled until the watcher enables it again, or a missing hook; it is not the boundary independent of pf that KOR-29 #34 describes.
 
 ### 6.5 Template settings

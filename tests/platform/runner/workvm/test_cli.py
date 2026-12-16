@@ -65,8 +65,6 @@ class FakeMachine:
     state: str | None = "ok utun3"
     """The state line the running watcher writes (`watcher_state` answers None while no watcher runs)."""
     slept: list[float] = field(default_factory=list)
-    unreadable: set[str] = field(default_factory=set)
-    """Paths `read_file` cannot read (`PermissionError`)."""
 
     def volumes(self) -> str:
         """`diskutil list -plist` with the volume when there is one, beside the system volume."""
@@ -161,10 +159,6 @@ class FakeMachine:
         self.files[path] = (content, mode)
 
     def read_file(self, path: str) -> str:
-        if path in self.unreadable:
-            raise PermissionError(path)
-        if path == firewall.ANCHOR_PATH and path not in self.files:
-            raise FileNotFoundError(path)
         if path in self.files:
             return self.files[path][0]
         if path == volume.FSTAB:
@@ -251,7 +245,6 @@ def test_install_creates_everything(fake: FakeMachine, cli: Callable[..., tuple[
         f"runner.workvm.install step=wrapper path={accounts.WRAPPER_PATH}",
         f"runner.workvm.install step=sudoers path={accounts.SUDOERS_PATH}",
         "runner.workvm.install step=retired count=0",
-        "runner.workvm.install step=unattributed action=off stopped=no",
         "runner.workvm.install step=firewall steps=9 anchor=com.apple/000.agent.workvm",
         "runner.workvm.install step=watcher state=ok egress=utun3",
         "runner.workvm.install result=ok slots=2",
@@ -477,7 +470,9 @@ def test_install_with_fewer_slots_ends_the_retired_accounts_first(
     first_load = fake.calls.index((firewall.PFCTL, "-a", firewall.ANCHOR, "-f", firewall.ANCHOR_PATH))
     assert all(fake.calls.index(kill) < first_load for kill in kills)
     anchor = fake.files[firewall.ANCHOR_PATH][0]
-    assert anchor.endswith("block return out quick user 604\n# retired slot account\nblock return out quick user 609\n")
+    retired = "block return out quick user 604\n# retired slot account\nblock return out quick user 609\n"
+    assert retired in anchor
+    assert anchor.index(retired) < anchor.index("user unknown")  # the unattributed guard comes last
     assert "wvm02" not in fake.files[accounts.SUDOERS_PATH][0]
     assert "wvm02" not in fake.files[accounts.WRAPPER_PATH][0]
 
@@ -720,10 +715,7 @@ def test_install_plan_changes_nothing(fake: FakeMachine, cli: Callable[..., tupl
         f' argv="/sbin/pfctl -a {firewall.ANCHOR} -f /etc/pf.anchors/agent.workvm" may_fail=no' in lines
     )
     assert f"runner.workvm.plan.firewall action=reload path={firewall.DAEMON_PATH}" in lines
-    assert lines[-1] == (
-        f"runner.workvm.plan main_ruleset=untouched pf_conf=untouched anchor={firewall.ANCHOR} hook=ok"
-        " unattributed=off"
-    )
+    assert lines[-1] == f"runner.workvm.plan main_ruleset=untouched pf_conf=untouched anchor={firewall.ANCHOR} hook=ok"
     assert fake.files == {}
     reads = (workvm_cli.ID, accounts.DSCL)
     assert [call for call in fake.calls if call[0] not in reads] == [
@@ -745,108 +737,10 @@ def test_install_plan_with_present_parts_and_without_hook(
     assert lines[0] == "runner.workvm.plan step=volume action=present path=/var/agent-workvm quota_gib=200"
     assert lines[2] == "runner.workvm.plan step=group action=present name=workvm"
     assert lines[-2:] == [
-        f"runner.workvm.plan main_ruleset=untouched pf_conf=untouched anchor={firewall.ANCHOR} hook=missing"
-        " unattributed=off",
+        f"runner.workvm.plan main_ruleset=untouched pf_conf=untouched anchor={firewall.ANCHOR} hook=missing",
         "runner.workvm.plan.problem code=not_hooked",
     ]
     assert fake.files == {}
-
-
-# -- unattributed guard (spec 13 section 6.6) ---------------------------------------------------------------------
-
-GUARD_LINE = "runner.workvm.install step=unattributed action={} stopped={}"
-
-
-def _kills(fake: FakeMachine) -> list[tuple[str, ...]]:
-    return [call for call in fake.calls if call[0] == firewall.PKILL]
-
-
-def test_install_switches_the_guard_on_keeps_it_and_switches_it_off(
-    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]
-) -> None:
-    """Opt-in per device: `on` installs the guard and ends every slot process first (no flow opened under the old
-    filter keeps its pf state); an install without the option - the release's own - keeps it and ends nothing; `off`
-    removes it the same way as `on` added it."""
-    fake.mounted = True
-    fake.uids.update({"wvm00": 700, "wvm01": 701})
-    code, out, err = cli(*INSTALL, "--plan", "--unattributed-guard", "on")
-    assert (code, err) == (0, "")
-    assert out.splitlines()[-1].endswith(" hook=ok unattributed=enable")
-    assert fake.files == {}
-
-    code, out, err = cli(*INSTALL, "--unattributed-guard", "on")
-    assert (code, err) == (0, "")
-    lines = out.splitlines()
-    assert GUARD_LINE.format("enable", "yes") in lines
-    assert lines.index(GUARD_LINE.format("enable", "yes")) < lines.index(
-        "runner.workvm.install step=firewall steps=9 anchor=com.apple/000.agent.workvm"
-    )
-    assert lines[-1] == "runner.workvm.install result=ok slots=2"
-    assert _kills(fake) == [(firewall.PKILL, "-KILL", "-u", "wvm00"), (firewall.PKILL, "-KILL", "-u", "wvm01")]
-    first_kill = fake.calls.index(_kills(fake)[0])
-    assert first_kill < fake.calls.index((firewall.PFCTL, "-a", firewall.ANCHOR, "-f", firewall.ANCHOR_PATH))
-    for path in (firewall.ANCHOR_PATH, firewall.ANCHOR_UP_PATH, firewall.ANCHOR_SAMPLE_PATH):
-        assert firewall.unattributed_installed(fake.files[path][0])
-    slots = [firewall.Slot(0, "wvm00", 700, 47200), firewall.Slot(1, "wvm01", 701, 47201)]
-    assert fake.files[firewall.ANCHOR_PATH][0] == firewall.render(slots, None, 500, unattributed=True)
-    code, out, _ = cli("firewall", "check", euid=501)
-    assert (code, out.splitlines()[0]) == (0, "runner.workvm.firewall ok=yes internet=yes egress=utun3")
-    code, out, _ = cli("firewall", "render", "--egress", "utun3", euid=501)
-    assert out == firewall.render(slots, "utun3", 500, unattributed=True)
-
-    fake.calls.clear()
-    code, out, err = cli(*INSTALL)
-    assert (code, err) == (0, "")
-    assert GUARD_LINE.format("on", "no") in out.splitlines()
-    assert _kills(fake) == []
-    assert firewall.unattributed_installed(fake.files[firewall.ANCHOR_PATH][0])
-    code, out, _ = cli(*INSTALL, "--plan")
-    assert out.splitlines()[-1].endswith(" hook=ok unattributed=on")
-
-    fake.calls.clear()
-    code, out, err = cli(*INSTALL, "--unattributed-guard", "off")
-    assert (code, err) == (0, "")
-    assert GUARD_LINE.format("disable", "yes") in out.splitlines()
-    assert len(_kills(fake)) == 2
-    assert fake.files[firewall.ANCHOR_PATH][0] == firewall.render(slots, None, 500)
-    code, out, _ = cli("firewall", "render", "--unattributed-guard", "on", euid=501)
-    assert firewall.unattributed_installed(out)
-
-
-def test_check_fails_closed_on_a_guard_the_installation_does_not_name(
-    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]
-) -> None:
-    """The check expects what the installed anchor file says: a guard loaded without it (someone loaded it by hand,
-    or the file was replaced) is `anchor_mismatch`, as is a file that names a guard the live anchor lacks."""
-    fake.mounted = True
-    fake.uids.update({"wvm00": 700, "wvm01": 701})
-    assert cli(*INSTALL, "--unattributed-guard", "on")[0] == 0
-    guarded_file = fake.files[firewall.ANCHOR_PATH]
-    fake.files[firewall.ANCHOR_PATH] = (guarded_file[0].replace(firewall.UNATTRIBUTED_MARKER, "# x"), 0o644)
-    code, out, _ = cli("firewall", "check", euid=501)
-    assert code == 1
-    assert "runner.workvm.firewall.problem code=anchor_mismatch" in out.splitlines()
-    fake.unreadable.add(firewall.ANCHOR_PATH)
-    code, out, _ = cli("status", euid=501)
-    assert "runner.workvm.firewall.problem code=anchor_mismatch" in out.splitlines()
-
-
-@pytest.mark.parametrize("plan", [(), ("--plan",)])
-def test_install_refuses_an_anchor_file_it_cannot_read(
-    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]], plan: tuple[str, ...]
-) -> None:
-    """Without the option `install` keeps the installed guard; when it cannot read the anchor file it does not guess
-    (it could drop a guard unseen): it stops before anything changes."""
-    fake.mounted = True
-    fake.uids.update({"wvm00": 700, "wvm01": 701})
-    fake.unreadable.add(firewall.ANCHOR_PATH)
-    code, _, err = cli(*INSTALL, *plan)
-    assert (code, err) == (1, "runner.error code=workvm_install_failed name=anchor_unreadable\n")
-    assert fake.files == {}
-    assert _kills(fake) == []
-    # naming the guard explicitly still needs the installed state for the change (`stopped`): refused as well
-    code, _, err = cli(*INSTALL, "--unattributed-guard", "on")
-    assert (code, err) == (1, "runner.error code=workvm_install_failed name=anchor_unreadable\n")
 
 
 # -- uninstall ---------------------------------------------------------------------------------------------------

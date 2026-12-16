@@ -300,14 +300,10 @@ def boundary_status(
     slots: Sequence[tuple[int, str, int]],
     run: Any = run_command,
     watcher_state: Callable[[], str | None] = firewall.read_state,
-    anchor_text: Callable[[], str] | None = None,
 ) -> firewall.Status | None:
     """The device's boundary as the runner account sees it: the watcher's fresh state (`firewall.state_problem`, first
-    problem) and the live filter against the rendered anchor (`firewall.check` through `sudo -n`), with the
-    unattributed guard exactly when the installed anchor file holds it (`firewall.unattributed_installed`; an
-    unreadable file expects none, so a loaded guard is then `anchor_mismatch`); None when a slot's UID cannot be read
-    or the anchor refuses it (fail-closed)."""
-    read_anchor = _anchor_text if anchor_text is None else anchor_text
+    problem) and the live filter against the rendered anchor (`firewall.check` through `sudo -n`); None when a slot's
+    UID cannot be read or the anchor refuses it (fail-closed)."""
     found: list[firewall.Slot] = []
     for index, account, port in slots:
         uid = run(["/usr/bin/id", "-u", account], 10.0)
@@ -315,12 +311,7 @@ def boundary_status(
             return None
         found.append(firewall.Slot(index=index, account=account, uid=int(uid.stdout.strip()), ssh_port=port))
     try:
-        status = firewall.check(
-            firewall.sudo_run(run),
-            found,
-            BANDWIDTH_MBIT,
-            unattributed=firewall.unattributed_installed(read_anchor()),
-        )
+        status = firewall.check(firewall.sudo_run(run), found, BANDWIDTH_MBIT)
     except RunnerError:  # a slot UID or port the anchor refuses: fail closed, never raise
         return None
     problem = firewall.state_problem(watcher_state())
