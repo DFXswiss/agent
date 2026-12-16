@@ -1016,6 +1016,8 @@ def test_the_pressure_pass_ignores_vms_that_still_settle(world: World) -> None:
     pressure pass judges the memory really free (`real_free_memory_mib`): a room that is short only because of settling
     VMs stops no idle VM, a host really under its reserve still does."""
     world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0)
+    # the deps carry `real_free_memory_mib` only when it is set as `world.run` builds them (`World.deps`)
+    world.real_free_mib = 12_000
 
     async def body(vms: WorkVms) -> list[int]:
         await vms.request(of(TASK), {"cpus": 4})
