@@ -180,7 +180,7 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
 
 REFUSED_SQL = (
     "SELECT c.id::text, (SELECT a.id::text FROM hub.session a WHERE a.retry_of = COALESCE(c.retry_of, c.id)"
-    " AND (a.created_at, a.id) > (c.created_at, c.id) ORDER BY a.created_at, a.id LIMIT 1)"
+    " AND a.id <> c.id AND a.created_at >= c.ended_at ORDER BY a.created_at, a.id LIMIT 1)"
     " FROM hub.session p JOIN hub.session c ON c.parent_session_id = p.id"
     # the literals of the index predicate, never parameters: a generic plan matches the partial index only so
     " WHERE p.device_id = %s AND p.state NOT IN ('stopped', 'failed')"
@@ -190,7 +190,14 @@ REFUSED_SQL = (
 """The refused children of a device's sessions (`refused`), driven by the device's sessions that have not ended: the
 partial index `session_device_live` (`device_id`, predicate as above), their children by `session_parent`, the attempt
 by `session_retry_of`. The cost follows the sessions running on the device now, never its history (ADR-1191 section
-6)."""
+6).
+
+The attempt of a refused child `c` is the first of its chain created at or after `c.ended_at`: the transaction that
+stores the refusal sets `ended_at` and creates the attempt with the same time (`agent_hub.sessions.transitions.apply`,
+`agent_hub.sessions.child_retry.start`), so the two never depend on two clocks. The child's `created_at` is no anchor:
+it was taken in another transaction, possibly by another hub process, and an attempt created in the same millisecond
+(or by a clock behind it) would sort before the child by its random ID bits and go unlisted - the parent's device would
+learn that no attempt follows."""
 
 
 def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:

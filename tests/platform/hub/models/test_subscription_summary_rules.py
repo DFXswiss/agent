@@ -5,6 +5,7 @@ with a real PostgreSQL is `test_subscription_summary.py`."""
 
 from __future__ import annotations
 
+import gc
 import itertools
 import random
 import time
@@ -836,6 +837,55 @@ def test_the_summary_of_200_subscriptions_over_90_days_from_the_database_rows_ta
     elapsed = time.perf_counter() - started
     assert len(found["general"]["history"]["x"]) == 361
     assert elapsed < 2.5
+
+
+def test_the_collector_of_cycles_waits_while_a_summary_is_computed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The summary pauses the collector of cycles while it builds its samples (`_CollectorPause`): paused during the
+    computation, on again after it; an inner pause keeps it paused until the outer one ends; a pause the process had
+    before stays; an error ends the pause as well."""
+    seen: list[bool] = []
+    real = summary._compute
+
+    def watched(*args: Any) -> dict[str, Any]:
+        seen.append(gc.isenabled())
+        return real(*args)
+
+    monkeypatch.setattr(summary, "_compute", watched)
+    rows = [row("0193002d-0000-7000-8000-000000000001")]
+    now = summary.EPOCH + timedelta(milliseconds=NOW)
+    query = summary.checked({}, now)
+    assert gc.isenabled()
+    summary.compute(summary.Inputs(rows), query, now)
+    assert (seen, gc.isenabled()) == ([False], True)
+    pause = summary._CollectorPause()
+    with pause:
+        with pause:
+            assert not gc.isenabled()
+        assert not gc.isenabled()  # the outer pause still holds
+    assert gc.isenabled()
+    gc.disable()
+    try:
+        summary.compute(summary.Inputs(rows), query, now)
+        assert not gc.isenabled()  # the process's own pause stays
+    finally:
+        gc.enable()
+    with pytest.raises(ZeroDivisionError), pause:
+        _ = 1 / 0
+    assert gc.isenabled()
+
+
+def test_windows_out_of_order_are_ordered_as_before() -> None:
+    """A reading whose windows come out of order is ordered (`_windows`), and so are counted windows given out of
+    order (`counted_windows`): the shortcut for ordered windows changes no list."""
+    stored = [
+        {"window": "weekly:Fable", "used_percent": 10, "resets_at": None},
+        {"window": "seven_day", "used_percent": 20, "resets_at": None},
+        {"window": "five_hour", "used_percent": 30, "resets_at": None},
+    ]
+    found = summary._windows(stored)
+    assert [window.window for window in found] == ["five_hour", "seven_day", "weekly:Fable"]
+    assert summary.counted_windows(list(reversed(found))) == found
+    assert summary.counted_windows(found) == found
 
 
 def test_a_token_file_stored_without_a_fable_part_counts_without_one() -> None:

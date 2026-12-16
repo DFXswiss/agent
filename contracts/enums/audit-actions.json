@@ -970,6 +970,10 @@
       "group": "read"
     },
     {
+      "action": "read.scope.removed_events",
+      "group": "read"
+    },
+    {
       "action": "read.session",
       "group": "read"
     },

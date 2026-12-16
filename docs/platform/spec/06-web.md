@@ -2744,6 +2744,10 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
     line of an error, else its line count "12 lines" -, error flag).
     An event keeps no content of a file or output
     since the owner's decision of 2026-12-12 (ADR-025 addendum); an event stored before shows its text as before.
+  - A placeholder of an event the hub's cleanup removed (`GET /v1/scopes/{wg}/removed-events?task=…`, newest first along
+    `next_before` only down to the chat's floor, the oldest event seq it shows, read after the newest page when the chat opens and again with every refresh after the live channel's resync, and for the range "Earlier" adds below the old floor, never every page in a loop (ADR-086 §1); owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents) – a neutral
+    row "Entry removed (cleanup 2026-12)" / „Eintrag entfernt (Aufräumen 2026-12)“ where the event stood, like an
+    unverifiable item, never content; the tab "Claude Code" (§5.2a) draws it as a dim line.
   - `operation.params` / `operation.result` + `operation` rows – inline card with type, state badge (live), and
     result links (PR URL, commit SHA, comment URL, issue number and URL, connected login); duplicates show
     "duplicate of …" linking the original.
@@ -2762,6 +2766,7 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
     behind "Show changes" (monospace, no syntax highlighting dependency, rendered only while expanded and at most
     20 000 characters at a time, "Show more"); whether such old data is removed is the owner's separate decision
     (E-66).
+    By the owner's decision of 2026-12-15 the class `event-contents-2026-12` removes, by hand, the `session.file` events stored before 2026-12-14 above 8192 sealed bytes, and the chat shows the placeholder „Eintrag entfernt (Aufräumen 2026-12)“ where each stood ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents).
     Two or more
     consecutive `session.file` items of one session are one row "N files changed" with the time span (HOT-05); it
     expands to the list of files, 50 at a time ("Show more files", at most 200 rendered; beyond that the first files
@@ -3130,10 +3135,11 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   stopped) or, without one, the setting (on, off, by default), the reason of the closed list
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
   "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
-  `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, with or without the task's working mode `auto_merge`.
+  `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production and the task's working mode `auto_merge` is off (with the mode on, or the setting `on`, it waits `not_asked`).
+  A head in no class shows "Auto-merge: waiting – not eligible: <class_reason>" (`pulls.auto-merge.reason.not_eligible.why` with `pulls.auto-merge.class-reason.<class_reason>`, the hub's `class_reason`; without it the rule itself, `pulls.auto-merge.reason.not_eligible`).
   The line is left out for a link with the setting `inherit` only while the hub has it not in effect and gives no state (for example its task is closed or its pull request ended without the hub's merge); an open link the hub decides on always shows its state.
   Writers of the workgroup get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,
-  off or by default (the hub merges once the pull request is finished), the optional extra conditions (GitHub approvals of the head 0-10,
+  off or by default (the hub merges once the pull request is finished, if it is tests only, ADR-1276), the optional extra conditions (GitHub approvals of the head 0-10,
   at most 20 named checks one per line, a quiet time after the last push of 0-1440 minutes; an out-of-range field is
   named and nothing is sent), and the sentence that the platform never merges into staging or main nor a change of a
   protected path.
@@ -4430,6 +4436,9 @@ the client shows nothing of this section and sends no `handling`.
   Its statement is the hub's `state`, each with its catalog text and colour: `intact` (the chain is intact), `pending` (no broken row found so far, not every row verified yet), `broken` (the chain is broken) and `broken_row` (broken at the row of `broken_seq`).
   An answer without `state` (an older hub) shows what `ok` says, as before.
   Below that it shows the last verified row with the time of `verified.at`, the number of rows not verified yet, and the newest complete re-check from row 1 (`swept`) or that there was none yet.
+  When `proof` is `from_anchor` (ADR-063 §6), it says that the chain is provable without a gap from the signed anchor (its `seq` and `published_at`) on and before it only up to the anchor.
+  Its re-check line then names the anchor's row as where re-checks start instead of row 1, next to the newest complete re-check as stored (which may have started before the anchor).
+  An answer with an unknown `proof`, a `from_anchor` without a well-formed anchor or an anchor next to `full` is unavailable.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the

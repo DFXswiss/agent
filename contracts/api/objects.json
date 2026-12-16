@@ -7234,6 +7234,7 @@
         "not_core",
         "not_read_yet",
         "unread",
+        "not_eligible",
         "closed",
         "draft",
         "fork",
@@ -7469,6 +7470,10 @@
               "type": "null"
             }
           ]
+        },
+        "class_reason": {
+          "description": "contracts/changes/ADR-1276.md: optional, present only while reason is not_eligible (a hub before ADR-1276 sends none): why the head is in no class of its repository",
+          "$ref": "#/$defs/auto_merge_class_reason"
         }
       },
       "required": [
@@ -7481,6 +7486,15 @@
         "updated_at"
       ],
       "additionalProperties": false
+    },
+    "auto_merge_class_reason": {
+      "description": "contracts/changes/ADR-1276.md: why the head of a candidate is in no class of its repository (the closed list of agent_hub.automerge.conditions.CLASS_REASONS): no_class (the device reported the head in no class), unread (a link the hub asked for its class reported none) or not_asked (a link set on or of a task with the mode, whose class the hub asks no device for); the clients translate it",
+      "type": "string",
+      "enum": [
+        "unread",
+        "no_class",
+        "not_asked"
+      ]
     },
     "auto_merge_order": {
       "type": "object",
@@ -7575,7 +7589,7 @@
           "additionalProperties": false
         },
         "by_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants (setting inherit, mode off): the device reports change_class with the facts; since the owner decision of 2026-12-14 the class is reported for the audit only and the hub decides such a link on every head",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: present (true) only for a link whose setting is inherit while its task's mode is off: the device reports change_class with the facts; since ADR-1276 only a head in a class merges",
           "const": true
         },
         "finished": {
@@ -7713,7 +7727,7 @@
           "$ref": "../common.json#/$defs/time"
         },
         "change_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: only for an item whose assignment carried by_class: markdown or tests when every changed path of the head (both paths of a rename) falls in that class of the trusted .github/auto-merge.json on the default branch, else none; with none every other fact is its failing value (not read)",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: only for an item whose assignment carried by_class: markdown or tests when every changed path of the head (both paths of a rename) falls in that class of the trusted .github/auto-merge.json on the default branch, else none; since ADR-1276 only a head in a class merges",
           "type": "string",
           "enum": [
             "markdown",

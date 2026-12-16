@@ -876,8 +876,13 @@ def test_a_push_to_a_branch_named_pulls_works_end_to_end(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`github.push` of a branch `x/pulls` (`PATCH /repos/{r}/git/refs/heads/x/pulls`) reaches the double and moves the
-    branch; a refusal of the client during a push reaches the session as `rights_denied`, never as a settled push."""
+    branch; a refusal of the client during a push reaches the session as `rights_denied`, never as a settled push.
+
+    The parent of a `github.commit` is the branch's head at GitHub when it is made (`agent_runner.github.commit`), and
+    a push compares the branch with the commit before it updates the ref (`agent_runner.github.push`, ADR-015): the
+    second change is committed after the first push, so it is a fast-forward and the push reaches the ref update."""
     github = start_github(world=run10_world())
+    patch = "PATCH /repos/octo-org/hello/git/refs/heads/x/pulls"
 
     async def body(r: R10) -> None:
         sid = await settled(r)
@@ -885,24 +890,29 @@ def test_a_push_to_a_branch_named_pulls_works_end_to_end(
         assert made.state == "succeeded", made.answer
         assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "x/pulls"})).state == "succeeded"
         work = r.guest.work(sid) / "repos" / "octo-org" / "hello"
-        commits: list[str] = []
-        for index in (1, 2):
+
+        async def committed(index: int) -> tuple[str, str]:
             (work / "a.txt").write_text(f"change {index}\n")
             commit = await r.run(
                 sid, "github.commit", {"repo": REPO, "branch": "x/pulls", "message": f"Change {index}."}
             )
             assert commit.state == "succeeded", commit.answer
             assert commit.result is not None
-            commits.append(str(commit.result["commit_sha"]))
-        pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "x/pulls", "commit_sha": commits[0]})
+            return str(commit.result["commit_sha"]), str(commit.result["parent_sha"])
+
+        first, _main = await committed(1)
+        pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "x/pulls", "commit_sha": first})
         assert pushed.state == "succeeded", pushed.answer
-        assert repo(github).refs["refs/heads/x/pulls"] == commits[0]
-        assert "PATCH /repos/octo-org/hello/git/refs/heads/x/pulls" in github.paths()
+        assert repo(github).refs["refs/heads/x/pulls"] == first
+        assert patch in github.paths()
+        second, parent = await committed(2)
+        assert parent == first  # a fast-forward of the branch: the push gets past the compare to the ref update
         # a refusal of the client is raised on, past push's handling of GitHub's own `unprocessable`
         monkeypatch.setattr(ready_shapes, "refusal", lambda *_args: ready_shapes.MESSAGE)
-        again = await r.run(sid, "github.push", {"repo": REPO, "branch": "x/pulls", "commit_sha": commits[1]})
+        again = await r.run(sid, "github.push", {"repo": REPO, "branch": "x/pulls", "commit_sha": second})
         assert again.error_code == "rights_denied", again.answer
-        assert repo(github).refs["refs/heads/x/pulls"] == commits[0]
+        assert repo(github).refs["refs/heads/x/pulls"] == first
+        assert github.paths().count(patch) == 1  # the refused update never reached GitHub
 
     run10(store_dsn, github, tmp_path, body)
 
