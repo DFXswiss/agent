@@ -27,7 +27,15 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records, service
-from agent_runner.workvm.manager import CallFailed, Ended, SlotState, Waiter, WorkVms
+from agent_runner.workvm.manager import (
+    RELEASE_FAILED,
+    RUN_SCOPE,
+    CallFailed,
+    Ended,
+    SlotState,
+    Waiter,
+    WorkVms,
+)
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, FakeLima, Job, World, session
@@ -628,6 +636,165 @@ def test_a_call_answers_unavailable_while_the_stopped_vm_waits_for_its_slot(worl
     assert failed.error == "unavailable"
     assert failed.message.startswith("The stopped work VM could not start yet:")
     assert by_task(world)[TASK]["state"] == "stopped"
+
+
+def test_a_stopped_vm_whose_slot_another_vm_holds_is_released(world: World) -> None:
+    """2026-12-16 (`workvm.release` ended `upstream_error`): the release of a stopped VM whose slot another VM took
+    deletes it without marking it `deleting`, a state that holds the slot. Red before: the mark violated the unique
+    index `workvm_slot_held`, the release failed and the stopped VM stayed for good."""
+    world.settings = dataclasses.replace(world.settings, slots=1)
+    add_session(world, main_of(TASK_B), TASK_B, "working")
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await vms.request(of(TASK), {"cpus": 4})
+        await vms.stop(await vm_of(vms, TASK), reason="idle")
+        await vms.request(of(TASK_B), {"cpus": 4})  # the only slot, the stopped VM's
+        return await vms.release(of(TASK), {})
+
+    answer = world.run(body)
+    assert answer["released"] is True
+    assert TASK not in by_task(world)
+    assert by_task(world)[TASK_B]["state"] == "running"
+    assert [row["delete_reason"] for row in rows(world) if row["task_id"] == TASK] == ["released"]
+    assert ("deleted", "released") in states(world)
+    assert any("reason=released slot_held=true" in line for line in world.logs)
+
+
+async def parked(vms: WorkVms, *, slot_taken: bool = True) -> WorkVm:
+    """TASK's VM stopped; with `slot_taken`, TASK_B's busy VM in its slot (the device's only one)."""
+    await vms.request(of(TASK), {"cpus": 4})
+    await vms.stop(await vm_of(vms, TASK), reason="idle")
+    if slot_taken:
+        await vms.request(of(TASK_B), {"cpus": 4})
+    return await vm_of(vms, TASK)
+
+
+@pytest.fixture
+def one_slot(world: World) -> World:
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=60)
+    add_session(world, main_of(TASK_B), TASK_B, "working")
+    return world
+
+
+def test_a_stopped_vm_that_lima_did_not_delete_stays_and_its_release_says_so(one_slot: World) -> None:
+    """Lima fails to delete a stopped VM whose slot another VM holds: the row stays `stopped` without a reason (it was
+    never marked `deleting`), the release answers `upstream_error` instead of `released`, and the next release with
+    Lima back deletes it."""
+
+    async def body(vms: WorkVms) -> tuple[OperationFailed, dict[str, Any]]:
+        vm = await parked(vms)
+        one_slot.fail.add("delete")
+        with pytest.raises(OperationFailed) as refused:
+            await vms.release(of(TASK), {})
+        assert vm.id not in vms.parked_deleting
+        current = await records.get(vms.deps.db, vm.id)
+        assert current is not None
+        assert (current.state, await records.delete_reason(vms.deps.db, vm.id)) == ("stopped", None)
+        one_slot.fail.discard("delete")
+        return refused.value, await vms.release(of(TASK), {})
+
+    refused, released = one_slot.run(body)
+    assert (refused.code, refused.message) == ("upstream_error", RELEASE_FAILED)
+    assert released["released"] is True
+    assert TASK not in by_task(one_slot)
+    assert any("runner.workvm release_failed" in line for line in one_slot.logs)
+
+
+def test_a_short_disk_quota_does_not_loop_on_a_stopped_vm_that_lima_keeps(world: World) -> None:
+    """The disk quota is short and the oldest stopped VM's slot is held by another VM while Lima fails to delete it:
+    it stays stopped, and the waiting request asks Lima again only at its next wake, not in a tight loop (Review 1 of
+    #1401: 231 deletions in 2 s)."""
+    world.settings = dataclasses.replace(world.settings, slots=3, queue_seconds=2)
+    add_session(world, main_of(TASK_B), TASK_B, "working")
+    add_session(world, main_of(TASK_E), TASK_E, "working")
+
+    async def body(vms: WorkVms) -> tuple[str, str]:
+        await vms.request(of(TASK), {"cpus": 4})
+        stopped = await vm_of(vms, TASK)
+        await vms.stop(stopped, reason="idle")
+        await vms.request(of(TASK_B), {"cpus": 4})
+        await vms.request(of(TASK_C), {"cpus": 4})
+        await vms.request(of(TASK_E), {"cpus": 4})  # the stopped VM's slot, the last one free
+        assert (await vm_of(vms, TASK_E)).slot == stopped.slot
+        await vms.release(of(TASK_C), {})  # a slot is free again; the disk of 2 running VMs and the stopped one is not
+        vms.deps.settings = dataclasses.replace(vms.deps.settings, disk_quota_gib=120)
+        world.fail.add("delete")
+        with pytest.raises(OperationFailed) as waited:
+            await vms.request(of(TASK_D), {"cpus": 4})
+        return stopped.id, waited.value.code
+
+    stopped_id, code = world.run(body)
+    assert code == "timeout"
+    failed = [line for line in world.logs if f"runner.workvm delete_failed workvm_id={stopped_id}" in line]
+    assert 1 <= len(failed) <= 5
+    assert [(row["state"], row["delete_reason"]) for row in rows(world) if row["task_id"] == TASK] == [
+        ("stopped", None)
+    ]
+
+
+def test_a_resume_waits_while_its_stopped_vm_is_being_deleted(one_slot: World) -> None:
+    """While a stopped VM is deleted with its slot held by another VM (`parked_deleting`), its resume takes nothing,
+    also once the slot is free: it waits, here until its queue time ends, and the VM stays stopped."""
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        vm = await parked(vms, slot_taken=False)
+        vms.parked_deleting.add(vm.id)
+        with pytest.raises(OperationFailed) as waited:
+            await vms.request(of(TASK), {"cpus": 4})
+        return waited.value
+
+    assert one_slot.run(body).code == "timeout"
+    assert by_task(one_slot)[TASK]["state"] == "stopped"
+
+
+def test_a_stopped_vm_that_started_meanwhile_is_not_marked(one_slot: World) -> None:
+    """The stopped VM started after its deletion read it (`_mark_deleting` under the slot lock looks again): it is
+    neither marked nor remembered as being deleted."""
+
+    async def body(vms: WorkVms) -> bool | None:
+        vm = await parked(vms, slot_taken=False)
+        await records.update(vms.deps.db, vm.id, state="starting")
+        found = await vms._mark_deleting(vm, "released")
+        assert vm.id not in vms.parked_deleting
+        return found
+
+    assert one_slot.run(body) is None
+    assert [(row["state"], row["delete_reason"]) for row in rows(one_slot) if row["task_id"] == TASK] == [
+        ("starting", None)
+    ]
+
+
+def test_a_stopped_vm_of_an_owned_scope_goes_without_a_state_event(one_slot: World) -> None:
+    """A VM of an owned scope (a test run, a browser, a login, a CI job) sends no `workvm.state`, also when it is
+    deleted while another VM holds its slot."""
+
+    async def body(vms: WorkVms) -> bool:
+        vm = await parked(vms)
+        with psycopg.connect(one_slot.dsn, autocommit=True) as conn:
+            conn.execute(  # an owned VM names its session
+                "UPDATE runner.workvm SET scope = %s, session_id = %s WHERE id = %s", (RUN_SCOPE, main_of(TASK), vm.id)
+            )
+        owned = await records.get(vms.deps.db, vm.id)
+        assert owned is not None
+        return await vms.delete(owned, reason="failed")
+
+    assert one_slot.run(body) is True
+    assert ("deleted", "failed") not in states(one_slot)
+    assert any("reason=failed slot_held=true" in line for line in one_slot.logs)
+
+
+def test_a_stopped_vm_whose_slot_is_free_is_marked_deleting_as_before(one_slot: World) -> None:
+    """A stopped VM whose slot no other VM holds is marked `deleting` before Lima deletes it, as before."""
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await parked(vms, slot_taken=False)
+        one_slot.fail.add("delete")
+        return await vms.release(of(TASK), {})
+
+    assert one_slot.run(body)["released"] is True
+    assert [(row["state"], row["delete_reason"]) for row in rows(one_slot) if row["task_id"] == TASK] == [
+        ("deleting", "released")
+    ]
 
 
 def test_a_short_disk_quota_deletes_the_oldest_stopped_vm_visibly(world: World) -> None:

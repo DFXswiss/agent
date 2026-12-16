@@ -6,7 +6,8 @@ The estate: `DEVICES` devices of the scene's organization, all assigned to its w
 `SESSIONS` ended main sessions spread over the devices, and `RESTING` resting main sessions of which the old device
 holds its share. Measured (the slowest of `TRIES` calls each): the scheduler's candidates (`load.candidates`, its
 `_rows`), `GET /v1/orgs/{org}/devices` (`workgroups.read.org_devices`), `GET /v1/platform/fleet` (`fleet._devices`),
-the routing to a central executor (`central.store.route_operation`, its executor query reached), `GET /v1/me/devices`
+the executors of an operation (`central.store.candidates`, the query of the route of a pre-check and of the routing of a
+hand-over), `GET /v1/me/devices`
 (`requests.routes.my_devices`), the check of a new device request (`requests.store._require_device`), the child
 placement's lookup (`placement.below_minimum`), the shared check of the central executors over every device
 (`central.store.current`), the monitor work of the old device's resting tasks (`failover.outdated.monitor_work`), the
@@ -46,7 +47,7 @@ BOUND = 0.1
 TRIES = 20
 BOUNDED = frozenset(
     {
-        "central.route_operation",
+        "central.candidates",
         "requests.store device check",
         "placement.below_minimum",
         "failover.outdated.due",
@@ -199,12 +200,11 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
     figures: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
         figures["load.candidates (_rows)"] = _slowest(lambda: load.candidates(connection, desk.wg, now, online))
-        figures["central.route_operation"] = _slowest(
-            lambda: central.route_operation(
+        figures["central.candidates"] = _slowest(
+            lambda: central.candidates(
                 connection,
                 device=device,
                 wg_id=UUID(desk.wg),
-                operation_type="github.comment",
                 root_key=hub.config.platform_root_key,
                 now=now,
                 online_seconds=online,

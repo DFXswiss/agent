@@ -8,16 +8,17 @@ session, the decision after a stored record of the second program (`occasions.cr
 the owners' own subscriptions under the family's key (`occasions.unserved`). The reads of the live sessions' orders
 start from the partial index `session_live` and never scan `hub.session`.
 
-The volume (`volume`, shared with `tests/platform/hub/credentials/test_program_login_timing.py`) is an estimate of
-production's: no production row was read.
+The volume (`volume`, shared with the route timing tests of the second program's login,
+`tests/platform/hub/credentials/login_timing.py`) is an estimate of production's: no production row was read.
 
 The "before" figures of ADR-1191 section 6 are taken by these same tests on the base branch's source: a worktree of
-the base with this file, `test_program_limits.py`, `credentials/test_device.py` and
-`credentials/test_program_login_timing.py` copied in, run with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`). Before and after
-are so measured the same way - the same volume, `TRIES`, client and bound (CONTRIBUTING.md, "Every page within
-100 ms": "measured the same way"). Only what the base cannot do changes: its own keys name no family (`_own`), the
-plans of the live sessions' reads are printed instead of asserted (the base has no `session_live`), and the cases of
-this change's own calls are left out (`AFTER_ONLY`, `if not BEFORE`). CI never sets the variable."""
+the base with this file, `test_program_limits.py`, `credentials/test_device.py`, `credentials/conftest.py`,
+`credentials/login_timing.py` and the three `credentials/test_program_login*_timing.py` copied in, run with
+`AGENT_HUB_E87_BEFORE=1` (`BEFORE`). Before and after are so measured the same way - the same volume, `TRIES`, client
+and bound (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"). Only what the base cannot do
+changes: its own keys name no family (`_own`), the plans of the live sessions' reads are printed instead of asserted
+(the base has no `session_live`), and the cases of this change's own calls are left out (`AFTER_ONLY`,
+`if not BEFORE`). CI never sets the variable."""
 
 from __future__ import annotations
 
@@ -25,12 +26,14 @@ import json
 import os
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access, limits, occasions
@@ -95,6 +98,41 @@ def clone(connection: Any, table: str, template: object, count: int, values: dic
         f" FROM hub.{table} t, generate_series(1, %(count)s) i WHERE t.id = %(template)s",
         {**params, "template": template, "count": count},
     )
+
+
+_SECONDARY = """
+SELECT c.relname, i.indexdef FROM pg_indexes i
+JOIN pg_class c ON c.relname = i.indexname AND c.relnamespace = 'hub'::regnamespace
+JOIN pg_index x ON x.indexrelid = c.oid
+WHERE i.schemaname = 'hub' AND i.tablename = ANY(%s) AND NOT x.indisunique
+  AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = c.oid)
+ORDER BY i.tablename, c.relname
+"""
+"""The secondary indexes of some tables of `hub`: neither unique nor the index of a constraint, so the rows a load
+writes without them are the same, and building them afterwards gives the same indexes."""
+DEFERRED = ("access_decision", "access_limit", "access_observation")
+"""The tables of the volume whose secondary indexes `volume` builds after its load (`deferred_indexes`)."""
+
+
+@contextmanager
+def deferred_indexes(owner: psycopg.Connection[Any], tables: tuple[str, ...]) -> Iterator[None]:
+    """The secondary indexes of `hub.<table>` for `tables` (`_SECONDARY`) dropped for a bulk load of test volume and
+    built again afterwards from their own definitions, captured before (the owner of the tables, autocommit): a btree
+    built once over millions of rows costs a fraction of maintaining it row by row (2,000,000 observations: 35.6 s
+    with the indexes, 11.0 s and 3.7 s for building them afterwards). Rows, constraints and indexes after the block are
+    the ones a load with the indexes in place leaves."""
+    found = [(str(name), str(definition)) for name, definition in owner.execute(_SECONDARY, (list(tables),)).fetchall()]
+    for name, _definition in found:
+        owner.execute(sql.SQL("DROP INDEX hub.{}").format(sql.Identifier(name)))
+    try:
+        yield
+    finally:
+        for _name, definition in found:
+            owner.execute(definition)
+    rebuilt = [
+        (str(name), str(definition)) for name, definition in owner.execute(_SECONDARY, (list(tables),)).fetchall()
+    ]
+    assert rebuilt == found, rebuilt
 
 
 _COMBINATIONS = """
@@ -248,8 +286,9 @@ def volume(hub: Any, owner: psycopg.Connection[Any], session: str, keys: list[st
     """The volume around the live session `session` of the scene's writer, whose task is pinned (the template of the
     other tasks): sessions of many owners, most of them ended, with their orders, a long log of decisions, limits and
     observations, and the history under the writer's `keys`; then what autovacuum does after a load (`ANALYZE`, which
-    needs the owner of the tables). Shared with the route timing tests."""
-    with hub.pool.connection() as connection, connection.transaction():
+    needs the owner of the tables). The secondary indexes of the largest tables are built after the load
+    (`deferred_indexes`). Shared with the route timing tests."""
+    with deferred_indexes(owner, DEFERRED), hub.pool.connection() as connection, connection.transaction():
         [(task, org, device)] = connection.execute(
             "SELECT task_id, org_id, device_id FROM hub.session WHERE id = %s", (session,)
         ).fetchall()
@@ -431,7 +470,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
         # the reads of the live sessions' orders start from the live sessions: their plans read hub.session through
         # the index session_live (migration 20261215134311_session_live) and never scan the table
         for statement, params in (
-            (limits._SESSIONS, {"keys": [own], "waiting": False}),
+            (limits._SESSIONS, limits.sessions_values([own])),
             (limits._UNDECIDED, {"now": now}),
         ):
             nodes = _plan(connection, statement, params)

@@ -1,0 +1,26 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "check": "checks",
+  "state": "failed",
+  "reason": null,
+  "check_id": "ck-0123456789ab",
+  "job_id": "j-0123456789ab",
+  "queued_at": "2026-12-06T12:00:00.000Z",
+  "started_at": "2026-12-06T12:00:20.000Z",
+  "ended_at": "2026-12-06T12:04:08.000Z",
+  "duration_ms": 228100,
+  "exit_code": 1,
+  "summary": {
+    "passed": 41,
+    "failed": 1,
+    "skipped": null,
+    "errors": null
+  },
+  "log": {
+    "bytes": 29594,
+    "kept": "nowhere"
+  },
+  "tail": "FAIL src/example.spec.ts\n  expected 2, received 3\nTOKEN=[masked]\nTests: 1 failed, 41 passed, 42 total\n"
+}

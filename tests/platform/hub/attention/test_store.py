@@ -15,6 +15,7 @@ import pytest
 
 from agent_hub import signals
 from agent_hub.attention import store
+from agent_hub.attention.derive import Attention, derive
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
@@ -412,6 +413,43 @@ def test_closing_and_reopening(situation: Situation, published: MemoryPublisher)
     assert reopened is not None
     assert (reopened.category, reopened.seq) == ("working", 3)
     assert situation.ops.state(operation) == "accepted"
+
+
+def test_a_refresh_of_closed_tasks_reads_only_what_their_records_need(situation: Situation) -> None:
+    """`read_closed_all` gives a closed task the record, the counters of its subagents and the time of its last state
+    change that the full read gives (`read_inputs_all`), and reads a task that is not closed in full; `refresh_all`
+    with `closed` stores the same record."""
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    _operation, answer = situation.ops.decide(session, "subagent.request", dedupe="helper")
+    child = answer["child_session_id"]
+    situation.scene.sessions[child] = (task, situation.desk.wg)
+    situation.step(child, "working")
+    response = situation.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert response.status_code == 200, response.text
+    other, _session = situation.working()
+    ids = [UUID(task), UUID(other)]
+    with situation.hub.pool.connection() as connection:
+        light = store.read_closed_all(connection, ids, situation.hub.clock())
+        full = store.read_inputs_all(connection, ids, situation.hub.clock())
+    assert light[UUID(other)] == full[UUID(other)]
+    closed, read = light[UUID(task)], full[UUID(task)]
+    assert (derive(closed.inputs), closed.subagents_total, closed.subagents_active, closed.state_at) == (
+        derive(read.inputs),
+        read.subagents_total,
+        read.subagents_active,
+        read.state_at,
+    )
+    assert (derive(closed.inputs), closed.subagents_total, closed.subagents_active) == (
+        Attention("done", "closed"),
+        1,
+        1,
+    )
+    before = situation.record(task)
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        changed = store.refresh_all(connection, ids, situation.hub.clock(), Effects(), closed=True)
+    assert UUID(task) not in changed  # nothing of the closed task's record changed
+    assert situation.record(task) == before
 
 
 def test_an_unknown_task_has_no_record(situation: Situation) -> None:

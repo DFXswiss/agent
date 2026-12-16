@@ -589,6 +589,11 @@
     "body": "Einige Parameter fehlen oder sind nicht erlaubt.",
     "action": "Prüfe deine Eingabe und versuche es noch einmal."
   },
+  "params_lost": {
+    "title": "Der zentrale Ausführer hat die Operation verloren",
+    "body": "Der zentrale Ausführer, der diese Operation geprüft hat, bedient die Sitzung nicht mehr, darum konnte die Plattform sie ihm nicht übergeben; es ist nichts geschehen.",
+    "action": "Lass den Agenten es noch einmal versuchen; der neue Versuch geht an einen zentralen Ausführer, der die Sitzung bedient."
+  },
   "path_invalid": {
     "title": "Ungültiger Pfad",
     "body": "Ein Dateipfad ist nicht erlaubt.",

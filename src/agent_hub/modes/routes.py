@@ -22,7 +22,8 @@ the instruction the session quoted, checked on the device) to hold `wg:write` no
 that person. The quote never reaches the hub (it stays sealed in `operation.params`).
 
 **The driver route** keeps the reported state while the mode is on and answers whether it is on (a driver stops at
-its next step boundary when it is not).
+its next step boundary when it is not). A mode without a device driver (`catalog.driven`; a mode the hub runs itself,
+ADR-1417) is `404 not_found` before any database statement.
 """
 
 from __future__ import annotations
@@ -187,6 +188,9 @@ async def device_task_mode_driver(
     context: Context, principal: ActiveDevice, task: str, mode: str, body: DriverBody
 ) -> dict[str, Any]:
     device, task_id, name = device_id(principal), path_id(task), mode_name(mode)
+    if not catalog.driven(name):
+        # a mode the hub runs itself takes no device report (ADR-1417): refused before any database statement
+        raise HubError("not_found")
 
     def work(connection: Any) -> bool:
         row = _device_task(connection, context, device, task_id)
