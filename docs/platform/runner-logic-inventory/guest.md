@@ -433,9 +433,11 @@
 - where: `src/agent_guest/journal.py` `Journal.prune` (353), `Journal.prune_pending` (361); `src/agent_guest/control.py` `ControlService._prune_loop` (363); `src/agent_guest/contexts.py` `prune` (775)
 - names: `agent_guest.journal:RETENTION_SECONDS`, `agent_guest.journal:PENDING_SECONDS`, `agent_guest.journal:Journal.prune_pending`, `agent_guest.control:PRUNE_SECONDS`, `agent_guest.contexts:STAGE_TTL_SECONDS`, `agent_guest.contexts:MAX_STAGE_BYTES`
 - kind: schedule, threshold
-- decides: acknowledged journal records leave after 24 h; a pending call unanswered for 1 h is expired (`pending_expired`, a later answer is refused `not_found`); a read or work VM call unanswered at the end of its tool's only wait is ended then (`pending_unanswered`); a staged context unused for 6 h is deleted.
+- decides: acknowledged journal records leave after 24 h; a pending call unanswered for 1 h is expired (`pending_expired`, a later answer is refused `not_found`); a staged context unused for 6 h is deleted.
+  A read or work VM call unanswered at the end of its tool's only wait is ended then (`pending_unanswered`).
 - inputs: the guest's clock.
-- hub knows today: the outcome of an expiry (`guest.error pending_expired`) and of a call ended at its wait (`guest.error pending_unanswered`).
+- hub knows today: the outcome of an expiry (`guest.error pending_expired`).
+  It also knows the end of a call at its wait (`guest.error pending_unanswered`).
 - two devices differ: a long operation answered after the expiry is lost for the MCP call on one guest and not on another; the session still learns it through `operation.finished`.
 - verdict: stays
 - why: it frees the VM's own disk and only removes what the runner acknowledged or what timed out long after its caller left.
