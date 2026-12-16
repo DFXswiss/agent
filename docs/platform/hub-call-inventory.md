@@ -52,6 +52,9 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Volume: as V1; the `move_after_turn` cell at 4,010,980 audit rows and 7,824 sessions in 902 tasks.
 - Measured: 2026-12-16 by #1341 (head 517dbfd); the `move_after_turn` cell 2026-12-15 by #1190 (head 422a84d, merged 2026-12-15); KONZEPT part D, same row as V1.
 - Repair: none yet.
+- #1403 measured a `quota` item with `family` (the second agent program's own login) warm at the volume named in [V11](#v11), the slowest of 20 single requests per run, three runs per source, work VM with 4 cores and 8 GiB on an Apple silicon host.
+- On the base of #1403 (f0949e4): with windows 70.7, 65.7 and 74.6 ms, with `unavailable` 44.0, 46.6 and 48.2 ms.
+- With #1403 (ab94353, which also keeps a sample of the reading): with windows 75.4, 59.3 and 69.3 ms, with `unavailable` 124.9, 40.1 and 50.5 ms - one request over 100 ms in the first run; its cause is not examined.
 
 ### V3
 
