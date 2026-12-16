@@ -54,7 +54,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Not measured: 371 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Not measured: 361 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
-- The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 the violation [V15](#v15) and [M16](#m16) to [M21](#m21), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 [M25](#m25) and [M26](#m26) (renumbered by #1440).
+- The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 [M25](#m25) and [M26](#m26) (renumbered by #1440).
 
 ## Violations
 
