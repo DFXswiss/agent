@@ -115,12 +115,13 @@ they take about 225 s."""
 TIMING_SECONDS = 180.0
 """The measured seconds of `tests/platform/timing_seconds.json` one part of the job `timing` of `platform-runner.yml`
 may hold: its tests marked `timing`, one at a time (`-n 0`), under `coverage run` with their calls untraced. The table
-was measured serially on a 4-CPU machine on 16 December (develop e96db815e: 992 s of tests in 29 files, the longest
-file 176 s). A part of 180 measured seconds plus the longest setup seen for the same steps (144 s) stays below 6
-minutes (`TIMING_PART_MINUTES`), three minutes short of the job's limit of 9: the 1005 s of today's table (a file it
-lacks counts the shard plugin's 12 s) take six parts of 165 to 176 s. In run 49664884862 three parts dealt by the shard
-table (seconds of whole files, not of their timing tests) each collected a third of the suite and two ran out of their 9
-minutes before their last test."""
+holds the seconds of a serial run on a 4-CPU machine times 1.9, the ratio of the runner's seconds to that machine's in
+the parts of run 49736944530 that named theirs (develop f2d1c1e4: 2136 s in 43 files, the longest file 159 s). A part
+of 180 seconds plus the longest setup seen for the same steps (144 s) stays below 6 minutes (`TIMING_PART_MINUTES`),
+three minutes short of the job's limit of 9: today's table takes thirteen parts of 165 to 167 s. In run 49664884862
+three parts dealt by the shard table (seconds of whole files, not of their timing tests) each collected a third of the
+suite and two ran out of their 9 minutes before their last test; in run 49736944530 two of seven parts dealt by a table
+measured without that ratio, and lacking ten new files, ran out of theirs."""
 TIMING_PART_MINUTES = 6
 """The minutes one part of the job `timing` may take with its setup (`TIMING_SECONDS`), of the job's 9."""
 TIMING_SETUP_SECONDS = 144
