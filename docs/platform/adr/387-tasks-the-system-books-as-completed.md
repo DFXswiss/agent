@@ -59,6 +59,8 @@ situations of the display.
   epoch, tag, outcome, at}` - the reason, the number of its pull requests and, by the tag, the link to the last one that
   ended with GitHub's time (the web client opens the sealed body of the link to name it, "PR #N gemergt am …"; the audit
   detail is flat, 02-data-model.md §2.9, so it names one link).
+  When the last outcome is one the hub booked from the conflict watch before its device reported it, `at` is the hub's
+  time of the watch's read.
   The task row names who booked it: `completed_by`
   `system`; a person's close is `user`, the agent's own report (section 3) `agent`.
 - **Written to again, open again.**
