@@ -36,7 +36,9 @@ PAGE_BYTES = 1024 * 1024
 so a page of `PAGE_MAX` events stays below it in practice."""
 
 
-def task_checks(connection: Connection, view: DeviceView, task: UUID, *, before: int | None, limit: int) -> dict[str, Any]:
+def task_checks(
+    connection: Connection, view: DeviceView, task: UUID, *, before: int | None, limit: int
+) -> dict[str, Any]:
     """The task's newest `ci.check` events below `before` (module docstring)."""
     row = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
     if row is None or not view.reads_wg(row[0]):
