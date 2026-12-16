@@ -138,26 +138,30 @@ def test_the_walk_keeps_inside_the_own_class_without_the_setting_or_the_consent(
 def test_a_refused_own_subscription_is_no_access_for_any_session() -> None:
     """ADR-818 amendment 2026-12-16: an own subscription whose current version its provider refused, or that needs a
     login, is no access for a start, a child or a session on another access alike - the incident of 2026-12-16 placed
-    three review children on such a record. The owner still belongs to `own`: the crossing rules stay."""
+    three review children on such a record. Like a missing record it bars nothing: the free subscriptions of the
+    organization and DFX access serve without the setting or the task's consent (the owner's order of 2026-12-16,
+    "nimm die abos die frei sind")."""
     for why in (access.BLOCKED, access.TOKEN):
         refused = {**STEPS, "subscription": Step(access.REFUSED, why=why), "api_key": Step(MISSING)}
-        # nothing to start on and nothing to wait for; a DFX access is offered as the choice the crossing rule bars
-        found = _walk(refused)
-        assert (found.found, found.releases, found.choice) == (None, [], True)
-        assert access.order_of(found, depth=0, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
-        assert access.order_of(found, depth=1, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
-        # with the setting or the task's consent the organization's subscriptions serve, and the own API key first
+        # the organization's free subscription serves, with or without the crossing setting or consent
+        assert _walk(refused).found == (OPERATOR, STEPS[OPERATOR])
         assert _walk(refused, own_to_dfx=True).found == (OPERATOR, STEPS[OPERATOR])
         assert _walk(refused, consent=True).found == (OPERATOR, STEPS[OPERATOR])
+        # the own API key comes first, as the order between the kinds says
         assert _walk({**refused, "api_key": Step(FREE)}).found == ("api_key", Step(FREE))
-        # used up besides the refusal: still nothing to start on and no release - the release is no access either
+        # no subscription of the organization: DFX access serves
+        assert _walk({**refused, OPERATOR: Step(MISSING)}).found == ("platform", STEPS["platform"])
+        # used up besides the refusal: still no start and no wait on it - the next free access serves
         both = {**refused, "subscription": Step(access.REFUSED, until=LATER, why=why)}
-        waits = _walk(both)
-        assert (waits.found, waits.releases, waits.choice) == (None, [], True)
-        # the model required needs only DFX access: the own record still puts the owner into `own`
-        assert _walk(refused, allowed=frozenset({"platform"})).choice is True
-        # an own access that only another session would read: the walk keeps no state between sessions
-        assert _walk(refused, own_to_dfx=True).found == _walk(refused, own_to_dfx=True).found
+        assert _walk(both).found == (OPERATOR, STEPS[OPERATOR])
+        # nothing else at all: no access and nothing to wait for
+        nothing = {**refused, OPERATOR: Step(MISSING), "platform": Step(MISSING)}
+        found = _walk(nothing)
+        assert (found.found, found.releases, found.choice) == (None, [], False)
+        assert access.order_of(found, depth=0, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
+        assert access.order_of(found, depth=1, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
+        # the model required needs only DFX access: it serves at once
+        assert _walk(refused, allowed=frozenset({"platform"})).found == ("platform", STEPS["platform"])
 
 
 def test_platform_after_used_up_subscriptions_of_the_organization_only_with_the_setting() -> None:

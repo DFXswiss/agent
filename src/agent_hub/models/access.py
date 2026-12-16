@@ -81,8 +81,10 @@ free access:
   on another access and a decision made again alike (`own_step`, `walk`; ADR-818 amendment of 2026-12-16): the
   incident of 2026-12-16 placed three review children on such a record, and each failed with `401`. It is no access
   until its record changes (a renewal or a login stores a new version) or, for a block, a readable reading of the
-  current version shows the token works again (`limits.read`); a running session on it keeps its order while nothing
-  else is allowed (`_holds`). The decision log names it as the excluded candidate `own` (`Reader.logged`);
+  current version shows the token works again (`limits.read`). Like a missing record it puts the owner into no class
+  `own`, so it never bars the free subscriptions of the organization or DFX access (`barred`); a running session on
+  it moves to them at its next decision and keeps its order only while nothing is free (`_holds`). The decision log
+  names it as the excluded candidate `own` (`Reader.logged`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
   `pooled`): never an own access and never DFX access;
 - **production logs stay with Anthropic** (ADR-775 section 3, moved here from the runner's walk with the rest of
@@ -441,8 +443,8 @@ def walk(
     there and never crosses to the other family; `logs`: the session's task has read production logs - a step outside
     Anthropic (`ANTHROPIC`) is left out whatever the settings allow, and offered as no choice (ADR-775 section 3,
     `Outcome.logs`). An own subscription its provider refused or that needs a login (`refused`) is no access and
-    names no release, for every session (module docstring); the owner still belongs to `own` by it, so the crossing
-    rules stay as they are."""
+    names no release, for every session (module docstring), and - like a missing record - puts the owner into no
+    class `own`: it never bars a free subscription of the organization or DFX access."""
     out = Outcome()
     own = pool_used_up = False
     for step in plan(preference, family):
@@ -454,10 +456,13 @@ def walk(
             if step == "subscription" and duplicate:
                 continue  # it serves from the organization's subscriptions (HOT-39)
             found = look(step)
-            if found.state == MISSING:
+            if found.state in (MISSING, REFUSED):
+                # a refused or login-required own subscription is no own access the owner has: it never bars the
+                # free subscriptions of the organization or DFX access (the owner's order of 2026-12-16, "nimm die
+                # abos die frei sind")
                 continue
             own = True  # the owner belongs to `own` even when the required model needs another access
-            if serves(step) and found.state != REFUSED:
+            if serves(step):
                 _take(out, step, found)
                 if step == "subscription" and out.found is not None:
                     # every subscription the session may use competes by its figure, the own one included

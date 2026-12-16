@@ -273,17 +273,20 @@ def _release(found: datetime | None, now: datetime) -> datetime | None:
     return None if found is None or found <= now else found
 
 
+def _own_refused(connection: Connection, user: UUID, now: datetime) -> bool:
+    """The own subscription's current version is refused by its provider or needs a login (`access.own_refusal`)."""
+    key = limits.own_key(user)
+    return access.own_refusal(connection, user, limits.active(connection, [key], now).get(key, [])) is not None
+
+
 def _own(connection: Connection, user: UUID, model: str, now: datetime, held: bool) -> dict[str, Any]:
-    if not held:
+    # as a new start sees it (`access.own_step`, `access.own_refusal`): a record whose current version its provider
+    # refused or that needs a login offers nothing - a task on the model gets no access by it
+    if not held or _own_refused(connection, user, now):
         return _entry("subscription", available=False, reason=NO_ACCESS)
     # the windows "My subscriptions" shows: the newest measuring device's, never a stale row of another device
     reading = reading_of(connection, user, user, primary=True)
     windows = [] if reading is None else reading["windows"]
-    # as a new start sees it (`access.own_step`, `access.own_refusal`): a record whose current version its provider
-    # refused or that needs a login offers nothing - a task on the model gets no access by it
-    key = limits.own_key(user)
-    if access.own_refusal(connection, user, limits.active(connection, [key], now).get(key, [])) is not None:
-        return _entry("subscription", available=False, reason=NO_ACCESS)
     family = quotas.model_family(model)
     release = quotas.own_release(connection, user, windows, now, family=family, blocked=False)
     return _quota_entry("subscription", [] if release is None else [_release(release, now)], release is None)
@@ -515,8 +518,11 @@ def org_models(
         "own_to_dfx": False if settings is None else settings[2],
         "operator_to_platform": True if settings is None else settings[3],
         "user": user,
+        # a refused or login-required own subscription is no own access, as for the decision (`access.walk`): it bars
+        # no DFX access by the crossing rules and offers nothing
         "subscription": access.has_record(connection, user, "claude_subscription")
-        and user not in duplicate_owners(connection, [user]),
+        and user not in duplicate_owners(connection, [user])
+        and not _own_refused(connection, user, now),
         "operator": pool if granted or shared else None,
         "api_key": access.has_record(connection, user, "anthropic_api_key"),
         "platform": quotas.platform_available(connection, org, now, window),

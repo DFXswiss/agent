@@ -131,7 +131,7 @@ def test_a_refused_own_subscription_departs_from_the_runner_walk() -> None:
     """ADR-818 amendment 2026-12-16: the runner's walk answered a refused own subscription like a free one, so the
     review children of the incident of 2026-12-16 were placed on it. The hub's walk never finds it and never waits on
     it, for a main session or a child, and answers the rest of the case as the runner did with the own subscription
-    out of the way - the owner still belongs to `own`, so the crossing rules decide as before."""
+    out of the way: like a missing record it bars no free subscription of the organization and no DFX access."""
     refused = [case for case in frozen() if _refused(case)]
     assert len(refused) > 1000
     for case in refused:
@@ -143,7 +143,14 @@ def test_a_refused_own_subscription_departs_from_the_runner_walk() -> None:
     # where the runner found the free own subscription and another access would serve, the hub takes that one
     assert hub_answer("auto:rfff:s10:all:o0").startswith("found=api_key ")
     assert hub_answer("auto:rmff:s10:all:o0").startswith("found=operator ")
-    assert hub_answer("auto:rmff:n10:all:o0") == f"releases=;choice=1 -> !{access.UNAVAILABLE}"
+    # without the crossing setting as well (the owner's order of 2026-12-16): the refused record bars nothing
+    assert hub_answer("auto:rmff:n10:all:o0").startswith("found=operator ")
+    assert hub_answer("auto:rmmf:n10:all:o0").startswith("found=platform ")
+    # it answers every case as the same case with the own subscription missing
+    for case in refused:
+        missing = case.replace(":r", ":m", 1)
+        if missing.split(":")[2][2] == "0":  # a missing record is never a duplicate one
+            assert hub_answer(case) == hub_answer(missing), case
 
 
 def test_the_table_holds_the_whole_grid_and_every_kind_of_answer() -> None:
