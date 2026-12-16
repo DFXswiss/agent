@@ -677,6 +677,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("requested_by_role", BOOL),
         # ADR-1032 section 2, migration 20261212110636_subagent_model: the model a child took from the owner's setting
         ("subagent_setting_model", T),
+        # migration 20261215151500_session_retry_of (#1310): for the hub's next attempt of a child a device refused
+        # with `capacity_exhausted` before it worked, the first child of the chain; NULL for every other session
+        ("retry_of", U),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
