@@ -13,19 +13,25 @@ longest statement and count over the bound of every statement the request owned 
 So the client's own time (the test client, its contract checks) is no part of the figure, and the request time and the
 database time are reported apart.
 
-**Cells.** Every call of `CALLS` is sent `WARM` times on the pool's warm connections and `COLD` times each on a
-connection that ran no statement before (every backend of the hub's role ended and the pool refilled before the
-request): the plans and the catalog of that connection are cold, as after a hub start or a pool's renewal. The cold
-page cache of the operating system is not produced here (the test cannot restart PostgreSQL or drop the caches of a
-runner); `uncertain` in the report says so.
+**Cells.** Every call of `CALLS` is sent `WARM` times on the pool's warm connections (`LISTED_WARM` times for a call
+of `KNOWN_OVER`) and `COLD` times each on a connection that ran no statement before (the pool's idle connections closed
+and replaced before the request): the plans and the catalog of that connection are cold, as after a hub start or a
+pool's renewal. The cold page cache of the operating system is not produced here (the test cannot restart PostgreSQL
+or drop the caches of a runner); `uncertain` in the report says so.
 
 **The verdict** is strict and has one list of exceptions. A call over the bound - one request or one statement of it
 over 100 ms in any cell - fails the test, unless it is in `KNOWN_OVER`, the known violations of this scene with their
 entry of the inventory (`docs/platform/hub-call-inventory.md`, ADR-1191 section 7). A call of `KNOWN_OVER` that holds in
-every cell fails the test too, until its row is removed: the list only shrinks. No skip, no retry, no threshold above
-100 ms, no percentile. An open call of ADR-1191 section 5 is no exception either: a call that holds by design (a long
-poll, a stream kept open) is measured as #1199 records it (a long poll to its answer, a stream to its start) and, if it
-is over, belongs in `KNOWN_OVER` with its entry like every other call, until the owner decides on it.
+every cell fails the test too: the list only shrinks. Its violations are sporadic, so it gets `LISTED_WARM` warm
+requests, enough to see a violation at its measured rate with probability 0.99 per run (the arithmetic is there). What
+remains: a listed call whose rate fell below that - repaired, or rarer by chance - is reported as held in this run
+and fails the test; that is the signal to measure it again and remove its row. A person removes the row, the test
+never does. No skip, no retry, no threshold above 100 ms, no percentile. For a listed call the report names its
+requests over 100 ms of all, its worst request and the statement profile of that request in both cells, so a run's
+log is the evidence for the inventory. An open call of ADR-1191 section 5 is no exception either: a call that holds
+by design (a long poll, a stream kept open) is measured as #1199 records it (a long poll to its answer, a stream to
+its start) and, if it is over, belongs in `KNOWN_OVER` with its entry like every other call, until the owner decides
+on it.
 
 **Adding a call** is one row of `CALLS`: its inventory entry, the method and route template as the timing labels the
 request, and how to send it (with an unmeasured preparation where the call needs one, such as a prompt to withdraw).
@@ -66,6 +72,12 @@ TASKS = 1625
 PAD_AUDIT = 4_000_000
 """Audit rows of other actions besides those of the copies, so the audit reaches production's 12 million."""
 WARM = 20
+LISTED_WARM = 370
+"""Warm requests of a call in `KNOWN_OVER`. Its violations are sporadic (measured 2026-12-16: V1 about 1 request in 20,
+V7 about 1 in 50 to 80), so 20 requests would often miss one and the call would read as holding. A call that still
+violates at rate p is seen in n requests with probability 1 - (1 - p)^n; 0.99 needs n >= ln(0.01) / ln(1 - p):
+for p = 1/20 n >= 4.605 / 0.0513 = 90, for p = 1/80 n >= 4.605 / 0.01258 = 367. So 370 for every listed call (the
+rarest measured rate); a listed call whose rate fell below 1/80 may hold in a run (module docstring, "The verdict")."""
 COLD = 5
 PROFILED = 6
 """Statement shapes the report names for the slowest warm request of each call."""
@@ -235,7 +247,7 @@ def fresh_connections(pool: ConnectionPool[Any]) -> None:
 def measure(bench: Bench, call: Call, cold: bool, pool: ConnectionPool[Any], monkeypatch: Any) -> Cell:
     """`COLD` or `WARM` requests of the call, each recorded on its own (module docstring, "The measure")."""
     cell = Cell()
-    for _ in range(COLD if cold else WARM):
+    for _ in range(COLD if cold else LISTED_WARM if call.name in KNOWN_OVER else WARM):
         prepared = call.prepare(bench) if call.prepare else None
         if cold:
             fresh_connections(pool)
@@ -320,10 +332,24 @@ def test_every_call_holds_100_ms_at_production_volume(
             for call in CALLS
             for line in cells[(call.name, False)].profile
         ),
+        *(
+            f"listed {call.entry} {call.name} on fresh connections, profile of the slowest request: {line}"
+            for call in CALLS
+            if call.name in KNOWN_OVER
+            for line in cells[(call.name, True)].profile
+        ),
+        *(
+            f"listed {call.entry} {call.name}: {'over the bound' if call.name in broken else 'HELD in this run'}"
+            for call in CALLS
+            if call.name in KNOWN_OVER
+        ),
     ]
     print("\n".join(report))
     assert set(KNOWN_OVER) <= {call.name for call in CALLS}
     unexpected = sorted(broken - set(KNOWN_OVER))
     holding = sorted(set(KNOWN_OVER) - broken)
     assert not unexpected, f"over the bound and not in KNOWN_OVER: {unexpected}\n" + "\n".join(report)
-    assert not holding, f"in KNOWN_OVER but holding now (remove their rows): {holding}\n" + "\n".join(report)
+    assert not holding, (
+        f"in KNOWN_OVER but held in this run with {LISTED_WARM} warm requests: {holding} - measure them again and,"
+        " when they hold, a person removes their rows\n" + "\n".join(report)
+    )
