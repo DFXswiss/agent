@@ -203,6 +203,7 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
         scene.take(scene.device, operation, "check")
         assert scene.register(session, operation)["executor_id"] == scene.executor.id  # the hand-over
         assert scene.register(session, new_id())["error_code"] == store.LOST  # a hand-over without a route
+        assert "executor_id" not in scene.register(session, new_id(), handed=False)  # no hand-over
         assert scene.answer(operation, "result", **scene.sealed()).status_code == 200
         scene.peek(scene.device, operation, "result")
         scene.take(scene.device, operation, "result")
