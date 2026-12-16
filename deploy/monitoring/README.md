@@ -10,6 +10,9 @@ This repository is public: no machine is named, the runner device is the placeho
 - Path: `dashboards/agent-platform-{devices,vms,sessions}.json`
   - Content: uids `agent-platform-*`, variables from `label_values(…)`; device (slots, pool, VM memory budget, VMs and sessions by state, outbox backlog, hub connection, sync state, capacity low), VM (CPU, memory and disk against the limit, network, uptime, sessions, probe), session (CPU, memory against the limit, workspace, IO, OOM kills, hook and egress denies, model tokens)
   - Target in the infrastructure repository: `…/monitoring-stack/grafana/provisioning/dashboards/json/Agent platform/`
+- Path: `dashboards/agent-platform-hub.json`
+  - Content: the hub's requests and statements over 100 ms (ADR-1191 section 7, 08 §3.1), from the hub's textfile `agent_hub.prom`; variable `server` of the hub host; not checked for data by the test stack, which reads the runner's textfile only
+  - Target in the infrastructure repository: the same folder
 - Path: `alerting/agent-platform.yaml`
   - Content: the nine rules of 08 §5 (`apiVersion: 1`, folder `Infrastructure`, 1m, `execErrState`/`noDataState` OK, labels `severity` and `component="agent-platform"`, header comment per rule)
   - Target in the infrastructure repository: `…/grafana/provisioning/alerting/`
