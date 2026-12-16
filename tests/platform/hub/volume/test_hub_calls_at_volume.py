@@ -35,13 +35,35 @@ not known (the code or the machine). Which calls are listed, and so which ones t
 `KNOWN_OVER` and the inventory, not here. A failure of the hub's measurement itself (`Timings.failures`) fails the test
 in every cell and in the baseline (`measured_whole`).
 
-**The scene of a call does not depend on the list or the order.** Before each measured request the test puts the
-state every call's row assumes: the measured device online, its heartbeat at the hub's clock (`online`, unmeasured,
-before the fresh connections of a cold request), and it asserts that state (`assert_online`). The hub's clock moves
-where the test moves it - each outbox push of V2 by 0.3 s - so without this a call measured after many pushes ran with
-the device offline (run 5 on 2633a82: V6 measured the follow-up to an offline device, which writes a notification and
-counts the recipient's unread ones, a path no other run measured). A follow-up to an offline device is no row of
-`CALLS`: it is a path of its own that needs a scene of its own (a recipient's notifications as production has them).
+**The scene of a call.** What each call writes and what each call reads (the objects; "all" = every call):
+
+| Call | Writes (its own objects) | Reads | Declared state, asserted before each request |
+|---|---|---|---|
+| V1 | - | the measured device's batch (its sessions, transitions, prompts) | `assert_batch`: unchanged |
+| V2 | transitions of `Own.v2_session` (copy `V2_COPY`, on `other_device`) | that session | - |
+| V3 | - | the template task's queue | `assert_template_queue`: no new prompt |
+| V4 | - | `live` (a copy on the measured device) | `assert_live`: no new transition |
+| V6 | prompts of `Own.v6_task` (a template of its own, on `other_device`) | that task | - |
+| V7 | tasks and sessions in `Own.wg2` on `Own.device3` | that workgroup and device | - |
+| V8 | prompts of `Own.v8_task` (a template of its own, on `other_device`), withdrawn | that task's queue | - |
+| M6 | - | as `reader` (who does not read `wg2`): `wg`'s tasks by newest activity | `restore_activity`, page |
+| M7 | - | `wg`'s newest tasks (`WG_PAGE`) | `assert_created_page`: copies with histories |
+| M8 | - | the writer's host bridge | - |
+| all | the presence of every device (`online`) | - | `assert_online` |
+
+No call writes an object another call reads, with one exception: the tasks of V2, V6 and V8 are tasks of `wg`, and
+their writes move their tasks' activity, which orders M6's page; `restore_activity` puts their activity back before
+each M6 request and asserts the page's tasks. Shared without being an object a call reads: `other_device` carries the
+sessions of V2, V6 and V8 (no call reads its batch), and every writing call appends to the global tables (the audit
+chain, the events of its scope), which no call reads as a page. So what the assertions enforce is this: before each
+measured request every device is online, V1's batch, V3's queue and V4's session are as built, M6's and M7's pages
+are the built pages (M7's of copies with the template's history), whatever calls ran before. Until #1382's sixth
+round this did not hold: V7 created its tasks in `wg` on the measured device, so M7's page was V7's new tasks and M6's
+page led with them; V2's transitions went to `live`, which V4 then read; V6's follow-ups went to the template task,
+whose queue V8 then used.
+The hub's clock moves where the test moves it (each outbox push by 0.3 s), so `online` also keeps every device inside
+the presence window (run 5 on 2633a82 measured V6 with the device offline). A follow-up to an offline device is no row
+of `CALLS`: it is a path of its own that needs a scene of its own (a recipient's notifications as production has them).
 
 **The verdict holds for the machine the run was on.** The strict rule judges every single request as it was measured,
 so a slow machine can make an unlisted call red that a quiet one keeps green: on head 8286b60, run 1 ran every
@@ -93,11 +115,12 @@ from psycopg_pool import ConnectionPool
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import open_pool
 from agent_hub.http import limits, timing
+from agent_hub.sessions import starts
 from agent_hub.stream import presence
 from tests.platform import test_volume_known_over as known_check
 from tests.platform.hub.conftest import HubDatabase, SignedClient
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.orgs.support import World
+from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.volume import scene
@@ -126,6 +149,15 @@ PROFILED = 6
 """Statement shapes the report names for the slowest warm request of each call."""
 BOUND = timing.BUDGET_SECONDS
 NOT_CONTRACT = {"contract": False}
+V2_COPY = 100
+"""The copy (by its number in the scene, `scene.SPECIAL`) whose live session is V2's own object: a copy of another
+device (at least `scene.DEVICE_TASKS`), older than both read pages (`declare` asserts it)."""
+OWNED_TEMPLATES = 2
+"""The templates built for V6 and V8 on `other_device`, besides the measured one: tasks of the scene, not copied."""
+STARTS_TASKS = starts.TASKS_MAX
+"""The tasks V12's page lists (`agent_hub.sessions.starts.TASKS_MAX`)."""
+WG_PAGE = 50
+"""The tasks V13 asks for (`limit`)."""
 BASELINE_N = 200
 """Statements of each kind of the machine baseline (module docstring, "The machine baseline")."""
 BASELINE_TRIVIAL = "SELECT 1"
@@ -141,6 +173,118 @@ client in production spreads its requests over time. The limit is a lookup per r
 
 
 @dataclass
+class Own:
+    """The objects of the calls that write, each a call's own (module docstring, the table)."""
+
+    v2_session: str
+    """V2's session: the live main session of copy `V2_COPY`, moved to `other_device`."""
+    v6_task: str
+    """V6's task: a template of its own, built on `other_device` before the measured template and kept out of the tail
+    (a copy of another device lost its waiting prompt to the tail: `scene.py`, module docstring)."""
+    v8_task: str
+    """V8's task: another template of its own on `other_device`, its live session with one waiting prompt."""
+    wg2: str
+    """V7's workgroup: a second workgroup, written by the writer, read by no other call's caller."""
+    device3: Actor
+    """V7's device: the only device of `wg2`."""
+    origin_seq: int
+    """The outbox position of `other_device`."""
+
+
+@dataclass(frozen=True)
+class Declared:
+    """The state the reading calls assert before each request (`Bench.assert_*`, `Bench.restore_activity`)."""
+
+    batch: tuple[int, int, int]
+    template_prompts: int
+    live_transitions: int
+    activity: dict[str, Any]
+    """The writing calls' own tasks with the activity they had when the scene was built (V12's order)."""
+    activity_page: list[str]
+    created_page: list[str]
+    task_transitions: int
+    """The template task's transitions: the history every task of V13's page has."""
+
+
+def second_workgroup(desk: Desk, world: World) -> tuple[str, Actor]:
+    """V7's workgroup and its only device, made when the scene's org is made (an invite expires with the hub's clock,
+    which the templates move by days): written by the writer, read by no other call's caller."""
+    draft, admin, writer = desk.scene.draft, desk.scene.admin, desk.scene.writer
+    wg2 = new_id()
+    draft.add("wg_create", admin, wg=wg2, epoch=1)
+    draft.add("grant", admin, subject=writer.id, wg=wg2, access="write")
+    response = draft.post(admin, draft.wraps(admin, "wg", wg2, 1, [admin, writer]))
+    assert response.status_code == 200, response.text
+    device3 = world.device()
+    world.join(draft, device3, wgs={wg2: "device"})
+    return wg2, device3
+
+
+def isolate(
+    desk: Desk,
+    template: scene.Template,
+    owned: tuple[scene.Template, scene.Template],
+    second: tuple[str, Actor],
+    *,
+    outbox: Outbox,
+    database: HubDatabase,
+) -> Own:
+    """Give every call that writes objects of its own (module docstring, the table), unmeasured, before the calls.
+    V6 and V8 get the templates `owned` built for them on `other_device`, V7 the `second` workgroup and its device;
+    V2 gets copy `V2_COPY`, which moves to `other_device` as part of the scene's history, like the copy itself (the
+    database's superuser, `session_replication_role = replica`)."""
+    number = desk.rows("SELECT number FROM hub.task WHERE id = %s", template.task)[0][0]
+    copy = str(desk.rows("SELECT id FROM hub.task WHERE number = %s", number + 100000 + V2_COPY)[0][0])
+    other = desk.scene.other_device.id
+    tasks = [copy]
+    with database.admin() as admin:
+        admin.execute("SET session_replication_role = replica")
+        admin.execute(
+            "UPDATE hub.access_decision SET device_id = %s WHERE device_id IS NOT NULL AND session_id IN"
+            " (SELECT id FROM hub.session WHERE task_id = ANY(%s::uuid[]))",
+            (other, tasks),
+        )
+        admin.execute("UPDATE hub.session SET device_id = %s WHERE task_id = ANY(%s::uuid[])", (other, tasks))
+        admin.execute("SET session_replication_role = origin")
+    (session,) = desk.rows(
+        "SELECT id FROM hub.session WHERE task_id = %s AND depth = 0 AND state = 'idle' ORDER BY created_at DESC"
+        " LIMIT 1",
+        copy,
+    )[0]
+    return Own(
+        v2_session=str(session),
+        v6_task=owned[0].task,
+        v8_task=owned[1].task,
+        wg2=second[0],
+        device3=second[1],
+        origin_seq=outbox.position(desk.scene.other_device),
+    )
+
+
+def declare(bench: Bench) -> Declared:
+    """The built scene's state of the reading calls' objects; the writing calls' own tasks are on neither page."""
+    own_tasks = [
+        bench.own.v6_task,
+        bench.own.v8_task,
+        bench.one("SELECT task_id FROM hub.session WHERE id = %s", bench.own.v2_session),
+    ]
+    activity = {str(task): bench.one("SELECT last_activity_at FROM hub.task WHERE id = %s", task) for task in own_tasks}
+    activity_page, created_page = bench.activity_page(), bench.created_page()
+    assert not set(activity) & (set(activity_page) | set(created_page)), "a writing call's task is on a read page"
+    return Declared(
+        batch=bench.batch(),
+        template_prompts=bench.template_prompts(),
+        live_transitions=bench.live_transitions(),
+        activity=activity,
+        activity_page=activity_page,
+        created_page=created_page,
+        task_transitions=int(
+            bench.one("SELECT count(*) FROM hub.task_transition WHERE task_id = %s", bench.template.task)
+        ),
+    )
+
+
+@dataclass
 class Bench:
     """The scene's clients and the IDs the calls name."""
 
@@ -148,36 +292,131 @@ class Bench:
     outbox: Outbox
     template: scene.Template
     live: str
-    """A live main session of the measured device's batch, of a copied task."""
-    origin_seq: int = 0
+    """V4's session: the live main session of a copied task of the measured device's batch (no call writes it)."""
+    own: Own
+    """The objects of the calls that write (module docstring, "The scene of a call")."""
+    declared: Declared | None = None
+    """The state the reading calls assert before each request, taken after the scene was built (`declare`)."""
     states: Iterator[str] = field(default_factory=lambda: iter(["working", "idle"] * 1000))
+
+    @property
+    def expect(self) -> Declared:
+        assert self.declared is not None, "the scene's declared state was not taken"
+        return self.declared
 
     @property
     def writer(self) -> SignedClient:
         return self.desk.scene.writer.browser
 
+    def devices(self) -> tuple[Actor, ...]:
+        return (self.desk.scene.device, self.desk.scene.other_device, self.own.device3)
+
     def online(self) -> None:
-        """The state every call's row assumes (module docstring, "The scene of a call"): the measured device online,
-        its heartbeat at the hub's clock, as a device that sends heartbeats is. Unmeasured: it runs before the request's
-        fresh figures and before the fresh connections of a cold request."""
-        self.desk.online(self.desk.scene.device, load=None)
+        """The state every call's row assumes (module docstring, "The scene of a call"): every device of the scene
+        online, its heartbeat at the hub's clock, as a device that sends heartbeats is. Unmeasured: it runs before the
+        request's fresh figures and before the fresh connections of a cold request."""
+        for device in self.devices():
+            self.desk.online(device, load=None)
 
     def assert_online(self) -> None:
-        """The precondition of every measured request: the hub sees the measured device online now."""
+        """The precondition of every measured request: the hub sees every device of the scene online now."""
         hub = self.desk.hub
         with hub.pool.connection() as connection:
-            online = presence.is_online(
-                connection, self.desk.scene.device.id, hub.clock(), hub.config.device_online_seconds
+            offline = [
+                device.id
+                for device in self.devices()
+                if not presence.is_online(connection, device.id, hub.clock(), hub.config.device_online_seconds)
+            ]
+        assert offline == [], f"devices offline before a measured request (module docstring): {offline}"
+
+    def one(self, query: str, *params: object) -> Any:
+        return self.desk.rows(query, *params)[0][0]
+
+    # --- the declared state of the reading calls, asserted before each of their requests (unmeasured) ---
+
+    def batch(self) -> tuple[int, int, int]:
+        """V1's object: the measured device's sessions, their transitions and the prompt events of their tasks."""
+        device = self.desk.scene.device.id
+        row = self.desk.rows(
+            "SELECT (SELECT count(*) FROM hub.session WHERE device_id = %s),"
+            " (SELECT count(*) FROM hub.session_transition x JOIN hub.session s ON s.id = x.session_id"
+            "  WHERE s.device_id = %s),"
+            " (SELECT count(*) FROM hub.event e WHERE e.kind = 'prompt' AND e.task_id IN"
+            "  (SELECT task_id FROM hub.session WHERE device_id = %s))",
+            device,
+            device,
+            device,
+        )[0]
+        return int(row[0]), int(row[1]), int(row[2])
+
+    def assert_batch(self) -> None:
+        assert self.batch() == self.expect.batch, "V1's device batch changed (module docstring, the table)"
+
+    def template_prompts(self) -> int:
+        return int(
+            self.one("SELECT count(*) FROM hub.event WHERE kind = 'prompt' AND task_id = %s", self.template.task)
+        )
+
+    def assert_template_queue(self) -> None:
+        assert self.template_prompts() == self.expect.template_prompts, "V3's task got prompts of another call"
+
+    def live_transitions(self) -> int:
+        return int(self.one("SELECT count(*) FROM hub.session_transition WHERE session_id = %s", self.live))
+
+    def assert_live(self) -> None:
+        assert self.live_transitions() == self.expect.live_transitions, "V4's session got transitions of a call"
+
+    def activity_page(self) -> list[str]:
+        """The tasks V12's page is ordered from: the workgroup's tasks by their newest activity, as many as it lists."""
+        return [
+            str(row[0])
+            for row in self.desk.rows(
+                "SELECT id FROM hub.task WHERE wg_id = %s ORDER BY last_activity_at DESC, id DESC LIMIT %s",
+                self.desk.wg,
+                STARTS_TASKS,
             )
-        assert online, "the measured device is offline before a measured request (module docstring)"
+        ]
+
+    def restore_activity(self) -> None:
+        """V12's declared state: the writing calls' own tasks are copies in V12's workgroup, so their activity moves
+        them in V12's page; put back the activity they had when the scene was built, then assert the page's tasks."""
+        for task, at in self.expect.activity.items():
+            self.desk.execute("UPDATE hub.task SET last_activity_at = %s WHERE id = %s", at, task)
+        assert self.activity_page() == self.expect.activity_page, "V12's page differs from the built scene's"
+
+    def created_page(self) -> list[str]:
+        return [
+            str(row[0])
+            for row in self.desk.rows(
+                "SELECT id FROM hub.task WHERE wg_id = %s ORDER BY created_at DESC, id DESC LIMIT %s",
+                self.desk.wg,
+                WG_PAGE,
+            )
+        ]
+
+    def assert_created_page(self) -> None:
+        """V13's declared state: its page is the newest copied tasks, each with the template's task history."""
+        page = self.created_page()
+        assert page == self.expect.created_page, "V13's page differs from the built scene's"
+        short = self.one(
+            "SELECT count(*) FROM (SELECT t.id FROM hub.task t LEFT JOIN hub.task_transition x ON x.task_id = t.id"
+            " WHERE t.id = ANY(%s::uuid[]) GROUP BY t.id HAVING count(x.task_id) < %s) s",
+            page,
+            self.expect.task_transitions,
+        )
+        assert short == 0, f"{short} tasks of V13's page lack the template's history"
+
+    # --- the calls ---
 
     def device_state(self, _prepared: Any) -> httpx.Response:
         return self.outbox.fleet.client(self.desk.scene.device).get("/v1/device/state", extensions=NOT_CONTRACT)
 
     def transition(self, _prepared: Any) -> httpx.Response:
-        """One transition of the live session through the outbox (inventory V2: one small item)."""
-        self.origin_seq += 1
-        return self.outbox.push(self.outbox.transition(self.origin_seq, self.live, next(self.states)))
+        """One transition of V2's own session through the outbox of its device (inventory V2: one small item)."""
+        self.own.origin_seq += 1
+        device = self.desk.scene.other_device
+        item = self.outbox.transition(self.own.origin_seq, self.own.v2_session, next(self.states))
+        return self.outbox.push(item, device=device)
 
     def queue(self, _prepared: Any) -> httpx.Response:
         return self.writer.get(f"/v1/tasks/{self.template.task}/queue")
@@ -186,26 +425,26 @@ class Bench:
         return self.writer.get(f"/v1/sessions/{self.live}")
 
     def follow_up(self, _prepared: Any) -> httpx.Response:
-        return self.desk.prompt(self.desk.scene.writer, self.template.task)
+        return self.desk.prompt(self.desk.scene.writer, self.own.v6_task)
 
     def new_task(self, _prepared: Any) -> httpx.Response:
-        return self.desk.create(self.desk.scene.writer)
+        return self.desk.create(self.desk.scene.writer, wg=self.own.wg2)
 
     def waiting_prompt(self) -> str:
-        """A prompt that waits in the template task's queue (its live session has one waiting already)."""
-        response = self.desk.prompt(self.desk.scene.writer, self.template.task)
+        """A prompt that waits in V8's own task's queue (its live session has one waiting, as the template's has)."""
+        response = self.desk.prompt(self.desk.scene.writer, self.own.v8_task)
         assert response.status_code == 200, response.text
-        prompts = self.queue(None).json()["prompts"]
+        prompts = self.writer.get(f"/v1/tasks/{self.own.v8_task}/queue").json()["prompts"]
         return str(prompts[-1]["event_id"])
 
     def withdraw(self, event: Any) -> httpx.Response:
-        return self.writer.post(f"/v1/tasks/{self.template.task}/prompts/{event}/withdraw", json={})
+        return self.writer.post(f"/v1/tasks/{self.own.v8_task}/prompts/{event}/withdraw", json={})
 
     def session_starts(self, _prepared: Any) -> httpx.Response:
-        return self.desk.scene.admin.browser.get(f"/v1/orgs/{self.desk.org}/session-starts")
+        return self.desk.scene.reader.browser.get(f"/v1/orgs/{self.desk.org}/session-starts")
 
     def workgroup_tasks(self, _prepared: Any) -> httpx.Response:
-        return self.writer.get(f"/v1/workgroups/{self.desk.wg}/tasks", params={"limit": "50"})
+        return self.writer.get(f"/v1/workgroups/{self.desk.wg}/tasks", params={"limit": str(WG_PAGE)})
 
     def host(self, _prepared: Any) -> httpx.Response:
         return self.writer.get("/v1/me/host")
@@ -221,6 +460,9 @@ class Call:
     route: str
     send: Callable[[Bench, Any], httpx.Response]
     prepare: Callable[[Bench], Any] | None = None
+    ready: Callable[[Bench], None] | None = None
+    """The declared state of the call's object, restored where a shared object needs it and asserted, before each
+    request, unmeasured (module docstring, the table)."""
 
     @property
     def name(self) -> str:
@@ -228,15 +470,15 @@ class Call:
 
 
 CALLS = (
-    Call("V1", "GET", "/v1/device/state", Bench.device_state),
+    Call("V1", "GET", "/v1/device/state", Bench.device_state, ready=Bench.assert_batch),
     Call("V2", "POST", "/v1/device/outbox", Bench.transition),
-    Call("V3", "GET", "/v1/tasks/{task}/queue", Bench.queue),
-    Call("V4", "GET", "/v1/sessions/{session}", Bench.session),
+    Call("V3", "GET", "/v1/tasks/{task}/queue", Bench.queue, ready=Bench.assert_template_queue),
+    Call("V4", "GET", "/v1/sessions/{session}", Bench.session, ready=Bench.assert_live),
     Call("V6", "POST", "/v1/tasks/{task}/prompts", Bench.follow_up),
     Call("V7", "POST", "/v1/tasks", Bench.new_task),
     Call("V8", "POST", "/v1/tasks/{task}/prompts/{event}/withdraw", Bench.withdraw, Bench.waiting_prompt),
-    Call("V12", "GET", "/v1/orgs/{org}/session-starts", Bench.session_starts),
-    Call("V13", "GET", "/v1/workgroups/{wg}/tasks", Bench.workgroup_tasks),
+    Call("M6", "GET", "/v1/orgs/{org}/session-starts", Bench.session_starts, ready=Bench.restore_activity),
+    Call("M7", "GET", "/v1/workgroups/{wg}/tasks", Bench.workgroup_tasks, ready=Bench.assert_created_page),
     Call("M8", "GET", "/v1/me/host", Bench.host),
 )
 
@@ -258,30 +500,10 @@ KNOWN_OVER: dict[str, Known] = {
         "2026-12-16, 8286b60, 5 of 370 warm (run 2, worst 148.7 ms, 100 statements 62.3 ms in all; 0 of 5 on fresh"
         " connections); run 1 on the same head, a machine slow overall: 32 of 370 warm (worst 252.2 ms), 5 of 5 fresh",
     ),
-    "POST /v1/tasks": Known(
-        "V7",
-        "2026-12-16, 8286b60, 4 of 370 warm (run 2, worst 123.5 ms, 124 statements 104.7 ms in all; 0 of 5 on fresh"
-        " connections); run 1 on the same head, a machine slow overall: 51 of 370 warm (worst 267.5 ms), 5 of 5 fresh",
-    ),
-    "POST /v1/device/outbox": Known(
-        "V2",
-        "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 121.0 ms) and 3 of 5 on fresh"
-        " connections (worst 126.8 ms); run 2 on the same head held, 0 of 20 and 0 of 5",
-    ),
     "GET /v1/tasks/{task}/queue": Known(
         "V3",
         "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 100.3 ms); run 2 on the same head"
         " held, 0 of 20",
-    ),
-    "GET /v1/orgs/{org}/session-starts": Known(
-        "V12",
-        "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 101.3 ms); run 2 on the same head"
-        " held, 0 of 20",
-    ),
-    "GET /v1/workgroups/{wg}/tasks": Known(
-        "V13",
-        "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 144.4 ms with a COMMIT of 121.2 ms);"
-        " run 2 on the same head held, 0 of 20",
     ),
 }
 """The calls of `CALLS` that break the bound in this scene; checked by `tests/platform/test_volume_known_over.py`."""
@@ -376,6 +598,8 @@ def measure(bench: Bench, call: Call, cold: bool, pool: ConnectionPool[Any], mon
         prepared = call.prepare(bench) if call.prepare else None
         bench.online()
         bench.assert_online()
+        if call.ready:
+            call.ready(bench)
         if cold:
             fresh_connections(pool)
         figures = timing.Timings()
@@ -456,17 +680,24 @@ def test_every_call_holds_100_ms_at_production_volume(
     desk = Desk(org_device_scene(world))
     fleet = Fleet(world)
     outbox = Outbox(desk, fleet)
+    second = second_workgroup(desk, world)
+    # V6's and V8's own tasks first, so they are older than the measured template and every copy (module docstring)
+    owned = (
+        scene.build_template(desk, desk.scene.other_device),
+        scene.build_template(desk, desk.scene.other_device),
+    )
     template = scene.build_template(desk)
     clock = desk.hub.clock
+    tasks = TASKS + OWNED_TEMPLATES
     with migrated_db.admin() as admin:
-        built = scene.clone(admin, template, TASKS, PAD_AUDIT, clock())
+        built = scene.clone(admin, template, TASKS, PAD_AUDIT, clock(), keep=tuple(t.task for t in owned))
         # the starts of the prompt routing as production's history got them (scene module docstring)
         copied = scene.starts(admin)
         backfilled = admin.execute(scene.BACKFILL).rowcount
         recorded = scene.route_starts(hub_pool, clock())
-        starts = scene.starts(admin)
-        assert starts == (TASKS, TASKS, 1), (
-            f"tasks, tasks whose newest start holds, positions of those starts: {starts}, not ({TASKS}, {TASKS}, 1)"
+        routed = scene.starts(admin)
+        assert routed == (tasks, tasks, 1), (
+            f"tasks, tasks whose newest start holds, positions of those starts: {routed}, not ({tasks}, {tasks}, 1)"
         )
         found = scene.counts(admin, template.device)
         (live,) = admin.execute(
@@ -477,10 +708,13 @@ def test_every_call_holds_100_ms_at_production_volume(
     assert live is not None, "the copies left no live main session on the measured device"
     # the copies' times reach `TASKS` seconds past the template: the measurement runs a day later, the device online
     clock.advance(timedelta(days=1).total_seconds())
-    desk.online(desk.scene.device)
+    own = isolate(desk, template, owned, second, outbox=outbox, database=migrated_db)
     # a runner of this release announces the withdrawal of a waiting prompt on its live channel (`device.features`)
-    desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw"], desk.scene.device.id)
-    bench = Bench(desk, outbox, template, str(live), origin_seq=outbox.position())
+    for device in (desk.scene.device, desk.scene.other_device, own.device3):
+        desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw"], device.id)
+    bench = Bench(desk, outbox, template, str(live), own)
+    bench.online()
+    bench.declared = declare(bench)
     monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
     measured_baseline = baseline(hub_pool, template.task)
     measured_whole(timing.TIMINGS.snapshot(), "the machine baseline")
@@ -493,7 +727,7 @@ def test_every_call_holds_100_ms_at_production_volume(
         f"machine: {machine()}; scene: {found} (production: {scene.PRODUCTION}); built in"
         f" {sum(built.values()):.0f} s ({ {k: round(v) for k, v in built.items()} })",
         f"starts of the prompt routing: valid for {copied[1]} of {copied[0]} tasks after the copy; the migration's"
-        f" backfill stored {backfilled}, the job {recorded}; then valid for {starts[1]} of {starts[0]} tasks",
+        f" backfill stored {backfilled}, the job {recorded}; then valid for {routed[1]} of {routed[0]} tasks",
         "uncertain: the page cache of the operating system was warm (no cell restarts PostgreSQL), PostgreSQL ran"
         " with this machine's configuration, not production's, and no other request ran beside the measured one",
         *(
@@ -516,6 +750,7 @@ def test_every_call_holds_100_ms_at_production_volume(
     if target:
         Path(target).write_text(document + "\n", encoding="utf-8")
     assert set(KNOWN_OVER) <= {call.name for call in CALLS}
+    known_rows_hold()  # again right before the verdict: the rows that decide what it skips, as the process holds them
     unexpected = sorted(broken - set(KNOWN_OVER))
     assert not unexpected, f"over the bound and not in KNOWN_OVER: {unexpected}\n" + "\n".join(report)
 

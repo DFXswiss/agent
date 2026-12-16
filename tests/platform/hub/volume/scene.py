@@ -34,6 +34,13 @@ tasks on 2026-12-16):
   (`hub.prompt_route_start`) are not copied but recorded as production got them (below).
 - Every copy is shifted by its number of seconds, so the 1,625 copies of one day of work start within 27 minutes of
   each other; the padded audit rows (`session.usage` with a filler detail) stand for other actions.
+- The tail (`TAIL_SQL`) gives 20 transitions, `working` then `idle`, to `TAIL / 20` live sessions of other devices,
+  so their waiting prompts count as taken: in a probe (2026-12-16) two copies of other devices showed an empty queue,
+  also after a new prompt, while templates without the tail keep their waiting prompt on either device. So the calls
+  that need a task's queue (V3 reads it, V6 and V8 write it) use templates built through the hub: V3 the measured
+  template (its device is the measured one, which the tail spares), V6 and V8 templates of their own on
+  `other_device` (`build_template` with a device), built before the measured one so they are older than every copy,
+  and kept out of the tail (`clone`'s `keep`).
 - The tables `CLONED` does not name are not copied; among the tables with a `task_id` or `session_id` column the
   comparison found no other one with rows of the template (tables keyed otherwise were not compared).
 
@@ -68,6 +75,7 @@ from psycopg_pool import ConnectionPool
 import agent_hub.db
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.sessions import jobs, prompts
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.tasks.support import Desk
 
 MIGRATION = Path(agent_hub.db.__file__).parent / "migrations" / "20261215234412_prompt_route_start.sql"
@@ -146,7 +154,7 @@ class Template:
     device: str
 
 
-def _refuse(desk: Desk, session: str) -> None:
+def _refuse(desk: Desk, session: str, device: Actor) -> None:
     """The guest refused a prompt: it is consumed without a turn (`session.prompt_refused`)."""
     with desk.hub.pool.connection() as connection, connection.transaction():
         append_audit(
@@ -154,7 +162,7 @@ def _refuse(desk: Desk, session: str) -> None:
             AuditRow(
                 at=desk.hub.clock(),
                 actor_kind="device",
-                actor_id=UUID(desk.scene.device.id),
+                actor_id=UUID(device.id),
                 action="session.prompt_refused",
                 result="ok",
                 session_id=UUID(session),
@@ -163,33 +171,42 @@ def _refuse(desk: Desk, session: str) -> None:
         )
 
 
-def build_template(desk: Desk, sessions: int = TEMPLATE_SESSIONS, turns: int = TEMPLATE_TURNS) -> Template:
-    """The template task through the hub's own paths (module docstring); the hub's clock advances as a day of work."""
+def build_template(
+    desk: Desk, device: Actor | None = None, sessions: int = TEMPLATE_SESSIONS, turns: int = TEMPLATE_TURNS
+) -> Template:
+    """A template task through the hub's own paths (module docstring) on `device` (default the scene's measured
+    device); the hub's clock advances as a day of work. Only `device` is online while it is built, so every session
+    of the task is placed on it (asserted)."""
     clock = desk.hub.clock
-    device = desk.scene.device
+    device = device or desk.scene.device
     writer = desk.scene.writer
+    desk.execute(
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id <> %s AND disconnected_at IS NULL",
+        clock(),
+        device.id,
+    )
     desk.online(device)
     # the scene spans days of the hub's clock: the test's browser sessions stay valid throughout
     desk.execute("UPDATE hub.browser_session SET expires_at = %s", clock() + timedelta(days=3650))
     task, session = desk.started()
     mains = [session]
-    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working", device=device)
     for number in range(1, sessions + 1):
         session = mains[-1]
         for turn in range(turns):
             clock.advance(40)
-            desk.transition(session, "idle")
+            desk.transition(session, "idle", device=device)
             clock.advance(15)
             desk.online(device, load=None)  # a working device's heartbeat (module docstring, "The copy and ...")
             response = desk.prompt(writer, task)
             assert response.status_code == 200, response.text
             clock.advance(3)
             if number in REFUSED and turn == turns // 2:
-                _refuse(desk, session)
+                _refuse(desk, session, device)
                 continue
-            desk.transition(session, "working")
+            desk.transition(session, "working", device=device)
         clock.advance(40)
-        desk.transition(session, "idle")
+        desk.transition(session, "idle", device=device)
         if number == sessions:
             clock.advance(30)
             desk.online(device, load=None)
@@ -197,9 +214,9 @@ def build_template(desk: Desk, sessions: int = TEMPLATE_SESSIONS, turns: int = T
             break
         clock.advance(600)
         if number in FAILED:
-            desk.transition(session, "failed", "oom")
+            desk.transition(session, "failed", "oom", device=device)
         else:
-            desk.walk(session, "stopping", "stopped")
+            desk.walk(session, "stopping", "stopped", device=device)
         clock.advance(3600)
         desk.online(device)
         response = desk.prompt(writer, task)
@@ -208,8 +225,10 @@ def build_template(desk: Desk, sessions: int = TEMPLATE_SESSIONS, turns: int = T
         assert following != session
         mains.append(following)
         clock.advance(5)
-        desk.walk(following, "vm_assigning", "prompt_delivering", "working")
+        desk.walk(following, "vm_assigning", "prompt_delivering", "working", device=device)
     desk.online(device)
+    placed = desk.rows("SELECT DISTINCT device_id FROM hub.session WHERE task_id = %s", task)
+    assert [str(row[0]) for row in placed] == [device.id], f"a session of the template is on another device: {placed}"
     return Template(task=task, mains=tuple(mains), device=device.id)
 
 
@@ -331,19 +350,35 @@ FROM generate_series(1, %(tail)s) g CROSS JOIN (SELECT max(seq) AS seq FROM hub.
 INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
 SELECT s.id, m.top + q, CASE WHEN q %% 2 = 1 THEN 'working' ELSE 'idle' END, %(now)s, %(now)s
 FROM (SELECT id FROM hub.session WHERE state NOT IN ('stopped', 'failed') AND device_id <> %(device)s::uuid
-  AND depth = 0 ORDER BY id LIMIT %(tail_sessions)s) s
+  AND depth = 0 AND task_id <> ALL(%(keep)s::uuid[]) ORDER BY id LIMIT %(tail_sessions)s) s
   CROSS JOIN LATERAL (SELECT max(seq) AS top FROM hub.session_transition t WHERE t.session_id = s.id) m,
   generate_series(1, 20) q
 """
 """What arrives between two vacuums: `TAIL` audit rows and `TAIL` transitions (20 for each of `TAIL / 20` live
-sessions of other devices), not vacuumed."""
+sessions of other devices, not of the tasks `keep` names), not vacuumed. The transitions end `idle` after a `working`,
+so a prompt waiting for such a session counts as taken (module docstring, "The copy and how it differs")."""
 
 
-def clone(admin: psycopg.Connection[Any], template: Template, tasks: int, pad_audit: int, now: Any) -> dict[str, float]:
+def clone(
+    admin: psycopg.Connection[Any],
+    template: Template,
+    tasks: int,
+    pad_audit: int,
+    now: Any,
+    *,
+    keep: tuple[str, ...] = (),
+) -> dict[str, float]:
     """Copy the template to `tasks` tasks and pad the audit (module docstring), as the database's superuser `admin`
-    (autocommit); the seconds of each step."""
+    (autocommit); the seconds of each step. The tail's transitions leave the tasks `keep` names alone."""
     seconds: dict[str, float] = {}
-    params = {"device": template.device, "pad": pad_audit, "tail": TAIL, "now": now, "tail_sessions": TAIL // 20}
+    params = {
+        "device": template.device,
+        "pad": pad_audit,
+        "tail": TAIL,
+        "now": now,
+        "tail_sessions": TAIL // 20,
+        "keep": list(keep),
+    }
     admin.execute("SET session_replication_role = replica")
     admin.execute("SET maintenance_work_mem = '512MB'")
     admin.execute(V7)
