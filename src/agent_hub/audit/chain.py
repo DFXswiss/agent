@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -70,6 +70,8 @@ ID_FIELDS = (
 )
 ACTING_AGENT: ContextVar[UUID | None] = ContextVar("agent_hub_acting_agent", default=None)
 """The agent whose request is being processed (set by the request pipeline, ADR-056)."""
+_HELD: ContextVar[tuple[psycopg.Connection[Any], list[AuditRow]] | None] = ContextVar("audit_held", default=None)
+"""The connection of the open `held` block and the rows `hold` keeps for it (prepared, `_prepared`)."""
 MAX_DETAIL_KEYS = 32
 MAX_DETAIL_TEXT = 256
 
@@ -261,6 +263,51 @@ def audit_hash(seq: int, row: AuditRow, prev_hash: str | None) -> str:
     return sha256_hex(hash_text(seq, row, prev_hash))
 
 
+def _prepared(row: AuditRow) -> AuditRow:
+    """The row as it is stored: the acting agent filled in where it names none, checked, `at` in milliseconds."""
+    acted = row if row.agent_id is not None else replace(row, agent_id=ACTING_AGENT.get())
+    validate_row(acted)
+    return replace(acted, at=to_millis(acted.at), detail=dict(acted.detail))
+
+
+@contextmanager
+def held(connection: psycopg.Connection[Any]) -> Iterator[None]:
+    """A block of one transaction on `connection` in which `hold` keeps a row instead of appending it: the kept rows
+    join the next append on that connection, before its own rows - so every row keeps its place in the chain -, and
+    whatever is still kept at the end of the block is appended then. A request that appends a row early and another
+    one last (`agent_hub.tasks.fields.put_fields`: the task's `task.fields` row and the spread row of a move) so takes
+    one lock, one read of the chain's head and one insert instead of two each (ADR-1191). Nothing is appended when
+    the block ends by an exception: its transaction is rolled back anyway."""
+    token = _HELD.set((connection, []))
+    try:
+        yield
+        kept = cast(tuple[psycopg.Connection[Any], list[AuditRow]], _HELD.get())[1]
+        if kept:
+            append_audits(connection, [])
+    finally:
+        _HELD.reset(token)
+
+
+def hold(connection: psycopg.Connection[Any], row: AuditRow) -> None:
+    """Keep `row` for the next append on `connection` inside `held`, checked now; outside such a block append it at
+    once (`append_audit`)."""
+    found = _HELD.get()
+    if found is None or found[0] is not connection:
+        append_audit(connection, row)
+        return
+    found[1].append(_prepared(row))
+
+
+def _take_held(connection: psycopg.Connection[Any]) -> list[AuditRow]:
+    """The rows `hold` kept for `connection` (already prepared), taken out of the block's keeping."""
+    found = _HELD.get()
+    if found is None or found[0] is not connection or not found[1]:
+        return []
+    kept = list(found[1])
+    found[1].clear()
+    return kept
+
+
 def append_audit(connection: psycopg.Connection[Any], row: AuditRow) -> StoredAudit:
     """Append one row inside the connection's transaction (a new one when none is open).
 
@@ -276,12 +323,13 @@ def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow])
     within 100 ms). Inside an open transaction the rows join it as they are - no savepoint around them: every failure
     here raises and so ends the caller's transaction, which a savepoint's two round trips per append would not change
     -, and outside one they are appended in a transaction of their own. The check of the isolation level and the lock
-    are one statement: the head is read in the next one, after the lock is held."""
-    stored_rows = []
-    for row in rows:
-        acted = row if row.agent_id is not None else replace(row, agent_id=ACTING_AGENT.get())
-        validate_row(acted)
-        stored_rows.append(replace(acted, at=to_millis(acted.at), detail=dict(acted.detail)))
+    are one statement: the head is read in the next one, after the lock is held. Rows `hold` kept for the connection
+    (`held`) are appended first, before `rows`; the answer names `rows` alone.
+
+    `rows` are checked before the kept rows are taken, so a row that breaks the form leaves them kept."""
+    own = [_prepared(row) for row in rows]
+    early = _take_held(connection)
+    stored_rows = [*early, *own]
     if not stored_rows:
         return []
     found: list[StoredAudit] = []
@@ -308,7 +356,7 @@ def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow])
         connection.execute(_INSERT, tuple(list(column) for column in zip(*values, strict=True)))
     for stored in found:
         note(stored.seq, stored.hash, stored.row.result)
-    return found
+    return found[len(early) :]
 
 
 _TYPES = (

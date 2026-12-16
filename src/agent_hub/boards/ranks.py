@@ -404,15 +404,49 @@ def defer_uniqueness(connection: Connection) -> None:
     connection.execute("SET CONSTRAINTS hub.task_rank_unique DEFERRED")
 
 
-def anchor_rank(connection: Connection, user: UUID | None, org: UUID, anchor: UUID) -> tuple[str, UUID] | None:
-    """`(rank, workgroup)` of the anchor, None when it is no task of `org` that `user` reads (None: any task of
-    `org`)."""
+def _reads(connection: Connection, user: UUID, wg: UUID, readable: Sequence[UUID] | None) -> bool:
+    """`task:read` of `user` on `wg`. A workgroup of `readable` (`readable_workgroups`: the user's own access rows)
+    is read without asking again - `rights.can` answers it from the same access row -; any other one is asked
+    (`rights.can`: also the support release of ADR-096)."""
+    return (readable is not None and wg in readable) or rights.can(connection, user, rights.TASK_READ, wg_id=wg)
+
+
+def anchor_rank(
+    connection: Connection, user: UUID, org: UUID, anchor: UUID, readable: Sequence[UUID]
+) -> tuple[str, UUID] | None:
+    """`(rank, workgroup)` of the anchor, None when it is no task of `org` that `user` reads; `readable` the
+    workgroups of `org` the user reads, as the caller read them for its gap (`_reads`)."""
     found = connection.execute("SELECT org_id, wg_id, rank FROM hub.task WHERE id = %s", (anchor,)).fetchone()
-    if found is None or found[0] != org:
-        return None
-    if user is not None and not rights.can(connection, user, rights.TASK_READ, wg_id=found[1]):
+    if found is None or found[0] != org or not _reads(connection, user, found[1], readable):
         return None
     return str(found[2]), found[1]
+
+
+def anchor_gap(
+    connection: Connection,
+    user: UUID | None,
+    org: UUID,
+    anchor: Anchor,
+    *,
+    excluded: Sequence[UUID],
+    readable: Sequence[UUID] | None,
+) -> tuple[UUID, str, str | None] | None:
+    """`anchor_rank` and `gap` of a move in one statement (ADR-1191): `(workgroup of the anchor, low, high)`, None
+    when the anchor is no task of `org` that `user` reads (None: any task of `org`). The rank next to the anchor is
+    read with the anchor's row - over the tasks of `readable` (None: every task), the `excluded` ones left out, as
+    `gap` reads it - and used only once the anchor is known readable."""
+    op, order = (">", "ASC") if anchor.after else ("<", "DESC")
+    found = connection.execute(
+        "SELECT a.org_id, a.wg_id, a.rank, (SELECT n.rank FROM hub.task n WHERE n.org_id = a.org_id"
+        f" AND n.rank {op} a.rank AND NOT (n.id = ANY(%s::uuid[]))"
+        " AND (%s::uuid[] IS NULL OR n.wg_id = ANY(%s::uuid[]))"
+        f" ORDER BY n.rank {order} LIMIT 1) FROM hub.task a WHERE a.id = %s",
+        (list(excluded), readable, readable, anchor.task),
+    ).fetchone()
+    if found is None or found[0] != org or (user is not None and not _reads(connection, user, found[1], readable)):
+        return None
+    rank_, next_ =str(found[2]), None if found[3] is None else str(found[3])
+    return (found[1], rank_, next_) if anchor.after else (found[1], next_ or "", rank_)
 
 
 def _held(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> list[tuple[UUID, UUID, UUID, str]]:
@@ -456,7 +490,9 @@ def move_many(
         raise HubError("request_invalid", detail={"pointers": ["/task_ids"]})
     org = orgs.pop()
     lock_ranks(connection, org)  # place 2b of `LOCK_ORDER`: before the rows of the tasks and the audit lock
-    place = anchor_rank(connection, user, org, anchor.task)
+    # the workgroups the mover reads, once: for the anchor's right (`_reads`) and for the gap
+    readable = readable_workgroups(connection, org, user)
+    place = anchor_rank(connection, user, org, anchor.task, readable)
     if place is None:
         raise HubError("not_found")
     found, anchor_wg = place
@@ -469,7 +505,7 @@ def move_many(
     }
     by_id = {task_id: task for task_id, (task, _rank) in locked.items()}
     current = [locked[task_id][1] for task_id in tasks]
-    low, high = gap(connection, org, found, anchor.after, tasks, readable=readable_workgroups(connection, org, user))
+    low, high = gap(connection, org, found, anchor.after, tasks, readable=readable)
     if in_place(low, high, current):
         unchanged()
         return _answer(rows.tasks_json(connection, tasks), tasks)
