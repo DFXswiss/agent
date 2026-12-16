@@ -2781,9 +2781,9 @@ Deltas of different subscriptions are not merged.
   The first rounds after the
   update reach every pull request the device ever registered (the one-time catch-up).
   Target of
-  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-62](../KONZEPT.md#e-62), step P4): a runner
-  device of the platform hands the sealed pull-request link to the central executor, which reads the outcome with the
-  acting identity and reports it; the runner holds no identity for it.
+  [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 (rule [E-88](../KONZEPT.md#e-88)): a runner device of
+  the platform reads no outcome; the outcomes and obligations of merged pull requests come from the hub's own state,
+  and the central executor takes none of it either (ADR-538 §4b point 6).
   This item describes the state built today.
 
 ### 6.7 Release and cut: a task moves off a device short of room (ADR-631)
@@ -5589,6 +5589,53 @@ The device decides nothing (rule E-76); the hub decides every use.
   `{operation_id, owner_id, kind, project, commit_hash, deployment_id, previous_deployment_id, digest, smoke, result}`
   after every attempt that passed the access check - never the token or the account (nor the branch: the audit chain
   takes no free text, the commit names the build).
+
+### 12.5 Operations handed to the central executor (ADR-538 §4b, step P4)
+
+The runner's part of the operation protocol of ADR-538 §4b; the formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16a and §8.3.
+It applies to a platform device only (devices of an organization: ADR-538 §6, D-538-1).
+It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold for every session.
+
+- **Which session.**
+  The runner hands a session's credential operations over only while its guest reported a boot key (`runner.session.boot_key`) and runs the guest change `ADR-538-P4-transfer`, and only towards a hub with `limits.api` 6, which it then announces `central.handover` to.
+  Every other session keeps the pipeline of §12 unchanged.
+  No session is handed over before the archive channel to the central executor is built (D-538-6 of ADR-538 §9, decided as option (a); 03-api.md §4.16a).
+- **The executor of an operation.**
+  The runner chooses no executor (rule E-76): at an operation's request it asks the hub for the route (`POST /v1/device/central-checks/route`), which names one executor and its certification `seq`, or none.
+  It checks that executor's central certificate and device key at `seq` against its own verified platform log and hands that one key to the guest with a guest control route of the guest change; the guest seals the operation's item and archive to it.
+  A route naming none sends the operation down the pipeline of §12 without hand-over; a named executor that goes offline before its answer makes the pre-check `check_lost`, retryable, and a new attempt asks for a new route.
+- **The workspace.**
+  The runner takes no workspace export of a handed-over operation (step 3 of §12 takes one today for `github.commit` and `github.merge_base`).
+  The guest takes the one snapshot or export at the operation's request and hands the runner its metadata: the number of files and bytes, the workspace digest of `merge_prep.digest` (paths, blob SHAs and modes) and the outcome of the secret scan with the patterns of step 3.
+  The runner makes the checks of step 3 that need no credential on that metadata: the sizes, the secret patterns' outcome, and for `github.merge_base` the stored digest of `runner.workspace_state`, which it seals into the `gitstate` item.
+  The content goes up in the chunked form of 04-crypto.md §4.15f with the pre-check request: the snapshot of a `github.commit` (`commit_snapshot`) and the listing of a `github.merge_base` export (`workspace_listing`, paths, blob SHAs and modes without content).
+- **Pre-check.**
+  Step 3 of §12 keeps every check that needs no credential.
+  The checks that need one (the GitHub identity, the holds for a connection and for access, the facts of the registration) go to the central executor: the runner sends `POST /v1/device/central-checks` with the guest's `params` item and its own `gitstate` item, then reads the executor's answer (`kind` `check`) with `peek`, opens it with its device key and takes it.
+  For `github.commit` the answer names the local tree SHA, the tracked artefacts and `no_changes`, for `github.merge_base` `workspace_dirty` or the pass, as the runner's own pre-check named them.
+  It reads the answer when `central.transfers` of its desired state names it (the hint `reconcile` brings that at once); `peek` answers `pending` while the pre-check is open, which is no loss.
+  It holds, rejects or registers by that answer exactly as by its own checks today; a lost answer (`check_lost`, `params_lost`, named so by the hub) fails the pre-check retryable, since nothing ran.
+- **Registration.**
+  Step 5 of §12 with `handover: true`, the session's boot key and its signature `boot_sig` (04-crypto.md §4.15f, label `handover-boot`, signed with the device key), without content; the dedupe tag from the dedupe fields of the pre-check answer (for `github.commit` the local tree SHA, as today).
+- **Execution and result.**
+  The runner executes nothing of a handed-over operation.
+  For `github.checkout`, `github.merge_base` and `github.commit` the executor posts a git metadata answer and the result before the result event; for every other operation it posts no git metadata answer, and the runner expects none.
+  When `central.transfers` names its result, the runner of such an operation first takes the git metadata answer (`kind` `gitstate`, sealed to its device key, never part of the stored form, since `merge_prep.markers` holds file lines; above 256 KiB in the chunked form over the archive channel) and holds it unapplied.
+  Only then does it read the result (`kind` `result`) with `peek`, hand the sealed result to the guest, which opens it and answers the session, and take it.
+  Once the guest has opened the result and imported its archive, the runner writes the held values - `runner.merge_prep`, `runner.workspace_state`, the base commit and the modes of a checkout - into its store, as it stores a preparation today only after the import.
+  So a `gone` for the git metadata can come only while the result is still undelivered, and failing the operation `answer_lost` then stays consistent: the session never has a result whose git metadata the runner lacks.
+  It takes no value of the relay or the archive channel whose executor's signature (`central-answer-sig`, `archive-channel`, 04-crypto.md §4.15f) does not verify against the executor's device key in its verified platform log; such a value counts as lost.
+  A lost result (`result_lost` from the hub, also a seal the guest's current boot key cannot open) or a lost git metadata answer (`gitstate_lost`) is asked for again with `redeliver`, the session's current boot key and its `boot_sig`: the operation ran, so it is never failed as retryable, and the executor answers both again.
+  The runner applies no time of its own (rule E-76): it fails the operation `answer_lost` only when the hub's `peek` answers `gone`, and the message says that it ran and that its effect is checked before it is asked again.
+  When the git metadata answer or the result is `gone`, the runner drops the held values, hands no result to the guest, fails the operation `answer_lost` and also marks the repository's merge state in the session unknown, so a later `github.commit` with `merge: true` is refused until `github.merge_base` runs again; it never keeps a stale `runner.merge_prep` silently.
+- **Archives.**
+  The trees and bundles downwards and the commit snapshot and the workspace listing upwards take the chunked form of 04-crypto.md §4.15f; the runner carries the parts and opens none, over the archive channel to the central executor's TLS front (03-api.md §4.16a), signing each request with its device key.
+  The channel's address comes from the hub as routing metadata (`channel` in the answer of the route and in `central.transfers`); the runner checks every answer of the channel against the named executor's signature, so a wrong address gains nothing.
+  A result above 256 KiB that is no archive comes the same way (kind `result`, at most 64 MiB); the relay then holds only the seal to the boot key whose body names the chunked form (`{"result": {"large": …}, "type"}`) and the key item of its data key, both ciphertext.
+  The executor gives a result's parts only to the device that registered the operation or to the device that asked for its re-delivery; after a move of the session, the new device asks with `redeliver` first and then fetches the parts.
+- **Outcome reads and the branch keeper.**
+  They are coordination and run on the hub by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9; ADR-538 §4b points 6 and 7); this section gives the runner no part in them.
+  Until those packages are built, the runner reports outcomes and runs the keeper of §12.1 as today; who writes the keeper's merge commit is ADR-1316 D-4, and only if it is the central executor does the runner carry the keeper's sealed export and import over the archive channel.
 
 ## 13. Subagents (ADR-088, ADR-038)
 
