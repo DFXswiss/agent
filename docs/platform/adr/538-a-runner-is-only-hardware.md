@@ -44,7 +44,7 @@ Amended 2026-12-16 (pull request #1396, question Q3 of step P4): section 4c desi
 The registry token and the App key are central records there, the build rules are signed by the root, and section 8 names the residual risks.
 Amended 2026-12-16 (exception of the owner to rule [E-78](../KONZEPT.md#e-78), approved with the words "do it! jetzt umsetzen!"): new runner devices of the platform are added before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`, and P6 strips them like every other runner device (sections 6 and 7).
 Amended 2026-12-16 (pull request #1448, the login sandbox on the hub host): the owner's words of that day doubt that a login needs a VM of its own and, if one is needed, place it in a separate Lima VM next to the hub host (sections 2 and 9).
-The container per login and the hold of the hub host's certification until that container mode is built are proposals of pull request #1448, open for the owner's confirmation (sections 1, 2, 7 and 8).
+The container per login (a proposal of pull request #1448) and the hold of the hub host's certification until that container mode is built (a decision of pull request #1448 in reply to a review finding) are both open for the owner's confirmation (sections 1, 2, 7 and 8).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -1227,7 +1227,7 @@ path is removed only after every running session moved over by itself.
    executor is installed in production before the owner names its host).
    The owner named it on 2026-12-16: the hub host (D-538-2 as changed, section 9).
    On the hub host the enrolment, the certification and the central certificate wait until the container mode of the logins of P4 is built ([central-executor.md](../runbooks/central-executor.md) §2 to §4): the container mode comes before the first certification of the hub host in production, so the hub host is never certified as a platform device that may receive sessions while it waits.
-   Every central function needs a valid central certificate and no second central executor is allowed (section 1), so until then the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay, the operations of P4 and the central secrets stay on the runner devices.
+   Every central function needs a valid central certificate and no second central executor is allowed (section 1), so until then the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices; the operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
    This hold and its order are the decision of pull request #1448 in reply to a review finding, open for the owner's confirmation.
    **The
    program and its role:** the central executor is the runner program, enrolled and certified like a platform
@@ -1345,7 +1345,7 @@ path is removed only after every running session moved over by itself.
    For Q5 there was no recommendation; the orchestrator chose variant A under the same mandate, as [KONZEPT part D](../KONZEPT.md#d-offen) records.
    Moving live credentials - the App key and registry token of the CI controller, the bot token of the Telegram bridge - is left out of P4.
    By the proposal of pull request #1448 of 2026-12-16, open for the owner's confirmation (section 2), P4 also contains the container mode of `LOGIN_SANDBOX` for the logins of the central executor on the hub host; it is not built yet.
-   It comes before the first certification of the hub host in production: until it is built the hub host is neither enrolled nor certified, and every central function, the operations of P4 among them, stays on the runner devices (P2 above).
+   It comes before the first certification of the hub host in production: until it is built the hub host is neither enrolled nor certified, and every central function, the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) among them, stays on the runner devices (P2 above).
    By rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)) the outcome reads, the branch keeper's reads and the moved-target check named above go to the hub instead (section 4b points 6 and 7), and so does every item of this list ADR-1316 places on the hub.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
