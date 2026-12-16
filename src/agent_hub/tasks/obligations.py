@@ -527,11 +527,19 @@ _KNOWN = (
     "EXISTS (SELECT 1 FROM hub.merge_review r WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch AND r.tag = l.tag"
     " AND r.review1 IS NOT NULL)"
 )
-_WAITING = (
-    "SELECT DISTINCT l.task_id FROM hub.pr_link l WHERE l.task_id = ANY(%s) AND l.session_id IS NOT NULL"
-    " AND l.outcome = 'merged' AND EXISTS (SELECT 1 FROM hub.merge_review r WHERE r.wg_id = l.wg_id"
-    f" AND r.epoch = l.epoch AND r.tag = l.tag) AND NOT {_KNOWN}"
+_UNREAD = (
+    "l.session_id IS NOT NULL AND l.outcome = 'merged' AND EXISTS (SELECT 1 FROM hub.merge_review r"
+    f" WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch AND r.tag = l.tag) AND NOT {_KNOWN}"
 )
+"""A merged link `hub.pr_link l` of a session that waits for its review facts (`waits_for_facts`)."""
+_WAITING = f"SELECT DISTINCT l.task_id FROM hub.pr_link l WHERE l.task_id = ANY(%s) AND {_UNREAD}"
+
+
+def facts_pending(task: str) -> str:
+    """SQL that holds when the task `task` (an SQL expression of its ID) has a merged link that waits for its review
+    facts (`waits_for_facts`; `agent_hub.tasks.completion.pulls_ended` leaves such a task to the report that brings
+    them)."""
+    return f"EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = {task} AND {_UNREAD})"
 
 
 def waits_for_facts(connection: Connection, task_ids: Collection[UUID]) -> set[UUID]:
@@ -780,6 +788,9 @@ def views(connection: Connection, wg_id: UUID, keys: Iterable[tuple[int, str]]) 
 
 
 _UNMET = "NOT EXISTS (SELECT 1 FROM hub.merge_obligation_step m WHERE m.obligation_id = o.id AND m.kind = 'met')"
+UNMET = _UNMET
+"""SQL that holds for an obligation `hub.merge_obligation o` that is not `met` (`agent_hub.tasks.completion.
+pulls_ended` leaves such a task to the reports that settle it)."""
 OPEN_FILTER = (
     " AND (pr_link.epoch, pr_link.tag) IN (SELECT o.epoch, o.tag FROM hub.merge_obligation o WHERE o.wg_id = %s"
     f" AND o.tag IS NOT NULL AND {_UNMET} UNION ALL SELECT s.epoch, s.tag FROM hub.merge_obligation o"
