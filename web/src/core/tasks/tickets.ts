@@ -161,8 +161,11 @@ export interface HubFields {
   readonly urgency?: Urgency;
   readonly assignee_id?: string | null;
   readonly topic_id?: string | null;
-  /** The fields of work management (ADR-906 sections 1 and 2; the task page of WM-08), sent only while the hub has it
-   *  on: an own status and a resolution, the type and the own type, the parent and an epic's colour. */
+}
+
+/** The fields of work management (ADR-906 sections 1 and 2; the task page of WM-08), sent only while the hub has it
+ *  on: an own status and a resolution, the type and the own type, the parent and an epic's colour. */
+export interface WorkFields extends HubFields {
   readonly status_id?: string | null;
   readonly resolution_id?: string | null;
   readonly issue_type?: string;
@@ -257,7 +260,7 @@ export async function sendCapture(context: TasksContext, prepared: PreparedCaptu
 // --- edit ---
 
 /** `PUT /v1/tasks/{task}/fields` with the given hub fields; the answer's row enters the store. */
-export async function putFields(context: TasksContext, task: TaskRow, fields: HubFields): Promise<TaskRow> {
+export async function putFields(context: TasksContext, task: TaskRow, fields: WorkFields): Promise<TaskRow> {
   if (Object.keys(fields).length === 0) return task;
   const answer = await context.client.request('PUT', `/v1/tasks/${encodeURIComponent(task.task_id)}/fields`, {
     body: fields,

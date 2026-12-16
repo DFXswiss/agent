@@ -11,7 +11,7 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { TaskRow } from '../store/slices/tasks';
-import { type HubFields, putFields } from '../tasks/tickets';
+import { type WorkFields, putFields } from '../tasks/tickets';
 import type { TasksContext } from '../tasks/pull';
 import { type Category, isCategory } from './codes';
 
@@ -104,7 +104,7 @@ export const otherBlocks = (move: Move): readonly Blocked[] =>
  * category alone ("`status` alone means the default status of that category"); `resolution` a resolution of the
  * organization, null or absent for the built-in one.
  */
-export function moveFields(move: Move, resolution: string | null = null): HubFields {
+export function moveFields(move: Move, resolution: string | null = null): WorkFields {
   return {
     ...(move.to === null ? { status: move.category } : { status_id: move.to }),
     ...(resolution !== null && { resolution_id: resolution }),

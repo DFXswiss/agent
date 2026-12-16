@@ -10,6 +10,8 @@ export interface OwnType {
   readonly level: string;
   readonly icon: string;
   readonly color: string | null;
+  /** True for a type archived since (it stays on its tasks and is offered no more; the task page of WM-08). */
+  readonly archived?: boolean;
 }
 
 export type TypesStatus = 'loading' | 'ready' | 'error';

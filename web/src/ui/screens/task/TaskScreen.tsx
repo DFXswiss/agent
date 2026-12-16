@@ -49,6 +49,7 @@ import { OwnLook } from '../../theme/ownLook';
 import { LoadError } from '../errors/pages';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
 import { TaskKey } from '../../work/TaskName';
+import { useWorkOn } from '../../work/hooks';
 import { AgentStateLine } from '../home/AgentStateLine';
 import { ContextNotice } from './ContextNotice';
 import { DeviceFailureNotice } from './DeviceFailureNotice';
@@ -269,6 +270,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
     [glancePulls],
   );
   const now = useNow(false);
+  const work = useWorkOn();
   // a task of another agent program than Claude Code has no Claude Code terminal: its sessions are followed in the
   // shared chat (ADR-1027), also when an address asks for the terminal
   const other = otherProgram(row);
@@ -367,7 +369,8 @@ function TaskView({ row }: { readonly row: TaskRow }) {
     );
   return (
     <main
-      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4"
+      // work management on: the tab "Details" in two columns needs the width of a wide screen (WM-08)
+      className={`mx-auto flex w-full ${work && active.id === 'details' ? 'max-w-6xl' : 'max-w-3xl'} flex-col gap-4 p-4`}
       data-testid="task.screen"
       data-glance={glance.read.status}
     >

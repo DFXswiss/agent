@@ -29,6 +29,8 @@ import type { OwnType } from '../store/slices/work';
 /** The work fields of a row (WM-02, WM-03): present only while the hub serves work management. */
 export interface WorkRow extends TaskRow {
   readonly status_id?: string | null;
+  /** The resolution of a completed task (null: the built-in one; WM-02). */
+  readonly resolution_id?: string | null;
   readonly issue_type?: string;
   readonly type_id?: string | null;
   readonly parent_id?: string | null;
