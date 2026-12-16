@@ -13,7 +13,7 @@ cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites
   It is defined in `docs/a38.md` (section "Test and review protocol"), on top of the existing rules.
   A feature pull request goes into `develop`; after the defect-free Review 1 comment of its head the light checks run as before and cover every light test the change touches, selected fail-closed.
   The release pull request `develop` -> `staging` runs only the light checks.
-  Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each still started by hand, has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
+  Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand or, in `DFXswiss/agent`, by its release gate (section 8), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
   A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15).
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -76,7 +76,8 @@ No review comments and no heavy suite: unchanged.
 Before every merge of the release pull request `staging` -> `main`, on exactly its head:
 
 1. the light checks (unchanged);
-2. every heavy suite of the repository, each started by hand by a person on that head, green;
+2. every heavy suite of the repository, each started on that head by a person or, in `DFXswiss/agent`, by its release
+   gate (section 8), green;
 3. the release review: one review run of the diff between `main` and the head, posted on the release pull request
    without the A38 review marker, naming the head and reporting no defect (posting it without the marker is a proposal
    that waits for the owner's confirmation);
@@ -144,7 +145,7 @@ So, in every core repository with a release gate:
   else `pending`; it is the status `main` requires.
 - Every run of the gate posts only the statuses that changed (section 8 for the required run).
 
-The conditions of section 4 are unchanged; only what the gate shows, and when, changes.
+This section changes only what the gate shows, and when; section 8 changes who starts the heavy suites of item 2 of section 4 in `DFXswiss/agent`.
 
 ### 8. Amendment of 2026-12-16: green CI on the newest commit, the suites start by themselves
 

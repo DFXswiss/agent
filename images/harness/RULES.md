@@ -807,6 +807,8 @@ A new head needs a new Review 1 comment before its next full run.
   So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
   Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
   `/agent-ci run <head sha> [<check> ...]` as a pull request comment).
+  The one exception is the release gate of DFXswiss/agent, which starts the heavy suites on the newest head of
+  `staging` itself, once per head (ADR-1065 section 8 of DFXswiss/agent).
   A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment.

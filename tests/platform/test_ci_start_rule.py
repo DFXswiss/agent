@@ -10,8 +10,10 @@ request's (develop -> staging or staging -> main, ADR-957; no review comments by
 dispatched job whose `inputs.head != github.sha` fails closed in its first step, without checkout. A newer commit
 cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: each of its jobs
 enters the group of one light workflow or heavy suite of the branch and only calls `ci-cancel-nothing.yml`, whose job
-is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end). A heavy
-suite starts only by hand; the deploy workflows keep their serialization.
+is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end, except
+on staging, where the release gate's run on a newer head replaces it). A heavy suite starts only by hand, except that
+the release gate starts each one on the newest staging head (`RELEASE_GATE_STARTS`, ADR-1065 section 8); the deploy
+workflows keep their serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
@@ -43,8 +45,9 @@ LIGHT_JOBS = frozenset({("platform-static.yml", "static"), ("platform-pr-check.y
 """Light jobs: format, lint, types, build, unit tests without services; under about five minutes on the runner."""
 LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
 HEAVY_SUITES = frozenset({"test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"})
-"""The heavy suites a person starts by hand on a branch; a newer commit of a feature branch cancels them as well, a
-newer commit of develop, staging or main does not (the run reports on the commit it started on)."""
+"""The heavy suites a person starts by hand on a branch, and the release gate on the newest staging head; a newer
+commit of a feature branch cancels them as well, a newer commit of develop or main does not (the run reports on the
+commit it started on), and on staging the gate's run on the newer head replaces the older head's run."""
 GATE_FILE = "ci-after-review-1.yml"
 GATE_JOB = "dispatch"
 CANCEL_FILE = "ci-cancel.yml"
