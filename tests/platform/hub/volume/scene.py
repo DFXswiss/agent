@@ -15,6 +15,28 @@ of live sessions of other devices (what arrives between two vacuums).
 The copies are written with `session_replication_role = replica` by the database's superuser, so no trigger of the
 hub runs for them (they are history, not new writes); the hub's own writes during the measurement run every trigger.
 
+**The copy and how it differs from production** (compared per table, the template's rows against the copies', at 50
+tasks on 2026-12-16):
+
+- The template's device sends a heartbeat before each prompt (`desk.online`), as a working device does. Until #1382's
+  fifth round it did not: each turn moved the clock about 58 s past the presence window of 30 s, every prompt of the
+  template found the device offline and wrote `prompt.waiting_for_device` to the writer, 1,611 of them, and the copy
+  multiplied them onto that one recipient (2,617,875 unread rows at 1,625 tasks). Now the template writes no
+  notification at all, so the copies have none either: production's notifications per user are unknown here, and no
+  call's figure rests on a notification count.
+- Every task belongs to one owner, the writer, and one workgroup: production spreads tasks over many people and
+  workgroups, so the reads per user or workgroup (V12, V13) see all 1,625 tasks at once.
+- The copies' audit rows, the padding (`PAD`) and the tail (`TAIL_SQL`) carry placeholder hashes (`md5` of their
+  sequence numbers), not the chain of `agent_hub.audit.chain`: the audit chain of the scene does not verify.
+- The copies from the `DEVICE_TASKS`-th on run on `OTHER_DEVICES` device IDs (`pg_temp.v7('device:' || k)`) that
+  `hub.device` does not have (foreign keys are not checked under `replica`).
+- The template's task gets no task key (`hub.task_key`), so no copy has one; the starts of the prompt routing
+  (`hub.prompt_route_start`) are not copied but recorded as production got them (below).
+- Every copy is shifted by its number of seconds, so the 1,625 copies of one day of work start within 27 minutes of
+  each other; the padded audit rows (`session.usage` with a filler detail) stand for other actions.
+- The tables `CLONED` does not name are not copied; among the tables with a `task_id` or `session_id` column the
+  comparison found no other one with rows of the template (tables keyed otherwise were not compared).
+
 **The starts of the prompt routing** (`hub.prompt_route_start`, #1341): the hub records them with the writes that make
 them, which the copies do not pass through, and a start's fingerprint (`seq_mark`, `sessions_before`) names the
 template's prompt numbers, not a copy's - so the copies get theirs the way production's history got them: the backfill
@@ -102,7 +124,7 @@ V7 = (
     " substr('89ab', (('x' || substr(md5(seed), 17, 1))::bit(4)::int % 4) + 1, 1) from 17)::uuid $$"
 )
 """A version 7 UUID of RFC 4122's variant per seed (the hub checks the version of every ID it audits)."""
-COUNTED = ("audit", "session_transition", "task_transition", "event", "session", "task")
+COUNTED = ("audit", "session_transition", "task_transition", "event", "session", "task", "notification")
 SPECIAL = {
     # an audit row's target that is a copied ID names the copy's row; a task's number and rank stay unique per copy
     ("audit", "target_id"): (
@@ -158,6 +180,7 @@ def build_template(desk: Desk, sessions: int = TEMPLATE_SESSIONS, turns: int = T
             clock.advance(40)
             desk.transition(session, "idle")
             clock.advance(15)
+            desk.online(device, load=None)  # a working device's heartbeat (module docstring, "The copy and ...")
             response = desk.prompt(writer, task)
             assert response.status_code == 200, response.text
             clock.advance(3)
@@ -169,6 +192,7 @@ def build_template(desk: Desk, sessions: int = TEMPLATE_SESSIONS, turns: int = T
         desk.transition(session, "idle")
         if number == sessions:
             clock.advance(30)
+            desk.online(device, load=None)
             assert desk.prompt(writer, task).status_code == 200  # one prompt waiting for the live session
             break
         clock.advance(600)

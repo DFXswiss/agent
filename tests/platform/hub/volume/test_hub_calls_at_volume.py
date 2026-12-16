@@ -29,12 +29,19 @@ profile; or held in this run, 0 of n) and as one JSON line (`volume-report-json:
 head ae7052b one run saw V1 hold (0 of 370) and the next saw it over (6 of 370), so a verdict that depended on a
 listed call would depend on chance and prove nothing. What the test proves: no unlisted measured call breaks the
 bound at this volume on the machine that ran it, and every listed call is measured and reported every run. A call is
-listed when the inventory names it a violation and a run of this test showed it over: V1 and V7 (over in every run so
-far), V2, V3, V12 and V13 (over in run 1 on 8286b60), V6 and V8 (over in run 5 on 2633a82). So the strict verdict
-judges V4 and M8 only; the eight listed calls are measured with `LISTED_WARM` requests and reported every run. That is
-the true state of the rule at a volume like production's - eight of ten measured calls break 100 ms in some run - and
-the report says it every run; the list shrinks only by repairs and re-measurements. A failure of the hub's
-measurement itself (`Timings.failures`) fails the test in every cell and in the baseline (`measured_whole`).
+listed when the inventory names it a violation and a run of this test, on the path the call's row measures, showed it
+over; some of them went over only on a machine that was slow overall (run 1), and the inventory says for each what is
+not known (the code or the machine). Which calls are listed, and so which ones the strict verdict judges, is in
+`KNOWN_OVER` and the inventory, not here. A failure of the hub's measurement itself (`Timings.failures`) fails the test
+in every cell and in the baseline (`measured_whole`).
+
+**The scene of a call does not depend on the list or the order.** Before each measured request the test puts the
+state every call's row assumes: the measured device online, its heartbeat at the hub's clock (`online`, unmeasured,
+before the fresh connections of a cold request), and it asserts that state (`assert_online`). The hub's clock moves
+where the test moves it - each outbox push of V2 by 0.3 s - so without this a call measured after many pushes ran with
+the device offline (run 5 on 2633a82: V6 measured the follow-up to an offline device, which writes a notification and
+counts the recipient's unread ones, a path no other run measured). A follow-up to an offline device is no row of
+`CALLS`: it is a path of its own that needs a scene of its own (a recipient's notifications as production has them).
 
 **The verdict holds for the machine the run was on.** The strict rule judges every single request as it was measured,
 so a slow machine can make an unlisted call red that a quiet one keeps green: on head 8286b60, run 1 ran every
@@ -51,7 +58,9 @@ The list stays honest by rule, not by chance: every row names its inventory entr
 showed it over (date, head, k of n) - evidence, not the newest run, since a field that had to name the last run would
 need a new head after every run - and `tests/platform/test_volume_known_over.py` (a light consistency test) fails on a
 row whose entry is no `### Vn` of the inventory's section "Violations", whose route the section "Routes" does not mark
-`violation Vn`, or whose evidence names a head that entry does not name. Removing a row is a person's change after a
+`violation Vn`, or whose evidence names a head that entry does not name, and on any assignment or change of
+`KNOWN_OVER` other than its one literal; this test runs the same check on its rows before it measures
+(`known_rows_hold`). Removing a row is a person's change after a
 re-measurement that shows the call holding; the test never removes one. An open call of ADR-1191 section 5 is no
 exception: a call that holds by design (a long poll, a stream kept open) is measured as #1199 records it (a long poll
 to its answer, a stream to its start) and, if it is over, belongs in `KNOWN_OVER` with its entry like every other call,
@@ -84,6 +93,8 @@ from psycopg_pool import ConnectionPool
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import open_pool
 from agent_hub.http import limits, timing
+from agent_hub.stream import presence
+from tests.platform import test_volume_known_over as known_check
 from tests.platform.hub.conftest import HubDatabase, SignedClient
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -144,6 +155,21 @@ class Bench:
     @property
     def writer(self) -> SignedClient:
         return self.desk.scene.writer.browser
+
+    def online(self) -> None:
+        """The state every call's row assumes (module docstring, "The scene of a call"): the measured device online,
+        its heartbeat at the hub's clock, as a device that sends heartbeats is. Unmeasured: it runs before the request's
+        fresh figures and before the fresh connections of a cold request."""
+        self.desk.online(self.desk.scene.device, load=None)
+
+    def assert_online(self) -> None:
+        """The precondition of every measured request: the hub sees the measured device online now."""
+        hub = self.desk.hub
+        with hub.pool.connection() as connection:
+            online = presence.is_online(
+                connection, self.desk.scene.device.id, hub.clock(), hub.config.device_online_seconds
+            )
+        assert online, "the measured device is offline before a measured request (module docstring)"
 
     def device_state(self, _prepared: Any) -> httpx.Response:
         return self.outbox.fleet.client(self.desk.scene.device).get("/v1/device/state", extensions=NOT_CONTRACT)
@@ -252,16 +278,6 @@ KNOWN_OVER: dict[str, Known] = {
         "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 101.3 ms); run 2 on the same head"
         " held, 0 of 20",
     ),
-    "POST /v1/tasks/{task}/prompts": Known(
-        "V6",
-        "2026-12-16, 2633a82, 20 of 20 warm (run 5, a quiet machine by its baseline, worst 639.2 ms; one count of the"
-        " writer's unread notifications 578.6 ms) and 5 of 5 on fresh connections (worst 133.1 ms)",
-    ),
-    "POST /v1/tasks/{task}/prompts/{event}/withdraw": Known(
-        "V8",
-        "2026-12-16, 2633a82, 1 of 5 on fresh connections (run 5, a quiet machine by its baseline, worst 126.8 ms, no"
-        " statement over 100 ms); 0 of 20 warm",
-    ),
     "GET /v1/workgroups/{wg}/tasks": Known(
         "V13",
         "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 144.4 ms with a COMMIT of 121.2 ms);"
@@ -269,6 +285,19 @@ KNOWN_OVER: dict[str, Known] = {
     ),
 }
 """The calls of `CALLS` that break the bound in this scene; checked by `tests/platform/test_volume_known_over.py`."""
+
+
+def known_rows_hold() -> None:
+    """The rows of `KNOWN_OVER` as this process holds them pass the light check's row check (`row_problems`): a row
+    added or changed at run time (after the literal the light check reads) cannot decide what the verdict skips."""
+    table = {call.name: call.entry for call in CALLS}
+    text = known_check.INVENTORY.read_text(encoding="utf-8")
+    problems = [
+        problem
+        for name, row in KNOWN_OVER.items()
+        for problem in known_check.row_problems(name, row.entry, row.evidence, table, text)
+    ]
+    assert problems == [], f"rows of KNOWN_OVER that stand for no known violation: {problems}"
 
 
 def measured_whole(found: timing.Snapshot, what: str) -> None:
@@ -345,6 +374,8 @@ def measure(bench: Bench, call: Call, cold: bool, pool: ConnectionPool[Any], mon
     cell = Cell()
     for _ in range(COLD if cold else LISTED_WARM if call.name in KNOWN_OVER else WARM):
         prepared = call.prepare(bench) if call.prepare else None
+        bench.online()
+        bench.assert_online()
         if cold:
             fresh_connections(pool)
         figures = timing.Timings()
@@ -420,6 +451,7 @@ def world(hub: Any) -> World:
 def test_every_call_holds_100_ms_at_production_volume(
     world: World, migrated_db: HubDatabase, hub_pool: ConnectionPool[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    known_rows_hold()
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     desk = Desk(org_device_scene(world))
     fleet = Fleet(world)

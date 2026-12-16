@@ -9,6 +9,10 @@ module docstring "The verdict"; ADR-1191 section 7): a listed call decides no ve
   entry's text names the head, so the evidence is the inventory's, not free text. It asks for evidence, not for the
   newest run: a field that had to name the last run would force a new head after every run.
 
+- `KNOWN_OVER` is bound once, as a literal at module level, and never changed (`changes`): the reader reads that
+  literal only, so a row set after it would escape the check; the volume test also runs `row_problems` on its rows as
+  the process holds them (`known_rows_hold`).
+
 Every call of `CALLS` names an entry of the inventory that the route's state names. Removing a row is a person's change
 after a re-measurement; this test only keeps the rows truthful. A light consistency test: it reads the files with `ast`
 and text only (no import of the hub, no database); a missing inventory fails.
@@ -61,6 +65,57 @@ def known_over(tree: ast.Module) -> dict[str, tuple[str, str]]:
         assert len(row.args) == 2, f"{_string(key)}: a row is Known(entry, evidence)"
         rows[_string(key)] = (_string(row.args[0]), _string(row.args[1]))
     return rows
+
+
+MUTATORS = frozenset({"update", "setdefault", "pop", "popitem", "clear", "__setitem__", "__delitem__", "__ior__"})
+
+
+def _is_known(node: ast.AST) -> bool:
+    return isinstance(node, ast.Name) and node.id == "KNOWN_OVER"
+
+
+def _targets(node: ast.AST) -> list[ast.expr]:
+    """What `node` binds, sets or deletes."""
+    if isinstance(node, ast.Assign | ast.Delete):
+        return list(node.targets)
+    if isinstance(node, ast.AnnAssign | ast.AugAssign):
+        return [node.target]
+    return []
+
+
+def _changed(node: ast.AST, literal: ast.stmt | None) -> list[str]:
+    """How `node` binds or changes `KNOWN_OVER`, unless it is the one module-level `literal`."""
+    line = getattr(node, "lineno", 0)
+    found = []
+    for target in _targets(node):
+        if _is_known(target) and node is not literal:
+            found.append(f"line {line}: KNOWN_OVER bound again")
+        elif isinstance(target, ast.Subscript) and _is_known(target.value):
+            found.append(f"line {line}: an item of KNOWN_OVER set or deleted")
+    func = node.func if isinstance(node, ast.Call) else None
+    if isinstance(func, ast.Attribute) and _is_known(func.value) and func.attr in MUTATORS:
+        found.append(f"line {line}: KNOWN_OVER.{func.attr}(...)")
+    if isinstance(node, ast.Global | ast.Nonlocal) and "KNOWN_OVER" in node.names:
+        found.append(f"line {line}: global KNOWN_OVER")
+    return found
+
+
+def changes(tree: ast.Module) -> list[str]:
+    """Every place of `tree` that binds or changes `KNOWN_OVER` besides its one module-level literal: a second binding,
+    an item set or deleted, an augmented assignment, a mutating method, a `global` of it. The reader of the rows reads
+    the literal only, so any of these could add a row the check never sees."""
+    literal = next(
+        (
+            node
+            for node in tree.body
+            if isinstance(node, ast.AnnAssign | ast.Assign) and any(_is_known(t) for t in _targets(node))
+        ),
+        None,
+    )
+    found = [] if literal is not None else ["KNOWN_OVER is not bound once at module level"]
+    for node in ast.walk(tree):
+        found += _changed(node, literal)
+    return found
 
 
 def calls(tree: ast.Module) -> dict[str, str]:
@@ -211,6 +266,27 @@ def test_a_row_without_evidence_of_a_run_over_is_refused() -> None:
     assert row_problems("GET /x", "V1", "it was slow once", SAMPLE_CALLS, INVENTORY_SAMPLE) == [
         "GET /x: evidence must start '<date>, <head>, <k> of <n> ' ('it was slow once')"
     ]
+
+
+def test_known_over_is_bound_once_and_never_changed() -> None:
+    assert changes(ast.parse(VOLUME_TEST.read_text(encoding="utf-8"))) == []
+
+
+def test_a_change_of_known_over_after_its_literal_is_refused() -> None:
+    """The reviewer's case and its kin: rows added or removed after the literal the reader reads."""
+    base = "KNOWN_OVER: dict[str, Known] = {}\n"
+    cases = {
+        'KNOWN_OVER["GET /x"] = Known("V1", "e")\n': ["line 2: an item of KNOWN_OVER set or deleted"],
+        'del KNOWN_OVER["GET /x"]\n': ["line 2: an item of KNOWN_OVER set or deleted"],
+        'KNOWN_OVER.update({"GET /x": Known("V1", "e")})\n': ["line 2: KNOWN_OVER.update(...)"],
+        "KNOWN_OVER |= {}\n": ["line 2: KNOWN_OVER bound again"],
+        "KNOWN_OVER = {}\n": ["line 2: KNOWN_OVER bound again"],
+        "def f():\n    global KNOWN_OVER\n": ["line 3: global KNOWN_OVER"],
+    }
+    assert changes(ast.parse(base)) == []
+    for added, expected in cases.items():
+        assert changes(ast.parse(base + added)) == expected, added
+    assert changes(ast.parse("X = 1\n")) == ["KNOWN_OVER is not bound once at module level"]
 
 
 def test_the_readers_refuse_a_row_without_its_facts() -> None:
