@@ -5,7 +5,7 @@ amended by [ADR-908](908-telegram-pictures-and-files-as-attachments.md) (2026-12
 amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, and "typing…" while the orchestrator works (§5, §11); and a command menu with `/help` and `/status`, a receipt reaction on a prompt the orchestrator took and the reply context with a prompt (§12);
 amended by [ADR-911](911-telegram-forwarded-messages.md) (2026-12-10): forwarded messages reach the orchestrator as marked content of third parties, grouped with the user's own text (§1, §4);
 amended by [ADR-993](993-orchestrator-questions-as-telegram-polls.md) (2026-12-11): a question block the orchestrator writes into its answer (`agent-platform telegram ask`) goes as a poll or as answer buttons, a vote or a press of a linked account becomes its prompt, and the question's texts are stored sealed with the storage key (§1, §4, §5, §6, §8)
-Amended 2026-12-15 (pull request #1320, [ADR-538](538-a-runner-is-only-hardware.md) §2 and §7 step 5): the decision on the deviation from E-62 / ADR-538 is taken - variant A, chosen by the task under the owner's order "decide yourself" of 2026-12-15; the bridge stays a named, open deviation until the central executor runs it, at the latest until P6, and its package step is in ADR-538.
+Amended 2026-12-15 (pull request #1320, [ADR-538](538-a-runner-is-only-hardware.md) §2 and §7 step 5): the decision on the deviation from E-62 / ADR-538 is taken - variant A, decided by the orchestrator under the owner's mandate of 2026-12-15; the bridge stays a named, open deviation until the central executor runs it, at the latest until P6, and its package step is in ADR-538.
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - a named, open deviation, decided as variant A on 2026-12-15 (see "Deviation from E-62 / ADR-538 (open owner decision)");
@@ -868,7 +868,7 @@ change still answers the fixed text that files are not accepted yet), and the te
 voice messages, pictures and files.
 
 ## Deviation from E-62 / ADR-538 (open owner decision)
-Decided 2026-12-15: variant A below, chosen by the task under the owner's order "decide yourself" of that day; ADR-538 §2 and §7 step 5 hold the package step (pull request #1320), and the move of the live bot token is left out of P4.
+Decided 2026-12-15: variant A below, decided by the orchestrator under the owner's mandate of that day (finish every open pull request, decide alone), reversible by the owner; ADR-538 §2 and §7 step 5 hold the package step (pull request #1320), and the move of the live bot token is left out of P4.
 E-62 and [ADR-538](538-a-runner-is-only-hardware.md) make a runner only hardware: credentials of users are opened and
 used only by the central executor, never on a runner device.
 The Telegram bridge of this ADR does not follow that yet:
