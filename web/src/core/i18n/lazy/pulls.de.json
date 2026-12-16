@@ -294,7 +294,7 @@
   "responsible.unresolved.assignee_unresolved": "Die dem Task zugewiesene Person ist kein Mitglied der Organisation. Bitte melde das.",
   "responsible.unresolved.opener_unresolved": "Wer den Task eröffnet hat, konnte nicht ermittelt werden. Bitte melde das.",
   "responsible.unresolved.task_unread": "Die Angaben des Tasks waren nicht Teil der Antwort. Bitte melde das.",
-  "hub.not_kept": "Der Hub führt dieses Repository nicht: Es ist kein Kern-Repository der Organisation, seine Pull Requests werden nicht gelesen.",
+  "hub.not_kept": "Der Hub führt dieses Repository noch nicht: Bisher liest er nur die Kern-Repositories der Organisation.",
   "hub.no_row": "Der Hub führt dieses Repository, hat aber noch keinen Pull Request mit dieser Nummer.",
   "hub.read_not_installed": "Die GitHub-App des Hubs ist in diesem Repository nicht installiert, darum kann der Hub es nicht lesen.",
   "hub.read_forbidden": "GitHub verweigert der GitHub-App des Hubs dieses Repository, darum kann der Hub es nicht lesen.",

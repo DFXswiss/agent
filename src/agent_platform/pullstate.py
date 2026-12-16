@@ -14,8 +14,9 @@ for the core repositories of its organization and keeps every pull request of th
   time (`GET /v1/orgs/{org}/pulls?repo=<repo>`, `PULLS_PAGE` per page, `after` the next page) and the others one by one,
   for `pr list`.
 - A read the hub cannot answer fully is loud, never an opaque error: `status_error` names it and `state_line` its reason
-  - `not_kept` (the hub keeps no such repository for the organization: it is no core repository; the owner's decision
-  D-2 on the other repositories is open, and nothing reads them through a device), `no_row` (the hub keeps the
+  - `not_kept` (the hub keeps no such repository for the organization yet: today it reads only the core repositories;
+  decision D-2 of ADR-1316, 2026-12-15, extends that to every repository its Apps are installed on, not built yet, and
+  nothing reads them through a device meanwhile), `no_row` (the hub keeps the
   repository, but no row of that number: none, or not read yet), the repository's `read_error`, and with a row the
   reader's `throttled` (until `reset_at`) or `not_configured`: the row is shown as the hub last read it.
 - `--fresh` asks for nothing more: the hub has no read on request (its reader takes the webhooks of GitHub at once and
@@ -144,8 +145,8 @@ def state_line(name: str, number: int, repo: Repo | None, pull: dict[str, Any] |
     """The one line that names where the state comes from and what the hub could not read (module docstring)."""
     if repo is None:
         return (
-            f"state_source: hub, the hub does not keep {name}: it is no core repository of this organization"
-            " (the other repositories wait for the owner's decision D-2)"
+            f"state_source: hub, the hub does not keep {name} yet: it reads only the core repositories of this"
+            " organization until decision D-2 (ADR-1316: every repository its Apps are installed on) is built"
         )
     words = f"state_source: hub, {_reader_words(repo)}"
     if repo["read_error"] is not None:

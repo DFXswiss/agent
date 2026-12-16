@@ -237,8 +237,8 @@ def test_the_hubs_repositories_and_the_line_that_names_the_state() -> None:
     outside = pullstate.answer("Other/Repo", 5, None, None)
     assert (outside["status_error"], outside["hub"], outside["state_source"]) == ("not_kept", None, "hub")
     assert outside["state_line"] == (
-        "state_source: hub, the hub does not keep Other/Repo: it is no core repository of this organization (the other"
-        " repositories wait for the owner's decision D-2)"
+        "state_source: hub, the hub does not keep Other/Repo yet: it reads only the core repositories of this"
+        " organization until decision D-2 (ADR-1316: every repository its Apps are installed on) is built"
     )
     assert set(pullstate.STATUS_ERRORS) >= {"not_kept", "no_row", "throttled", "not_configured", *pullstate.READ_ERRORS}
 
@@ -775,8 +775,8 @@ def test_what_the_hub_could_not_read_is_named(tool: Tool, hub: HubFake, account:
     """ADR-1316: a read failure is loud. A reader that is `throttled` (the GitHub quota of the hub's App used up) or
     `not_configured` keeps the row as the hub last read it and names the reader's state and its reset time; a
     repository GitHub does not let the hub read names GitHub's error; a repository the hub keeps without that pull
-    request says so; one the hub does not keep at all (no core repository) says that the hub does not keep it - and
-    no device reads any of them instead."""
+    request says so; one the hub does not keep yet (only core repositories until D-2 is built) says that the hub does
+    not keep it - and no device reads any of them instead."""
     org, wg, _device, task = setup(tool, hub, account)
     for number, repo in ((1, "Octo/Held"), (2, "Octo/Off"), (3, "Octo/Refused"), (4, "Octo/Empty"), (5, "Else/Where")):
         device_link(hub, account, task, repo, number)

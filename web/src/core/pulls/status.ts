@@ -10,7 +10,8 @@
 // - `readStatuses` (`hubState.ts`, re-exported): the summary of the organization (`GET /v1/orgs/{org}/pulls/summary`: the core repositories the hub
 //   keeps, each with its `read_error`), then the hub's row of each pull request
 //   (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `checks.fromHub`). A pull request of a repository the hub
-//   does not keep is the failure `not_kept` (no core repository; the owner's decision D-2 on the others is open), one
+//   does not keep is the failure `not_kept` (not kept yet: only the core repositories until decision D-2 of ADR-1316,
+//   every repository the hub's Apps are installed on, is built), one
 //   of a repository GitHub does not let the hub read that repository's `read_error`, one the hub holds no row of
 //   `no_row`, a row of another form `response_invalid`; a refusal of the summary is the failure of the whole batch.
 // - `mergeable` is computed by GitHub asynchronously: an open pull request whose merge state the hub does not hold as

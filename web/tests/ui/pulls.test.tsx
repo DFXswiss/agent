@@ -614,7 +614,7 @@ describe('row variants', () => {
   });
 
   it.each([
-    ['not_kept', 'The hub does not keep this repository: it is no core repository of the organization'],
+    ['not_kept', 'The hub does not keep this repository yet: so far it reads only the core repositories'],
     ['no_row', 'The hub keeps this repository but holds no pull request of this number yet.'],
     ['no_row_throttled', "The hub holds no pull request of this number yet: GitHub's budget of its reader is used up"],
     ['no_row_not_configured', 'The hub holds no pull request of this number: it has no GitHub App to read with'],

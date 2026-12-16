@@ -294,7 +294,7 @@
   "responsible.unresolved.assignee_unresolved": "The task's assignee is not a member of the organization. Please report this.",
   "responsible.unresolved.opener_unresolved": "Who opened the task could not be determined. Please report this.",
   "responsible.unresolved.task_unread": "The task's details were not part of the answer. Please report this.",
-  "hub.not_kept": "The hub does not keep this repository: it is no core repository of the organization, so its pull requests are not read.",
+  "hub.not_kept": "The hub does not keep this repository yet: so far it reads only the core repositories of the organization.",
   "hub.no_row": "The hub keeps this repository but holds no pull request of this number yet.",
   "hub.read_not_installed": "The hub's GitHub App is not installed on this repository, so the hub cannot read it.",
   "hub.read_forbidden": "GitHub refuses the hub's GitHub App this repository, so the hub cannot read it.",
