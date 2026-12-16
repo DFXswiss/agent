@@ -236,12 +236,16 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
     sprint = _held(connection, task.id)
     if sprint == before[1] and PARENT not in changed:
         return
+    # the sub-tasks with whether one stays where it is: a completed one in a closed sprint (the trigger keeps it)
     subtasks = connection.execute(
-        "SELECT id, sprint_id FROM hub.task WHERE parent_id = %s AND hub.task_level(issue_type, type_id) = 'subtask'"
-        " ORDER BY id FOR UPDATE",
+        "SELECT t.id, t.sprint_id, t.status = 'completed' AND s.state IS NOT DISTINCT FROM 'closed' FROM hub.task t"
+        " LEFT JOIN hub.sprint s ON s.id = t.sprint_id"
+        " WHERE t.parent_id = %s AND hub.task_level(t.issue_type, t.type_id) = 'subtask' ORDER BY t.id FOR UPDATE OF t",
         (task.id,),
     ).fetchall()
-    if subtasks:
-        _follow(connection, dict(subtasks), sprint, now=now, actor=actor, effects=effects)
     if sprint is not None and sprint != before[1]:
-        store.check_capacity(connection, sprint)
+        # before the sub-tasks move: a unit that does not fit is refused without writing them (rule E-87)
+        coming = sum(1 for _id, held, stays in subtasks if held != sprint and not stays)
+        store.check_capacity(connection, sprint, coming)
+    if subtasks:
+        _follow(connection, {row[0]: row[1] for row in subtasks}, sprint, now=now, actor=actor, effects=effects)

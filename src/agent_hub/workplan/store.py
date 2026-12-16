@@ -342,10 +342,11 @@ def held_by(connection: Connection, sprint: UUID) -> int:
     )[0]
 
 
-def check_capacity(connection: Connection, sprint: UUID) -> None:
-    """`413 quota_exceeded`, scope `sprint`, when the sprint holds more than `CAPACITY` tasks; the caller holds the
-    organization's lock of its sprints and rolls back what it wrote."""
-    used = held_by(connection, sprint)
+def check_capacity(connection: Connection, sprint: UUID, coming: int = 0) -> None:
+    """`413 quota_exceeded`, scope `sprint`, when the sprint holds more than `CAPACITY` tasks with the `coming` tasks
+    the caller is about to move into it; the caller holds the organization's lock of its sprints and rolls back what it
+    wrote."""
+    used = held_by(connection, sprint) + coming
     if used > CAPACITY:
         raise _quota("sprint", CAPACITY, used)
 
