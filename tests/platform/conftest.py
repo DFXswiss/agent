@@ -61,9 +61,11 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """No test marked `timing` runs in no job: one whose mark the plan of the job `timing` does not find stops the run
-    (`timing_guard.check`), before the marker expression deselects anything. Then the longer hard limit of the
-    request-only suites (`LONG_SUITES`) where no explicit limit is set."""
+    (`timing_guard.check`), before the marker expression deselects anything. Then the tests marked `volume` leave
+    every run whose `-m` does not name them (`deselect_volume`), and the longer hard limit of the request-only suites
+    (`LONG_SUITES`) applies where no explicit limit is set."""
     timing_guard.check(config, items)
+    deselect_volume(config, items)
     for item in items:
         if item.get_closest_marker("timeout") is not None:
             continue
@@ -71,6 +73,22 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             if item.get_closest_marker(marker) is not None:
                 item.add_marker(pytest.mark.timeout(limit))
                 break
+
+
+VOLUME = "volume"
+"""The marker of the test of the hub calls at a volume like production's (`tests/platform/hub/volume`, ADR-1191 section
+7): it builds millions of rows and needs the machine alone, so it runs only where `-m` names it (`make
+platform-volume`), never in a shard, a `timing` part or `make platform-ci`."""
+
+
+def deselect_volume(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Deselect the tests marked `VOLUME` unless the marker expression names it."""
+    if VOLUME in (config.getoption("markexpr", "") or ""):
+        return
+    volume = [item for item in items if item.get_closest_marker(VOLUME) is not None]
+    if volume:
+        config.hook.pytest_deselected(items=volume)
+        items[:] = [item for item in items if item.get_closest_marker(VOLUME) is None]
 
 
 def hard_limit(item: pytest.Item) -> float:

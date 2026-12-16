@@ -1,0 +1,339 @@
+"""The scene of the hub calls at a volume like production's (ADR-1191 section 7; `test_hub_calls_at_volume.py`).
+
+One template task is built through the hub's own test helpers (`Desk`: the browser API for the task and its prompts,
+`agent_hub.sessions.transitions.apply` for the device's transitions, as the outbox applies them): `TEMPLATE_SESSIONS`
+main sessions of `TEMPLATE_TURNS` turns each, a refused prompt in some of them, a failed one between them, and one
+prompt waiting for the live session at the end. Then SQL copies every row of that task (`CLONED`) `tasks - 1` times:
+every ID that names no principal, org, workgroup or device is replaced by a version 7 UUID of its own per copy, every
+time shifted by the copy's number of seconds (so the copies' rows interleave and lie spread over the tables as in
+production), the copies' audit rows get the chain's next sequence numbers in time order and the prompt events the
+scope's next sequence numbers. The first `DEVICE_TASKS` copies stay on the measured device (its large batch); the
+others go to one of `OTHER_DEVICES` further devices. Then `pad_audit` audit rows of other actions over the whole period,
+a vacuum with analyze (what autovacuum does after a load), and an unvacuumed tail of `TAIL` audit rows and transitions
+of live sessions of other devices (what arrives between two vacuums).
+
+The copies are written with `session_replication_role = replica` by the database's superuser, so no trigger of the
+hub runs for them (they are history, not new writes); the hub's own writes during the measurement run every trigger.
+
+Production's volume (the sources of `PRODUCTION`): about 11.8 million audit rows on 2026-12-14 (ADR-1191, Context;
+KONZEPT E-87); 12 million audit rows of 10 GB and 5.4 million session transitions of 402 MB in a production-sized
+measurement (runbooks/platform-release.md); a fifth of the tables being 2.4 million audit rows and 1.1 million
+transitions on 2026-12-14 (ADR-111, its vacuum addendum). The scene's own counts are measured after the build
+(`counts`) and printed with the result.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AuditRow, append_audit
+from tests.platform.hub.tasks.support import Desk
+
+PRODUCTION = {"audit": 12_000_000, "session_transition": 5_400_000}
+"""The row counts of production the scene aims at (module docstring)."""
+TEMPLATE_SESSIONS = 14
+TEMPLATE_TURNS = 115
+FAILED = frozenset({4, 9})
+"""Main sessions (1-based) that end `failed` (`oom`: no attempt follows)."""
+REFUSED = frozenset({2, 7, 12})
+"""Main sessions with one refused prompt (`session.prompt_refused`) in their middle."""
+DEVICE_TASKS = 30
+"""Tasks of the measured device (its large batch, inventory V1)."""
+OTHER_DEVICES = 40
+TAIL = 10_000
+CLONED = (
+    # table, the column that names the template's rows, the time column of the insert order
+    ("task", "id", "created_at"),
+    ("task_combination", "task_id", "created_at"),
+    ("task_attention", "task_id", "since"),
+    ("task_watcher", "task_id", "since"),
+    ("task_transition", "task_id", "at"),
+    ("notification", "task_id", "created_at"),
+    ("session", "task_id", "created_at"),
+    ("session_access", "session_id", "decided_at"),
+    ("access_decision", "session_id", "decided_at"),
+    ("session_transition", "session_id", "received_at"),
+    ("event", "task_id", "received_at"),
+    ("audit", "task_id", "at"),
+)
+BY_SESSION = frozenset({"session_access", "access_decision", "session_transition"})
+DEVICE_COLUMNS = frozenset({("session", "device_id"), ("access_decision", "device_id"), ("audit", "device_id")})
+UUID_RE = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+V7 = (
+    "CREATE FUNCTION pg_temp.v7(seed text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$"
+    " SELECT overlay(overlay(md5(seed) placing '7' from 13) placing"
+    " substr('89ab', (('x' || substr(md5(seed), 17, 1))::bit(4)::int % 4) + 1, 1) from 17)::uuid $$"
+)
+"""A version 7 UUID of RFC 4122's variant per seed (the hub checks the version of every ID it audits)."""
+COUNTED = ("audit", "session_transition", "task_transition", "event", "session", "task")
+SPECIAL = {
+    # an audit row's target that is a copied ID names the copy's row; a task's number and rank stay unique per copy
+    ("audit", "target_id"): (
+        f"CASE WHEN x.target_id ~ '{UUID_RE}' AND x.target_id::uuid NOT IN (SELECT id FROM shared)"
+        " THEN pg_temp.v7(x.target_id || ':' || k)::text ELSE x.target_id END"
+    ),
+    ("task", "number"): "x.number + 100000 + k",
+    ("task", "rank"): "'z' || lpad(k::text, 6, '0') || '1'",
+}
+"""The columns of a copy `k` of a template row `x` with an expression of their own (`_copied`)."""
+
+
+@dataclass(frozen=True)
+class Template:
+    """The template task, its main sessions in order (the last one live, with a waiting prompt) and the device."""
+
+    task: str
+    mains: tuple[str, ...]
+    device: str
+
+
+def _refuse(desk: Desk, session: str) -> None:
+    """The guest refused a prompt: it is consumed without a turn (`session.prompt_refused`)."""
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        append_audit(
+            connection,
+            AuditRow(
+                at=desk.hub.clock(),
+                actor_kind="device",
+                actor_id=UUID(desk.scene.device.id),
+                action="session.prompt_refused",
+                result="ok",
+                session_id=UUID(session),
+                detail={"reason": "unregistered"},
+            ),
+        )
+
+
+def build_template(desk: Desk, sessions: int = TEMPLATE_SESSIONS, turns: int = TEMPLATE_TURNS) -> Template:
+    """The template task through the hub's own paths (module docstring); the hub's clock advances as a day of work."""
+    clock = desk.hub.clock
+    device = desk.scene.device
+    writer = desk.scene.writer
+    desk.online(device)
+    # the scene spans days of the hub's clock: the test's browser sessions stay valid throughout
+    desk.execute("UPDATE hub.browser_session SET expires_at = %s", clock() + timedelta(days=3650))
+    task, session = desk.started()
+    mains = [session]
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    for number in range(1, sessions + 1):
+        session = mains[-1]
+        for turn in range(turns):
+            clock.advance(40)
+            desk.transition(session, "idle")
+            clock.advance(15)
+            response = desk.prompt(writer, task)
+            assert response.status_code == 200, response.text
+            clock.advance(3)
+            if number in REFUSED and turn == turns // 2:
+                _refuse(desk, session)
+                continue
+            desk.transition(session, "working")
+        clock.advance(40)
+        desk.transition(session, "idle")
+        if number == sessions:
+            clock.advance(30)
+            assert desk.prompt(writer, task).status_code == 200  # one prompt waiting for the live session
+            break
+        clock.advance(600)
+        if number in FAILED:
+            desk.transition(session, "failed", "oom")
+        else:
+            desk.walk(session, "stopping", "stopped")
+        clock.advance(3600)
+        desk.online(device)
+        response = desk.prompt(writer, task)
+        assert response.status_code == 200, response.text
+        following = response.json()["session_id"]
+        assert following != session
+        mains.append(following)
+        clock.advance(5)
+        desk.walk(following, "vm_assigning", "prompt_delivering", "working")
+    desk.online(device)
+    return Template(task=task, mains=tuple(mains), device=device.id)
+
+
+def _columns(connection: psycopg.Connection[Any], table: str) -> list[tuple[str, str]]:
+    return [
+        (str(name), str(kind))
+        for name, kind in connection.execute(
+            "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'hub'"
+            " AND table_name = %s ORDER BY ordinal_position",
+            (table,),
+        ).fetchall()
+    ]
+
+
+def _literal(value: str) -> str:
+    """A UUID as an SQL literal (checked: the copies' statements are utility statements without parameters)."""
+    return f"'{UUID(value)}'::uuid"
+
+
+def _copied(table: str, name: str, kind: str, template: Template) -> str:
+    """The expression of one column of a copy `k` of the template row `x`."""
+    if (table, name) in DEVICE_COLUMNS:
+        return (
+            f"CASE WHEN x.{name} IS NULL OR x.{name} <> {_literal(template.device)} OR k < {DEVICE_TASKS}"
+            f" THEN x.{name} ELSE pg_temp.v7('device:' || (k % {OTHER_DEVICES})) END"
+        )
+    if (table, name) in SPECIAL:
+        return SPECIAL[(table, name)]
+    if kind == "uuid":
+        return (
+            f"CASE WHEN x.{name} IS NULL OR x.{name} IN (SELECT id FROM shared) THEN x.{name}"
+            f" ELSE pg_temp.v7(x.{name}::text || ':' || k) END"
+        )
+    if kind.startswith("timestamp"):
+        return f"x.{name} + k * interval '1 second'"
+    return f"x.{name}"
+
+
+def _template_rows(table: str, key: str, template: Template) -> str:
+    """The condition of the template's rows of `table`."""
+    task = _literal(template.task)
+    if table in BY_SESSION:
+        return f"x.{key} IN (SELECT id FROM hub.session WHERE task_id = {task})"
+    if table == "audit":  # also the rows of its sessions that name no task (the refusals)
+        return f"(x.task_id = {task} OR x.session_id IN (SELECT id FROM hub.session WHERE task_id = {task}))"
+    return f"x.{key} = {task}"
+
+
+def _copy(
+    connection: psycopg.Connection[Any], table: str, key: str, at: str, *, tasks: int, template: Template
+) -> None:
+    columns = _columns(connection, table)
+    names = ", ".join(name for name, _kind in columns)
+    select = ", ".join(f"{_copied(table, name, kind, template)} AS {name}" for name, kind in columns)
+    source = f"FROM hub.{table} x, generate_series(1, {tasks - 1}) k WHERE {_template_rows(table, key, template)}"
+    if table == "audit":
+        connection.execute(f"CREATE TEMPORARY TABLE staged AS SELECT {select}, x.seq AS old_seq, k {source}")
+        values = ", ".join(
+            "top.seq + z.n"
+            if name == "seq"
+            else "md5((top.seq + z.n - 1)::text) || md5((-(top.seq + z.n - 1))::text)"
+            if name == "prev_hash"
+            else "md5((top.seq + z.n)::text) || md5((-(top.seq + z.n))::text)"
+            if name == "hash"
+            else f"z.{name}"
+            for name, _kind in columns
+        )
+        connection.execute(
+            f"INSERT INTO hub.audit ({names}) SELECT {values} FROM (SELECT s.*, row_number() OVER"
+            " (ORDER BY s.at, s.k, s.old_seq) AS n FROM pg_temp.staged s) z, (SELECT max(seq) AS seq FROM hub.audit)"
+            " top ORDER BY z.n"
+        )
+        connection.execute("DROP TABLE pg_temp.staged")
+        return
+    if table == "event":
+        connection.execute(f"CREATE TEMPORARY TABLE staged AS SELECT {select}, k {source}")
+        values = ", ".join(
+            "head.seq + row_number() OVER (PARTITION BY s.scope_id ORDER BY s.received_at, s.k, s.scope_seq)"
+            if name == "scope_seq"
+            else f"s.{name}"
+            for name, _kind in columns
+        )
+        connection.execute(
+            f"INSERT INTO hub.event ({names}) SELECT {values} FROM pg_temp.staged s JOIN (SELECT scope_id,"
+            " max(scope_seq) AS seq FROM hub.event GROUP BY scope_id) head USING (scope_id)"
+            " ORDER BY s.received_at, s.k"
+        )
+        connection.execute("DROP TABLE pg_temp.staged")
+        # the scopes' heads follow their events, so the hub's next append continues them
+        connection.execute(
+            "UPDATE hub.scope_head h SET seq = e.seq FROM (SELECT scope_id, max(scope_seq) AS seq FROM hub.event"
+            " GROUP BY scope_id) e WHERE e.scope_id = h.scope_id"
+        )
+        return
+    connection.execute(
+        f"INSERT INTO hub.{table} ({names}) SELECT {select} {source} ORDER BY x.{at} + k * interval '1 second'"
+    )
+
+
+PAD = """
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, session_id, detail, prev_hash, hash)
+SELECT top.seq + g, date_trunc('milliseconds', span.first + (g::float8 / %(pad)s) * (span.last - span.first)), 'device',
+  'session.usage', 'ok', p.org_id, p.task_id, p.id, jsonb_build_object('pad', repeat(md5(g::text), 3)),
+  md5((top.seq + g - 1)::text) || md5((-(top.seq + g - 1))::text),
+  md5((top.seq + g)::text) || md5((-(top.seq + g))::text)
+FROM generate_series(1, %(pad)s) g
+  CROSS JOIN (SELECT max(seq) AS seq FROM hub.audit) top
+  CROSS JOIN (SELECT min(at) AS first, max(at) AS last FROM hub.audit WHERE task_id IS NOT NULL) span
+  JOIN pg_temp.pick p ON p.no = (g::bigint * 7919) %% (SELECT count(*) FROM pg_temp.pick)
+"""
+"""Audit rows of other actions for sessions picked in turn, spread over the whole period in time order."""
+TAIL_SQL = """
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, session_id, detail, prev_hash, hash)
+SELECT top.seq + g, date_trunc('milliseconds', %(now)s::timestamptz), 'device', 'session.usage', 'ok', p.org_id,
+  p.task_id, p.id, '{}'::jsonb, md5((top.seq + g - 1)::text) || md5((-(top.seq + g - 1))::text),
+  md5((top.seq + g)::text) || md5((-(top.seq + g))::text)
+FROM generate_series(1, %(tail)s) g CROSS JOIN (SELECT max(seq) AS seq FROM hub.audit) top
+  JOIN pg_temp.pick p ON p.no = (g::bigint * 7919) %% (SELECT count(*) FROM pg_temp.pick);
+INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
+SELECT s.id, m.top + q, CASE WHEN q %% 2 = 1 THEN 'working' ELSE 'idle' END, %(now)s, %(now)s
+FROM (SELECT id FROM hub.session WHERE state NOT IN ('stopped', 'failed') AND device_id <> %(device)s::uuid
+  AND depth = 0 ORDER BY id LIMIT %(tail_sessions)s) s
+  CROSS JOIN LATERAL (SELECT max(seq) AS top FROM hub.session_transition t WHERE t.session_id = s.id) m,
+  generate_series(1, 20) q
+"""
+"""What arrives between two vacuums: `TAIL` audit rows and `TAIL` transitions (20 for each of `TAIL / 20` live
+sessions of other devices), not vacuumed."""
+
+
+def clone(admin: psycopg.Connection[Any], template: Template, tasks: int, pad_audit: int, now: Any) -> dict[str, float]:
+    """Copy the template to `tasks` tasks and pad the audit (module docstring), as the database's superuser `admin`
+    (autocommit); the seconds of each step."""
+    seconds: dict[str, float] = {}
+    params = {"device": template.device, "pad": pad_audit, "tail": TAIL, "now": now, "tail_sessions": TAIL // 20}
+    admin.execute("SET session_replication_role = replica")
+    admin.execute("SET maintenance_work_mem = '512MB'")
+    admin.execute(V7)
+    admin.execute(
+        "CREATE TEMPORARY TABLE shared AS SELECT id FROM hub.principal UNION SELECT id FROM hub.org"
+        " UNION SELECT id FROM hub.wg UNION SELECT id FROM hub.device"
+    )
+    admin.execute("CREATE INDEX ON shared (id)")
+    for table, key, at in CLONED:
+        started = time.monotonic()
+        _copy(admin, table, key, at, tasks=tasks, template=template)
+        seconds[table] = time.monotonic() - started
+    started = time.monotonic()
+    admin.execute(
+        "CREATE TEMPORARY TABLE pick AS SELECT row_number() OVER (ORDER BY id) - 1 AS no, id, task_id, org_id"
+        " FROM hub.session"
+    )
+    admin.execute("CREATE UNIQUE INDEX ON pick (no)")
+    admin.execute(PAD, params)
+    seconds["pad"] = time.monotonic() - started
+    started = time.monotonic()
+    for table in ("audit", "event", "session", "session_transition", "task", "session_access", "access_decision"):
+        admin.execute(f"VACUUM (ANALYZE) hub.{table}")
+    seconds["vacuum"] = time.monotonic() - started
+    for statement in TAIL_SQL.split(";\n"):
+        admin.execute(statement, params)
+    admin.execute("ANALYZE hub.audit, hub.session_transition")
+    admin.execute("SET session_replication_role = origin")
+    return seconds
+
+
+def counts(connection: psycopg.Connection[Any], device: str) -> dict[str, int]:
+    """The row counts the scene is judged by: its tables and the measured device's batch."""
+    found = {
+        table: int(connection.execute(f"SELECT count(*) FROM hub.{table}").fetchone()[0])  # type: ignore[index]
+        for table in COUNTED
+    }
+    (prompts,) = connection.execute("SELECT count(*) FROM hub.event WHERE kind = 'prompt'").fetchone()  # type: ignore[misc]
+    (device_mains,) = connection.execute(  # type: ignore[misc]
+        "SELECT count(*) FROM hub.session WHERE device_id = %s AND depth = 0", (device,)
+    ).fetchone()
+    (size,) = connection.execute("SELECT pg_database_size(current_database())").fetchone()  # type: ignore[misc]
+    return {
+        **found,
+        "prompt events": int(prompts),
+        "device main sessions": int(device_mains),
+        "database MiB": int(size) // 2**20,
+    }
