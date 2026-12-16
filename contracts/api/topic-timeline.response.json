@@ -7,14 +7,14 @@
   "properties": {
     "rows": {
       "type": "array",
-      "maxItems": 200,
+      "maxItems": 100,
       "items": {
         "$ref": "objects.json#/$defs/timeline_row"
       }
     },
     "readers": {
       "type": "array",
-      "maxItems": 200,
+      "maxItems": 100,
       "items": {
         "$ref": "objects.json#/$defs/task_reader"
       }

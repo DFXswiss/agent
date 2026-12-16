@@ -166,7 +166,8 @@ def test_pages_follow_the_rank_with_cursors_that_name_a_row(desk: Desk) -> None:
         b64u_encode(b'{"id": "' + epics[0].encode() + b'"}'),
     ):
         assert refusal(_get(desk, topic_id, cursor=bad, **OFF)) == (400, "request_invalid", {"pointers": ["/cursor"]})
-    for limit in ("0", "201", "x"):
+    assert ok(_get(desk, topic_id, limit="100"))["next_cursor"] is None
+    for limit in ("0", "101", "x"):
         assert refusal(_get(desk, topic_id, limit=limit, **OFF))[:2] == (400, "request_invalid")
 
 

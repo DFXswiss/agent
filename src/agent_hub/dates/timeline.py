@@ -55,8 +55,9 @@ WINDOW_MAX = 731
 """The most days one window shows (two years with a leap day)."""
 WINDOW_DEFAULT = 91
 """The days of the window a request without `from` and `to` shows: a quarter from the reader's day."""
-PAGE_DEFAULT, PAGE_MAX = 50, 200
-"""The rows one page answers by default and at most."""
+PAGE_DEFAULT, PAGE_MAX = 50, 100
+"""The rows one page answers by default and at most: fewer than the 200 of a list, so a page with its spans, readers
+and summary stays within the bound of E-87 at the volume of production."""
 LINKS_MAX = 1000
 """The most links one answer names (the links between the rows of one page)."""
 EPIC = (

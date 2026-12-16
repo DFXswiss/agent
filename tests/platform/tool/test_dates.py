@@ -193,7 +193,7 @@ def test_all_reads_at_most_its_pages(paired: Account, double: Double, monkeypatc
         ({"first": "2026-12-1", "last": "2026-12-31"}, "from_invalid"),
         ({"first": "2026-12-01", "last": "x"}, "to_invalid"),
         ({"limit": 0}, "limit_invalid"),
-        ({"limit": 201}, "limit_invalid"),
+        ({"limit": 101}, "limit_invalid"),
         ({"tz": "Mars/Base"}, "tz_invalid"),
     ],
 )

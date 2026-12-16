@@ -41,7 +41,7 @@ from agent_platform.worklogs import _named
 
 WINDOW_MAX = 731
 """The most days of a window (`agent_hub.dates.timeline.WINDOW_MAX`)."""
-PAGE_MAX = 200
+PAGE_MAX = 100
 """The most rows of a page (`agent_hub.dates.timeline.PAGE_MAX`)."""
 ALL_PAGES = 50
 """The most pages `--all` reads: 10,000 rows at most, never an unbounded read."""
@@ -255,5 +255,5 @@ def register(tree: Tree) -> None:
     sub.add_argument("--to", dest="end", help="the last day of the window YYYY-MM-DD (with --from; at most 731 days)")
     sub.add_argument("--tz", help="the time zone of the reader's day (default: this machine's)")
     sub.add_argument("--cursor", help="the next_cursor of the page before")
-    sub.add_argument("--limit", type=int, help="rows of the page (1 to 200, default 50)")
+    sub.add_argument("--limit", type=int, help="rows of the page (1 to 100, default 50)")
     sub.add_argument("--all", action="store_true", help="read every page (at most 50 pages)")

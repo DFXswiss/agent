@@ -2508,7 +2508,8 @@ The tables are 02-data-model.md §2.4.10, the contracts `contracts/changes/WM-09
   - The window (`from`, `to`, both or neither) is at most 731 days; without both it is the 91 days from the reader's
     day; a malformed or too long window is `400 request_invalid` at `/from` or `/to`.
     Rows are not filtered by it.
-  - Pages of at most 200 rows (default 50) after the row the opaque `cursor` names (`{id}`, the rank stays the hub's);
+  - Pages of at most 100 rows (default 50; fewer than the 200 of a list, so a page with its spans, readers and summary
+    stays within the bound of E-87) after the row the opaque `cursor` names (`{id}`, the rank stays the hub's);
     a cursor of no task of the organization the caller reads is `400` at `/cursor`; `total` is the number of rows of
     the whole list.
   - `readers` beside the rows: the progress of an epic's children is `readers[].children`, the overdue mark
