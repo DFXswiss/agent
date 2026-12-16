@@ -22,6 +22,10 @@ newest desired state (`device_step`, reconcile step 75):
   in the spool of a build that no ordered placement names and no running task holds is removed, also one left by a
   daemon before a restart. The files are read and removed in the file pool (`agent_runner.bulkio`), off the loop.
 
+The device's spool is `<home>/central-device-builds` (`SPOOL`), never the central executor's `<home>/central-builds`
+(`agent_runner.central.buildrun`): the pass runs on every device, also on an executor that is ordered no build, and
+its sweep touches only its own directory.
+
 The order names the task with its organization, workgroup and main session, the cores and the limits, never the
 repository, branch, image or tag. The build itself is the CI area's build without a repository (`build`,
 `agent_runner.ci.area.Area.build_head`): its VM belongs to that task and is billed to that session, the organization's
@@ -59,7 +63,10 @@ WITHDRAWN = "withdrawn"
 """The `ci.job` reason of a build the hub no longer orders on this device, cancelled by `_forget` (no report: the hub
 already moved the placement on)."""
 REPORTS = "/v1/device/central-builds/reports"
-SPOOL = "central-builds"
+SPOOL = "central-device-builds"
+"""The device's spool below its home, a directory of its own: the central executor keeps its fetched heads and
+received images as `<build_id>.head` and `<build_id>.image` in `central-builds` (`agent_runner.central.buildrun.SPOOL`),
+and this job runs on the executor too, where its sweep must never reach them."""
 ARCHIVES = frozenset({".head", ".image"})
 """The suffixes of a build's files in the spool: its head archive and its image archive (`_forget`)."""
 

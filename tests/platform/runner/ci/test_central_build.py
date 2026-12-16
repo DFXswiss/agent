@@ -12,7 +12,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_runner.central import buildseams
+from agent_runner.central import buildrun, buildseams
 from agent_runner.ci import central_build
 from agent_runner.credentials import cache
 from agent_runner.reconcile.engine import Run
@@ -283,6 +283,27 @@ def test_a_fresh_daemon_removes_the_archives_an_earlier_one_left_behind(
     assert sorted(path.name for path in spool.iterdir()) == sorted(
         [f"{BUILD_ID}.image", "notes.txt", "01a27e33-0000-7000-8000-0000000000b9.image"]
     )
+
+
+def test_the_executors_spool_survives_the_pass_on_the_central_executor(tmp_path: Path, hub: Hub) -> None:
+    """The pass runs on the central executor too, whose desired state orders it steps but no build: its fetched heads,
+    received images and partial uploads stay, because the device's spool is a directory of its own."""
+    assert central_build.SPOOL != buildrun.SPOOL
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    executor_spool = tmp_path / buildrun.SPOOL
+    executor_spool.mkdir(mode=0o700)
+    kept = [f"{BUILD_ID}.head", f"{BUILD_ID}.image", "01a27e33-0000-7000-8000-0000000000b3.image.part"]
+    for name in kept:
+        (executor_spool / name).write_bytes(b"x")
+    executor = {"central": {"builds": [{"build_id": BUILD_ID, "step": "publish"}], "build_rules": []}}
+
+    async def passes() -> None:
+        for desired in (executor, {**executor, "central_builds": []}):
+            await central_build.device_step(cast(Run, SimpleNamespace(context=context, desired=desired)))
+
+    asyncio.run(passes())
+    assert sorted(path.name for path in executor_spool.iterdir()) == sorted(kept)
+    assert list((tmp_path / central_build.SPOOL).iterdir()) == []
 
 
 def test_a_placement_the_hub_no_longer_orders_is_cancelled_and_its_files_go(

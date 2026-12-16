@@ -320,6 +320,7 @@ Release order: the hub first, then the runner devices, then the central executor
 
 Built: the hub's loop, its states, the placement, the desired-state fields and the reports; the executor's steps (`agent_runner.central.builds`) with its setting `CENTRAL_BUILDS=on`; the device's build job (`agent_runner.ci.central_build`) with its `ci.job` rows; the archive channel kinds `ci_head` and `ci_image` of the chunked form.
 Built as well: the CI area's build without a repository (`agent_runner.ci.central_build.build`, pull request #1461): the device builds from the head archive in its spool in a fresh CI VM of scope `ci` of the rule's fixed task, billed to that task's main session and ended by its organization's credit, which the hub's order names (`org_id`, `wg_id`, `session_id`).
+The spools are apart: the central executor keeps the fetched heads and received images in `<home>/central-builds`, the building runner device its heads and images in `<home>/central-device-builds`; the device's job runs on the executor too and clears only its own directory of builds no longer ordered.
 Not built yet: the archive channel's transport (D-538-6), task #1589 on agent.dfx.swiss, and the wiring of the seams `agent_hub.centralbuilds.seams` and `agent_runner.central.buildseams` to the build rules, their verification and the records of section 9 (pull request #1449).
 Until both are merged the executor announces no `central.builds`, the devices announce no `ci.central_build`, and the hub orders no build, whatever the rules say.
 

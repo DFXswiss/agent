@@ -29,7 +29,8 @@ outcome the executor reports (`POST /v1/device/central-builds/steps`):
   `unreachable`, which the hub orders again; every other refusal is `error` with its code.
 
 The spool (`Spool`) holds at most one head archive and one image archive per build; both are removed once the build is
-no longer ordered (`Spool.keep`).
+no longer ordered (`Spool.keep`). It is the executor's own directory `<home>/central-builds` (`buildrun.SPOOL`); a
+runner device that builds keeps its files apart in `<home>/central-device-builds` (`agent_runner.ci.central_build`).
 """
 
 from __future__ import annotations
