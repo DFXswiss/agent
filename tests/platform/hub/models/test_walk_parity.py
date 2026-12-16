@@ -143,14 +143,24 @@ def test_a_refused_own_subscription_departs_from_the_runner_walk() -> None:
     # where the runner found the free own subscription and another access would serve, the hub takes that one
     assert hub_answer("auto:rfff:s10:all:o0").startswith("found=api_key ")
     assert hub_answer("auto:rmff:s10:all:o0").startswith("found=operator ")
-    # without the crossing setting as well (the owner's order of 2026-12-16): the refused record bars nothing
+    # without the crossing setting as well (the owner's order of 2026-12-16): the refused record bars no free
+    # subscription of the organization - but it opens no paid DFX access without the setting or the consent
     assert hub_answer("auto:rmff:n10:all:o0").startswith("found=operator ")
-    assert hub_answer("auto:rmmf:n10:all:o0").startswith("found=platform ")
-    # it answers every case as the same case with the own subscription missing
+    assert hub_answer("auto:rmmf:n10:all:o0") == f"releases=;choice=1 -> !{access.UNAVAILABLE}"
+    assert hub_answer("auto:rmmf:s10:all:o0").startswith("found=platform ")
+    assert hub_answer("auto:rmmf:c10:all:o0").startswith("found=platform ")
+    # with the setting or the consent it answers every case as the same case with the own subscription missing
     for case in refused:
         missing = case.replace(":r", ":m", 1)
-        if missing.split(":")[2][2] == "0":  # a missing record is never a duplicate one
+        rules = missing.split(":")[2]
+        if rules[2] == "0" and rules[0] in "sc":  # a missing record is never a duplicate one
             assert hub_answer(case) == hub_answer(missing), case
+    # and without them never found on DFX access - unless the own subscription is one of the organization's
+    # (`duplicate`, HOT-39), which the walk skips before it reads it, as it did before this amendment
+    for case in refused:
+        rules = case.split(":")[2]
+        if rules[0] == "n" and rules[2] == "0":
+            assert not hub_answer(case).startswith("found=platform "), case
 
 
 def test_the_table_holds_the_whole_grid_and_every_kind_of_answer() -> None:

@@ -149,9 +149,20 @@ def test_a_refused_own_subscription_is_no_access_for_any_session() -> None:
         assert _walk(refused, consent=True).found == (OPERATOR, STEPS[OPERATOR])
         # the own API key comes first, as the order between the kinds says
         assert _walk({**refused, "api_key": Step(FREE)}).found == ("api_key", Step(FREE))
-        # no subscription of the organization: DFX access serves
-        assert _walk({**refused, OPERATOR: Step(MISSING)}).found == ("platform", STEPS["platform"])
-        # used up besides the refusal: still no start and no wait on it - the next free access serves
+        # no subscription of the organization: the paid DFX access is not newly allowed - only offered as the choice
+        # its consent needs, and taken with the setting or the task's consent
+        no_pool = {**refused, OPERATOR: Step(MISSING)}
+        barred = _walk(no_pool)
+        assert (barred.found, barred.releases, barred.choice, barred.offers) == (None, [], True, ["platform"])
+        assert access.order_of(barred, depth=0, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
+        assert _walk(no_pool, own_to_dfx=True).found == ("platform", STEPS["platform"])
+        assert _walk(no_pool, consent=True).found == ("platform", STEPS["platform"])
+        # the pool used up: no implicit paid access either, its release is waited for
+        pool = Step(USED_UP, SHARED, "record", LATER)
+        exhausted = _walk({**refused, OPERATOR: pool})
+        assert (exhausted.found, exhausted.releases, exhausted.choice) == (None, [(LATER, OPERATOR, pool)], True)
+        assert _walk({**refused, OPERATOR: pool}, consent=True).found == ("platform", STEPS["platform"])
+        # used up besides the refusal: still no start and no wait on it - the next free subscription serves
         both = {**refused, "subscription": Step(access.REFUSED, until=LATER, why=why)}
         assert _walk(both).found == (OPERATOR, STEPS[OPERATOR])
         # nothing else at all: no access and nothing to wait for
@@ -160,8 +171,13 @@ def test_a_refused_own_subscription_is_no_access_for_any_session() -> None:
         assert (found.found, found.releases, found.choice) == (None, [], False)
         assert access.order_of(found, depth=0, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
         assert access.order_of(found, depth=1, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
-        # the model required needs only DFX access: it serves at once
-        assert _walk(refused, allowed=frozenset({"platform"})).found == ("platform", STEPS["platform"])
+        # the model required needs only DFX access: only with the consent
+        assert _walk(refused, allowed=frozenset({"platform"})).found is None
+        assert _walk(refused, allowed=frozenset({"platform"}), own_to_dfx=True).found == ("platform", STEPS["platform"])
+    # the crossing rules of the picker and the decision, one implementation
+    assert access.barred(Settings(), own=False, pool_used_up=False, refused=True) == frozenset({"platform"})
+    assert access.barred(Settings(consent=True), own=False, pool_used_up=False, refused=True) == frozenset()
+    assert access.barred(Settings(own_to_dfx=True), own=False, pool_used_up=False, refused=True) == frozenset()
 
 
 def test_platform_after_used_up_subscriptions_of_the_organization_only_with_the_setting() -> None:
@@ -288,14 +304,20 @@ def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() 
     assert closer is not None
     assert close > closer
     assert round(close) == round(closer)
-    # a window whose reset has passed is whole again; a window the reading does not report counts as whole
+    # a window whose reset has passed is whole again
     assert figure(("five_hour", 90), ("seven_day", 50), resets=format_time(T0 - timedelta(seconds=1))) == 100.0
-    assert figure(("seven_day", 25)) == pytest.approx(75.0)
-    assert figure(("five_hour", 25)) == pytest.approx(75.0)
-    # without a reading, or a reading without either window, nothing is measured
+    # a partial reading is not measured, in both directions: a missing window is unknown, never whole - a 5-hour
+    # window 10 % used alone must not beat a complete 60 % x 60 %
+    assert figure(("five_hour", 10)) is None
+    assert figure(("seven_day", 10)) is None
+    assert access.outranks(figure(("five_hour", 40), ("seven_day", 40)), figure(("five_hour", 10)))
+    # without a reading, or with only a week of Fable as its week, nothing is measured
     assert access.product(None, T0) is None
     assert figure(("weekly:Fable", 10)) is None
+    assert figure(("five_hour", 10), ("weekly:Fable", 10), fable=True) is None
     assert access.product([{"window": "five_hour", "used_percent": None, "resets_at": later}], T0) is None
+    unread_week = [window("five_hour", 0, later), {"window": "seven_day", "used_percent": None, "resets_at": later}]
+    assert access.product(unread_week, T0) is None
     # for a Fable model the tighter of the week and the week of Fable binds
     assert figure(("five_hour", 0), ("seven_day", 20), ("weekly:Fable", 50), fable=True) == pytest.approx(50.0)
     assert figure(("five_hour", 0), ("seven_day", 20), ("weekly:Fable", 50)) == pytest.approx(80.0)
@@ -398,7 +420,8 @@ def _further(
         T0,
     )
     if used is not None:
-        windows = [window("five_hour", used, format_time(LATER))]
+        # a complete reading: the week unused, so the selection figure is the share left of the 5 hours
+        windows = [window("five_hour", used, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
     if windows is not None:
         _read(keys, record, owner, windows, fetched or T0)
     return record
@@ -457,7 +480,12 @@ def _snapshot(keys: Keys, device: Actor) -> list[Json]:
 
 
 def _file(name: str, used: float | None = None, state: str = "usable", **fields: Any) -> Json:
-    windows = [] if used is None else [window("five_hour", used, format_time(LATER))]
+    # a complete reading: the week unused, so the selection figure is the share left of the 5 hours
+    windows = (
+        []
+        if used is None
+        else [window("five_hour", used, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
+    )
     fetched = None if used is None else format_time(T0)
     return _subscription(name, state, windows=windows, **{"fetched_at": fetched, **fields})
 
@@ -598,12 +626,24 @@ def test_placements_since_the_reading_never_outweigh_a_higher_figure(keys: Keys)
     assert _decide(keys, one, T0 + timedelta(seconds=7), applied=True) == Order("subscription", SHARED, first)
     assert _candidates(keys, one)[first]["placements"] == 4
     # a new reading changes the figure: the other subscription is higher now and takes the next start
-    _read(keys, first, writer, [window("five_hour", 30, format_time(LATER))], T0 + timedelta(minutes=10))
+    _read(
+        keys,
+        first,
+        writer,
+        [window("five_hour", 30, format_time(LATER)), window("seven_day", 0, format_time(LATER))],
+        T0 + timedelta(minutes=10),
+    )
     session, key = start(660)
     assert key == second
     assert (_candidates(keys, session)[first]["placements"], _candidates(keys, session)[first]["rank"]) == (0, 70.0)
     # at an equal figure the fewer placements decide, then the key
-    _read(keys, second, writer, [window("five_hour", 30, format_time(LATER))], T0 + timedelta(seconds=630))
+    _read(
+        keys,
+        second,
+        writer,
+        [window("five_hour", 30, format_time(LATER)), window("seven_day", 0, format_time(LATER))],
+        T0 + timedelta(seconds=630),
+    )
     assert start(661)[1] == first  # 70 each: the first has no placement since its reading, the second one
     assert start(662)[1] == min(first, second)  # one each: by key
 

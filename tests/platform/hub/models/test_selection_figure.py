@@ -28,10 +28,16 @@ from tests.platform.hub.models.test_access import (
     _further,
     _session,
     _settings,
+    _task,
 )
 from tests.platform.hub.models.test_choice import _quota, _record
-from tests.platform.hub.models.test_occasions import _again, _mark, _now, _wait
-from tests.platform.hub.models.test_occasions import bound  # noqa: F401 - the decisions made again need it bound
+from tests.platform.hub.models.test_occasions import (
+    _again,
+    _mark,
+    _now,
+    _wait,
+    bound,  # noqa: F401 - the decisions made again need it bound
+)
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.usage.support import window
 
@@ -177,6 +183,63 @@ def test_a_subscription_without_a_reading_never_outranks_a_measured_one(keys: Ke
     assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, measured)
     found = _candidates(keys, session)
     assert (found[unread]["rank"], found[access.OWN_CANDIDATE]["rank"]) == (None, None)
+
+
+def test_a_partial_reading_never_beats_a_complete_one_and_serves_as_the_fallback(keys: Keys) -> None:
+    """A window the reading does not report is unknown, never whole: a 5-hour window 10 % used alone and a week 10 %
+    used alone both lose to a complete 60 % x 60 % - and they still serve when nothing is measured completely."""
+    _settings(keys, "subscription")
+    reader = keys.bill.scene.reader.id
+    later = format_time(_now(keys) + timedelta(hours=3))
+    five_only = _further(keys, reader, windows=[window("five_hour", 10, later)], fetched=_now(keys))
+    week_only = _further(keys, reader, windows=[window("seven_day", 10, later)], fetched=_now(keys))
+    complete = _shared(keys, 40, 40)  # 60 % x 60 % = 36 %
+    session = _session(keys)
+    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, complete)
+    found = _candidates(keys, session)
+    assert (found[five_only]["rank"], found[week_only]["rank"]) == (None, None)
+    assert found[five_only]["eligible"] is True
+    assert found[week_only]["eligible"] is True
+    # the complete one is used up: a partial one serves as the fallback, never no access
+    _mark(keys, complete, "exhausted", session, until=_now(keys) + timedelta(hours=1))
+    _wait(keys, 1)
+    fallback = _session(keys)
+    order = _decide(keys, fallback, _now(keys), applied=True)
+    assert order is not None
+    assert order.key in (five_only, week_only)
+    assert order.wait_until is None
+
+
+def test_a_refused_own_subscription_opens_the_free_pool_but_no_paid_dfx_access(keys: Keys) -> None:
+    """The owner's order of 2026-12-16 opened the free subscriptions for an expired login, no paid access: on a
+    platform device whose DFX access would serve, a session of an owner whose own subscription is refused gets the
+    organization's free subscription; without one, or with it used up, no DFX access without the owner's setting or
+    the task's consent - and with either of them the DFX access serves as before."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "auto")
+    _own(keys, writer, 0, 0)
+    probe = _session(keys, device)
+    _mark(keys, limits.own_key(writer), "blocked", probe)
+    _wait(keys, 1)
+    pooled = _shared(keys, 40, 40)
+    assert _decide(keys, _session(keys, device), _now(keys), applied=True) == Order("subscription", SHARED, pooled)
+    # the pool used up: the session waits for its release - never DFX access itself
+    _mark(keys, pooled, "exhausted", probe, until=_now(keys) + timedelta(hours=1))
+    _wait(keys, 1)
+    waits = _decide(keys, _session(keys, device), _now(keys), applied=True)
+    assert waits is not None
+    assert (waits.kind, waits.key) == ("subscription", pooled)
+    assert waits.wait_until is not None
+    # no subscription of the organization at all: no access, never an implicit charge
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", pooled)
+    session = _session(keys, device)
+    assert _decide(keys, session, _now(keys), applied=True) == Order(reason=access.UNAVAILABLE)
+    # the task's consent, or the owner's setting, is the explicit opt-in: DFX access serves
+    _task(keys, session, model_consent=True)
+    assert _decide(keys, session, _now(keys), applied=True) == Order("platform")
+    _settings(keys, "auto", own_to_dfx=True)
+    assert _decide(keys, _session(keys, device), _now(keys), applied=True) == Order("platform")
 
 
 def test_the_highest_figure_is_skipped_while_expired_refused_or_used_up(keys: Keys) -> None:

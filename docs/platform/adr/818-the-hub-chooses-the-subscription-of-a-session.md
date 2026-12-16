@@ -170,10 +170,11 @@ and says how to do it again; the runner's walk itself is gone with step 5.
 
 **Among the rest the highest selection figure wins** (the owner's rule of 2026-12-16, amendment below).
 The figure is `agent_hub.models.access.product`: the share left of the subscription's 5-hour window times the share left of its week, in percent and unrounded - 60 % x 60 % = 36 % beats 80 % x 40 % = 32 %.
-A window whose reset has passed is whole again, and a window the reading does not report counts as whole, as the figure "net free" of "My subscriptions" counts it; for a record that reports both windows the two figures are the same.
+A window whose reset has passed is whole again; for a record that reports both windows the figure equals the figure "net free" of "My subscriptions".
+A window the reading does not report is unknown, never whole: no provider guarantees a window that does not apply, so a partial reading - a 5-hour window without a week or a week without a 5-hour window - has no figure, and a 5-hour window 10 % used alone never beats a complete 60 % x 60 %.
 A token file is ranked by its own 5-hour window and week as well, not by its fullest window alone.
-For a session whose model is a Fable model (`quotas.model_family` answers `fable`) the week is the tighter of the week and the week of Fable.
-A subscription without a reading, or whose reading reports neither window, has no figure and ranks after every one with a figure.
+For a session whose model is a Fable model (`quotas.model_family` answers `fable`) the week is the tighter of the week and the week of Fable; a week of Fable alone is no week.
+A subscription without a reading or with a partial one has no figure and ranks after every one with a figure; it stays eligible, so it serves when no subscription is measured completely.
 The log of an excluded candidate shows the figure "net free" of "My subscriptions", since nothing ranks it.
 
 Why this figure:
@@ -381,7 +382,8 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The session on it moved to a subscription of the organization at 16:55:51, but three review children started at 17:06 and 17:07 were each placed on the refused record, because the block counted for the refused session alone; each exited with `401` and no token used.
   So the own subscription is no access for every session - a new start, a child session, a session on another access and every decision made again - while its provider's refusal of its current version holds or while that version needs a login (`agent_hub.models.access.own_step`, `own_refusal`).
   A login is needed while the measuring device reported the token of the primary record expired or refused since its newest version was stored (`hub.subscription_need`, the rule a further subscription already had as the reason `token`).
-  The walk skips such a record exactly as a missing one: it puts the owner into no cost class `own`, so it never bars the free subscriptions of the organization, the operator's token files or DFX access (the owner's order of 2026-12-16 about this incident: "wie kann es sein dass es an einem abo login hängt? nimm die abos die frei sind").
+  The walk skips such a record as a missing one for the free subscriptions: it puts the owner into no cost class `own`, so it never bars the organization's further subscriptions and the operator's token files (the owner's order of 2026-12-16 about this incident: "wie kann es sein dass es an einem abo login hängt? nimm die abos die frei sind").
+  It opens no paid access: the DFX access (`platform`) stays barred for such an owner without the setting `fallback_own_to_dfx` or the task's consent, which the session is offered as the choice (`dfx_choice`), as for an owner of the class `own` (`access.barred` with `refused`).
   The pinned combination, the bound family, the catalog of a required model, the rule of production logs and the rule `fallback_operator_to_platform` stay as they are.
   A session that already runs on the record moves to the next free access at its next decision - the observation of its `401` or the report of its expired token decides again for it - and keeps its order only while nothing else is free (`_holds`).
   A session that runs on the record keeps its order while nothing else is allowed (`_holds`), and a start with nothing else gets no access (`model_access_unavailable`) instead of a start that fails with `401`.

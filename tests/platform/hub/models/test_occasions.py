@@ -487,14 +487,19 @@ def test_no_start_and_no_review_child_is_placed_on_a_refused_own_subscription(ke
     child = _child(keys, session, device, model_id=OPUS)
     assert _decide(keys, child, _now(keys), trigger=access.CHILD) == Order("subscription", SHARED, pooled)
     assert _candidates(keys, child)["own"] == REFUSED_OWN
-    # used up besides the refusal and nothing else allowed: no access - neither a start nor a wait on the record
+    # without the crossing setting as well: the expired login bars nothing while a subscription is free (the owner's
+    # order of 2026-12-16, "nimm die abos die frei sind") - neither a start nor a wait on the record
     _mark(keys, OWN(writer), "exhausted", session, until=_now(keys) + timedelta(hours=2))
     _settings(keys, "subscription")
-    assert _decide(keys, _session(keys, device), _now(keys), applied=True) == Order(reason=access.UNAVAILABLE)
-    # the session that still runs on the refused record keeps its order: no forced interruption
+    fresh = _session(keys, device)
+    assert _decide(keys, fresh, _now(keys), applied=True) == Order("subscription", SHARED, pooled)
+    # the session that still ran on the refused record falls over to the free one at its next decision
     _again(keys, kept, access.SETTING)
-    assert _current(keys, kept)[:3] == (1, "subscription", "own")
-    assert _switches(keys, kept) == []
+    assert _current(keys, kept)[1:4] == ("subscription", SHARED, pooled)
+    assert _switches(keys, kept)[-1]["cause"] == "unusable"
+    # nothing free at all: no access, and the session that runs on the record keeps its order until the renewal
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", pooled)
+    assert _decide(keys, _session(keys, device), _now(keys), applied=True) == Order(reason=access.UNAVAILABLE)
     # a renewal stores the next version: the block ends, and a start takes the own subscription again
     keys.execute(
         "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = 'exhausted'",

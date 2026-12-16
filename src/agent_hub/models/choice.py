@@ -368,7 +368,9 @@ def _crossing(found: list[dict[str, Any]], walked: frozenset[str], accesses: dic
     pool = next(entry for entry in found if entry["kind"] == "operator")
     pool_used_up = "operator" in walked and pool["reason"] == QUOTA
     settings = access.Settings(accesses["own_to_dfx"], accesses["operator_to_platform"])
-    barred = access.barred(settings, own=own, pool_used_up=pool_used_up)
+    # a refused own subscription bars the paid DFX access as the decision does (`access.walk`, `barred`)
+    refused = "subscription" in walked and bool(accesses.get("refused"))
+    barred = access.barred(settings, own=own, pool_used_up=pool_used_up, refused=refused)
     return [
         _entry(entry["kind"], available=False, reason=DFX_SETTING)
         if entry["kind"] in barred and (entry["available"] or entry["reason"] == QUOTA)
@@ -513,16 +515,19 @@ def org_models(
     granted = platform is not None and platform.operator_subscribed(str(org))
     shared = shared_with(connection, org, platform, now)
     pool = (quotas.operator_files(connection, org, now) if granted else []) + shared
+    held = access.has_record(connection, user, "claude_subscription") and user not in duplicate_owners(
+        connection, [user]
+    )
+    refused = held and _own_refused(connection, user, now)
     accesses = {
+        "refused": refused,
         "preference": "auto" if settings is None else settings[0],
         "own_to_dfx": False if settings is None else settings[2],
         "operator_to_platform": True if settings is None else settings[3],
         "user": user,
         # a refused or login-required own subscription is no own access, as for the decision (`access.walk`): it bars
         # no DFX access by the crossing rules and offers nothing
-        "subscription": access.has_record(connection, user, "claude_subscription")
-        and user not in duplicate_owners(connection, [user])
-        and not _own_refused(connection, user, now),
+        "subscription": held and not refused,
         "operator": pool if granted or shared else None,
         "api_key": access.has_record(connection, user, "anthropic_api_key"),
         "platform": quotas.platform_available(connection, org, now, window),

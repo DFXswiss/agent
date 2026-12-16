@@ -82,8 +82,9 @@ free access:
   incident of 2026-12-16 placed three review children on such a record, and each failed with `401`. It is no access
   until its record changes (a renewal or a login stores a new version) or, for a block, a readable reading of the
   current version shows the token works again (`limits.read`). Like a missing record it puts the owner into no class
-  `own`, so it never bars the free subscriptions of the organization or DFX access (`barred`); a running session on
-  it moves to them at its next decision and keeps its order only while nothing is free (`_holds`). The decision log
+  `own`, so it never bars the free subscriptions of the organization; the paid DFX access keeps its gate - only with
+  the setting `fallback_own_to_dfx` or the task's consent (`barred` with `refused`). A running session on it moves at
+  its next decision and keeps its order only while nothing is allowed and free (`_holds`). The decision log
   names it as the excluded candidate `own` (`Reader.logged`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
   `pooled`): never an own access and never DFX access;
@@ -358,12 +359,15 @@ def plan(preference: str, family: str | None = None) -> tuple[str, ...]:
     return kept or plan("auto", family)
 
 
-def barred(settings: Settings, *, own: bool, pool_used_up: bool) -> frozenset[str]:
+def barred(settings: Settings, *, own: bool, pool_used_up: bool, refused: bool = False) -> frozenset[str]:
     """The DFX steps the crossing rules bar (module docstring): both for an owner who belongs to `own` without
-    `Settings.crossing`, `platform` after used-up subscriptions of the organization without `operator_to_platform`."""
+    `Settings.crossing`; for an owner whose own subscription is refused or needs a login (`refused`, the owner's
+    order of 2026-12-16: "nimm die abos die frei sind") only the paid DFX access `platform` without
+    `Settings.crossing` - the organization's free subscriptions serve, and no paid access is newly allowed;
+    `platform` after used-up subscriptions of the organization without `operator_to_platform`."""
     if own and not settings.crossing:
         return DFX_STEPS
-    if pool_used_up and not settings.operator_to_platform:
+    if (refused and not settings.crossing) or (pool_used_up and not settings.operator_to_platform):
         return frozenset({"platform"})
     return frozenset()
 
@@ -444,9 +448,11 @@ def walk(
     Anthropic (`ANTHROPIC`) is left out whatever the settings allow, and offered as no choice (ADR-775 section 3,
     `Outcome.logs`). An own subscription its provider refused or that needs a login (`refused`) is no access and
     names no release, for every session (module docstring), and - like a missing record - puts the owner into no
-    class `own`: it never bars a free subscription of the organization or DFX access."""
+    class `own`: it never bars a free subscription of the organization. The paid DFX access (`platform`) stays barred
+    for such an owner without the setting `fallback_own_to_dfx` or the task's consent (`barred` with `refused`): the
+    owner's order of 2026-12-16 opened the free subscriptions, no paid access."""
     out = Outcome()
-    own = pool_used_up = False
+    own = pool_used_up = refused = False
     for step in plan(preference, family):
         if logs and GATEWAY[KIND_OF[step]] != ANTHROPIC:
             # marked only for a step that would serve the session: one no access serves gets no access, never "used up"
@@ -458,8 +464,9 @@ def walk(
             found = look(step)
             if found.state in (MISSING, REFUSED):
                 # a refused or login-required own subscription is no own access the owner has: it never bars the
-                # free subscriptions of the organization or DFX access (the owner's order of 2026-12-16, "nimm die
-                # abos die frei sind")
+                # free subscriptions of the organization (the owner's order of 2026-12-16, "nimm die abos die frei
+                # sind"); the paid DFX access keeps its consent gate (`barred` with `refused`)
+                refused = refused or found.state == REFUSED
                 continue
             own = True  # the owner belongs to `own` even when the required model needs another access
             if serves(step):
@@ -470,9 +477,10 @@ def walk(
                     out.found = out.found if better is None else (OPERATOR, better)
         elif not serves(step):
             continue
-        elif step in barred(settings, own=own, pool_used_up=pool_used_up):
-            # barred by the owner's own access: the session may be offered the choice of a DFX access
-            if own and not settings.crossing and look(step).offered:
+        elif step in barred(settings, own=own, pool_used_up=pool_used_up, refused=refused):
+            # barred by the owner's own access, also a refused one: the session may be offered the choice of a DFX
+            # access - the consent the paid access needs
+            if (own or refused) and not settings.crossing and look(step).offered:
                 out.choice = True
                 out.offers.append(step)
             continue
@@ -698,15 +706,17 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
     """The selection figure of a subscription (the owner's rule of 2026-12-16, ADR-818 amendment): the share left of
     its 5-hour window times the share left of its week, in percent and unrounded - 80 % x 40 % = 32 %, which loses to
     60 % x 60 % = 36 %. A window whose reset has passed is whole again (`summary.free_percent`). For a Fable model
-    (`fable`) the week is the tighter of the week and a week of Fable. A window the reading does not report counts as
-    whole, as the figure "net free" of "My subscriptions" counts it (`summary.window_product`). None without a reading
-    or when it reports neither window: such a subscription is not measured and never outranks a measured one
-    (`order_key`)."""
+    (`fable`) the week is the tighter of the week and a week of Fable. None without a reading and for a partial one -
+    no 5-hour window or no week (`seven_day`): a window the reading does not report is unknown, never whole, so a
+    partial reading is not measured and ranks with the subscriptions without a reading, after every complete one
+    (`order_key`); among the unmeasured ones, and as the fallback when nothing is measured, it stays eligible. No
+    provider guarantees a window that does not apply, so no missing window counts as unlimited."""
     if windows is None:
         return None
     at = summary.ms_of(now)
     five: list[float] = []
     week: list[float] = []
+    complete_week = False
     for item in windows:
         name, used = str(item["window"]), item.get("used_percent")
         if used is None:
@@ -716,9 +726,10 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
             five.append(left)
         elif name == SEVEN_DAY or (fable and quotas.is_fable(name)):
             week.append(left)
-    if not five and not week:
+            complete_week = complete_week or name == SEVEN_DAY
+    if not five or not complete_week:
         return None
-    return min(five, default=1.0) * min(week, default=1.0) * 100
+    return min(five) * min(week) * 100
 
 
 def _figure(row: summary.Row | None, fable: bool, now: datetime) -> tuple[float | None, datetime | None]:
