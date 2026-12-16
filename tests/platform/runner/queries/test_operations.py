@@ -433,7 +433,8 @@ def test_the_older_forms_of_params_lost() -> None:
     """`without_lost_codes`, `lost_code` and `code_for` name `params_lost` `upstream_error` for a guest without `LOST`
     and leave everything else."""
     refused = {"operation_id": "x", "status": "rejected", "error": {"code": "params_lost", "message": "m"}}
-    assert guest_features.without_lost_codes(refused) == {**refused, "error": {"code": "upstream_error", "message": "m"}}
+    older = {**refused, "error": {"code": "upstream_error", "message": "m"}}
+    assert guest_features.without_lost_codes(refused) == older
     assert guest_features.without_lost_codes({"status": "pending"}) == {"status": "pending"}
     assert guest_features.lost_code(None) is None
     assert guest_features.lost_code("timeout") == "timeout"
