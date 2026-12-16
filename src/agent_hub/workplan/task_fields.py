@@ -19,14 +19,16 @@ Both belong to the feature `work_management`.
   that moves to another topic leaves a sprint of the old topic's board (the trigger `task_tree_sprint`, which holds
   for every writer).
 - **A reopened task leaves a closed sprint**: a closed sprint holds only completed tasks, and a task of one whose
-  category leaves `completed` - by this route, a prompt, any writer - stands in the backlog after it (a sub-task in the
-  sprint its parent is in while that takes tasks; the trigger `task_reopen_sprint`); its audit row names the sprint
-  (`audit_detail`, `reopened`).
+  category leaves `completed` - by this route, a prompt, any writer - stands in the backlog after it, a sub-task too
+  (the triggers `task_reopen_sprint` and `task_tree_sprint`); its audit row names the sprint (`audit_detail`,
+  `reopened`). A reopen takes no lock of the sprints and so fills none: a reopened sub-task joins its parent's sprint
+  with a later write of its sprint, its parent or its type, which checks the capacity under the lock.
 - **Capacity**: the sprint a request fills holds at most `CAPACITY` tasks after it, the sub-tasks that followed
   counted (`413 quota_exceeded`, scope `sprint`; the request changes nothing then).
-- **Locks**: a request that names `sprint_id` or `parent_id` holds the organization's lock of its sprints before the
-  task's row (`agent_hub.workitems.store.lock_fields`, place 2c of its `LOCK_ORDER`), so its checks and its count read
-  what every earlier planning act committed, and the sub-tasks' rows are locked after the task's.
+- **Locks**: a request that names `sprint_id`, `parent_id`, `issue_type` or `type_id`
+  (`agent_hub.workitems.store.SPRINT_FIELDS`) holds the organization's lock of its sprints before the task's row
+  (`agent_hub.workitems.store.lock_fields`, place 2c of its `LOCK_ORDER`), so its checks and its count read what every
+  earlier planning act committed, and the sub-tasks' rows are locked after the task's.
 
 Every stored change is audited (invariant 5): the task's own row `task.fields` names `sprint_id` and `points` where
 they changed - also a sprint the triggers changed without the request naming it -, and every sub-task that followed
@@ -105,18 +107,12 @@ def followed(connection: Connection, parent: UUID) -> UUID | None:
 def reopened(connection: Connection, task: UUID) -> dict[str, Any]:
     """The sprint part of the audit row `task.fields` of a prompt that reopens a closed task
     (`agent_hub.tasks.service`), which is appended before the reopening is written: a task in a closed sprint leaves it
-    then (the trigger `task_reopen_sprint`) - for the backlog, a sub-task for the sprint its parent is in while that
-    takes tasks -, `{}` for a task in no closed sprint."""
+    then for the backlog, a sub-task too (the trigger `task_reopen_sprint`), `{}` for a task in no closed sprint."""
     found = connection.execute(
-        "SELECT t.parent_id, hub.task_level(t.issue_type, t.type_id) FROM hub.task t"
-        " JOIN hub.sprint s ON s.id = t.sprint_id WHERE t.id = %s AND s.state = 'closed'",
+        "SELECT 1 FROM hub.task t JOIN hub.sprint s ON s.id = t.sprint_id WHERE t.id = %s AND s.state = 'closed'",
         (task,),
     ).fetchone()
-    if found is None:
-        return {}
-    parent, level = found
-    new = followed(connection, parent) if level == SUBTASK and parent is not None else None
-    return {SPRINT: None if new is None else str(new)}
+    return {} if found is None else {SPRINT: None}
 
 
 def _topic(current: Mapping[str, Any], changes: Mapping[str, Any]) -> Any:

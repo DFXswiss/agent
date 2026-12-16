@@ -925,7 +925,7 @@ routes, commands and options, tests.
 - **A task's sprint and points** are `task.sprint_id` and `task.points` (a whole number from 0 to 999: the query
   language compares whole numbers), written by the fields route.
   An epic is in no sprint; a sub-task follows its parent - its sprint is the parent's while that takes tasks, else
-  none, and a completed sub-task keeps the closed sprint it stands in -, and a task whose sprint changes takes its
+  none, a completed sub-task keeps the closed sprint it stands in and a reopened one leaves it for the backlog -, and a task whose sprint changes takes its
   sub-tasks with it; a move to another topic leaves a sprint of the old topic's board.
   The trigger `task_tree_sprint` holds these rules for every writer, the previous hub code included (invariant 6), and
   refuses only a task entering a closed or archived sprint (`task_sprint_closed`), which no writer of this release or
@@ -933,9 +933,11 @@ routes, commands and options, tests.
 - **A reopened task leaves a closed sprint.**
   The decision above says that completing a sprint leaves no open task in it and that a task's earlier sprints are its history, so a closed sprint holds only completed tasks: a task of a
   closed sprint whose category leaves `completed` - by its status or workflow status in the fields route, by a prompt
-  that reopens it, by the previous hub code or any other write - leaves the sprint in the same write, for the backlog;
-  a sub-task for the sprint its parent is in while that takes tasks, else the backlog too (the trigger
-  `task_reopen_sprint`, after the row is written, for every writer).
+  that reopens it, by the previous hub code or any other write - leaves the sprint in the same write, for the backlog,
+  a sub-task too (the trigger `task_reopen_sprint`, after the row is written, for every writer).
+  A reopen takes no lock of the sprints and so fills none: a reopened sub-task joins its parent's sprint only with a
+  later write of its sprint, its parent or its type, which holds the organization's lock of its sprints and checks the
+  capacity, or when its parent is planned again.
   The fields route and the prompt name the sprint in the task's audit row `task.fields` (`sprint_id`); the earlier
   sprint stays in the task's history.
   A move of the workflow job keeps a task's category (section 1) and so never reopens one.

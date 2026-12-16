@@ -225,6 +225,29 @@ def test_a_change_without_days_keeps_the_stored_ones(monkeypatch: pytest.MonkeyP
     assert len(posted) == 1
 
 
+def test_a_name_alone_keeps_the_stored_goal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The newest profile is the whole profile: a new name of a sprint with a goal seals the goal again, a sprint
+    without one gets none, and a new sprint reads no profile."""
+    posted = _events(monkeypatch, [{"ref": SPRINT, "body": {"name": "Sprint 1", "goal": "Ship"}}])
+    stored = _sprint(start_date="2026-12-14", end_date="2026-12-27")
+    hub = Hub({"PUT /v1/orgs/": lambda body: {"sprint": stored | body}})
+    sprints.sprint_save(hub, ORG, sprint=SPRINT, name="Sprint One", start="none")  # type: ignore[arg-type]
+    assert posted == [("sprint.profile", {"name": "Sprint One", "goal": "Ship"}, SPRINT)]
+    posted = _events(monkeypatch, [{"ref": SPRINT, "body": {"name": "Sprint 1"}}])
+    sprints.sprint_save(hub, ORG, sprint=SPRINT, name="Sprint One", start="none")  # type: ignore[arg-type]
+    assert posted == [("sprint.profile", {"name": "Sprint One"}, SPRINT)]
+    read: list[str] = []
+
+    def profiles(_account: Any, org: str) -> dict[str, Any]:
+        read.append(org)
+        return {}
+
+    monkeypatch.setattr(sprints, "profiles", profiles)
+    sprints.sprint_save(hub, ORG, board=BOARD, name="Sprint 2", start="none")  # type: ignore[arg-type]
+    # the only read of the profiles is the answer's own, after the seal
+    assert read == [ORG]
+
+
 @pytest.mark.parametrize(
     ("opened", "fields", "reason"),
     [

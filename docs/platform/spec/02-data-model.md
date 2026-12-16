@@ -910,13 +910,14 @@ All three are added without a rewrite of the rows: NULL or a constant default.
 The trigger `task_tree_sprint` (BEFORE UPDATE OF `sprint_id`, `parent_id`, `issue_type`, `type_id`, `topic_id`; ENABLE
 ALWAYS; after `task_tree` by the order of the names) keeps a task's sprint valid for every writer and whatever the
 feature switch says: an epic is in no sprint; a sub-task is in the sprint its parent is in while that is planned or
-active and not archived, else in none, except that a completed sub-task keeps the closed sprint it stands in; a task
+active and not archived, else in none, except that a completed sub-task keeps the closed sprint it stands in and a
+reopened one leaves it for the backlog; a task
 whose topic is not the topic of its sprint's board leaves the sprint; and no task enters a closed or archived sprint
 (check violation `task_sprint_closed`, answered `409 conflict` `state`).
 The trigger `task_reopen_sprint` (AFTER UPDATE, WHEN the row's status leaves `completed` and it has a sprint; ENABLE
 ALWAYS) takes a task out of a closed sprint once it is reopened, for every writer, so a closed sprint holds only
-completed tasks: it sets the sprint to NULL, and `task_tree_sprint` gives a sub-task its parent's sprint while that
-takes tasks.
+completed tasks: it sets the sprint to NULL, for a sub-task too (`task_tree_sprint` keeps it NULL), so a reopen, which
+takes no lock of the sprints, fills no sprint.
 It runs after the row is written because the triggers `task_status` and `task_workflow_status` decide the
 category whatever the write names.
 The capacity of a sprint (50 tasks) is the routes' check under the organization's lock of its sprints, not the

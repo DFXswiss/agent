@@ -82,9 +82,11 @@ RANK_FIELD = "rank"
 KEY_FIELDS = frozenset({"topic_id", "parent_id"})
 """The fields whose write can give the task another topic - its own, or its parent's that a sub-task follows - and so
 end or assign a key (the trigger `task_key_assign`): only a request that names one of them takes `KEY_LOCK`."""
-SPRINT_FIELDS = frozenset({"sprint_id", "parent_id"})
-"""The fields whose write can put a task into a sprint - its own sprint, or the parent whose sprint a sub-task follows
-(ADR-906 section 4, WM-07): only a request that names one of them takes `SPRINT_LOCK` (`agent_hub.workplan.locks`)."""
+SPRINT_FIELDS = frozenset({"sprint_id", "parent_id", "issue_type", "type_id"})
+"""The fields whose write can put a task into a sprint - its own sprint, the parent whose sprint a sub-task follows, or
+the type that makes a task with a parent a sub-task (ADR-906 section 4, WM-07): only a request that names one of them
+takes `SPRINT_LOCK` (`agent_hub.workplan.locks`). A reopen puts no task into a sprint (the trigger
+`task_reopen_sprint` takes a sub-task too to the backlog), so a write of the status takes no lock of the sprints."""
 LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy and keys (ADR-906 section 2,
 "Concurrent writes"); the routes, the triggers and the migration cite it here.
 

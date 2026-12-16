@@ -167,15 +167,20 @@ def _day(text: str | None, option: str) -> str | None:
     return text
 
 
-def _profile(account: Account, org: str, sprint: str, name: str | None, goal: str | None) -> None:
-    """Seal the sprint's name and goal; a goal alone keeps the stored name."""
+def _profile(
+    account: Account, org: str, sprint: str, name: str | None, goal: str | None, *, existing: bool = True
+) -> None:
+    """Seal the sprint's name and goal: a goal alone keeps the stored name, and a name alone keeps the stored goal of a
+    sprint that `existing` says was stored before (the newest profile is the whole profile)."""
     if name is None and goal is None:
         return
+    stored = profiles(account, org).get(sprint) if name is None or (goal is None and existing) else None
     if name is None:
-        stored = profiles(account, org).get(sprint)
         if stored is None:
             raise invalid("sprint_name_required")
         name = str(stored["name"])
+    if goal is None and stored is not None and stored.get("goal") is not None:
+        goal = str(stored["goal"])
     if NAME_RE.fullmatch(name) is None:
         raise invalid("sprint_name")
     body: dict[str, Any] = {"name": name}
@@ -213,7 +218,7 @@ def sprint_save(
         stored = _object(_call(account, "GET", _path(org, "sprints", segment(ref))).get("sprint"))
         body["start_date"], body["end_date"] = stored.get("start_date"), stored.get("end_date")
     found = _object(_call(account, "PUT", _path(org, "sprints", segment(ref)), body).get("sprint"))
-    _profile(account, org, ref, name, goal)
+    _profile(account, org, ref, name, goal, existing=sprint is not None)
     return {"org_id": org, "sprint": named(found, profiles(account, org))}
 
 

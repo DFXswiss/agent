@@ -1,8 +1,9 @@
 """U-HUB-sprints (ADR-906 section 4; work package WM-07): concurrent writers of sprints and of the tasks they hold -
 one active sprint per board, a task planned into a sprint that is being completed, the capacity of a sprint - and the
 place of the organization's lock of its sprints in the one lock order (`agent_hub.workitems.store.LOCK_ORDER`, place
-2c): before the task's row, taken by a request that names `sprint_id` or `parent_id` and by every act on a sprint,
-never by a write of another field.
+2c): before the task's row, taken by a request that names `sprint_id`, `parent_id`, `issue_type` or `type_id` and by
+every act on a sprint, never by a write of another field; a reopen racing a completion leaves no open task in the closed
+sprint.
 
 Every case is deterministic: the first writer holds the lock in an open transaction and makes its change; the second
 writer - a request of a route - is started in a thread, the test waits until the database shows it waiting for the
@@ -133,6 +134,48 @@ def test_a_sprint_act_waits_for_a_planning_request(desk: Desk) -> None:
     found = _hold(desk, planning, lambda: act(desk, sprint, "complete"))
     assert found[0] == 200
     assert sprint_id(desk, task) is None  # the completion saw the task and moved it to the backlog
+
+
+def test_a_write_of_the_type_takes_the_lock_of_the_sprints(desk: Desk) -> None:
+    """A type can make a task with a parent a sub-task, which puts it into its parent's sprint, so a write of the type
+    holds the lock before the task's row, as a write of the sprint or the parent does (`SPRINT_FIELDS`)."""
+    board, topic_id = scrum(desk)
+    sprint = sprint_of(desk, board)
+    (task,) = in_topic(desk, topic_id, 1)
+    planned(desk, task, sprint)
+    found = _hold(desk, lambda connection: None, lambda: fields(desk, task, {"issue_type": "bug"}))
+    assert found[0] == 200
+    assert sprint_id(desk, task) == sprint
+
+
+def test_a_task_reopened_while_its_sprint_is_completed_leaves_the_sprint(desk: Desk) -> None:
+    """A completion holds the sprint's row and then every task of the sprint (`FOR UPDATE`, in the order of their
+    IDs): a reopen of one of them that holds its row first makes the completion wait, and the completion then sees the
+    task open and moves it; no open task stays in the closed sprint."""
+    board, topic_id = scrum(desk)
+    sprint = active(desk, board)
+    (task,) = in_topic(desk, topic_id, 1)
+    planned(desk, task, sprint)
+    assert fields(desk, task, {"status": "completed"}).status_code == 200
+    out: dict[str, Any] = {}
+    with desk.scene.world.hub.pool.connection() as connection:
+        with connection.transaction():
+            connection.execute(
+                "UPDATE hub.task SET state = 'idle', closed_at = NULL, completed_by = NULL, status = 'todo'"
+                " WHERE id = %s",
+                (task,),
+            )
+            thread = threading.Thread(target=lambda: out.setdefault("answer", act(desk, sprint, "complete")))
+            thread.start()
+            deadline = time.monotonic() + 10
+            while not {"transactionid", "tuple"} & set(_waiting(desk)):
+                assert time.monotonic() < deadline, "the completion never waited for the task's row"
+                time.sleep(0.02)
+        thread.join(10)
+    assert not thread.is_alive()
+    assert out["answer"].status_code == 200
+    assert out["answer"].json()["to_backlog"] == 1
+    assert (state(desk, sprint), sprint_id(desk, task)) == (("closed", False), None)
 
 
 @pytest.mark.parametrize("body", [{"status": "inProgress"}, {"points": 3}, {"urgency": "high"}])

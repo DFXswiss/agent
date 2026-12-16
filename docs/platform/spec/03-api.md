@@ -2538,7 +2538,7 @@ closed sprint; a sub-task that gets a parent takes its parent's sprint; a move t
 leaves the sprint.
 A closed sprint holds only completed tasks: a task of one that is reopened - its status or workflow status leaves the
 category `completed` through this route, a prompt reopens it, or any other writer does - leaves the sprint in the same
-write for the backlog (a sub-task for the sprint its parent is in while that takes tasks), and the task's audit row
+write for the backlog, a sub-task too, and the task's audit row
 `task.fields` names the new `sprint_id` (ADR-906 §4).
 A sprint holds at most 50 tasks, every task of a unit counted (`413 quota_exceeded`, scope `sprint`; the exception of
 a bound of ADR-906 §12 invariant 2).

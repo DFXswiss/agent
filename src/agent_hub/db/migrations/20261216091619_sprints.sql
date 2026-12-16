@@ -37,8 +37,10 @@
 --
 -- 1. an epic is in no sprint;
 -- 2. a sub-task is in the sprint its parent is in while that sprint is planned or active and not archived, else in
---    none - except a completed sub-task that stays in a closed sprint, which keeps it (ADR-906 section 4: a parent and
---    its sub-tasks are one unit);
+--    none (ADR-906 section 4: a parent and its sub-tasks are one unit) - except a sub-task in a closed sprint: a
+--    completed one keeps it, a reopened one leaves it for the backlog and joins its parent's sprint only with a later
+--    write of its sprint, its parent or its type, which takes the organization's lock of its sprints and checks the
+--    capacity;
 -- 3. a task whose topic is not the topic of its sprint's board leaves the sprint (a move to another topic, also by the
 --    previous code, which knows no sprint);
 -- 4. no task enters a closed or an archived sprint (`task_sprint_closed`, the guard of last resort: the routes refuse it
@@ -50,8 +52,8 @@
 -- The trigger `task_reopen_sprint` keeps the other half of ADR-906 section 4 for every writer: completing a sprint
 -- leaves no open task in it, so a closed sprint holds only completed tasks, and a task reopened there - its category
 -- leaves `completed`, by its status, its workflow status, a prompt that reopens it or any other write - leaves the
--- sprint: an open task stands in the backlog (a sub-task: in the sprint its parent is in while that takes tasks,
--- rule 2). It runs after the row is written, because the category is the work of the triggers `task_status` and
+-- sprint: an open task stands in the backlog, a sub-task too (rule 2), so a reopen, which takes no lock of the sprints,
+-- never fills a sprint. It runs after the row is written, because the category is the work of the triggers `task_status` and
 -- `task_workflow_status`, which run before it whatever the write names; its condition is read from the row, so a
 -- write that reopens nothing calls no function. The earlier sprint stays in the task's history (`task_history_sprint`).
 --
@@ -114,12 +116,12 @@ BEGIN
     RETURN NEW;
   END IF;
   IF own = 'subtask' AND NEW.parent_id IS NOT NULL THEN
-    SELECT s.id INTO followed FROM hub.task p JOIN hub.sprint s ON s.id = p.sprint_id
-      WHERE p.id = NEW.parent_id AND s.state IN ('planned', 'active') AND s.archived_at IS NULL;
-    IF NEW.status = 'completed' AND EXISTS (SELECT 1 FROM hub.sprint s WHERE s.id = OLD.sprint_id AND s.state = 'closed')
-    THEN
-      NEW.sprint_id := OLD.sprint_id;
+    IF EXISTS (SELECT 1 FROM hub.sprint s WHERE s.id = OLD.sprint_id AND s.state = 'closed') THEN
+      -- a completed sub-task keeps its closed sprint; a reopened one leaves it for the backlog (rule 2)
+      NEW.sprint_id := CASE WHEN NEW.status = 'completed' THEN OLD.sprint_id END;
     ELSE
+      SELECT s.id INTO followed FROM hub.task p JOIN hub.sprint s ON s.id = p.sprint_id
+        WHERE p.id = NEW.parent_id AND s.state IN ('planned', 'active') AND s.archived_at IS NULL;
       NEW.sprint_id := followed;
     END IF;
   END IF;

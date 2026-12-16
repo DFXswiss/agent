@@ -1,12 +1,16 @@
 """U-HUB-sprints (ADR-906 section 4, invariants 1, 5 and 6; work package WM-07): a closed sprint holds only completed
-tasks - a task reopened in one leaves it for the backlog (a sub-task for the sprint its parent is in while that takes
-tasks), whichever writer reopens it: the fields route by status or workflow status, a prompt, the previous hub code or
-any other write (the trigger `task_reopen_sprint`). A move of the workflow job keeps the category and so the sprint."""
+tasks - a task reopened in one leaves it for the backlog, a sub-task too, whichever writer reopens it: the fields route
+by status or workflow status, a prompt, the previous hub code or any other write (the trigger `task_reopen_sprint`). A
+reopen takes no lock of the sprints and so fills none. A move of the workflow job keeps the category and so the
+sprint."""
 
 from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
+from agent_hub.workplan import store
 from tests.platform.hub.sprints.support import (
     act,
     active,
@@ -17,7 +21,9 @@ from tests.platform.hub.sprints.support import (
     in_topic,
     new_id,
     ok,
+    plan,
     planned,
+    refusal,
     scrum,
     sprint_id,
     sprint_of,
@@ -150,7 +156,7 @@ def test_a_task_completed_after_its_sprint_or_in_an_archived_one_is_reopened_in_
         assert _in_backlog(desk, board, task)
 
 
-def test_a_sub_task_reopened_follows_its_parent(desk: Desk) -> None:
+def test_a_sub_task_reopened_goes_to_the_backlog_and_rejoins_its_parent_by_a_planning_write(desk: Desk) -> None:
     board, topic_id = scrum(desk)
     sprint = active(desk, board)
     story = task_of(desk, "story")
@@ -167,7 +173,7 @@ def test_a_sub_task_reopened_follows_its_parent(desk: Desk) -> None:
     assert _last(desk, first) == {"status": "todo", "sprint_id": None}
     assert _in_backlog(desk, board, first)
     # the parent reopened leaves the sprint; its completed sub-task stays there, and taking the parent into a planned
-    # sprint leaves it there too - until it is reopened, which takes it to its parent's sprint
+    # sprint leaves it there too
     assert fields(desk, story, {"status": "todo"}).status_code == 200
     coming = sprint_of(desk, board)
     rows = len([row for row in audited(desk, "task.fields") if row[2] == second])
@@ -175,11 +181,39 @@ def test_a_sub_task_reopened_follows_its_parent(desk: Desk) -> None:
     assert sprints(desk, [story, first, second]) == [coming, coming, sprint]
     # the sub-task that stayed has no audit row of a move it did not make
     assert len([row for row in audited(desk, "task.fields") if row[2] == second]) == rows
-    # a prompt reopens it: it joins its parent's sprint, and its audit row says so
+    # a prompt reopens it: it goes to the backlog, not into its parent's sprint, and its audit row says so
     response = desk.prompt(desk.scene.writer, second)
     assert response.status_code == 200, response.text
-    assert sprint_id(desk, second) == coming
-    assert _last(desk, second) == {"status": "inProgress", "sprint_id": coming}
+    assert sprint_id(desk, second) is None
+    assert _last(desk, second) == {"status": "inProgress", "sprint_id": None}
+    # a planning write of its sprint takes it into its parent's sprint, under the lock and with the capacity checked
+    assert planned(desk, second, coming)["sprint_id"] == coming
+
+
+def test_a_reopened_sub_task_never_fills_its_parent_s_sprint(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A reopen takes no lock of the sprints: the sub-task stays in the backlog even when its parent's sprint is full,
+    and joining it is a planning write the capacity refuses."""
+    board, topic_id = scrum(desk)
+    sprint = active(desk, board)
+    story = task_of(desk, "story")
+    assert fields(desk, story, {"topic_id": topic_id}).status_code == 200
+    child = task_of(desk, "subtask", story)
+    planned(desk, story, sprint)
+    for task in (child, story):
+        assert fields(desk, task, {"status": "completed"}).status_code == 200
+    ok(act(desk, sprint, "complete"))
+    assert fields(desk, story, {"status": "todo"}).status_code == 200
+    full = sprint_of(desk, board)
+    planned(desk, story, full)
+    monkeypatch.setattr(store, "CAPACITY", 1)
+    assert fields(desk, child, {"status": "todo"}).status_code == 200
+    assert sprints(desk, [story, child]) == [full, None]
+    assert refusal(plan(desk, child, full)) == (
+        413,
+        "quota_exceeded",
+        {"quota": {"scope": "sprint", "limit": 1, "used": 2}},
+    )
+    assert sprint_id(desk, child) is None
 
 
 def test_a_move_of_the_workflow_job_keeps_a_completed_task_in_its_closed_sprint(desk: Desk) -> None:
