@@ -23,7 +23,8 @@ verified platform log, and opens only what is sealed to its own device key:
   operation, `handover: true`, the session's boot key and the device's `boot_sig` over it (label `handover-boot`).
 - **Delivery** (`SessionDevice.deliver`): for `github.checkout`, `github.merge_base` and `github.commit` it first reads
   the git metadata answer (kind `gitstate`), verifies and opens it and holds it unapplied; then it reads the result
-  (kind `result`), verifies its signature and hands the sealed result to the guest (`POST .../result`). Only once the
+  (kind `result`), verifies its signature, hands the guest the executor again (the guest holds it only in memory, so a
+  restarted guest or a moved session has none) and then the sealed result (`POST .../result`). Only once the
   guest opened it does it take both values and give the caller the result and the held git metadata, which the caller
   writes into its store. A `lost` of the hub, a value that does not verify, and a result the guest's current boot key
   cannot open (`stale`) are asked for again (`POST /v1/device/central-transfers/redeliver`, with the session's current
@@ -225,8 +226,7 @@ class SessionDevice:
         if executor is None:
             self.log(f"check_unverified operation={operation} executor={route.executor} seq={route.seq}")
             return Requested("unverified", route=route)
-        handed = {"executor": executor.device, "seq": executor.seq, "kem": b64u_encode(executor.kem), "type": op_type}
-        await guest.handover_executor(session, operation, handed)
+        await guest.handover_executor(session, operation, _executor_request(executor, op_type))
         sealed = await guest.handover_params(session, operation, params)
         items = [wire.obj(sealed.get("item"), "handover/params")]
         if gitstate is not None:
@@ -283,6 +283,9 @@ class SessionDevice:
             self.log(f"delivery_unverified operation={handed.operation} kind={RESULT} code={exc.code}")
             return await self._redeliver(handed, handed.boot_key)
         value = cast(dict[str, Any], peeked.value)
+        # the guest keeps the executor only in its control process's memory: after a restart of the guest or a move of
+        # the session it holds none, and its result route answers `409 state_conflict` - the PUT again is idempotent
+        await guest.handover_executor(handed.session, handed.operation, _executor_request(handed.executor, handed.type))
         opened = await guest.handover_result(handed.session, handed.operation, value["sealed"])
         state = opened.get("state")
         if state == "stale":
@@ -373,6 +376,11 @@ class SessionDevice:
         except (HubRefusal, HubTransportError) as exc:
             code = f" code={exc.code}" if isinstance(exc, HubRefusal) else ""
             self.log(f"take_failed operation={operation} kind={kind} error={type(exc).__name__}{code}")
+
+
+def _executor_request(executor: Executor, op_type: str) -> dict[str, object]:
+    """The body of the guest's `PUT .../handover/{operation_id}`: the checked executor and the operation's type."""
+    return {"executor": executor.device, "seq": executor.seq, "kem": b64u_encode(executor.kem), "type": op_type}
 
 
 def _verdict(body: Mapping[str, object]) -> Verdict:

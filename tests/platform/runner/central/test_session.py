@@ -98,28 +98,45 @@ class Hub:
 
 
 class Guest:
-    """A double of the guest's control routes of a handed-over operation: it keeps the executor it was handed, seals
-    the `params` item to it and opens a result with its boot key (`stale` for a seal it cannot open); `answer`
+    """A double of the guest's control routes of a handed-over operation: it keeps the executor it was handed in memory
+    only, seals the `params` item to it and opens a result with its boot key (`stale` for a seal it cannot open); an
+    operation without its executor is `409 state_conflict`, as the real routes answer (`agent_guest.control_routes.
+    handover`); `restart` drops every executor and draws a new boot key, as a new start of the guest does; `answer`
     replaces the result route's answer."""
 
     def __init__(self, boot: keys.Identity) -> None:
         self.boot = boot
-        self.handed: Json | None = None
+        self.executors: dict[tuple[str, str], Json] = {}
         self.calls: list[str] = []
         self.answer: Json | None = None
         self.fail: Exception | None = None
 
+    def restart(self) -> keys.Identity:
+        self.executors.clear()
+        self.boot = identity()
+        return self.boot
+
+    @property
+    def handed(self) -> Json | None:
+        return self.executors.get((SESSION, OPERATION))
+
+    def _executor(self, session_id: str, operation_id: str) -> Json:
+        found = self.executors.get((session_id, operation_id))
+        if found is None:
+            raise GuestRefused("handover", 409, "state_conflict")
+        return found
+
     async def handover_executor(self, session_id: str, operation_id: str, request: Mapping[str, Any]) -> None:
         CONTRACTS.validate("guest/session-handover.request.json", dict(request))
         self.calls.append("executor")
-        self.handed = dict(request)
+        self.executors[(session_id, operation_id)] = dict(request)
 
     async def handover_params(self, session_id: str, operation_id: str, params: Mapping[str, Any]) -> dict[str, Any]:
         CONTRACTS.validate("guest/session-handover-params.request.json", {"params": dict(params)})
         self.calls.append("params")
         if self.fail is not None:
             raise self.fail
-        handed = cast(Json, self.handed)
+        handed = self._executor(session_id, operation_id)
         fields = handover.item_fields(kind="params", operation_id=operation_id, session_id=session_id)
         item = handover.seal_item(
             b64u_decode(handed["kem"], 32),
@@ -135,6 +152,7 @@ class Guest:
     async def handover_result(self, session_id: str, operation_id: str, sealed: str) -> dict[str, Any]:
         CONTRACTS.validate("guest/session-handover-result.request.json", {"sealed": sealed})
         self.calls.append("result")
+        self._executor(session_id, operation_id)
         answer = self.answer if self.answer is not None else self._opened(session_id, operation_id, sealed)
         CONTRACTS.validate("guest/session-handover-result.response.json", answer)
         return answer
@@ -464,6 +482,47 @@ def test_a_stale_seal_is_asked_for_again_with_the_guests_boot_key() -> None:
         rig.guest.answer = {"state": "stale"}
         with pytest.raises(wire.ResponseInvalid):
             await rig.deliver("github.get_pull_request")
+
+    run(body)
+
+
+def test_a_restarted_guest_gets_its_executor_again_and_the_result_for_its_new_boot_key() -> None:
+    """The guest keeps the executor only in memory: after a restart (or a move of the session) its result route
+    answers `409 state_conflict` until it is handed the executor again, and its new boot key cannot open the seal made
+    for the earlier one. The delivery hands the executor again, asks for the result with the new boot key and opens
+    what the executor sealed to it."""
+
+    async def body(rig: Rig) -> None:
+        assert (await rig.request_check(GITSTATE)).state == "sent"
+        rig.answer("gitstate", GITSTATE)
+        rig.result("github.commit", {"sha": "c" * 40})
+        new = rig.guest.restart()
+        with pytest.raises(GuestRefused) as refused:  # what the real route answers without the PUT
+            await rig.guest.handover_result(SESSION, OPERATION, "c2VhbGVk")
+        assert (refused.value.status, refused.value.error) == (409, "state_conflict")
+        new_key = b64u_encode(new.kem_public())
+        assert await rig.deliver() == side.Delivery("asked", "github.commit")
+        [sent] = rig.hub.sent(side.REDELIVER)
+        assert sent["boot_key"] == new_key
+        handover.verify_boot(
+            rig.device_keys.sig_public(),
+            boot_key=new_key,
+            operation_id=OPERATION,
+            session_id=SESSION,
+            boot_sig=sent["boot_sig"],
+        )
+        assert ops.TAKE not in rig.hub.targets()
+        rig.answer("gitstate", GITSTATE)  # the executor answers the re-delivery: both again, the result to the new key
+        rig.result("github.commit", {"sha": "c" * 40}, boot=new)
+        found = await rig.deliver(boot_key=new_key)
+        assert found == side.Delivery("opened", "github.commit", {"sha": "c" * 40}, GITSTATE)
+        assert rig.guest.calls == ["executor", "params", "result", "executor", "result", "executor", "result"]
+        assert rig.guest.handed == {
+            "executor": EXECUTOR,
+            "seq": SEQ,
+            "kem": b64u_encode(rig.executor_keys.kem_public()),
+            "type": "github.commit",
+        }
 
     run(body)
 
