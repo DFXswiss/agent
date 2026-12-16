@@ -42,7 +42,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Measured per request: 19 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 that held in every measured cell.
 - Partly measured: 7 rows.
 - Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- #1393 (WM-07) adds 10 routes and measured its sprint routes and the board routes it changed: the held entries [M15](#m15) and [M28](#m28) and the partly measured [P5](#p5).
+- #1393 (WM-07) adds 10 routes and measured its sprint routes and the board routes it changed: the held entries [M27](#m27) and [M28](#m28) and the partly measured [P5](#p5).
 - #1415 measured seven routes: the violation [V15](#v15) and the held calls [M16](#m16), [M17](#m17), [M18](#m18), [M19](#m19), [M20](#m20) and [M21](#m21).
 - #1423 measured the board's view, cards and lanes before and after their repair: the held calls of [M28](#m28).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
@@ -219,9 +219,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - That run measured an artifact of its scene as much as the call: the device was offline only because V2's 375 outbox pushes moved the test's clock past the presence window (fixed since #1382's fifth round).
 - The recipient's 2,617,875 unread notifications came from copying the template's 1,611 to all 1,625 copies, which keep the one writer as recipient (no longer since that round); production's largest unread count of a user is not known.
 - #1393 adds to a prompt that reopens a closed task one read of its sprint and, for a task of a closed sprint, the move to the backlog (`task_reopen_sprint`).
-- Measured with the method of [M15](#m15) on 200,000 tasks, 1,000 prompts that each reopen a closed task of their own, the first one counted (first, median, p99, slowest): develop f8f1757 without sprints 54.9, 25.9, 42.0, 59.6 ms, 0 over 100 ms.
+- Measured with the method of [M27](#m27) on 200,000 tasks, 1,000 prompts that each reopen a closed task of their own, the first one counted (first, median, p99, slowest): develop f8f1757 without sprints 54.9, 25.9, 42.0, 59.6 ms, 0 over 100 ms.
 - The code of the commit of #1393 that adds this line: tasks in no sprint 68.3, 28.4, 44.1, 68.3 ms, 0 over 100 ms; tasks of a closed sprint 64.9, 27.0, 50.4, 112.8 ms, 1 of 1,000 over 100 ms.
-- 1,000 prompts to one and the same task, each reopening it in a closed sprint (runs 4 and 5 of M15), grew with the task's sessions: run 4 slowest 86.7 ms, run 5 79 of 1,000 over 100 ms, slowest 131.4 ms; the call is this violation in any case.
+- 1,000 prompts to one and the same task, each reopening it in a closed sprint (runs 4 and 5 of M27), grew with the task's sessions: run 4 slowest 86.7 ms, run 5 79 of 1,000 over 100 ms, slowest 131.4 ms; the call is this violation in any case.
 - Repair: none yet.
 
 ### V7
@@ -430,7 +430,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `POST /v1/device/central-builds/reports` with a report that moves a build from `building` to `upload`: 100 requests, median 10.9 ms, p99 26.3 ms, slowest 46.8 ms; 0 of 100 over 100 ms.
 - Volume and measurement: as M11.
 
-### M15
+### M27
 
 - Calls: the sprint routes of WM-07 (#1393) and the backlog, at the bound `CAPACITY` of 50 tasks per sprint (`agent_hub.workplan.store`); the board's view, cards and lanes, which #1393 changes for a Scrum board, are held in [M28](#m28) with their figures of this scene, `PUT /v1/tasks/{task}/fields` is [P5](#p5) and `PUT /v1/orgs/{org}/boards/{board}` [P6](#p6).
 - Scene: 200,051 tasks of one organization in one workgroup, 20,051 of them in the topic of a Scrum board counting in points, with an active sprint of 50 tasks, 17 planned sprints of 50 tasks, one empty planned sprint, a story with 49 sub-tasks and the rest in the backlog.
@@ -538,7 +538,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - An earlier run on the same machine without that quieting, with autovacuum on, had 2 of 5,000 warm requests over 100 ms (the cards 121.6 ms, the lanes 114.3 ms, its statement 83.6 ms); the quieted run above had none over 80 ms.
 - Machine: a work VM with 4 cores and 8 GiB, PostgreSQL 16.16; the verdict holds for that machine.
 - Measured: 2026-12-16 by #1423, with a measuring test outside the repository on a scene seeded in SQL.
-- #1393 (WM-07) adds to the one read of the view the sprint of a Scrum board and the estimate of each column (`view._view_figures`), and to the cards and lanes the sprint; on the scene and with the method of [M15](#m15), run 5, a Scrum board showing its active sprint of 50 tasks among the 20,051 of its topic, 1,000 requests each, none over 100 ms (first, median, p99, slowest).
+- #1393 (WM-07) adds to the one read of the view the sprint of a Scrum board and the estimate of each column (`view._view_figures`), and to the cards and lanes the sprint; on the scene and with the method of [M27](#m27), run 5, a Scrum board showing its active sprint of 50 tasks among the 20,051 of its topic, 1,000 requests each, none over 100 ms (first, median, p99, slowest).
 - The view 6.5, 5.1, 9.2, 16.4 ms; the cards of a column (`limit=200`) 10.3, 6.4, 12.6, 22.2 ms; the lanes 6.6, 3.1, 5.3, 6.6 ms; run 4, before the merge of #1423, had none over 100 ms either.
 - The view of a Kanban board, which only gains the sums of the estimate, is not measured again after #1393.
 
@@ -576,7 +576,7 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 
 ### P5
 
-- Call: `PUT /v1/tasks/{task}/fields`, only in the cases #1393 (WM-07) adds or changes, on the scene and with the method of [M15](#m15), 1,000 requests each with the first one counted (first, median, p99, slowest).
+- Call: `PUT /v1/tasks/{task}/fields`, only in the cases #1393 (WM-07) adds or changes, on the scene and with the method of [M27](#m27), 1,000 requests each with the first one counted (first, median, p99, slowest).
 - Run 5 (the current code): with `sprint_id` 26.9, 18.9, 29.0, 43.6 ms; with `points` 5.6, 6.5, 10.2, 18.3 ms; with `sprint_id` of a story whose 49 sub-tasks follow it 19.4, 17.8, 30.6, 117.9 ms, 1 of 1,000 over 100 ms.
 - Run 5: with `issue_type`, which takes the organization's lock of its sprints since #1393, 8.2, 5.8, 8.7, 9.7 ms; with a `status` that reopens a completed task of a closed sprint, which then leaves it (`task_reopen_sprint`), 15.5, 9.6, 16.6, 31.5 ms.
 - Run 4 had none over 100 ms in these cases (the story's slowest 96.0 ms); runs 1 to 3 measured the first three cases on older code, none over 100 ms.
@@ -585,7 +585,7 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 
 ### P6
 
-- Call: `PUT /v1/orgs/{org}/boards/{board}`, in the case #1393 (WM-07) adds: a change of a Scrum board to Kanban that settles a planned sprint of 50 tasks, on the scene and with the method of [M15](#m15), 1,000 requests with the first one counted (first, median, p99, slowest).
+- Call: `PUT /v1/orgs/{org}/boards/{board}`, in the case #1393 (WM-07) adds: a change of a Scrum board to Kanban that settles a planned sprint of 50 tasks, on the scene and with the method of [M27](#m27), 1,000 requests with the first one counted (first, median, p99, slowest).
 - Run 5 (the current code): 23.4, 24.9, 35.5, 136.8 ms, 1 of 1,000 over 100 ms; that request ran no statement of 100 ms or more (PostgreSQL's log) and no garbage collection over 0.2 ms.
 - Run 4: 28.4, 25.9, 35.5, 84.4 ms; runs 2 and 3 on older code 0 of 1,000 (run 3: 19.4, 23.0, 34.3, 44.2 ms).
 - The change back to Scrum, timed beside it, moving no task: none over 60 ms in runs 2, 4 and 5; one request of 152.9 ms in run 3 on older code, its `COMMIT` 138.4 ms during a checkpoint the WAL had started.
@@ -1012,12 +1012,12 @@ Its figures with that change are [M30](#m30).
 | GET | `/v1/orgs/{org}/billing` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/boards/{board}` | browser | plain | partly measured [P6](#p6) |
-| POST | `/v1/orgs/{org}/boards/{board}/archive` | browser | plain | holds [M15](#m15) |
-| GET | `/v1/orgs/{org}/boards/{board}/backlog` | browser | plain | holds [M15](#m15) |
-| GET | `/v1/orgs/{org}/boards/{board}/backlog/tasks` | browser | plain | holds [M15](#m15) |
+| POST | `/v1/orgs/{org}/boards/{board}/archive` | browser | plain | holds [M27](#m27) |
+| GET | `/v1/orgs/{org}/boards/{board}/backlog` | browser | plain | holds [M27](#m27) |
+| GET | `/v1/orgs/{org}/boards/{board}/backlog/tasks` | browser | plain | holds [M27](#m27) |
 | GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | holds [M28](#m28) |
 | GET | `/v1/orgs/{org}/boards/{board}/lanes` | browser | plain | holds [M28](#m28) |
-| GET | `/v1/orgs/{org}/boards/{board}/sprints` | browser | plain | holds [M15](#m15) |
+| GET | `/v1/orgs/{org}/boards/{board}/sprints` | browser | plain | holds [M27](#m27) |
 | POST | `/v1/orgs/{org}/boards/{board}/unarchive` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | holds [M28](#m28) |
 | GET | `/v1/orgs/{org}/catch-up` | browser | plain | not measured |
@@ -1071,13 +1071,13 @@ Its figures with that change are [M30](#m30).
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/archive` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/unarchive` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/session-starts` | browser | plain | violation [V12](#v12) |
-| GET | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | holds [M15](#m15) |
-| PUT | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | holds [M15](#m15) |
-| POST | `/v1/orgs/{org}/sprints/{sprint}/archive` | browser | plain | holds [M15](#m15) |
-| POST | `/v1/orgs/{org}/sprints/{sprint}/complete` | browser | plain | holds [M15](#m15) |
-| GET | `/v1/orgs/{org}/sprints/{sprint}/health` | browser | plain | holds [M15](#m15) |
-| POST | `/v1/orgs/{org}/sprints/{sprint}/start` | browser | plain | holds [M15](#m15) |
-| POST | `/v1/orgs/{org}/sprints/{sprint}/unarchive` | browser | plain | holds [M15](#m15) |
+| GET | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | holds [M27](#m27) |
+| PUT | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | holds [M27](#m27) |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/archive` | browser | plain | holds [M27](#m27) |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/complete` | browser | plain | holds [M27](#m27) |
+| GET | `/v1/orgs/{org}/sprints/{sprint}/health` | browser | plain | holds [M27](#m27) |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/start` | browser | plain | holds [M27](#m27) |
+| POST | `/v1/orgs/{org}/sprints/{sprint}/unarchive` | browser | plain | holds [M27](#m27) |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
