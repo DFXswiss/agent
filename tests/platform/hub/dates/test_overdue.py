@@ -83,8 +83,16 @@ def test_overdue_on_every_route_for_the_reader_s_day(desk: Desk) -> None:
     # 02:00); due 2026-11-20: at 04:00 UTC yesterday in UTC and on Kiritimati (18:00), today in Los Angeles (11-20,
     # 20:00) - a zone east and one west of UTC, each once on another day than UTC
     moments = [
-        ("2026-11-21T12:00:00.123Z", "2026-11-21", {None: False, "UTC": False, "America/Los_Angeles": False, "Pacific/Kiritimati": True}),
-        ("2026-11-21T04:00:00.000Z", "2026-11-20", {None: True, "UTC": True, "America/Los_Angeles": False, "Pacific/Kiritimati": True}),
+        (
+            "2026-11-21T12:00:00.123Z",
+            "2026-11-21",
+            {None: False, "UTC": False, "America/Los_Angeles": False, "Pacific/Kiritimati": True},
+        ),
+        (
+            "2026-11-21T04:00:00.000Z",
+            "2026-11-20",
+            {None: True, "UTC": True, "America/Los_Angeles": False, "Pacific/Kiritimati": True},
+        ),
     ]
     for moment, due, expected in moments:
         set_clock(desk, moment)
@@ -115,7 +123,8 @@ def test_yesterday_today_tomorrow_and_the_states_that_are_never_overdue(desk: De
     listed = ok(desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/tasks", params={"limit": "50"}))
     overdue = {item["task_id"]: item["overdue"] for item in listed["readers"]}
     assert [overdue[tasks[due]] for due in ("2026-11-20", "2026-11-21", "2026-11-22")] == [True, False, False]
-    assert overdue[plain] is False and overdue[done] is False
+    assert overdue[plain] is False
+    assert overdue[done] is False
 
 
 def test_a_reopened_task_is_overdue_again(desk: Desk) -> None:
@@ -159,7 +168,7 @@ def test_a_field_asked_outside_an_answer_has_no_day() -> None:
 
     def field(_connection: Any, _user: UUID, tasks: Any) -> dict[UUID, Any]:
         seen.append(reader.current().day)
-        return {task: True for task in tasks}
+        return dict.fromkeys(tasks, True)
 
     task = UUID(int=1)
     reader.configure({"probe": field})

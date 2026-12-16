@@ -1,4 +1,7 @@
 {
+  "model_access": "auto",
+  "model_id": null,
+  "locale": "en",
   "work_notifications": {
     "due": false
   }

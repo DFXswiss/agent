@@ -85,7 +85,9 @@ def refusal(error: pytest.ExceptionInfo[PlatformError]) -> tuple[str, Any]:
 
 
 def _task_queries(hub: HubFake) -> list[dict[str, str]]:
-    return [request.query for request in hub.requests if request.method == "GET" and request.path == f"/v1/tasks/{TASK}"]
+    return [
+        request.query for request in hub.requests if request.method == "GET" and request.path == f"/v1/tasks/{TASK}"
+    ]
 
 
 def test_the_bounds_are_the_hubs() -> None:
@@ -123,7 +125,10 @@ def test_a_date_out_of_form_is_refused_before_any_request(paired: Account, doubl
 
 
 def test_the_hub_s_refusals_get_a_reason(paired: Account, double: Double) -> None:
-    double.answers["PUT fields"] = (400, {"error": "request_invalid", "detail": {"pointers": ["/start_date", "/due_date"]}})
+    double.answers["PUT fields"] = (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/start_date", "/due_date"]}},
+    )
     with pytest.raises(PlatformError) as error:
         dates.task_dates(paired, TASK, start="2026-12-25", due="2026-12-24")
     assert refusal(error) == ("hub_refused", "dates_order")
@@ -145,7 +150,11 @@ def test_the_hub_s_refusals_get_a_reason(paired: Account, double: Double) -> Non
 
 def test_the_timeline_sends_its_window_and_reads_every_page(paired: Account, double: Double) -> None:
     second = {**PAGE, "next_cursor": None}
-    first = {**PAGE, "next_cursor": "abc", "links": [{"link_id": EPIC, "from_task_id": TASK, "to_task_id": TASK, "late": True}]}
+    first = {
+        **PAGE,
+        "next_cursor": "abc",
+        "links": [{"link_id": EPIC, "from_task_id": TASK, "to_task_id": TASK, "late": True}],
+    }
 
     def page(request: Request) -> tuple[int, Json]:
         return 200, (second if request.query.get("cursor") == "abc" else first)
@@ -158,7 +167,8 @@ def test_the_timeline_sends_its_window_and_reads_every_page(paired: Account, dou
         {"tz": "UTC", "from": "2026-12-01", "to": "2027-03-01", "parent": EPIC, "limit": "1"},
         {"tz": "UTC", "from": "2026-12-01", "to": "2027-03-01", "parent": EPIC, "limit": "1", "cursor": "abc"},
     ]
-    assert len(found["rows"]) == 2 and len(found["links"]) == 1
+    assert len(found["rows"]) == 2
+    assert len(found["links"]) == 1
     row = found["rows"][0]
     assert (row["span"], row["overdue"], row["children"]["total"]) == (PAGE["rows"][0]["span"], False, 0)
     assert (found["summary"], found["total"], found["next_cursor"], found["tz"]) == (PAGE["summary"], 1, None, "UTC")
@@ -171,7 +181,8 @@ def test_all_reads_at_most_its_pages(paired: Account, double: Double, monkeypatc
     double.answers["GET timeline"] = (200, {**PAGE, "next_cursor": "again"})
     monkeypatch.setattr(dates, "ALL_PAGES", 3)
     found = dates.timeline(paired, ORG, TOPIC, tz="UTC", every=True)
-    assert len(double.queries("GET timeline")) == 3 and found["next_cursor"] == "again"
+    assert len(double.queries("GET timeline")) == 3
+    assert found["next_cursor"] == "again"
 
 
 @pytest.mark.parametrize(
@@ -212,7 +223,7 @@ def test_an_answer_that_does_not_fit_is_refused(paired: Account, double: Double,
     double.answers["GET timeline"] = (200, answer)
     with pytest.raises(PlatformError) as error:
         dates.timeline(paired, ORG, TOPIC, tz="UTC")
-    assert error.value.code == "response_invalid"
+    assert refusal(error) == ("hub_refused", "response_invalid")
 
 
 def test_a_task_answer_that_does_not_fit_is_refused(paired: Account, double: Double, hub: HubFake) -> None:
@@ -220,7 +231,7 @@ def test_a_task_answer_that_does_not_fit_is_refused(paired: Account, double: Dou
         hub.tasks[TASK] = answer
         with pytest.raises(PlatformError) as error:
             dates.task_dates(paired, TASK, tz="UTC")
-        assert error.value.code == "response_invalid"
+        assert refusal(error) == ("hub_refused", "response_invalid")
 
 
 def test_the_commands(tool: Tool, double: Double, account: User) -> None:
@@ -228,5 +239,7 @@ def test_the_commands(tool: Tool, double: Double, account: User) -> None:
     configuration)."""
     code, found = tool.run("task", "dates", "--task", TASK, "--due", "2026-12-24", "--tz", "UTC")
     assert (code, found["due_date"], found["tz"]) == (0, "2026-12-24", "UTC")
-    code, shown = tool.run("timeline", "show", "--org", ORG, "--topic", TOPIC, "--from", "2026-12-01", "--to", "2027-01-01", "--all")
+    code, shown = tool.run(
+        "timeline", "show", "--org", ORG, "--topic", TOPIC, "--from", "2026-12-01", "--to", "2027-01-01", "--all"
+    )
     assert (code, shown["total"]) == (0, 1), shown

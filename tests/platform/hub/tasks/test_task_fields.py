@@ -34,7 +34,8 @@ DISCOVERED = [
 """The discovered fields in their order (areas sorted): the rank of the boards area (ADR-906 section 3,
 `agent_hub.boards.task_fields`), the two dates of the dates area (ADR-906 section 5, `agent_hub.dates.task_fields`),
 the four ticket fields of the tasks area, then the two of the workflows area (ADR-906 section 1,
-`agent_hub.workflows.task_fields`), then the four of the hierarchy (ADR-906 section 2, `agent_hub.workitems.task_fields`)."""
+`agent_hub.workflows.task_fields`), then the four of the hierarchy (ADR-906 section 2,
+`agent_hub.workitems.task_fields`)."""
 TICKET = DISCOVERED[3:7]
 """The four ticket fields of the tasks area."""
 FLAG = "model_consent"

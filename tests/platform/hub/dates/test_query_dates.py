@@ -15,16 +15,18 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.errors import HubError
 from agent_hub.tasks import query
 from tests.platform.hub.dates.support import capture, dates, fields, ok, refusal, set_clock, topic
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import Flow, assign, move
-from tests.platform.hub.orgs.support import new_id
 
 OFF: dict[str, Any] = {"extensions": {"contract": False}}
 
 
 def _listed(desk: Desk, tree: dict[str, Any], options: dict[str, Any] | None = None, **params: str) -> Any:
     return desk.scene.reader.browser.get(
-        f"/v1/workgroups/{desk.wg}/tasks", params={"query": json.dumps(tree), "limit": "50", **params}, **(options or {})
+        f"/v1/workgroups/{desk.wg}/tasks",
+        params={"query": json.dumps(tree), "limit": "50", **params},
+        **(options or {}),
     )
 
 
@@ -113,7 +115,7 @@ def test_the_cursor_value_of_every_form() -> None:
     assert query._cursor_value(date(2026, 12, 1)) == date(2026, 12, 1).toordinal()
     assert query._cursor_value(datetime(1970, 1, 1, 0, 0, 1, tzinfo=UTC)) == 1_000_000
     assert query._cursor_value(5) == 5
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="ordinal"):
         query._cursor_parts({"id": new_id(), "k": [False, 0], "o": "x"}, ["flag", "day"])
     assert query._cursor_parts({"id": new_id(), "k": [True, None], "o": "x"}, ["flag", "day"])[0] == [True, None]
 

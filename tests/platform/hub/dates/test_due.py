@@ -6,6 +6,7 @@ all while the feature is off."""
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from datetime import date
 from types import SimpleNamespace
@@ -53,7 +54,9 @@ def _due_rows(desk: Desk, user: Any) -> list[tuple[str, str]]:
 
 def test_the_job_is_registered_once() -> None:
     (job,) = jobs.JOBS
-    assert isinstance(job, Job) and job.name == "dates.due" and job.interval_seconds == due.INTERVAL_SECONDS
+    assert isinstance(job, Job)
+    assert job.name == "dates.due"
+    assert job.interval_seconds == due.INTERVAL_SECONDS
     assert job.run is due.run
 
 
@@ -93,7 +96,8 @@ def test_only_the_utc_day_counts_never_a_day_before_or_after(desk: Desk) -> None
     # the next UTC day reaches `tomorrow`, and `yesterday` is not told late
     set_clock(desk, "2026-11-22T00:00:00.000Z")
     assert due.run(_context(desk)) == 1
-    assert _recorded(desk, tomorrow) == [date(2026, 11, 22)] and _recorded(desk, yesterday) == []
+    assert _recorded(desk, tomorrow) == [date(2026, 11, 22)]
+    assert _recorded(desk, yesterday) == []
 
 
 def test_the_due_date_moved_to_today_is_told_on_the_next_run_and_a_new_due_day_again(desk: Desk) -> None:
@@ -133,8 +137,11 @@ def test_who_is_told(desk: Desk) -> None:
         assert _recorded(desk, task) == [date(2026, 11, 21)]
     assert _recorded(desk, done) == []
     assert _due_rows(desk, scene.writer) == [(own, TODAY)]
-    assert _due_rows(desk, scene.reader) == [] and _due_rows(desk, scene.admin) == []
-    notified = {task: [detail["notified"] for _actor, detail in audits_of(desk, task)] for task in (nobody, own, lost, quiet)}
+    assert _due_rows(desk, scene.reader) == []
+    assert _due_rows(desk, scene.admin) == []
+    notified = {
+        task: [detail["notified"] for _actor, detail in audits_of(desk, task)] for task in (nobody, own, lost, quiet)
+    }
     assert notified == {nobody: [0], own: [1], lost: [0], quiet: [0]}
 
 
@@ -143,7 +150,8 @@ def test_switched_off_the_job_does_nothing(desk: Desk) -> None:
     set_clock(desk, "2026-11-21T12:00:00.123Z")
     task = _task(desk, TODAY, scene.reader)
     assert due.run(_context(desk, OFF)) == 0
-    assert _recorded(desk, task) == [] and _due_rows(desk, scene.reader) == []
+    assert _recorded(desk, task) == []
+    assert _due_rows(desk, scene.reader) == []
     assert audits_of(desk, task) == []
 
 
@@ -170,10 +178,8 @@ def test_two_runs_at_once_tell_every_task_once(desk: Desk, monkeypatch: pytest.M
 
     def slow(*args: Any, **kwargs: Any) -> Any:
         # both runs have selected the same tasks before either commits
-        try:
+        with contextlib.suppress(threading.BrokenBarrierError):
             inserted.wait()
-        except threading.BrokenBarrierError:
-            pass
         return original(*args, **kwargs)
 
     monkeypatch.setattr(work, "notify", slow)
@@ -202,7 +208,8 @@ def test_a_run_that_ends_with_a_crash_leaves_nothing_and_the_next_does_it(
         patch.setattr(due, "append_audits", crash)
         with pytest.raises(RuntimeError):
             due.run(_context(desk))
-    assert _recorded(desk, task) == [] and _due_rows(desk, scene.reader) == []
+    assert _recorded(desk, task) == []
+    assert _due_rows(desk, scene.reader) == []
     assert due.run(_context(desk)) == 1
     assert _due_rows(desk, scene.reader) == [(task, TODAY)]
 

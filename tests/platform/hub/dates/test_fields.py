@@ -155,7 +155,8 @@ def test_switched_off_the_dates_are_refused_and_not_answered(desk: Desk) -> None
     answer = dates(desk, task, options=OFF, due_date="2026-12-24")
     assert refusal(answer) == (400, "request_invalid", {"pointers": ["/due_date"]})
     row = desk.scene.reader.browser.get(f"/v1/tasks/{task}", **OFF).json()["task"]
-    assert "start_date" not in row and "due_date" not in row
+    assert "start_date" not in row
+    assert "due_date" not in row
     # a stored date stays stored, and the CHECKs stay on
     desk.execute("UPDATE hub.task SET due_date = '2026-12-24' WHERE id = %s", task)
     assert _stored(desk, task) == (None, date(2026, 12, 24))
@@ -164,11 +165,15 @@ def test_switched_off_the_dates_are_refused_and_not_answered(desk: Desk) -> None
 def test_one_bound_of_a_day_for_every_writer_and_reader(owner: psycopg.Connection[Any]) -> None:
     """The hub's `DAY_MIN` and `DAY_MAX`, the agent tool's, the contract `work_day`, and the CHECKs of the two columns
     name the same days."""
-    assert (days.DAY_MIN, days.DAY_MAX) == (querydays.DAY_MIN, querydays.DAY_MAX) == (date(1900, 1, 1), date(2999, 12, 31))
+    assert (
+        (days.DAY_MIN, days.DAY_MAX) == (querydays.DAY_MIN, querydays.DAY_MAX) == (date(1900, 1, 1), date(2999, 12, 31))
+    )
     common = json.loads((REPO / "contracts" / "common.json").read_text())
     pattern = re.compile(common["$defs"]["work_day"]["pattern"])
-    assert pattern.fullmatch(days.DAY_MIN.isoformat()) and pattern.fullmatch(days.DAY_MAX.isoformat())
-    assert not pattern.fullmatch("1899-12-31") and not pattern.fullmatch("3000-01-01")
+    assert pattern.fullmatch(days.DAY_MIN.isoformat())
+    assert pattern.fullmatch(days.DAY_MAX.isoformat())
+    assert not pattern.fullmatch("1899-12-31")
+    assert not pattern.fullmatch("3000-01-01")
     checks = dict(
         owner.execute(
             "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint"

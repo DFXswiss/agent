@@ -189,7 +189,8 @@ def test_switched_off_the_timeline_is_a_path_the_hub_never_had(desk: Desk) -> No
     path = f"/v1/orgs/{desk.org}/topics/{new_id()}/timeline"
     found = desk.scene.reader.browser.get(path, **OFF)
     never = desk.scene.reader.browser.get(path.replace("/v1/", "/v1/nope-", 1), **OFF)
-    assert (found.status_code, found.content) == (never.status_code, never.content) and found.status_code == 404
+    assert (found.status_code, found.content) == (never.status_code, never.content)
+    assert found.status_code == 404
 
 
 # --- invariant 2: nothing tells of a task the reader cannot read ---
@@ -197,20 +198,23 @@ def test_switched_off_the_timeline_is_a_path_the_hub_never_had(desk: Desk) -> No
 COUNTS = (0, 1, 50)
 
 
+def _text(value: str, ids: dict[str, str]) -> Any:
+    """An ID by its first appearance, a time as `<time>`, any other text as it is."""
+    if len(value) == 36 and value.count("-") == 4:
+        return ids.setdefault(value, f"id{len(ids)}")
+    return "<time>" if value.endswith("Z") and "T" in value else value
+
+
 def _normal(value: Any, ids: dict[str, str], key: str | None = None) -> Any:
     if isinstance(value, dict):
         return {name: _normal(value[name], ids, name) for name in sorted(value)}
     if isinstance(value, list):
         return [_normal(item, ids, key) for item in value]
-    if key in ("number",):  # the decided exception: `#<number>` counts the creates of the organization
+    if key == "number":  # the decided exception: `#<number>` counts the creates of the organization
         return "<number>"
     if key == "next_cursor" and isinstance(value, str):
         return {"cursor": _normal(json.loads(b64u_decode(value)), ids)}
-    if isinstance(value, str) and len(value) == 36 and value.count("-") == 4:
-        return ids.setdefault(value, f"id{len(ids)}")
-    if isinstance(value, str) and value.endswith("Z") and "T" in value:
-        return "<time>"
-    return value
+    return _text(value, ids) if isinstance(value, str) else value
 
 
 def _unseen(world: World, k: int) -> dict[str, Any]:

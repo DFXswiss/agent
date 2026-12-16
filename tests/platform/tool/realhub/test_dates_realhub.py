@@ -14,7 +14,9 @@ def test_dates_and_the_timeline(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
     tool = ada.tool
-    org = str(run_ok(tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"])
+    org = str(
+        run_ok(tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
     wg = str(run_ok(tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     topic = str(run_ok(tool, "topic", "create", "--org", org, "--name", "Security")["topic_id"])
     epics = []
@@ -24,7 +26,9 @@ def test_dates_and_the_timeline(real: RealHub) -> None:
         epics.append(task)
     story = str(run_ok(tool, "task", "capture", "--wg", wg, "--title", "Review the flow")["task_id"])
     run_ok(tool, "task", "hierarchy", "--task", story, "--type", "story", "--parent", epics[1])
-    set_dates = run_ok(tool, "task", "dates", "--task", epics[0], "--start", "2020-01-01", "--due", "2020-01-31", "--tz", "UTC")
+    set_dates = run_ok(
+        tool, "task", "dates", "--task", epics[0], "--start", "2020-01-01", "--due", "2020-01-31", "--tz", "UTC"
+    )
     assert (set_dates["start_date"], set_dates["due_date"], set_dates["overdue"], set_dates["tz"]) == (
         "2020-01-01",
         "2020-01-31",
@@ -39,7 +43,9 @@ def test_dates_and_the_timeline(real: RealHub) -> None:
     run_ok(tool, "topic", "keys-start", "--org", org, "--topic", topic)
     by_key = run_ok(tool, "task", "dates", "--task", "SEC-1")
     assert by_key["task"]["task_id"] == epics[0]
-    shown = run_ok(tool, "timeline", "show", "--org", org, "--topic", topic, "--tz", "Europe/Zurich", "--limit", "1", "--all")
+    shown = run_ok(
+        tool, "timeline", "show", "--org", org, "--topic", topic, "--tz", "Europe/Zurich", "--limit", "1", "--all"
+    )
     assert [row["task"]["task_id"] for row in shown["rows"]] == epics
     assert [row["span"] for row in shown["rows"]] == [
         {"start": "2020-01-31", "due": "2020-01-31", "from_children": False},

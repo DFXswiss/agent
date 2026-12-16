@@ -474,6 +474,7 @@ PROBE_SQL = {
     "status": "t.status",
     "number": "t.number",
     "created_at": "t.created_at",
+    "due_date": "t.due_date",  # the probe of the kind `day` (WM-09)
 }
 """The expression over `hub.task t` of each row path a probe field of `extension.json` names."""
 
