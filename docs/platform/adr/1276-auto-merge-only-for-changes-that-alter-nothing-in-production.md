@@ -1,6 +1,7 @@
 # ADR-1276: Auto-merge only for changes that alter nothing in production
 
 Status: Accepted (2026-12-15, rule of the owner; the decisions of section 9 taken on 2026-12-15 and 2026-12-16 under the owner's mandate of 2026-12-15, not by the owner, and reversible by the owner).
+Corrected by the owner on 2026-12-16: the hub also merges bug fixes and features behind a feature switch (section "Correction of 2026-12-16").
 Extends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge per task and pull request), its addendum of 2026-12-14 (the classes) and the owner decision of 2026-12-14 (merge by default); it weakens no condition of them.
 Builds on [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (no merge without Review 1 and a defect-free Review 2 of the merged head) and follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only).
 
@@ -139,6 +140,31 @@ This removes the case of decision P4, as section 3 and decision P4 foresaw ("P5 
 - Section 6 "Device: unchanged" holds for the class gate itself; the device's facts read, the class read among it, is removed by ADR-1316 P5.
 
 The rest of this ADR stays: the classes, `not_eligible` before every other condition, `off` always wins, and `feature_off` and `bugfix` are not built yet, so a person merges such a pull request.
+
+## Correction of 2026-12-16: bug fixes and switched features merge too
+
+The owner, 2026-12-16, verbatim:
+
+> ich habe nicht gesagt nur test pr automatisch, bug fixes und features hinter einem feature schalter soll er auch direkt mergen
+
+The owner's rule of 2026-12-15 already named the three classes; this ADR built only `tests` and left `bugfix` and `feature_off` to a person (sections 3 and 8, the addendum above).
+After the merge of #1276 (2026-12-16, 03:36 UTC) almost no pull request of this repository was merged by the hub from about 09:00 UTC on (about 45 merges in the night before), as measured by the orchestrator on 2026-12-16.
+That was narrower than the owner decided, and it is corrected here; the sections above stay as they were written and are read with this correction.
+
+- The hub merges into `develop`, once every other condition of ADR-695 §3 and ADR-1153 holds on the head, every pull request whose head is in one of the classes `tests` (with `markdown`), `bugfix` or `feature_off`.
+- `bugfix` and `feature_off` are declared by the pull request and checked by the hub on its own facts (`agent_hub.automerge.declared`, built into `hubfacts.build` on the hub's reader, rule E-88), never trusted blindly:
+  - the declaration: exactly one line `Auto-merge class: bugfix` or `Auto-merge class: feature_off` in the text, and for `feature_off` one line `Feature flag: <name>` per switch;
+  - both: no changed CI, deploy, image, dependency or lock file and no file of a migration series (`class_paths`); the protected paths stay a condition of their own (`protected_path`);
+  - `bugfix`: a changed test of the class `tests` and a changed file beside the tests (`bugfix_without_test`), no change of the switch file or a contract (`class_paths`); that the test fails without the fix is checked by Review 1 and Review 2 (REVIEW.md), which must both be clean on the head;
+  - `feature_off`: every value of `stg` and `prd` in `src/agent_hub/features.json` stays as it was at the merge base, a new switch is off there, and every named switch is off there at the head (`switch_on`); the file reads, every named switch exists and a changed code file reads it (`switch_unread`); that the feature is completely behind its switch is checked by both reviews.
+- Section 2 is read so: `feature_off` is a feature behind a switch that stays off on staging and production in this pull request (the owner's words "hinter einem feature schalter"; the task's decision to guard `stg` as well as `prd`, since a merge into `develop` reaches staging with the next release pull request).
+- Never automatic, as before: a change that switches a feature on (or off) for staging or production, a change of a protected path, and anything into `staging` or `main`.
+- A head whose declared class does not hold waits `not_eligible`, and `class_reason` names why (`class_declaration`, `class_paths`, `bugfix_without_test`, `switch_on`, `switch_unread`), on the link, in `pr show` and in the audit; a pull request that declares nothing waits `no_class` as before.
+- Section 3 "With P5" is built with these differences: the reviews confirm the class by their defect count, not by naming it in their comment (a wrong class is a defect, REVIEW.md); and "the change reads the switch in a code file" is read from the patch GitHub shows of each changed code file.
+- Section 8 "Until P5, bug fixes and features behind a switch that is off are merged by a person as well" no longer holds.
+- The device's merge comment names only `markdown` and `tests`: the order carries `change_class` only for those, since a new word in the order would need a new runner version (ADR-1299); the class of a `bugfix` or `feature_off` merge is in the audit (`change_class`).
+- Waiting pull requests: the hub rebuilds the facts of every candidate at least every 5 minutes (`hubfacts.REBUILD_S`), so a finished bug fix or switched feature merges without a new push once its text carries the declaration.
+- Built in: `agent_hub.automerge.declared`, `hubfacts.head_class`, `conditions.CLASSES` and `CLASS_REASONS`, migration `20261216185925_auto_merge_declared_classes`, `contracts/changes/ADR-1276.md`, the web client's and the agent tool's lists of class reasons.
 
 ## Alternatives considered
 

@@ -63,6 +63,14 @@ That includes a title without the session prefix, a summary over its bound or wi
 It also includes a line of the pull request template that a section does not show once as `- <name>: <answer>`, a line without an answer or with the template's placeholder, and a `none` without a reason of at least three words.
 The finding names the part and the fix; the release pull requests of the release automation are exempt, as `CONTRIBUTING.md` says.
 
+## The declared class of auto-merge (ADR-1276)
+
+A pull request may declare the auto-merge class `bugfix` or `feature_off` in its text (`CONTRIBUTING.md`, "Auto-merge only for changes that alter nothing in production"); the hub merges it on that declaration once its own checks and both clean reviews hold.
+Both review runs check the declaration against the diff.
+A declared `bugfix` that adds a new function, or whose test would pass without the fix, is a defect.
+A declared `feature_off` whose new behaviour is not completely behind its named switch, or that changes anything that runs while the switch is off (an unswitched job, a query rework, a data backfill), is a defect.
+A change that clearly is a bug fix or a switched feature but declares no class is no defect; a person then merges it.
+
 ## Every view in one place (web client)
 
 This is a hard rule of the owner ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61)).

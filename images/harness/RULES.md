@@ -1078,8 +1078,9 @@ and change nothing.
 
 A person chose that the platform merges the pull requests of this task by itself (ADR-695).
 Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode ("merge by default"; a pull request a person set `off` stays out).
-Since the owner's rule of 2026-12-15 (ADR-1276) it merges only a pull request whose head is in a class that changes nothing in production - today only tests -, whatever the pull request's setting or the mode say; the platform reads the class itself (ADR-1316 P5).
-A pull request in no class shows "Auto-merge: waiting - not_eligible: no_class"; such a pull request is merged by a person, and the platform does not tell your session of it.
+Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) it merges only a pull request whose head is in a class that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that stays off on staging and production -, whatever the pull request's setting or the mode say; the platform reads the class itself (ADR-1316 P5).
+A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch; the platform checks the declaration itself, and a wrong class is a review defect.
+A pull request in no class, or whose declared class does not hold, shows "Auto-merge: waiting - not_eligible: <reason>"; such a pull request is merged by a person, and the platform does not tell your session of it.
 When your finished pull request waits `not_eligible`, tell the person in one sentence that a person merges it.
 The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request in a class cannot be merged; act on that notice.
 It changes nothing in how

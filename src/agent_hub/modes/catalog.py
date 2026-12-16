@@ -50,14 +50,16 @@ CATALOG: tuple[Mapping[str, Any], ...] = (
             "title": {"de": "Auto-Merge", "en": "Auto-merge"},
             "summary": {
                 "de": (
-                    "Seit ADR-1276 merged die Plattform nur einen Head in einer Klasse ohne Wirkung in Produktion"
-                    " (heute Tests) und liest die Klasse nur bei ausgeschaltetem Modus; mit dem Modus merged ein"
-                    " Mensch. Release-Branches und geschützte Pfade merged ein Mensch."
+                    "Seit ADR-1276 merged die Plattform nur einen Head in einer Klasse ohne Wirkung in Produktion:"
+                    " nur Tests, ein Bugfix mit seinem Test oder eine Funktion hinter einem Schalter, der auf Staging"
+                    " und Produktion aus bleibt. Release-Branches, Schalteränderungen für Staging oder Produktion und"
+                    " geschützte Pfade merged ein Mensch."
                 ),
                 "en": (
-                    "Since ADR-1276 the platform merges only a head in a class that changes nothing in production"
-                    " (today tests), and reads the class only while this mode is off; with the mode on, a person"
-                    " merges. A person merges release branches and protected paths."
+                    "Since ADR-1276 the platform merges only a head in a class that changes nothing in production:"
+                    " tests only, a bug fix with its test, or a feature behind a switch that stays off on staging and"
+                    " production. A person merges release branches, switch changes for staging or production and"
+                    " protected paths."
                 ),
             },
             "brief": "Working mode: auto_merge",

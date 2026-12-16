@@ -218,6 +218,7 @@ EXPECTED = {
     "protected": False,
     "head_at": "2026-12-15T09:00:00.000Z",
     "change_class": "none",
+    "class_check": None,
     "head_release": False,
     "review1": "clean",
     "guard_source": "approval",
@@ -414,6 +415,58 @@ def test_a_protected_path_and_a_class(rules: Rules) -> None:
     for broken in (None, "{"):
         read.files[".github/auto-merge.json"] = broken
         assert build(read).facts["change_class"] == "none"
+
+
+TESTS_CLASS = json.dumps({"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["tests/**"]}}})
+SWITCHES = {"new_view": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}}}
+
+
+def declared_world(body: str, files: list[dict[str, Any]], switches: dict[str, Any] | None = None) -> Answers:
+    """A finished head whose text declares a class (ADR-1276, correction of 2026-12-16)."""
+    read = world()
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = files
+    read.pulls = [pull(changed_files=len(files), body=body)]
+    read.files[".github/auto-merge.json"] = TESTS_CLASS
+    read.files["src/agent_hub/features.json"] = json.dumps(
+        {"schema": "features/v1", "features": SWITCHES if switches is None else switches}
+    )
+    return read
+
+
+BUGFIX_FILES = [{"filename": "src/agent_hub/a.py", "patch": "+fixed"}, {"filename": "tests/hub/test_a.py"}]
+FEATURE_FILES = [{"filename": "src/agent_hub/view.py", "patch": "+if on('new_view'):"}, {"filename": "tests/t.py"}]
+FEATURE_TEXT = "<details>\nAuto-merge class: feature_off\nFeature flag: new_view\n</details>"
+
+
+def test_a_declared_bug_fix_and_a_switched_feature_are_classes_of_the_head(rules: Rules) -> None:
+    """The owner's correction of 2026-12-16: the hub checks the class a pull request declares on its own facts."""
+    built = build(declared_world("Auto-merge class: bugfix", BUGFIX_FILES))
+    assert (built.facts["change_class"], built.facts["class_check"]) == ("bugfix", None)
+    built = build(declared_world(FEATURE_TEXT, FEATURE_FILES))
+    assert (built.facts["change_class"], built.facts["class_check"]) == ("feature_off", None)
+    # the paths decide first: a tests-only head stays `tests`, whatever the text declares
+    built = build(declared_world("Auto-merge class: bugfix", [{"filename": "tests/hub/test_a.py"}]))
+    assert (built.facts["change_class"], built.facts["class_check"]) == ("tests", None)
+
+
+def test_a_declared_class_that_does_not_hold_names_why(rules: Rules) -> None:
+    on = {"new_view": {"environments": {"dev": True, "stg": False, "prd": True, "local": True}}}
+    for read, reason in (
+        (declared_world(FEATURE_TEXT, FEATURE_FILES, on), "switch_on"),  # the switch is on in production
+        (declared_world("Auto-merge class: bugfix", BUGFIX_FILES[:1]), "bugfix_without_test"),
+        (declared_world("Auto-merge class: bugfix", [*BUGFIX_FILES, {"filename": "pyproject.toml"}]), "class_paths"),
+    ):
+        built = build(read)
+        assert (built.facts["change_class"], built.facts["class_check"]) == ("none", reason)
+    # a protected path is a condition of its own: the class holds, `protected` holds the merge
+    read = declared_world("Auto-merge class: bugfix", [*BUGFIX_FILES, {"filename": "secret/key.py", "patch": "+"}])
+    built = build(read)
+    assert (built.facts["change_class"], built.facts["protected"]) == ("bugfix", True)
+    # a file list that does not read is never a declared class
+    read = declared_world("Auto-merge class: bugfix", BUGFIX_FILES)
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = GitHubAppError("unavailable", 502)
+    built = build(read)
+    assert (built.facts["change_class"], built.facts["class_check"]) == ("none", "class_paths")
 
 
 def test_the_time_of_the_head(rules: Rules) -> None:

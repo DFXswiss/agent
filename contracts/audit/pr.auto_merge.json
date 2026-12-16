@@ -234,21 +234,28 @@
       ]
     },
     "change_class": {
-      "description": "ADR-695 addendum of 2026-12-14 and ADR-1276: the class of the head the hub decided on (markdown, tests or none); absent when the report carried none and in a row with reason not_eligible, whose class_reason stands for it",
+      "description": "ADR-695 addendum of 2026-12-14 and ADR-1276 with its correction of 2026-12-16: the class of the head the hub decided on (markdown, tests, bugfix, feature_off or none); absent when the report carried none and in a row with reason not_eligible, whose class_reason stands for it",
       "type": "string",
       "enum": [
         "markdown",
         "tests",
+        "bugfix",
+        "feature_off",
         "none"
       ]
     },
     "class_reason": {
-      "description": "ADR-1276: why the head is in no class, only with reason not_eligible (contracts/changes/ADR-1276.md): no_class when the hub's facts put the head in no class, unread or not_asked when the facts the hub kept carry no class (a link left inherit, or one set on or of a task with the mode)",
+      "description": "ADR-1276: why the head is in no class, only with reason not_eligible (contracts/changes/ADR-1276.md): no_class when the hub's facts put the head in no class, unread or not_asked when the facts the hub kept carry no class (a link left inherit, or one set on or of a task with the mode), and class_declaration, class_paths, bugfix_without_test, switch_on or switch_unread when the class the pull request declares does not hold (correction of 2026-12-16)",
       "type": "string",
       "enum": [
         "unread",
         "no_class",
-        "not_asked"
+        "not_asked",
+        "class_declaration",
+        "class_paths",
+        "bugfix_without_test",
+        "switch_on",
+        "switch_unread"
       ]
     },
     "review1": {

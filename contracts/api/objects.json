@@ -7488,12 +7488,17 @@
       "additionalProperties": false
     },
     "auto_merge_class_reason": {
-      "description": "contracts/changes/ADR-1276.md: why the head of a candidate is in no class of its repository (the closed list of agent_hub.automerge.conditions.CLASS_REASONS): no_class (the hub's facts put the head in no class), unread (facts the hub kept without a class, for a link left inherit) or not_asked (facts the hub kept without a class, for a link set on or of a task with the mode); since ADR-1316 P5 the hub builds the class of every link itself; the clients translate it",
+      "description": "contracts/changes/ADR-1276.md: why the head of a candidate is in no class of its repository (the closed list of agent_hub.automerge.conditions.CLASS_REASONS): no_class (the hub's facts put the head in no class), unread (facts the hub kept without a class, for a link left inherit) or not_asked (facts the hub kept without a class, for a link set on or of a task with the mode); since ADR-1316 P5 the hub builds the class of every link itself; since the correction of 2026-12-16 also why the class the pull request declares does not hold: class_declaration (the declaration is out of form), class_paths (a path the class may not change), bugfix_without_test (a bug fix without a test or without a change beside tests), switch_on (a switch value of staging or production changes, or a declared switch is on there) or switch_unread (the switch file does not read, or a declared switch is missing or read by no changed code file); the clients translate it",
       "type": "string",
       "enum": [
         "unread",
         "no_class",
-        "not_asked"
+        "not_asked",
+        "class_declaration",
+        "class_paths",
+        "bugfix_without_test",
+        "switch_on",
+        "switch_unread"
       ]
     },
     "auto_merge_order": {

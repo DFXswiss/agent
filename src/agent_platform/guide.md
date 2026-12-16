@@ -1245,11 +1245,19 @@ Since the owner decision of 2026-12-14 it is on by default: the hub merges every
 by itself (Review 1 and Review 2 without defects on the head, the checks green, no conflict, a valid pull request
 text), with the method the base allows, and tells the task's session when it merged and why a finished one cannot be
 merged; a person keeps one pull request out with `pr auto-merge ... off`.
-Since the owner's rule of 2026-12-15 (ADR-1276) it merges only a head in a class that changes nothing in production -
-today tests only -, whatever the pull request's setting or the task's working mode `auto_merge` (`task create
---auto-merge`) say; the hub reads the class itself (ADR-1316 P5), and for a head in no class `pr show` prints
-`Auto-merge: waiting - not_eligible: <class_reason>` (`no_class`, `not_asked`, `unread`), a person merges such a pull
-request, and the session is not told of it.
+Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) it merges only a head in a class
+that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that
+stays off on staging and production -, whatever the pull request's setting or the task's working mode `auto_merge`
+(`task create --auto-merge`) say.
+A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
+`Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
+`src/agent_hub/features.json`; the hub checks the declaration itself (a test of the class `tests` and a change beside
+it for a bug fix; for a feature no value of `stg` or `prd` changes, the switch is off there and a changed code file
+reads it; no CI, deploy, dependency or migration file).
+The hub reads the class itself (ADR-1316 P5), and for a head in no class `pr show` prints
+`Auto-merge: waiting - not_eligible: <class_reason>` (`no_class`, `not_asked`, `unread`, or why the declared class
+does not hold: `class_declaration`, `class_paths`, `bugfix_without_test`, `switch_on`, `switch_unread`), a person
+merges such a pull request, and the session is not told of it.
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).

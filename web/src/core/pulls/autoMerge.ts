@@ -62,8 +62,20 @@ export const AUTO_MERGE_REASONS = [
   'outdated',
   'stopped',
 ] as const;
-/** `auto_merge_class_reason` (ADR-1276): why a head is in no class; every one has a text in de and en. */
-export const AUTO_MERGE_CLASS_REASONS = ['unread', 'no_class', 'not_asked'] as const;
+/**
+ * `auto_merge_class_reason` (ADR-1276 and its correction of 2026-12-16): why a head is in no class, also why the class
+ * its pull request declares does not hold; every one has a text in de and en.
+ */
+export const AUTO_MERGE_CLASS_REASONS = [
+  'unread',
+  'no_class',
+  'not_asked',
+  'class_declaration',
+  'class_paths',
+  'bugfix_without_test',
+  'switch_on',
+  'switch_unread',
+] as const;
 
 /**
  * The codes a detail names (`auto_merge_read_detail.code`): the hub's GitHub App client's (`hub.core_repo.read_failure`

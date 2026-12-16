@@ -291,15 +291,16 @@ def test_an_unknown_value_never_passes() -> None:
 
 def test_only_a_class_of_the_list_is_a_class() -> None:
     """ADR-1276 (rule of the owner of 2026-12-15, it replaces "a class decides nothing" of the decision of 2026-12-14):
-    `markdown` and `tests` are classes today; `none`, a class the device did not report and any other value - also the
-    words `feature_off` and `bugfix`, which the hub decides only once it reads the facts itself (ADR-1316, P5) - fail
-    closed. A class decides no other condition: every condition is still checked."""
-    assert CLASSES == ("markdown", "tests")
+    `markdown` and `tests` are classes, and since the owner's correction of 2026-12-16 `bugfix` and `feature_off`, which
+    the hub checks itself (`declared`); `none`, a class the facts do not carry and any other value fail closed. A class
+    decides no other condition: every condition is still checked."""
+    assert CLASSES == ("markdown", "tests", "bugfix", "feature_off")
     for change in CLASSES:
         assert classed(broken(change_class=change)) is True
         assert missing(broken(change_class=change)) is None
         assert missing(broken(change_class=change, guard="pending")) == "guard"
-    unknown: tuple[Any, ...] = (None, "none", "docs", "Markdown", "", 1, True, "feature_off", "bugfix")
+        assert missing(broken(change_class=change, protected=True)) == "protected_path"
+    unknown: tuple[Any, ...] = (None, "none", "docs", "Markdown", "", 1, True, "Bugfix", "feature_on")
     for change in unknown:
         assert classed(broken(change_class=change)) is False, change
         assert missing(broken(change_class=change)) == "not_eligible", change
@@ -309,13 +310,27 @@ def test_a_head_in_no_class_waits_first_and_says_why() -> None:
     """ADR-1276: `not_eligible` comes right after the reasons without facts, before every other condition, so a head
     that can never merge shows why at once: `unread` without a reported class, `no_class` for any other head in no
     class."""
-    assert CLASS_REASONS == ("unread", "no_class", "not_asked")
+    assert CLASS_REASONS == (
+        "unread",
+        "no_class",
+        "not_asked",
+        "class_declaration",
+        "class_paths",
+        "bugfix_without_test",
+        "switch_on",
+        "switch_unread",
+    )
     assert missing(broken(change_class="none", draft=True, guard="pending")) == "not_eligible"
     assert class_reason(broken(change_class=None)) == "unread"
     assert class_reason(broken(change_class=None), asked=False) == "not_asked"
     assert class_reason(broken(change_class="none"), asked=False) == "no_class"
-    for change in ("none", "feature_off", "", 1):
+    for change in ("none", "feature_on", "", 1):
         assert class_reason(broken(change_class=change)) == "no_class", change
+    # why a declared class does not hold (correction of 2026-12-16); a word outside the list is `no_class`
+    for check in CLASS_REASONS[3:]:
+        assert class_reason(broken(change_class="none", class_check=check)) == check
+    for other in ("unread", "no_class", "other", None):
+        assert class_reason(broken(change_class="none", class_check=other)) == "no_class"
 
 
 def test_a_head_in_no_class_is_neither_readied_nor_given_light_checks() -> None:

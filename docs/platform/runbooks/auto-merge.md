@@ -5,6 +5,7 @@ The platform merges a pull request with auto-merge into an allowed base once eve
 exactly its current head; the hub decides, the device that watches the pull request reads the facts and carries the
 merge out with the organization's separate merge account (§10, decision D4).
 Since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default") it is on by default: the hub merges every finished pull request into `develop` without a setting or a mode, since ADR-1276 only one whose head is in a class (section "Only changes that alter nothing in production").
+The classes are tests only, a bug fix, and a feature behind a switch that stays off on staging and production.
 Only the merge account (steps 1 to 3) is needed; until it is named, nothing merges and every pull request shows `no_merge_account`.
 Every step below fails closed: the pull request shows why it waits ("Auto-merge: waiting - <reason>").
 
@@ -102,14 +103,21 @@ The conditions of ADR-695 §3 stay the same.
 - The file is a protected path: a person merges every change of it.
   A key the file does not know makes the whole file no classes (fail closed).
 - The pull request's link on the task shows the first missing condition, in a class or not (in no class `not_eligible`, ADR-1276 below).
-  After the merge of a head in a class the merge account comments on the pull request with the class and the head, and the task's audit row `pr.auto_merge` (`merged`) carries `change_class`.
+  After the merge of a head in the class `markdown` or `tests` the merge account comments on the pull request with the class and the head, and the task's audit rows `pr.auto_merge` carry `change_class`.
+  A head in `bugfix` or `feature_off` gets no such comment (the device words only the two older classes, and a new word would need a new runner version); its class is in the audit rows.
 - A pull request set `off` is never merged.
 
 ## Only changes that alter nothing in production (ADR-1276)
 
-[ADR-1276](../adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (owner's rule of 2026-12-15): every automatic merge needs a head in a class of the trusted `.github/auto-merge.json` (`tests`, with the Markdown records of `markdown`), also for a pull request set `on` or a task with the mode.
+[ADR-1276](../adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (owner's rule of 2026-12-15, corrected by the owner on 2026-12-16): every automatic merge needs a head in a class, also for a pull request set `on` or a task with the mode.
+The classes are `tests` (with the Markdown records of `markdown`) of the trusted `.github/auto-merge.json`, which the paths decide, and `bugfix` and `feature_off`, which the pull request declares and the hub checks itself (`agent_hub.automerge.declared`).
 A head in no class waits `not_eligible`, and the pull request shows why ("Auto-merge: waiting - not_eligible: <reason>"); the task's session is not told of it.
-A bug fix and a feature behind a switch that is off for `prd` are in no class the hub decides today (ADR-1276 section 3): a person merges them.
+- The declaration stands in the pull request's text, best inside `<details>`: exactly one line `Auto-merge class: bugfix` or `Auto-merge class: feature_off`, and for `feature_off` one line `Feature flag: <name>` per switch of `src/agent_hub/features.json`.
+- Both declared classes change no CI, deploy, image, dependency or lock file and no migration; a bug fix also changes neither `src/agent_hub/features.json` nor a contract.
+- `bugfix`: at least one changed test of the class `tests` and one changed file beside the tests; that the test fails without the fix is the repository's rule, which Review 1 and Review 2 check.
+- `feature_off`: no value of `stg` or `prd` in `src/agent_hub/features.json` changes against the merge base, every named switch is off for `stg` and `prd` at the head, and the patch of a changed code file names it.
+- A pull request that switches a feature on (or off) for staging or production is in no class: a person merges it.
+- The hub builds the facts of every candidate again at least every 5 minutes, so a declaration added to the text of a waiting pull request is decided without a new push.
 - The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.
 - The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the person who merges it marks it ready and starts them, with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
@@ -178,8 +186,11 @@ every pull request a person set `off`.
   - Meaning: never automatic
   - Remedy: a person merges
 - Shown: `not_eligible: no_class`
-  - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only (also a bug fix or a feature behind a switch that is off, which the hub does not decide yet)
-  - Remedy: a person merges it
+  - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only, and its text declares no bug fix and no switched feature
+  - Remedy: a bug fix or a switched feature adds its declaration to the text (section ADR-1276 above); otherwise a person merges it
+- Shown: `not_eligible: class_declaration`, `class_paths`, `bugfix_without_test`, `switch_on`, `switch_unread`
+  - Meaning: the class the text declares does not hold: the declaration is out of form, a path the class may not change, a bug fix without a test or without a change beside tests, a switch value of staging or production changes or the switch is on there, or the switch file does not read or no changed code reads the switch
+  - Remedy: fix the declaration or the change; a change that really switches staging or production is merged by a person
 - Shown: `not_eligible: unread`
   - Meaning: the facts the hub kept for the head carry no class (facts kept before the hub built the class)
   - Remedy: wait for the hub's next build of the head's facts (it rebuilds kept facts older than 5 minutes); otherwise a person merges it
