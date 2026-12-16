@@ -44,7 +44,7 @@ def test_a_prompt_a_setting_and_a_withdrawal_made_around_the_join_reach_a_new_de
         request = await sc.start()
         await sc.rounds()
         assert request["initial_prompt"]["prompt_id"] == first  # fetched as exactly that event
-        assert await sc.pk.rows() == {first: "registered", withdrawn: "withdrawn"}
+        assert await sc.pk.rows() == {first: "typed", withdrawn: "withdrawn"}  # delivered, not yet accepted
         # written after the begin: the pull brings it
         later = sc.prompt(HISTORY + 4, "later")
         await sc.journal("prompt_accepted", prompt_id=first)

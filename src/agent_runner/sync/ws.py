@@ -432,12 +432,6 @@ class _NoRedirect(_ws_connect):
         return exc
 
 
-PING_INTERVAL_S = 20.0
-PING_TIMEOUT_S = 20.0
-"""The keepalive of the hub socket (the defaults of `websockets`): a ping every 20 s, the connection ends when its pong
-has not been read 20 s later. The pong is read only while the socket is read (`WsClient._receive`)."""
-
-
 def websocket_connect(url: str, headers: Mapping[str, str]) -> AbstractAsyncContextManager[Socket]:
     """Open the hub socket: no redirects, no proxy, no compression, frames of at most 64 KiB."""
     return _NoRedirect(
@@ -447,8 +441,6 @@ def websocket_connect(url: str, headers: Mapping[str, str]) -> AbstractAsyncCont
         max_size=MAX_FRAME_BYTES,
         compression=None,
         proxy=None,
-        ping_interval=PING_INTERVAL_S,
-        ping_timeout=PING_TIMEOUT_S,
     )
 
 
@@ -594,24 +586,37 @@ class WsClient:
         await self._hooks("pull")
 
     async def _receive(self, socket: Socket) -> None:
-        await self.on_connect()
+        """Read the socket from the start, also while the connect hooks run (`on_connect`): a pull of many minutes
+        never leaves the keepalive's pong unread (ADR-538 section 6a). The hints are dispatched in arrival order once
+        the hooks are done; a failure of the hooks or of the dispatch ends the connection as before."""
         pending: asyncio.Queue[str | bytes] = asyncio.Queue()
         worker = asyncio.ensure_future(self._dispatch_all(pending))
+        reader = asyncio.ensure_future(self._read(socket, pending))
         try:
-            async for message in socket:
-                # the socket is read on while a handler waits; what waits beyond `HINT_BUFFER` becomes one `reconcile`
-                if pending.qsize() >= HINT_BUFFER:
-                    while not pending.empty():
-                        pending.get_nowait()
-                    pending.put_nowait(OVERFLOW_HINT)
-                    self.line(f"hints_overflow buffer={HINT_BUFFER}")
-                pending.put_nowait(message)
+            done, _ = await asyncio.wait((worker, reader), return_when=asyncio.FIRST_COMPLETED)
         finally:
-            worker.cancel()
-            await asyncio.gather(worker, return_exceptions=True)
+            for task in (worker, reader):
+                task.cancel()
+            await asyncio.gather(worker, reader, return_exceptions=True)
+        for task in done:
+            task.result()
+
+    async def _read(self, socket: Socket, pending: asyncio.Queue[str | bytes]) -> None:
+        """The frames of the socket into `pending` until it ends (`_receive`)."""
+        async for message in socket:
+            # the socket is read on while a hook or a handler waits; what waits beyond `HINT_BUFFER` becomes one
+            # `reconcile`
+            if pending.qsize() >= HINT_BUFFER:
+                while not pending.empty():
+                    pending.get_nowait()
+                pending.put_nowait(OVERFLOW_HINT)
+                self.line(f"hints_overflow buffer={HINT_BUFFER}")
+            pending.put_nowait(message)
 
     async def _dispatch_all(self, pending: asyncio.Queue[str | bytes]) -> None:
-        """The hints of the socket one after the other, in arrival order (`_receive`)."""
+        """The connect hooks (`on_connect`), then the hints of the socket one after the other, in arrival order
+        (`_receive`)."""
+        await self.on_connect()
         while True:
             await dispatch(self.handlers, self.context, await pending.get(), self.log)
 

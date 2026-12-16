@@ -5,6 +5,7 @@ loopback WebSocket server."""
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -280,8 +281,10 @@ def test_the_socket_is_read_while_the_connect_hooks_run(
     50 s (20 s + 20 s + the close). The socket is read while the hooks run: the connection stays up over many keepalive
     periods, and the hints are dispatched in order once the hooks are done."""
     package = area_package({"probe/connect.py": SLOW_PULL, "probe/hints.py": PROBE_HINTS})
-    monkeypatch.setattr(ws_module, "PING_INTERVAL_S", 0.2)
-    monkeypatch.setattr(ws_module, "PING_TIMEOUT_S", 0.2)
+    # a keepalive of 0.2 s instead of the 20 s of `websockets`: ten periods pass while the hook runs
+    monkeypatch.setattr(
+        ws_module, "_NoRedirect", functools.partial(ws_module._NoRedirect, ping_interval=0.2, ping_timeout=0.2)
+    )
 
     async def body() -> None:
         async with harness.env(package=package) as env:

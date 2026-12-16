@@ -37,9 +37,10 @@ the whiteboards). They pass the checks above and reach their consumers exactly a
 them; then the cursor is set to the position and kept with it in `runner.inbox_start` (migration
 `20261216093000_inbox_start`), in one transaction. Every later event comes through the pull as before. A begin that
 fails (the hub, a check that waits for a key or a log, a consumer) moves nothing: the scope waits like a blocked one
-and the next pull begins it again, from the start of its `BEGIN_KINDS`. A hub that names no positions (an older hub,
-or `request_invalid` for `heads`) leaves the scope at cursor 0, the full pull of before. The org scope holds only
-state (profiles, the org whiteboard, the skill sources of every epoch) and is pulled from its start as before.
+and the next pull begins it again, from the start of its `BEGIN_KINDS`. The position is the hub's (rule E-76): an
+answer without it (an older hub, or `request_invalid` for `heads`) is such a failure, never a path of the device's
+own; a position 0 begins the scope at its start, without a `runner.inbox_start` row. The org scope holds only state
+(profiles, the org whiteboard, the skill sources of every epoch) and is pulled from its start as before.
 
 What lies below the position and is not of `BEGIN_KINDS` - a prompt, an operation's params or result, the chat of a
 task - is fetched only as something names it (`fetch`): the same checks, the same consumers, the cursor untouched; a
@@ -72,7 +73,6 @@ from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.reconcile import logs, wire, wraps
 from agent_runner.reconcile.engine import Run, describe
-from agent_runner.sync.http import HubRefusal
 from agent_runner.sync.runtime import runtime
 
 TARGET = "/v1/device/pull"
@@ -166,12 +166,10 @@ async def start_of(conn: AsyncConnection[Any], scope_id: str) -> int:
     return 0 if row is None else int(row[0])
 
 
-def parse_heads(answer: Mapping[str, Any], scope_id: str) -> int | None:
-    """The scope's present position of a pull answer with `heads=true`; None when the hub names no positions."""
-    heads = answer.get("heads")
-    if heads is None:
-        return None
-    found = wire.obj(heads, "heads").get(scope_id)
+def parse_heads(answer: Mapping[str, Any], scope_id: str) -> int:
+    """The scope's present position of a pull answer with `heads=true`; `wire.ResponseInvalid` when the hub names
+    none (module docstring: the begin fails visibly)."""
+    found = wire.obj(answer.get("heads"), "heads").get(scope_id)
     if found is None:
         raise wire.ResponseInvalid("heads")
     return wire.seq(found, "heads", 0)
@@ -321,19 +319,8 @@ class Inbox:
         position, head, handled = 0, None, 0
         for _ in range(MAX_ROUNDS):
             target = f"{TARGET}?cursor={scope_id}:{position}&kinds={kinds}&heads=true&limit={PAGE_LIMIT}"
-            try:
-                answer = await run.sync.client.request("GET", target)
-            except HubRefusal as refused:
-                if head is not None or refused.code != "request_invalid":
-                    raise
-                answer = {}  # a hub that knows no `heads`: as one that names no positions
-            found = parse_heads(answer, scope_id)
-            if found is None:
-                if head is not None:
-                    raise wire.ResponseInvalid("heads")
-                await save_cursor(conn, scope_id, 0)  # an older hub: the full pull of before
-                self.line(f"begin_from_start scope={scope_id}")
-                return 0
+            answer = await run.sync.client.request("GET", target)
+            found = parse_heads(answer, scope_id)  # the hub names the position, on every page
             head = found if head is None else head
             items, more = parse_page(answer)
             moved = False
@@ -345,16 +332,17 @@ class Inbox:
                     break
                 position, moved = item.scope_seq, True
                 handled += await self._take(run, conn, item, org=org, scope=WG, refreshed=refreshed)
-            if not more or not moved:
+            if not more or not moved or position >= head:  # reached the position: nothing more to ask
                 break
         assert head is not None
         async with conn.transaction():
             await save_cursor(conn, scope_id, head)
-            await conn.execute(
-                "INSERT INTO runner.inbox_start (scope_id, start_seq) VALUES (%s, %s)"
-                " ON CONFLICT (scope_id) DO NOTHING",
-                (scope_id, head),
-            )
+            if head > 0:  # at position 0 the scope is pulled from its start: nothing lies below it
+                await conn.execute(
+                    "INSERT INTO runner.inbox_start (scope_id, start_seq) VALUES (%s, %s)"
+                    " ON CONFLICT (scope_id) DO NOTHING",
+                    (scope_id, head),
+                )
         self.line(f"begun scope={scope_id} at={head} state_events={handled}")
         return handled
 
@@ -420,7 +408,7 @@ class Inbox:
                             break
                         position, moved = item.scope_seq, True
                         handled += await self._take(run, conn, item, org=org, scope=scope, refreshed=refreshed)
-                    if not more or not moved:
+                    if not more or not moved or position >= ceiling:  # reached the ceiling: nothing more to ask
                         break
             except (_Held, _Stopped) as waits:
                 raise FetchFailed("key_or_log_waiting" if isinstance(waits, _Held) else "org_stopped") from None

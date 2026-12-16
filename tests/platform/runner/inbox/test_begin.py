@@ -17,11 +17,11 @@ KINDS = frozenset({"prompt", "settings.workgroup", "task.meta"})
 SETTINGS = {"repositories": ["example-org/example-repo"], "protected_branches": [], "pr_draft_default": True}
 
 
-def history(length: int) -> tuple[World, OrgSpec, int]:
+def history(length: int, label: str = "a") -> tuple[World, OrgSpec, int]:
     """A workgroup scope with `length` prompts in the current epoch between a setting and a task title, a newer setting
     and a last prompt at the present position; the org scope with a profile. Returns the world, the org and the
-    scope's present position."""
-    world = standard_world("a")
+    scope's present position. `label` names the org: worlds of different labels share no scope in one store."""
+    world = standard_world(label)
     world.heads = True
     spec = next(iter(world.orgs.values()))
     wg = spec.default_wg
@@ -51,8 +51,8 @@ def test_a_new_device_begins_a_long_scope_at_its_present_position_without_its_hi
     latest state kinds up to the present position, sets its cursor there, and the number of events it pulls does not
     grow with the length of the history."""
 
-    async def pulled(length: int) -> int:
-        world, spec, head = history(length)
+    async def pulled(length: int, label: str) -> int:
+        world, spec, head = history(length, label)  # a world of its own: the store keeps the other's cursors
         wg = spec.default_wg
         async with rig.env(world) as env:
             inbox, recorder = await begun(env)
@@ -61,8 +61,10 @@ def test_a_new_device_begins_a_long_scope_at_its_present_position_without_its_hi
                 (2, "task.meta"),
                 (length + 3, "settings.workgroup"),
             ]  # no prompt of the history
-            assert await cursors(env) == {wg: head, spec.org: 1}
-            assert await start_rows(env) == {wg: head}  # the org scope is pulled from its start
+            own = (wg, spec.org)  # the store keeps the scopes of the other world
+            assert {s: q for s, q in (await cursors(env)).items() if s in own} == {wg: head, spec.org: 1}
+            # the org scope is pulled from its start
+            assert {s: q for s, q in (await start_rows(env)).items() if s in own} == {wg: head}
             assert wg in inbox.drained
             begin = [t for t in env.hub.targets("/v1/device/pull") if "heads=true" in t]
             assert begin == [
@@ -78,7 +80,7 @@ def test_a_new_device_begins_a_long_scope_at_its_present_position_without_its_hi
 
     async def body() -> None:
         # three state events, the org scope's profile and the new prompt - whatever the length of the history
-        assert await pulled(20) == await pulled(600) == 5
+        assert await pulled(20, "a") == await pulled(600, "b") == 5
 
     asyncio.run(body())
 
@@ -163,8 +165,8 @@ def test_a_begin_that_fails_moves_nothing_and_is_tried_again(rig: Rig) -> None:
     asyncio.run(body())
 
 
-def test_a_hub_that_names_no_positions_leaves_the_full_pull(rig: Rig) -> None:
-    """An older hub answers no `heads`: the scope is pulled from its start as before (nothing is lost)."""
+def test_a_hub_that_names_position_0_has_the_scope_pulled_from_its_start(rig: Rig) -> None:
+    """The position is the hub's: at 0 the scope is pulled from its start as before, with no start row."""
 
     async def body() -> None:
         world, spec, head = history(3)
@@ -173,7 +175,25 @@ def test_a_hub_that_names_no_positions_leaves_the_full_pull(rig: Rig) -> None:
             _inbox, recorder = await begun(env)
             assert len(recorder.seen) == head
             assert await start_rows(env) == {}
-            assert f"runner.inbox begin_from_start scope={spec.default_wg}" in env.log()
+            assert await cursors(env) == {spec.default_wg: head, spec.org: 1}
+            assert f"runner.inbox begun scope={spec.default_wg} at=0 state_events=0" in env.log()
+
+    asyncio.run(body())
+
+
+def test_a_hub_that_names_no_positions_fails_the_begin_visibly(rig: Rig) -> None:
+    """An answer without `heads` (an older hub) is no path of the device's own (rule E-76): the begin fails, said in
+    the log, the scope keeps no cursor and takes no event, and the other scopes are pulled."""
+
+    async def body() -> None:
+        world, spec, _head = history(3)
+        world.heads = None
+        async with rig.env(world) as env:
+            _inbox, recorder = await begun(env)
+            assert recorder.seen == []
+            assert await cursors(env) == {spec.org: 1}
+            assert await start_rows(env) == {}
+            assert f"runner.inbox begin_failed scope={spec.default_wg}" in env.log()
 
     asyncio.run(body())
 

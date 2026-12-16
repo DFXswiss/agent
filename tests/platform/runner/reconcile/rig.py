@@ -165,9 +165,10 @@ class World:
     served_platform: list[Json] | None = None
     page_size: int = 1000
     pull_page: int = 1000
-    heads: bool = False
-    """The pull answers `heads` (ADR-538 section 6a: a new device begins a workgroup scope at its present position);
-    off: a hub that names no positions, and the device pulls every scope from its start."""
+    heads: bool | None = False
+    """What the pull answers in `heads` (ADR-538 section 6a: a new device begins a workgroup scope at the position the
+    hub names): True the present position; False position 0, so the device pulls every scope from its start as before;
+    None no `heads` at all (an older hub: the begin fails visibly)."""
     listed: list[str] | None = None
     """org IDs listed in the state (default: every org)."""
     received: dict[tuple[str, int], str] = field(default_factory=dict)
@@ -303,8 +304,11 @@ class PlatformHub(FakeHub):
             ],
             "more": len(found) > limit,
         }
-        if "heads" in query and self.world.heads:
-            answer["heads"] = {s: max((q for q, _e in self.world.events.get(s, [])), default=0) for s in cursors}
+        if "heads" in query and self.world.heads is not None:
+            answer["heads"] = {
+                s: max((q for q, _e in self.world.events.get(s, [])), default=0) if self.world.heads else 0
+                for s in cursors
+            }
         self.check("api/device-pull.response.json", answer)
         return 200, answer
 

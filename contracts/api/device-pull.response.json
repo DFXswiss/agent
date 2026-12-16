@@ -41,13 +41,13 @@
     "heads": {
       "type": "object",
       "description": "only with the request's heads=true: the present scope_seq of every requested scope (0 without events), read with the page (ADR-538 section 6a)",
-      "patternProperties": {
-        "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$": {
-          "type": "integer",
-          "minimum": 0
-        }
+      "propertyNames": {
+        "$ref": "../common.json#/$defs/uuid"
       },
-      "additionalProperties": false
+      "additionalProperties": {
+        "$ref": "../common.json#/$defs/seq"
+      },
+      "maxProperties": 10000
     }
   },
   "required": [
