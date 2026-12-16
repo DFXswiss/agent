@@ -37,6 +37,10 @@ RUNNER_ONLY = {
     # ADR-538 section 3a: the runner seals the session grant; its vector section has no hub reference
     "src/agent_runner/crypto/relaygrant/__init__.py",
     "src/agent_runner/crypto/relaygrant/vectors.py",
+    # ADR-538 section 4b: the central executor and the session's runner seal and sign the handed-over operation's
+    # values; their vector sections have no hub reference
+    "src/agent_runner/crypto/handover/__init__.py",
+    "src/agent_runner/crypto/handover/vectors.py",
     "src/agent_runner/crypto/directmessages/__init__.py",
 }
 RUNNER_ONLY_TESTS = {

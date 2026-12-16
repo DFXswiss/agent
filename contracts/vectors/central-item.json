@@ -1,0 +1,226 @@
+{
+  "description": "04-crypto.md section 4.15g: items the guest (params) and the session's runner (gitstate) seal to the central executor the hub named for an operation",
+  "executors": [
+    {
+      "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+      "kem": "3U-e_CPjzkJXyWMNc_RYPpkVxeqvd-hcTbJp2VY2QXQ",
+      "kem_private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+      "seq": 7,
+      "sig": "-vtex1lpqTF1VaSPpe5Pj9jFtA6XBmHW-hjBrh-j0wY",
+      "sig_private": "HXbvqcsxQSSL9qIekxMtGP6tAQZw0wGgXYXvelOK9SI"
+    },
+    {
+      "device": "01a1ee56-5e00-7b3b-85a4-f06ccd2fb24c",
+      "kem": "W7CJLstCgukSTHvva_FM05vhxDZPLYrGZY2RzNE0LHo",
+      "kem_private": "I1si52i1f_1g6VMN2EPeRwyXbZ5g5hR4aEPIHSie5gI",
+      "seq": 9,
+      "sig": "IO3K4Tqk0_iYIEkCy8OWKxkpBWYwn8F2LUTyuSnOuOI",
+      "sig_private": "bVVYpZfhj8P6JnVwaVplaGc4Ztf7j0KnRByMsSP7xBc"
+    }
+  ],
+  "ids": {
+    "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+    "other_operation_id": "01a1ee56-5e00-7a61-8430-3839c1bd1df3",
+    "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+  },
+  "items": {
+    "gitstate": {
+      "body": {
+        "base_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "merge_prep": null,
+        "modes_kept": true,
+        "workspace_digest": "UCEWrii17y7hkP4KFllqZVEDGW2TESvjCjJqZcce234"
+      },
+      "item": {
+        "content": "7z8i39LHbPBsKLztZCAEV5zBv9BylrkKqiP5uwTIv6_zyeACvrjHVBvFQtsC0dKh-QGGcTdPxPtgZHODnHEFitggMt0ztNwT2cqXrxDtLoZpeNwXU7PN6pAdFZqAGRUjF6X4I_M_32lO8BstINSSZnFqyFHGiIZ9ODfcii48f-mUcyNBCD_6pvj6aqD1flWNbEu_Axbj1AT1s8nX6ZVgFOXvaHZ9G5mp47zG2GvhZcbA1-EFrreAaQ",
+        "fields": {
+          "kind": "gitstate",
+          "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+          "sender": "runner",
+          "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+          "v": 1
+        },
+        "keys": [
+          {
+            "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+            "sealed": "jPMf2HagEY19Rh_bP8_LQat5QemSo56QxorZsatJQSZxDD83_Ogdg4JaFagYMrK_grbgSS69UdJUQ99XPRzOQK463mKfjXbAwzF24-HMPaA",
+            "seq": 7
+          }
+        ]
+      }
+    },
+    "params": {
+      "body": {
+        "params": {
+          "body": "{\"name\":\"Zürich\"}",
+          "method": "POST",
+          "url": "https://api.example.com/v1/items"
+        }
+      },
+      "item": {
+        "content": "AS-guAxrNIKATCccpC3cc41laSE02pXvV2etyvOjgdgqzFhReevv-RPm8yN6AqFojy1CleoGvWZgEZRUqizJ94-Uq5Mexu8njr_pgaI9xfksm7rITpfydyZXN7idmPlivAE9bnieMVFLRqYX2GnJacZ9tKp5f_PTMu-coee8IqwZ",
+        "fields": {
+          "kind": "params",
+          "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+          "sender": "guest",
+          "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+          "v": 1
+        },
+        "keys": [
+          {
+            "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+            "sealed": "aQutiAlZoWf2AqAGFzZG-UNoLUoAyGI2T_ihBlMt7Wgp6Zi4ANsrr29he6ILU8Kf3KYqPIJ5p8J0wZ_SIbS2z_STlEg7Z1QFYYxJk1ygqks",
+            "seq": 7
+          }
+        ]
+      }
+    }
+  },
+  "refused": [
+    {
+      "args": {
+        "executor": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+        "item": {
+          "content": "Gdvzt-5lBAjVbASDZel9XzUlHbLHefx3yMNu2QGfDFxd_mqkFdESc0gBPpxbAJ_B08KPSrovHaUxSthjzirkCUFXIFa9h6DcgBx7qIcOp88pzGzGqv2RhweI5ZQjni9cKw_W1z-4cKbemLXJ8RY8172t044eIZdOrCRPcUW2K7B4",
+          "fields": {
+            "kind": "params",
+            "operation_id": "01a1ee56-5e00-7a61-8430-3839c1bd1df3",
+            "sender": "guest",
+            "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+            "v": 1
+          },
+          "keys": [
+            {
+              "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+              "sealed": "3a47DN0kHd7gYIMyZgb5soCdHlw-0pg12ayy8xGYKyi1C_3xEpSb0BA73tB8Z3y7LfjqQMURbreqH2aiAaQRuHy0guuyHmntLsAYCiD1Ulo",
+              "seq": 7
+            }
+          ]
+        },
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+        "seq": 7,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "item_of_another_operation",
+      "error": "params_invalid",
+      "op": "open_item"
+    },
+    {
+      "args": {
+        "executor": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+        "item": {
+          "content": "kfYG2A2qQ7NGfRYnrCLaw5QR0d1saAflHv_PjAws3avOcupRP6tKGcqMMeX9428VRbvH5X5xWCOJ2-0XtNUxo3l8hzdEdwSAvS8ocncxQDUxa7Ah6771HzPjSfHqSpOeXYxlZ44e_wfpGVtJ2KkPNGzV2wMek2vXXWVH3qjw7Si6",
+          "fields": {
+            "kind": "params",
+            "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+            "sender": "guest",
+            "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+            "v": 1
+          },
+          "keys": [
+            {
+              "device": "01a1ee56-5e00-7b3b-85a4-f06ccd2fb24c",
+              "sealed": "mG7R1ZpvisPm8gpqhAi9_3hn8J6lJtdKS3pi11V-vjerMQqU3-YgjKmUs-hKPmpKmqjowV1NkQb1oX6dYsmRBwGe5cyEfEhP1mVAf3_iXVw",
+              "seq": 9
+            }
+          ]
+        },
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+        "seq": 7,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "item_for_another_executor",
+      "error": "params_invalid",
+      "op": "open_item"
+    },
+    {
+      "args": {
+        "executor": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+        "item": {
+          "content": "BW07PWvbz31rR-AAQu2aOL96Gxrg6AihYncAcX1C7G2mwrf-2Q__LZj4odqZkVUOSAmwcS6833xIdDADj3fHsi_C1SXKN6Yh0Xzlr-9P4l5_NVXqNSSCfamCHUt0URlq4dLLbvks4kytCwILe3Kspyj4Zgnh7RXA1m812ZlP4wBz",
+          "fields": {
+            "kind": "params",
+            "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+            "sender": "guest",
+            "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+            "v": 1
+          },
+          "keys": [
+            {
+              "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+              "sealed": "yUSeugzWuP8GMkbKySSKAmMGa0nGT2aj8_PTOHRZrgd8Lq1SHlMsKIRP5a1rFAAUDviCccUd8WW25xPQ2lN3_91-OcxR0TTWdOzSFM6ivqM",
+              "seq": 7
+            }
+          ]
+        },
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+        "seq": 7,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "key_entry_under_the_second_executors_info",
+      "error": "decrypt_failed",
+      "op": "open_item"
+    },
+    {
+      "args": {
+        "executor": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+        "item": {
+          "content": "AS-guAxrNIKATCccpC3cc41laSE12pXvV2etyvOjgdgqzFhReevv-RPm8yN6AqFojy1CleoGvWZgEZRUqizJ94-Uq5Mexu8njr_pgaI9xfksm7rITpfydyZXN7idmPlivAE9bnieMVFLRqYX2GnJacZ9tKp5f_PTMu-coee8IqwZ",
+          "fields": {
+            "kind": "params",
+            "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+            "sender": "guest",
+            "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+            "v": 1
+          },
+          "keys": [
+            {
+              "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+              "sealed": "aQutiAlZoWf2AqAGFzZG-UNoLUoAyGI2T_ihBlMt7Wgp6Zi4ANsrr29he6ILU8Kf3KYqPIJ5p8J0wZ_SIbS2z_STlEg7Z1QFYYxJk1ygqks",
+              "seq": 7
+            }
+          ]
+        },
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+        "seq": 7,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "content_changed_byte",
+      "error": "decrypt_failed",
+      "op": "open_item"
+    },
+    {
+      "args": {
+        "executor": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+        "item": {
+          "content": "AS-guAxrNIKATCccpC3cc41laSE02pXvV2etyvOjgdgqzFhReevv-RPm8yN6AqFojy1CleoGvWZgEZRUqizJ94-Uq5Mexu8njr_pgaI9xfksm7rITpfydyZXN7idmPlivAE9bnieMVFLRqYX2GnJacZ9tKp5f_PTMu-coee8IqwZ",
+          "fields": {
+            "kind": "params",
+            "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+            "sender": "guest",
+            "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+            "v": 1
+          },
+          "keys": [
+            {
+              "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+              "sealed": "aQutiAlZoWf2AqAGFzZG-UNoLUoAyGI2T_ihBlMt7Wgp6Zi4ANsrr25he6ILU8Kf3KYqPIJ5p8J0wZ_SIbS2z_STlEg7Z1QFYYxJk1ygqks",
+              "seq": 7
+            }
+          ]
+        },
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+        "seq": 7,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "key_changed_byte",
+      "error": "decrypt_failed",
+      "op": "open_item"
+    }
+  ]
+}
