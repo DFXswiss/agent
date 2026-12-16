@@ -487,6 +487,14 @@ A task is created even
 when the workgroup has no execution device yet: it waits with `no_device` until one is assigned (`device assign --wg
 <wg_id>`).
 
+Where the hub's cleanup removed an event of before 2026-12-14 (the owner's decision of 2026-12-15), `task show` and `task follow` print a placeholder in `events` in its place: `kind` `event.removed`, `line` "Entry removed (cleanup 2026-12)", the removed event's `removed_kind`, `ts` and `session`, and no content.
+Report it as a removed entry, never as an empty or a lost answer:
+
+```sh
+agent-platform task show --task <task_id>    # an event.removed item with its line stands where the removed event stood
+agent-platform task follow --task <task_id> --after 0 --wait 0   # the placeholders after the position; next_after passes them
+```
+
 **The task's model** (ADR-641): a task runs on the model chosen for it (by your user, or the model its workgroup's
 default agent combination names); without one, while task handling is on, it
 prefers the organization's role model of its handling (a preference, see "How a task is handled") where the task's
