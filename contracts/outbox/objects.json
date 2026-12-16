@@ -5055,6 +5055,27 @@
             "body"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "central_channel"
+            },
+            "body": {
+              "$ref": "#/$defs/body_central_channel"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -5664,6 +5685,25 @@
       "required": [
         "session_id",
         "boot_key",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "body_central_channel": {
+      "description": "ADR-538 section 4b point 3 (contracts/changes/ADR-538.md, step P4 part 2b): the URL of a central executor's archive channel, its setting ARCHIVE_URL; sent only by a central executor to a hub whose central.api is 3 or more; the hub takes it only from a valid central executor, keeps every report as routing metadata and names the newest as channel in the route answer and in central.transfers",
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "pattern": "^https://[!-~]+$",
+          "maxLength": 2048
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "url",
         "at"
       ],
       "additionalProperties": false

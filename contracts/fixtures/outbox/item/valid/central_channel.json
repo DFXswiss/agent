@@ -1,0 +1,8 @@
+{
+  "origin_seq": 23,
+  "item_kind": "central_channel",
+  "body": {
+    "url": "https://archive-1.example/archive/v1",
+    "at": "2026-12-12T12:00:00.000Z"
+  }
+}

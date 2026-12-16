@@ -561,6 +561,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per value that came into the transfer relay, value taken and re-delivery asked of a handed-over"
             " operation, metadata only, never deleted (ADR-538 section 4b)",
         ),
+        "central_channel": (
+            "record",
+            "one per archive channel address a central executor reported (once per change of its setting and daemon"
+            " start), never deleted (ADR-538 section 4b)",
+        ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---
