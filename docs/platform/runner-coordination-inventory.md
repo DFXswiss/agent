@@ -73,7 +73,6 @@ The kinds of the runner's registry (`<area>/requests.py:HANDLERS`).
 
 | Kind | Module | Class |
 |---|---|---|
-| `github.pull_status` | `github/requests.py` | P2 |
 | `telegram.link` | `telegram/requests.py` | P12 |
 | `github.connect` | `github/requests.py` | credential |
 | `claude.login` | `login/requests.py` | credential |
@@ -166,9 +165,9 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - Moves to: the hub, which only detects and instructs while the session makes every commit itself (decision D-4), with the moved-target text rule applied by the guest from a rule the hub sends (decision D-5); the hub's notices (P4).
 - **Repository overview** (P1, done): `github/overview.py`, `GET`/`POST /v1/device/repo-overview` and the hint `repo_overview`, retired by ADR-1137 section 9.
   - Moves to: nothing; deleted by pull request #1317, together with `runner_coordination/P1.json`.
-- **Pull request state through a device** (P2): the device request `github.pull_status` (`github/requests.py`, `github/pull_status.py`), asked through `GET /v1/me/devices?purpose=pull_status` by `src/agent_platform/pulls.py`.
-  - Its callers: `pr show` whenever the kept state is missing or not current (lines 43 and 44; `_with_states` reads stale states by default, `read_stale=True`, lines 613 and 631), with `--fresh` and for every kept conflict (lines 47 and 48, 780 to 782), `pr list --fresh` (lines 44 and 45) and `pr fix-conflicts`.
-  - Moves to: answers from the hub's state.
+- **Pull request state through a device** (P2, moved): the device request `github.pull_status` (`github/requests.py`, `github/pull_status.py`), asked through `GET /v1/me/devices?purpose=pull_status` by `src/agent_platform/pulls.py` and the web client.
+  - Moved to: the hub's state (ADR-1137); `pr show`, `pr list` (also `--fresh`) and `pr fix-conflicts` read `GET /v1/orgs/{org}/pulls/summary`, `/pulls` and `/pulls/{owner}/{name}/{number}` (`src/agent_platform/pullstate.py`), the web client `web/src/core/pulls/hubState.ts`.
+  - The request kind, its handler `github/pull_status.py`, the purpose `pull_status` and `P2.json` are gone; rows stored before stay readable (`stored_request_kind`, contracts/changes/ADR-1316-P2.md).
 - **Outcomes and obligations** (P8): `contexts/outcomes.py`, `contexts/obligations.py`, `POST /v1/device/pr-outcomes`, in the task `contexts`.
   - Moves to: the hub's state of merged pull requests.
 - **Notices to sessions** (P4): the hub's route for its notices is built (`GET /v1/device/notices`, `POST /v1/device/notices/{id}`, hint `notice_now`; pull request #1333).
@@ -206,7 +205,6 @@ The routes in the form the guard scans them (every field `{}`), except where a m
 | `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` (the CI controller's lookup) | P11a |
 | `PUT /v1/device/tasks/{}/modes/{}/driver` | P12 |
 | `PUT /v1/device/telegram/{}` | P12 |
-| request kind `github.pull_status`, `GET /v1/me/devices?purpose=pull_status` | P2 |
 
 ## Modules that call GitHub
 
@@ -218,7 +216,6 @@ Every module the guard finds (a GitHub API path, a GraphQL call or an identity c
 | `github/automerge.py` | P5 |
 | `github/pull_text.py` | P7 |
 | `github/keeper.py`, `github/keeper_migrations.py`, `github/moved_target.py`, `github/pullbatch.py` | P9 |
-| `github/pull_status.py` | P2 |
 | `contexts/outcomes.py`, `contexts/obligations.py` | P8 |
 | `github/approval_gate.py`, `agent_cli.a38_guard` | P10 |
 | `ci/github.py`, `ci/setup.py` | P11a |
@@ -234,7 +231,7 @@ Every module the guard finds (a GitHub API path, a GraphQL call or an identity c
 Each package is its own pull request: it moves its items to the hub, removes their entries from its own file `runner_coordination/<package>.json` and lowers that file's `ceiling`.
 
 - **P1** (done, pull request #1317) Delete the device reader of ADR-1035: `github/overview.py`, the task `github_repo_overview`, the hint `repo_overview` and `/v1/device/repo-overview`; its file `P1.json` is gone with its last entry.
-- **P2** `pr show`, `pr list --fresh` and `pr fix-conflicts` answer from the hub's state, also for a kept conflict; the request kind `github.pull_status` goes.
+- **P2** (done, pull request #1318) `pr show`, `pr list --fresh` and `pr fix-conflicts` answer from the hub's state, also for a kept conflict; the request kind `github.pull_status` is gone, and with its last entries the file `P2.json`.
 - **P3** The watch's state comes from the hub's reader of ADR-1137: `github/watch.py`, `/v1/device/pr-watch`.
 - **P4** One route for orders from the hub to a session; the hub writes every notice: the route and the notices of monitors are done (#1333); left are the wake prompt of the step `monitor`, the watch's `_told` with `automerge.tell_text` and its `NO_WORKFLOW`, `NOT_DISPATCHED` and `NOT_READY` (after #1325), and the keeper's `notice_of` (with P9).
 - **P5** The auto-merge facts are read on the hub, with every read error shown with GitHub's error and the quota (`github/automerge.py`).

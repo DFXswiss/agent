@@ -9,9 +9,11 @@ several exports are restored together, `agent_hub.backup.restore`).
 The org's own rows are those of the org, its workgroups, tasks, sessions and operations. Rows of principals (users,
 devices) belong to every org the principal is a member of, so they appear in each of its exports. The platform log,
 the platform roles and invitations, the platform devices, the audit chain and its checkpoints are hub-wide: they are
-single hash chains (or derived from one) that can only be verified and continued as a whole, so every export carries
-them completely (decision DR-01 1). The community (ADR-069) belongs to all users of the hub and is carried completely
-by every export as well.
+single hash chains (or derived from one) that can only be verified and continued as a whole, so every self-contained
+export carries them completely (decision DR-01 1). The community (ADR-069) belongs to all users of the hub and is
+carried completely by every self-contained export as well. In the split form of a backup the hub-wide file carries the
+tables of `HUB_WIDE` once and its org files leave them out; the rules that select by a platform scope or kind (the
+platform invitations, the platform devices, the hub's nonces, `row_history` of kind `hub`) stay in every org file.
 
 Values are written by their column type (`encode`/`decode`): `uuid` and text as JSON strings, integers and booleans as
 JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the stored precision), `date` as
@@ -101,7 +103,8 @@ HISTORY_ROWS = (
 )
 """The kept rows of the org (rule E-66, `agent_hub.storage.history`): selected like the live rows they were - by the
 org, its workgroups, users, devices, tasks and sessions. `hub` rows belong to the hub-wide tables (the community, the
-platform's invitations), which every export carries completely, so every export carries their history as well. The
+platform's invitations), which every self-contained export carries completely, so every export carries their history
+as well - every org file of the split form too, since `row_history` is no table of `HUB_WIDE`. The
 history of a VM start queue follows its live rule (`OWNED_DEVICE_ROWS`, `QUEUE_ENTRIES`)."""
 
 
@@ -193,6 +196,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("user_settings", USER_ROWS),
     TableRule("identity_bundle", USER_ROWS),
     TableRule("passkey", USER_ROWS),
+    TableRule("approval_passkey", USER_ROWS),
     TableRule("browser_session", USER_ROWS),
     # agents of the org's users (ADR-056); open pairings (no user yet) live ten minutes and are not exported. An agent
     # is exported revoked and without its sealed identity (review L3, decisions KOR-24): an export file never opens an
@@ -352,6 +356,10 @@ RULES: tuple[TableRule, ...] = (
     # 3a): appended, never changed (E-66)
     TableRule("relay_key", SESSION_ROWS, append_only=True),
     TableRule("relay_grant", SESSION_ROWS, append_only=True),
+    # the routes and the record of the transfer relay of the org's handed-over operations, metadata only (ADR-538
+    # section 4b): appended, never changed (E-66)
+    TableRule("central_route", SESSION_ROWS, append_only=True),
+    TableRule("central_transfer", SESSION_ROWS, append_only=True),
     TableRule("access_decision", ORG_ROWS, append_only=True),
     # what the org's sessions observed of their model accesses and the limits the hub keeps from it (ADR-818 section
     # 6): the append-only record of the observations, and the limits with their ends
@@ -485,8 +493,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("dfx_key_cost", ORG_ROWS),
     TableRule("usage_daily", ORG_ROWS),
     TableRule("price_list", ALL_ROWS, append_only=True),
-    # the market prices of the USD equivalent (ADR-477 section 7): the platform's list, in every export like the price
-    # list; the migration seeds the first entries, which the exported ones replace
+    # the market prices of the USD equivalent (ADR-477 section 7): the platform's list, in every self-contained export
+    # like the price list (in the split form, the hub-wide file); the migration seeds the first entries, which the
+    # exported ones replace
     TableRule("market_price", ALL_ROWS, append_only=True, seeded=True),
     TableRule("fx_rate", ALL_ROWS, append_only=True),
     TableRule("credit_account", ORG_ROWS),
@@ -507,7 +516,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_tier_assignment", ORG_ROWS, append_only=True),
     # the consumption per person (KOR-46; the nil UUID is the unattributed consumption)
     TableRule("charge_person_daily", ORG_ROWS),
-    # The community is hub-wide (ADR-069): every export carries it completely; its user columns have no foreign key.
+    # The community is hub-wide (ADR-069): every self-contained export carries it completely (in the split form, the
+    # hub-wide file); its user columns have no foreign key.
     TableRule("community_epoch", ALL_ROWS),
     TableRule("community_wrap", ALL_ROWS),
     TableRule("community_request", ALL_ROWS),
@@ -617,18 +627,31 @@ EXCLUDED: Mapping[str, str] = {
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
     ),
+    "prompt_route_start": (
+        "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
+        " transitions, audit rows and prompt events of the restored tasks: a restored hub stores them again (the job"
+        " prompts.route_starts for the tasks with a live main session, the next main session of every other task), and"
+        " until then the routing only reads more"
+    ),
 }
 
-EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "prompt_route_start"})
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 
+HUB_WIDE: frozenset[str] = frozenset(rule.table for rule in RULES if rule.where == ALL_ROWS)
+"""The tables every export selects completely (`ALL_ROWS`: the audit chain with its checkpoints, the platform log, the
+platform roles, keys and certificates, the community, the price lists, ...). A split backup writes them once into the
+hub-wide file (`agent_hub.backup.export.write_split`) and leaves them out of its org files."""
+
 _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z")
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _CLOCK_RE = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+UUID_TEXT = _UUID_RE
+"""The form of a UUID in an export file (lower-case, with dashes); also the org IDs of a hub-wide file's header."""
 _DECIMAL_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 MAX_BIGINT = 2**63 - 1
 

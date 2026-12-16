@@ -185,6 +185,7 @@ offers only enabled accounts.
 The composer and the task show which account acts ("Automatic" names the account that
 applies) and, for a company account, that it commits, signs and opens pull requests with the person as co-author.
 The pull-request list shows which GitHub account opened each pull request (`opened_by` of `github.pull_status`).
+Superseded in part by ADR-1316 (2026-12-15, work package P2): the device request `github.pull_status` is removed; `opened_by` is the `author` of the hub's row of the pull request ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 German and English.
 
 ## Consequences

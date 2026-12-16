@@ -77,6 +77,10 @@ export const TITLE_CASES: Any = parseJson(
  * `tests/platform/runner/relay`). Each names who seals and who opens.
  */
 export const NOT_BROWSER: Readonly<Record<string, string>> = {
+  'central-item':
+    'sealed by the guest or the session runner to the central executor the hub named, opened by that executor (04-crypto.md section 4.15g)',
+  'central-result':
+    "sealed by a central executor to the guest's boot key or the session runner's device key and signed by it, opened by the guest or that runner (04-crypto.md section 4.15f)",
   'central-secret':
     "sealed to a central executor and signed by the platform root's tool, opened by that executor (04-crypto.md section 4.15e)",
   'relay-grant':

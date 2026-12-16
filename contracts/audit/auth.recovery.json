@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/auth.recovery.json",
   "title": "audit detail auth.recovery",
-  "description": "detail of audit rows with action auth.recovery: recovery ceremony step (rotate: the recovery code was replaced, KOR-01; rotate_begin: the user asked for the challenge of a fresh passkey proof, which authorises one replacement of the recovery code or one further passkey, KOR-40; passkey_add: that proof opened the addition of a further passkey, the target is the confirming passkey, 04-crypto.md section 5.6). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action auth.recovery: recovery ceremony step (rotate: the recovery code was replaced, KOR-01; rotate_begin: the user asked for the challenge of a fresh passkey proof, which authorises one replacement of the recovery code, one further sign-in passkey or one approval passkey, KOR-40; passkey_add: that proof opened the addition of a further sign-in passkey (04-crypto.md section 5.6) or of an approval passkey (03-api.md section 4.1b, ADR-849 section 5), the target is the confirming passkey). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "step": {

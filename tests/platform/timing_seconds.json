@@ -1,0 +1,33 @@
+{
+ "files": {
+  "guest/test_transcribe.py": 11.4,
+  "hub/attention/test_volume.py": 54.4,
+  "hub/audit_api/test_verify_timing.py": 46.8,
+  "hub/autofix/test_autofix_timing.py": 102.9,
+  "hub/contexts/test_merge_obligations_timing.py": 130.9,
+  "hub/contexts/test_pr_links_timing.py": 15.9,
+  "hub/contexts/test_pr_stale_people_timing.py": 25.6,
+  "hub/contexts/test_pr_who.py": 5.5,
+  "hub/contexts/test_pr_who_timing.py": 8.5,
+  "hub/glance/test_glance_timing.py": 11.8,
+  "hub/mainagents/test_volume.py": 7.4,
+  "hub/models/test_access_none_timing.py": 36.8,
+  "hub/models/test_subscription_summary_rules.py": 4.9,
+  "hub/operations/test_dispatch_volume.py": 75.8,
+  "hub/pulls/routes/test_pulls_read_timing.py": 83.3,
+  "hub/pulls/test_a38_review_timing.py": 6.2,
+  "hub/pulls/test_pull_reader.py": 1.7,
+  "hub/pulls/test_pulls_read_timing.py": 50.9,
+  "hub/starts/test_volume.py": 2.7,
+  "hub/tasks/test_query_cost.py": 176.3,
+  "runner/github/test_text_rules_linear.py": 31.1,
+  "runner/login/test_sandbox_units.py": 1.4,
+  "runner/storepool/test_load.py": 14.9,
+  "runner/telegram/test_client_files.py": 1.0,
+  "runner/test_logstamp.py": 0.8,
+  "runner/workvm/test_loop_responsive.py": 8.7,
+  "test_install_block.py": 6.9,
+  "tool/hostchrome/test_hostchrome_actions.py": 66.2,
+  "tool/test_vnc.py": 1.9
+ }
+}

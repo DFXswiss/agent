@@ -12,7 +12,7 @@ the workgroup, since the platform's next attempt (`agent_hub.sessions.recovery`)
 from it failed `FAILURES_MAX` times (never again), or when the task's previous start - the newest main session created
 before `session`, without one that ended before it ever worked with a reason meaning no agent ran - refused for lack
 of capacity, ended for the task's model (`model_outdated`) or moved off a failed device while it still started; it
-never got to its restore (`agent_hub.sessions.derive.ran_no_agent_sql`, as `device_state._resume_from`) -
+never got to its restore (`agent_hub.sessions.derive.ran_no_agent_sql`, as `device_state.RESUME_FROM_SQL`) -
 failed from it (the next start goes without it; when that one fails as well, the checkpoint was not the cause, and the
 start after it may try it once more). Instead of `context` the session's entry then names `context_refused
 {object_id}`: the runner takes the reported emergency path `restore_failed` at once (workspace from the task's branch,
@@ -42,6 +42,7 @@ newer and offered as usual - also to the platform's attempt that pinned the over
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -132,6 +133,20 @@ def overflowed_sessions(connection: Connection, task_id: str) -> list[str]:
         (task_id, CONTEXT_OVERFLOW, MAX_REFUSED_SESSIONS),
     ).fetchall()
     return [str(row[0]) for row in rows]
+
+
+def overflowed_sessions_of(connection: Connection, task_ids: Sequence[str]) -> dict[str, list[str]]:
+    """`overflowed_sessions` of several tasks in one read, by task ID as text (`GET /v1/device/state`, ADR-1191)."""
+    rows = connection.execute(
+        "SELECT task_id::text, id::text FROM (SELECT task_id, id, created_at, row_number() OVER (PARTITION BY task_id"
+        " ORDER BY created_at DESC, id DESC) AS n FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state = 'failed'"
+        " AND state_reason = %s) newest WHERE n <= %s ORDER BY task_id, created_at, id",
+        (list(task_ids), CONTEXT_OVERFLOW, MAX_REFUSED_SESSIONS),
+    ).fetchall()
+    found: dict[str, list[str]] = {task: [] for task in task_ids}
+    for task, session in rows:
+        found.setdefault(task, []).append(session)
+    return found
 
 
 def offered(

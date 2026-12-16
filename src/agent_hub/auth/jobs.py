@@ -34,6 +34,7 @@ USER_ROWS = (
     "DELETE FROM hub.browser_session WHERE user_id = %(user)s",
     "DELETE FROM hub.identity_bundle WHERE user_id = %(user)s",
     "DELETE FROM hub.passkey WHERE user_id = %(user)s",
+    "DELETE FROM hub.approval_passkey WHERE user_id = %(user)s",
     "DELETE FROM hub.ceremony WHERE user_id = %(user)s",
     "DELETE FROM hub.key_wrap WHERE recipient_id = %(user)s OR (scope = 'cred' AND scope_id = %(user)s)",
     "DELETE FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %(user)s",

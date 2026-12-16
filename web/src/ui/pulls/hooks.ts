@@ -1,5 +1,6 @@
-// Hooks of the pull-request rows (KOR-48): the status of a linked pull request – read lazily by the device request
-// once a row is shown (`core/pulls/status.ts` batches the rows of a view into one request), never for a link the hub
+// Hooks of the pull-request rows (KOR-48): the status of a linked pull request – the hub's row, read lazily
+// (`core/pulls/hubState.readStatuses`) once a row is shown (`core/pulls/status.ts` batches the rows of a view into one
+// read; ADR-1316 P2), never for a link the hub
 // knows as merged or closed (its outcome, contracts/changes/PR-LINKS.md) nor for one whose kept state the hub calls
 // current other than a conflict (`readsByItself`, PR-LIST-OPEN); the kept state shows while a read runs – the fix
 // feedback and the

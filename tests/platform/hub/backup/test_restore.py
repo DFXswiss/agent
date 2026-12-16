@@ -332,7 +332,7 @@ SIGNED_DAMAGE: list[tuple[str, Change, str]] = [
     ("platform head", _header("platform_head", 1), "file:header"),
     ("audit head", _header("audit_head", {"seq": 1, "hash": 2}), "file:header"),
     ("row members", _replace(1, {"table": "principal"}), "file:row"),
-    ("unknown table", _replace(1, {"table": "ceremony", "row": {}}), "file:row"),
+    ("unknown table", _replace(1, {"table": "no_such_table", "row": {}}), "file:row"),  # a table without a rule
     ("row columns", _set("principal", "extra", 1), "file:row"),
     ("row column missing", _unset("principal", "created_at"), "file:row"),  # by name, but every name (ADR-504 §4)
     ("row type", _replace(1, {"table": "principal", "row": []}), "file:row"),

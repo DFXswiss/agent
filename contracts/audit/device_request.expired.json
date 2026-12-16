@@ -6,7 +6,7 @@
   "type": "object",
   "properties": {
     "kind": {
-      "$ref": "../common.json#/$defs/request_kind"
+      "$ref": "../common.json#/$defs/stored_request_kind"
     },
     "error_code": {
       "anyOf": [

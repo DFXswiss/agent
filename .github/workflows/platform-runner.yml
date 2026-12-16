@@ -36,6 +36,8 @@ jobs:
       shard_list: ${{ steps.plan.outputs.shard_list }}
       cover: ${{ steps.plan.outputs.cover }}
       guest_linux: ${{ steps.plan.outputs.guest_linux }}
+      timing_count: ${{ steps.plan.outputs.timing_count }}
+      timing_parts: ${{ steps.plan.outputs.timing_parts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,18 +156,24 @@ jobs:
     # next to three other xdist workers and the PostgreSQL service on the four CPUs of a runner, so the load of the
     # other workers decided their outcome: in run 49555973701 (staging f50bea0) reads that took 40 to 60 ms alone on a
     # 4-CPU machine measured 120 to 710 ms, and a seed of a volume test ran past its 180 s. Here they run one at a time
-    # (`-n 0`), on a runner of their own, in three parts of the files (`pytest_shard`, the same assignment as the shards)
-    # so each part stays within its 9 minutes. Their calls run without the coverage tracer (tests/platform/conftest.py);
-    # the rest of each test is measured as in a shard, and its data goes to `combine` like a shard's. A part whose files
-    # hold no test marked `timing` collects none (pytest exit code 5) and passes.
+    # (`-n 0`), on a runner of their own, in the parts `plan` computes (`timing_parts`, scripts/affected_tests.py
+    # timing_parts): only the test files that hold a test marked `timing`, dealt out by their measured seconds in
+    # tests/platform/timing_seconds.json within TIMING_SECONDS (180 s: six parts of 165 to 176 s today), so a part
+    # collects only its own files and stays below 6 minutes with its setup, 3 short of its limit of 9 (unchanged). Every
+    # file with a test marked `timing` runs in exactly one part. In run 49664884862 three fixed parts dealt by the shard table each collected a third of the suite
+    # (16,022 and 53,792 tests for 26 and 52 timing tests) and two ran out of their 9 minutes. Their calls run without
+    # the coverage tracer (tests/platform/conftest.py); the rest of each test is measured as in a shard, and its data
+    # goes to `combine` like a shard's. The seconds per test file go to the job summary, from which the table is renewed.
+    # A part whose files hold no test marked `timing` collects none (pytest exit code 5) and passes.
     needs: [plan]
-    name: platform timing ${{ matrix.part }}/3
+    if: ${{ needs.plan.outputs.timing_count != '0' }}
+    name: platform timing ${{ matrix.part }}/${{ needs.plan.outputs.timing_count }}
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        include: ${{ fromJSON(needs.plan.outputs.timing_parts) }}
     services:
       # as the shards: the hub tests need a PostgreSQL server; throwaway, the password is a constant of this container
       postgres:
@@ -181,8 +189,9 @@ jobs:
           --health-retries 20
     env:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
-      PYTEST_SHARD: ${{ matrix.part }}/3
-      TARGETS: ${{ needs.plan.outputs.targets }}
+      # the report of the shard plugin without a shard (no PYTEST_SHARD): the seconds of this part's test files
+      PYTEST_SHARD_REPORT: shard-times.json
+      TIMING_TARGETS: ${{ matrix.targets }}
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.timing${{ matrix.part }}
     steps:
@@ -222,10 +231,17 @@ jobs:
           set +e
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini \
             --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 0 --durations=0 \
-            -m "timing and not linux and not live" $TARGETS
+            -m "timing and not linux and not live" $TIMING_TARGETS
           code=$?
           if [ "$code" -eq 5 ]; then exit 0; fi
           exit "$code"
+      # the measured seconds per test file, also of a part that ran out of time: tests/platform/timing_seconds.json
+      - name: Seconds per test file
+        if: always()
+        run: |
+          if [ -f shard-times.json ]; then
+            { echo '```json'; cat shard-times.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-timing-${{ matrix.part }}
@@ -251,7 +267,8 @@ jobs:
     steps:
       - name: The plan, every shard, timing and the guest tests passed (a skip of the guest tests only where plan left them out)
         if: >-
-          needs.plan.result != 'success' || needs.runner.result != 'success' || needs.timing.result != 'success'
+          needs.plan.result != 'success' || needs.runner.result != 'success'
+          || (needs.timing.result != 'success' && (needs.timing.result != 'skipped' || needs.plan.outputs.timing_count != '0'))
           || (needs.guest-linux.result != 'success'
           && (needs.guest-linux.result != 'skipped' || needs.plan.outputs.guest_linux != 'false'))
         run: |

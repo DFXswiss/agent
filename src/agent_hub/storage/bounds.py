@@ -330,6 +330,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "principal": ("entity", "one per user or device"),
         "user_identity": ("entity", "one per user"),
         "passkey": ("entity", "the passkeys of a user"),
+        "approval_passkey": (
+            "entity",
+            "the approval passkeys of a user (ADR-849), retired; deleted only with a released unaccepted registration",
+        ),
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
         "agent_profile": ("entity", "the rights profiles of an org"),
@@ -546,6 +550,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per minted GitHub token a runner device handed over and central executor it is sealed to, kept with"
             " its confirmation (ADR-538 section 6, step P4; the writer has no DELETE)",
         ),
+        "central_route": (
+            "record",
+            "one per central executor the hub named for an operation's pre-check, never deleted (ADR-538 section 4b)",
+        ),
+        "central_transfer": (
+            "record",
+            "one per value that came into the transfer relay, value taken and re-delivery asked of a handed-over"
+            " operation, metadata only, never deleted (ADR-538 section 4b)",
+        ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---
@@ -603,6 +616,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " million per device and year, on the order of 150 MB per device and year with its index",
         ),
         "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
+        "prompt_route_start": (
+            "record",
+            "a start of the prompt routing per main session, again only when its fingerprint no longer holds (a prompt"
+            " or session added before it), append-only (ADR-1191)",
+        ),
         "operation_transition": ("record", "the state changes of an operation"),
         "access_observation": (
             "record",

@@ -241,6 +241,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "user_settings": (Kept(_user(), ("user_id",)),),
         "identity_bundle": (Kept(_user(), ("user_id", "slot"), excluded=("ct",)),),
         "passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "transports", "prf_seen", "removed_at")),),
+        # an approval passkey of deploy approvals (ADR-849 section 5): retired; deleted only with an unaccepted
+        # registration that is released (auth/jobs.py), and the trigger keeps that row
+        "approval_passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "retired_at")),),
         "browser_session": (Kept(_user(), ("key_id",)),),
         # a ceremony: its user, the user or session of the pairing it confirms, the org of its invitation
         "ceremony": (
@@ -874,6 +877,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
             " once, nothing else; both steps are audited (minted_handover.put, minted_handover.confirm;"
             " 20261215193222_minted_handover, central/minted.py)",
+        ),
+        "central_route": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new route of an operation adds a row"
+            " (20261216020141_central_transfer, central/transfers.py)",
+        ),
+        "central_transfer": (
+            "kept",
+            "never deleted or changed: the writer may only insert, every value that came, value taken and re-delivery"
+            " asked adds a row (20261216020141_central_transfer, central/transfers.py)",
         ),
         "job_memory": (
             "kept",
