@@ -1,7 +1,7 @@
 // What the parts of the task page in two columns share (ADR-906 section 10; work package WM-08): the task in words for
 // a message (its key or handle before its title, `keyedWords` of the shared part that names a task), what a part says -
-// each event of a part is said once, by its own region (DragDrop's `LiveRegion`), never by an alert as well -, a refusal
-// in the page's words (shown in DragDrop's `RefusalBox`), and one item of the detail column.
+// each event of a part is said once, by its own region (the shared `LiveRegion` of `ui/a11y`), never by an alert as
+// well -, a refusal in the page's words (shown in DragDrop's `RefusalBox`), and one item of the detail column.
 import { type ReactNode, useCallback, useState } from 'react';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import { type Refused } from '../../../../core/work/transitions';
