@@ -28,10 +28,13 @@ the registration, `contracts/api/device-operations.request.json`):
 It refuses before anything is forwarded to a device - `rejected`, recorded in the task's operations and in the audit
 row `operation.rejected` like every refusal (`refusal`):
 
-- a type of `REVIEW_TYPES` registered without `review_once` (an older runner, or one that left the facts out): the hub
-  cannot tell whether the comment is a review, so it refuses (fail closed) with `OUTDATED_CODE`, `runner_outdated`,
-  which a device that does not know it reads as `params_invalid`, a code every runner knows (`agent_hub.compat`, the
-  lesson of the incident of 2026-12-14, `agent_hub.operations.labels`);
+- a type of `REVIEW_TYPES` registered without `review_once` by a device that announced the feature `review.once`
+  (`agent_hub.device.features.REVIEW_ONCE`: its runner names the facts, so leaving them out is a defect): the hub
+  cannot tell whether the comment is a review, so it refuses (fail closed) with `OUTDATED_CODE`, a code every runner
+  knows (the lesson of the incident of 2026-12-14, `agent_hub.operations.labels`). A device that did not announce it
+  runs a runner older than ADR-1145, which neither sends the facts nor can be judged: its registration without them
+  passes as before ADR-1145 (ADR-1145 as amended 2026-12-15: the production incident of 2026-12-15, the hub released
+  before the runners refused every comment of such a runner with a bare `params_invalid`);
 - `review_once` of a review whose kind, head, defects or posted reviews are not known (null): `review_duplicate`
   (`CODE`, fail closed: the hub cannot tell that it is no repetition);
 - a posted review of the same kind and head whose result equals the new one's, or whose `defects` are not known:
@@ -60,7 +63,6 @@ from uuid import UUID
 import psycopg
 from pydantic import Field, StringConstraints
 
-from agent_hub import compat
 from agent_hub.auth.fields import B64u32, Strict
 from agent_hub.operations import dedupe
 
@@ -68,9 +70,8 @@ Connection = psycopg.Connection[Any]
 Epoch = Annotated[int, Field(ge=1, le=2**31 - 1)]
 
 CODE = "review_duplicate"
-OUTDATED_CODE = compat.CODE
-"""The refusal of a registration without `review_once` (module docstring): `runner_outdated`, which a device that does
-not know it reads as `params_invalid` (`compat.FALLBACK`), the code a guest without ADR-1145 gets for
+OUTDATED_CODE = "params_invalid"
+"""The refusal of a registration without `review_once` (module docstring): the code a guest without ADR-1145 gets for
 `review_duplicate` as well (`agent_runner.subagents.guest_features.REVIEW_CODES`)."""
 REVIEW_TYPES = frozenset({"github.comment", "web.request"})
 """Every operation type that can write a review comment on GitHub: `github.comment`, and `web.request`, whose request
@@ -172,13 +173,15 @@ def release_ended(connection: Connection, operation: UUID, now: datetime) -> Non
     release(connection, operation, now)
 
 
-def refusal(operation_type: str, facts: ReviewFacts | None) -> str | None:
+def refusal(operation_type: str, facts: ReviewFacts | None, *, announced: bool) -> str | None:
     """The error code of the hub's refusal for a repeated review comment, None when it does not refuse (module
-    docstring): `OUTDATED_CODE` without facts, `CODE` for a review that repeats one of the same kind and head."""
+    docstring): `OUTDATED_CODE` without facts from a device that `announced` the feature `review.once` (none from
+    another device, older than ADR-1145), `CODE` for a review that repeats one of the same kind and head - whatever the
+    device announced."""
     if operation_type not in REVIEW_TYPES:
         return None
     if facts is None:
-        return OUTDATED_CODE
+        return OUTDATED_CODE if announced else None
     if not facts.review:
         return None
     return CODE if repeated(facts) else None

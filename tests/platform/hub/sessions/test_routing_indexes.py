@@ -1,5 +1,6 @@
 """U-HUB-sessions: the routing's reads of hub.audit and hub.session_transition through the indexes of migration
-`20261214164819_routing_indexes`.
+`20261214164819_routing_indexes` (its index of the rows `pr.outcome` built again as `audit_link_outcome` by migration
+`20261215201500_audit_link_outcome`).
 
 On 2026-12-14 the statement of `main_sessions` read every audit row of every main session it routed (through
 `audit_session`, then the table) to find the few refusals, and every transition of each session from the table: with
@@ -38,11 +39,23 @@ from agent_hub.tasks import completion
 from tests.platform.hub.conftest import HubDatabase
 
 STEM = "20261214164819_routing_indexes"
+RENAMED = "20261215201500_audit_link_outcome"
+"""The migration that builds the index of the rows `pr.outcome` again under a name of no pull request (KOR-33,
+`tests/platform/hub/test_schema.py`) and drops the one `STEM` built."""
+OLD_NAME, NEW_NAME = "audit_pr_outcome", "audit_link_outcome"
+BUILT = (
+    "audit_session_action",
+    OLD_NAME,
+    "audit_task_action",
+    "session_transition_working",
+    "session_transition_first",
+)
+"""The indexes `STEM` builds, in its order."""
 DEFINITIONS = {
     "audit_session_action": "CREATE INDEX audit_session_action ON hub.audit USING btree (session_id, action, at)"
     " WHERE (action = ANY (ARRAY['session.prompt_refused'::text, 'session.control'::text, 'task.moved'::text,"
     " 'task.queue_wait'::text]))",
-    "audit_pr_outcome": "CREATE INDEX audit_pr_outcome ON hub.audit USING btree (task_id, target_id)"
+    NEW_NAME: f"CREATE INDEX {NEW_NAME} ON hub.audit USING btree (task_id, target_id)"
     " WHERE (action = 'pr.outcome'::text)",
     "audit_task_action": "CREATE INDEX audit_task_action ON hub.audit USING btree (task_id, action, seq)"
     " WHERE (action = ANY (ARRAY['task.placement'::text, 'task.queue_wait'::text]))",
@@ -88,12 +101,13 @@ def session_id(task: int, main: int) -> str:
 
 
 def _indexes(db: HubDatabase) -> dict[str, tuple[bool, str, int]]:
+    """The indexes of `DEFINITIONS` and `OLD_NAME`, which `RENAMED` drops, as far as they exist."""
     with db.admin() as admin:
         rows = admin.execute(
             "SELECT c.relname, i.indisvalid, pg_get_indexdef(i.indexrelid), c.oid FROM pg_index i"
             " JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace"
             " WHERE n.nspname = 'hub' AND c.relname = ANY(%s)",
-            (list(DEFINITIONS),),
+            ([*DEFINITIONS, OLD_NAME],),
         ).fetchall()
     return {str(row[0]): (bool(row[1]), str(row[2]), int(row[3])) for row in rows}
 
@@ -107,7 +121,7 @@ def test_the_migration_runs_outside_a_transaction_and_builds_valid_indexes(hub_d
     parts = [part.text.split(" ON ")[0].splitlines()[-1] for part in migrate.statements(migration)]
     assert parts == [
         line
-        for name in DEFINITIONS
+        for name in BUILT
         for line in (f"DROP INDEX CONCURRENTLY IF EXISTS hub.{name};", f"CREATE INDEX CONCURRENTLY {name}")
     ]
     count = len(load_migrations())
@@ -123,15 +137,16 @@ def test_the_migration_runs_outside_a_transaction_and_builds_valid_indexes(hub_d
 
 def test_an_interrupted_build_is_built_again(hub_db: HubDatabase, tmp_path: Path) -> None:
     """A transaction that writes hub.audit holds the build past the lock timeout: the build stops with an invalid index
-    and the version unrecorded (`failed lock`); the next run drops that index and builds every one again."""
+    and the version unrecorded (`failed lock`); the next run drops that index and builds every one again. `RENAMED`
+    requires `STEM`, so it is left out of the database before as well."""
     source = Path(migrate.__file__).with_name("migrations")
     before = tmp_path / "before"
     before.mkdir()
     for path in source.glob("*.sql"):
-        if path.stem != STEM:
+        if path.stem not in (STEM, RENAMED):
             shutil.copy(path, before / path.name)
     count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {count - 1}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {count - 2}", 0)
     with hub_db.admin(autocommit=False) as writer:
         writer.execute("LOCK TABLE hub.audit IN ROW EXCLUSIVE MODE")
         assert run_migrate(hub_db.migrate_env(), lock_timeout_ms=300) == ("failed lock", 1)
@@ -149,6 +164,37 @@ def test_an_interrupted_build_is_built_again(hub_db: HubDatabase, tmp_path: Path
         name: (True, definition) for name, definition in DEFINITIONS.items()
     }
     assert rebuilt["audit_session_action"][2] != left["audit_session_action"][2]
+
+
+def test_the_outcome_index_is_built_again_under_a_name_of_no_pull_request(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """A hub that applied `STEM` holds `OLD_NAME`; `RENAMED` builds the same index as `NEW_NAME`, valid, outside a
+    transaction, and then drops `OLD_NAME`; a second run changes nothing."""
+    migration = next(item for item in load_migrations() if item.stem == RENAMED)
+    assert migrate.outside_transaction(migration)
+    assert list(migration.requires) == [STEM]
+    parts = [part.text.split(" ON ")[0].splitlines()[-1] for part in migrate.statements(migration)]
+    assert parts == [
+        f"DROP INDEX CONCURRENTLY IF EXISTS hub.{NEW_NAME};",
+        f"CREATE INDEX CONCURRENTLY {NEW_NAME}",
+        f"DROP INDEX CONCURRENTLY IF EXISTS hub.{OLD_NAME};",
+    ]
+    source = Path(migrate.__file__).with_name("migrations")
+    before = tmp_path / "before"
+    before.mkdir()
+    for path in source.glob("*.sql"):
+        if path.stem != RENAMED:
+            shutil.copy(path, before / path.name)
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {count - 1}", 0)
+    old = {name: found[:2] for name, found in _indexes(hub_db).items() if name in (OLD_NAME, NEW_NAME)}
+    assert old == {OLD_NAME: (True, DEFINITIONS[NEW_NAME].replace(NEW_NAME, OLD_NAME))}
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    built = _indexes(hub_db)
+    assert {name: found[:2] for name, found in built.items()} == {
+        name: (True, definition) for name, definition in DEFINITIONS.items()
+    }
+    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
+    assert _indexes(hub_db) == built
 
 
 # --- the statements at volume ----------------------------------------------------------------------------------------
@@ -614,13 +660,13 @@ def test_the_join_before_read_every_control_row(
 
 def test_the_outcomes_of_pull_requests_are_read_through_their_index(volume: HubDatabase) -> None:
     """`completion._WATCHED` asks for each watched link whether an outcome was recorded since the watch read it: the
-    sub-select reads the task's `pr.outcome` rows of that link through `audit_pr_outcome` (the plan; the volume has no
-    links, so it is explained, not run)."""
+    sub-select reads the task's `pr.outcome` rows of that link through `audit_link_outcome` (the plan; the volume has
+    no links, so it is explained, not run)."""
     with volume.connect(volume.writer_role) as writer:
         rows = writer.execute("EXPLAIN (FORMAT JSON) " + completion._WATCHED.format(scope="TRUE")).fetchone()
     assert rows is not None
     audit = [node for node in _nodes(rows[0][0]["Plan"]) if node.get("Relation Name") == "audit"]
-    assert [node.get("Index Name") for node in audit] == ["audit_pr_outcome"]
+    assert [node.get("Index Name") for node in audit] == [NEW_NAME]
 
 
 def test_without_the_indexes_the_statements_read_every_row_of_the_sessions(volume: HubDatabase) -> None:

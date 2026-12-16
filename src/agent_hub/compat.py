@@ -1,10 +1,10 @@
 """The hub's compatibility window for older runners (`docs/platform/runbooks/platform-release.md` §0.2).
 
-The hub of a release admits the runners of every release the devices of its environment still run, until every
-device runs the hub's release. A check of the hub that needs what only a newer runner sends is gated on the feature
-that runner announces (`agent_hub.device.features`); where letting an older runner's registration pass would be unsafe,
-the hub refuses it with `CODE` and never with a bare `params_invalid` (the production incident of 2026-12-15: a hub
-released before its runners refused every `github.comment` of the older runners with `params_invalid`).
+The rule for a check of the hub that needs what only a newer runner sends: it is gated on the feature that runner
+announces (`agent_hub.device.features`), so the registration of an older runner passes as before; where letting an
+older runner's registration pass would be unsafe, the hub refuses it with `CODE` and never with a bare
+`params_invalid` (the production incident of 2026-12-15: a hub released before its runners refused every
+`github.comment` of the older runners with `params_invalid`).
 
 `FACTS` is the register of every optional field of a registration
 (`agent_hub.operations.register.RegistrationRequest`) with what the hub does when a registration lacks it, so a field
@@ -18,11 +18,13 @@ field it also fails when the hub accepts that registration from a device that an
   field existed (`mac_booking`: a `mac.request` without it books the default duration; the feature `mac.booking` only
   decides whether the answer names the booking order);
 - `GATED`: the hub needs it only from a device that announced `feature`, the token of the runner that sends it; the
-  registration of an older runner without it passes as before the field existed;
+  registration of an older runner without it passes as before the field existed (`review_once` with `review.once`,
+  check H3b, ADR-1145 as amended 2026-12-15). A device that announced the feature and still leaves the field out runs
+  a broken runner of the hub's release, not an outdated one: its refusal keeps the check's own code (H3b:
+  `params_invalid`), never `CODE`;
 - `OUTDATED`: the hub cannot judge an operation of `types` without it and letting it pass would be unsafe, so such a
-  registration without it is `rejected` with `CODE` (`label_ci`, ADR-983; `review_once`, ADR-1145, refused without
-  its facts as long as the hub has no gate on a feature of the runner that sends them; `merge_release`, the release
-  merge of the ADR-695 addendum of 2026-12-14);
+  registration without it is `rejected` with `CODE` (`label_ci`, ADR-983; `merge_release`, the release merge of the
+  ADR-695 addendum of 2026-12-14);
 - `WITH_TYPE`: the runner names it since the change that brought the operation types that carry it; an older runner
   does not know those types and refuses them itself (its contracts), so a registration without it is a defect of the
   runner (`params_invalid`);
@@ -101,7 +103,7 @@ FACTS: dict[str, Fact] = {
         "ADR-983",
         types=frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request", "web.request"}),
     ),
-    "review_once": Fact(OUTDATED, "ADR-1145", types=frozenset({"github.comment", "web.request"})),
+    "review_once": Fact(GATED, "ADR-1145", "review.once"),
     "mac_booking": Fact(OPTIONAL, "ADR-1106"),
     "dispatch_pull": Fact(WITH_TYPE, "ADR-1259"),
     "merge_release": Fact(OUTDATED, "ADR-695", types=frozenset({"github.merge"}), fallback="rights_denied"),

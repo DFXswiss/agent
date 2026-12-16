@@ -11,7 +11,8 @@
 // on its owner's own subscription or on DFX access. The other subscriptions are only counted: their list is the page
 // "My subscriptions", which the line links to with the link the home screen and the settings already have
 // (`shell.link.subscriptions`; E-61: no second view). A subscription is named as the reader may read
-// it: a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name by none.
+// it: a token file by its label, a record as "My subscriptions" names it with the address of its account in brackets
+// (`fullName`), one the hub sent without a name by none.
 // Nothing is shown for a session the hub never decided for (an older hub).
 import { Link } from 'react-router-dom';
 import type { AccessCandidate, AccessDecision } from '../../../core/consumption/consumption';
@@ -67,7 +68,7 @@ export function SessionAccess({ session }: { readonly session: string }) {
   const { app } = useAppEnv();
   const texts = useTexts();
   const { error } = useI18n();
-  const { t, locale, rowName, sharedName } = texts;
+  const { t, locale, fullName, sharedName } = texts;
   const found = useStore((state) => state.sessions.details[session]?.subscriptions?.decision ?? null, app.store);
   // a record is named as "My subscriptions" names it: its rows are read once, only when the chosen one is a record
   const rows = useSubscriptionRows(found?.chosen?.subscriptionId != null);
@@ -78,7 +79,7 @@ export function SessionAccess({ session }: { readonly session: string }) {
     if (chosen.label !== null) return chosen.label;
     if (chosen.subscriptionId === null) return t('consumption.decision.unnamed');
     const row = rows?.get(chosen.subscriptionId);
-    return row === undefined ? sharedName(chosen.subscriptionId) : rowName(row);
+    return row === undefined ? sharedName(chosen.subscriptionId) : fullName(row);
   };
   const eligible = found.candidates.filter((candidate) => candidate.eligible).length;
   const lines = [accessText(texts, error, found, name)];

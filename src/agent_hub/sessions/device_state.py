@@ -89,13 +89,13 @@
 - per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
   a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
   hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
-- per main session, only behind the gate `AGENT_HUB_CAPACITY_MOVE` - or, whatever the gate says, for a request of
-  the queue rule of ADR-953 (`agent_hub.capacity.marks.QUEUE_MARK_SQL`) - and while its mark `release_requested` is
-  open and unanswered: `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
+- per main session, while its mark `release_requested` is open and unanswered (ADR-631, ADR-953; no gate since
+  ADR-1284): `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
   moves to a device with room (ADR-631 section 3, `agent_hub.capacity.marks.listing`).
 - `pending_prompts` / `delivered_prompt_event_ids`: the prompt routing of `agent_hub.sessions.prompts` for the main
   sessions in `sessions` (pending only while the session is not `stopping` and the hub does not hold its prompts back
-  for a move, `agent_hub.capacity.marks.held`).
+  for a move, `agent_hub.capacity.marks.held`, nor for a device below the minimum runner version: KONZEPT E-89, a
+  session there that has started gets no new prompt and no open `child_prompts`, `runner_version.withheld`).
 - `prompt_queue` (KOR-46, ADR-083 sections 1 and 3), always sent: among `pending_prompts`, `via_agent` the prompts the
   hub received from their author's agent (the runner's sender line names it) and `withdrawn` those whose author asked
   to withdraw them and whose withdrawal the device has not confirmed yet (the runner withdraws a prompt that has not
@@ -120,6 +120,7 @@ from agent_hub.capacity import marks
 from agent_hub.central import relay
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import runner_version
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.models import access
 from agent_hub.operations import remote
@@ -194,8 +195,9 @@ def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
             item["relay"] = grants[item["session_id"]]
 
 
-def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
-    """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring)."""
+def _placed(request: StateRequest, sessions: list[dict[str, Any]], below: bool) -> None:
+    """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring);
+    no `child_prompts` while they are withheld (`agent_hub.device.runner_version.withheld`)."""
     found = remote.placed(request.connection, [item["session_id"] for item in sessions if item["depth"] > 0])
     running = remote.with_jobs(request.connection, list(found))
     for item in sessions:
@@ -203,23 +205,21 @@ def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
         if prompts_of is None:
             continue
         item["parent_elsewhere"] = True
-        if prompts_of:
+        if prompts_of and not runner_version.withheld(below, item["state"]):
             item["child_prompts"] = prompts_of
         if item["session_id"] in running:
             item["jobs"] = True
 
 
 def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
-    """`release` of each main session the hub asks to release (behind the gate; with the gate off only the move of a
-    task whose work VM start is stuck, ADR-953, `marks.QUEUE_MARK_SQL`), and the main
-    sessions whose prompts the hub holds back for a move (module docstring; with the gate off only one `stopping` for a
-    move, `marks.held`)."""
+    """`release` of each main session the hub asks to release, and the main sessions whose prompts the hub holds back
+    for a move (module docstring, `marks.held`)."""
     ids = [item["session_id"] for item in mains]
-    releases = marks.listing(request.connection, ids, gate=request.config.capacity_move)
+    releases = marks.listing(request.connection, ids)
     for item in mains:
         if item["session_id"] in releases:
             item["release"] = releases[item["session_id"]]
-    return marks.held(request.connection, ids, gate=request.config.capacity_move)
+    return marks.held(request.connection, ids)
 
 
 def _program(item: dict[str, Any], program: str | None, family: str | None, model: str | None) -> None:
@@ -323,7 +323,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         (LOGS_READ_OUTCOME, request.device_id),
     ).fetchall()
     sessions = [_entry(request, row) for row in rows if request.view.reads_wg(row[3])]
-    _placed(request, sessions)
+    below = runner_version.device_below(request.connection, request.device_id)
+    _placed(request, sessions, below)
     _interrupts(request, sessions)
     _orders(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
@@ -334,7 +335,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     for item in mains:
         found = routed[item["session_id"]]
         delivered[item["session_id"]] = [p.event_id for p in found.delivered[-prompts.DELIVERED_KEEP :]]
-        if item["state"] == STOPPING or item["session_id"] in held:
+        if item["state"] == STOPPING or item["session_id"] in held or runner_version.withheld(below, item["state"]):
             continue
         pending.extend(
             {
@@ -357,6 +358,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     )
     return {
         "vm_class": device_class[0],
+        # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
+        "default_cpus": vm_size.default_cpus(device_class[0]),
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -371,6 +374,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
 SECTION = Section(
     fields=(
         "vm_class",
+        "default_cpus",
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

@@ -39,6 +39,15 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
 - A guest without `REVIEWS` (ADR-1145) knows no operation error code `review_duplicate` (a review comment that repeats
   one of the same kind and head): `without_review_codes(answer)` and `code_for` name it `params_invalid` with the same
   message (`REVIEW_CODES`).
+- A guest without `VM_CPUS` (ADR-1085, the contract change `ADR-1085-vm-cpus`) knows no operation error code
+  `vm_size_invalid`, no `cpus` of `workvm.request`, `test.run`, `workvm_exec` and `workvm_browse`, and still sends the
+  former size names (`size`): `without_size_codes(answer)` and `code_for` name the code `params_invalid` with the same
+  message (`SIZE_CODES`), so a refused size reaches such a session at once instead of an answer it refuses (the call
+  stayed `pending` for good: its `size` is refused at once). A request of any guest that names no size gets the
+  default the hub names (`default_cpus`, 1 core, KONZEPT E-84 point 2), so such a guest needs no form of its own for
+  it. As for every gate, a session whose VM or golden the store does not know, or whose guest version does not read,
+  counts as such an older guest on purpose: it gets `params_invalid`, which every guest accepts, instead of a refusal
+  it may not be able to read; a session without a VM yet (`vm_id` None) counts as current.
 - A guest without `RELEASES` knows no operation error code `merge_release_base` (`github.merge` of a release):
   `without_release_codes(answer)` and `code_for` name it `rights_denied` with the same message (`RELEASE_CODES`).
 - A guest without `OUTDATED` (`RUNNER-OUTDATED`) knows no operation error code `runner_outdated` (the hub refused a
@@ -173,21 +182,21 @@ async def answer_for(
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
-    without `REVIEWS`, `without_release_codes` without `RELEASES`, `without_outdated_codes` without `OUTDATED`,
-    `without_app_logins` before `APP_LOGINS`, `task_scope` before `MAC_BOOKING`; `without_outdated_codes` names
-    `runner_outdated` by `op_type`)."""
+    without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
+    `without_outdated_codes` without `OUTDATED`, `without_app_logins` before `APP_LOGINS`, `task_scope` before
+    `MAC_BOOKING`), in the order of `older_forms`; `without_outdated_codes` names `runner_outdated` by `op_type`."""
     out = dict(answer)
-    for feature, older in _older_forms(op_type):
+    for feature, form in older_forms(op_type):
         if not await current_guest(db_or_conn, vm_id, feature):
-            out = older(out)
+            out = form(out)
     return out
 
 
-def _older_forms(
+def older_forms(
     op_type: str | None = None,
 ) -> tuple[tuple[Feature, Callable[[Mapping[str, Any]], dict[str, Any]]], ...]:
-    """Each gate of `answer_for` with the older form of an answer of an operation of `op_type` a guest without it
-    gets, in the order they apply."""
+    """Each gate of an operation answer of an operation of `op_type` with the older form a guest without it gets
+    (`answer_for`), in the order they apply."""
 
     def without_outdated(answer: Mapping[str, Any]) -> dict[str, Any]:
         return without_outdated_codes(answer, op_type)
@@ -198,6 +207,7 @@ def _older_forms(
         (HOSTS, without_host_codes),
         (LABELS, without_label_codes),
         (REVIEWS, without_review_codes),
+        (VM_CPUS, without_size_codes),
         (RELEASES, without_release_codes),
         (OUTDATED, without_outdated),
         (RESOURCES, without_resources),
@@ -291,21 +301,45 @@ def code_for(
     hosts: bool = True,
     labels: bool = True,
     reviews: bool = True,
+    sizes: bool = True,
     releases: bool = True,
     outdated: bool = True,
     op_type: str | None = None,
 ) -> Any:
     """An operation error code of an operation of `op_type` in the form a guest accepts: `older_code` before `FORKS`,
     `move_code` without `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without
-    `REVIEWS`, `release_code` without `RELEASES`, `outdated_code` without `OUTDATED` (`list_operations`,
-    `list_workgroup_operations`)."""
+    `REVIEWS`, `size_code` without `VM_CPUS`, `release_code` without `RELEASES`, `outdated_code` without `OUTDATED`
+    (`list_operations`, `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
     found = found if moves else move_code(found)
     found = found if hosts else host_code(found)
     found = found if labels else label_code(found)
+    found = found if sizes else size_code(found)
     found = found if reviews else review_code(found)
     found = found if releases else release_code(found)
     return found if outdated else outdated_code(found, op_type)
+
+
+VM_CPUS = Change("ADR-1085-vm-cpus")
+"""The guest change that knows the VM sizes in cores (`cpus` of the work VM and test run operations and tools) and the
+operation error code `vm_size_invalid` (ADR-1085)."""
+SIZE_CODES = {"vm_size_invalid": "params_invalid"}
+"""Operation error codes of ADR-1085 -> the code a guest without `VM_CPUS` knows (the message stays)."""
+
+
+def size_code(code: Any) -> Any:
+    """The code a guest without `VM_CPUS` knows; any other value as it is."""
+    return SIZE_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_size_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `VM_CPUS` accepts: `vm_size_invalid` named `params_invalid`,
+    with its message (the sentence of the sizes and the reason)."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": size_code(error.get("code"))}
+    return out
 
 
 RELEASES = Change("MERGE-RELEASE-BASE")

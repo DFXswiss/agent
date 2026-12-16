@@ -57,7 +57,11 @@ def test_the_tool_keeps_the_sentences_of_the_clients_catalogs() -> None:
     errors = _errors()
     for reason, text in subscriptions.NO_ACCESS_TEXTS.items():
         assert errors[reason]["body"] == text, reason
-    assert _read(I18N / "lazy" / "subscriptions.en.json")["free"] == subscriptions.FREE_TEXT
+    named = _read(I18N / "lazy" / "subscriptions.en.json")
+    assert named["free"] == subscriptions.FREE_TEXT
+    # an own record with the address of its account, or that it is unknown (`fullName`, `emailText` of the page)
+    assert named["email.unknown"] == subscriptions.EMAIL_UNKNOWN_TEXT
+    assert named["name.email"] == subscriptions.NAME_EMAIL_TEXT
 
 
 def test_the_tool_says_the_line_of_the_page_in_every_branch(tool: Tool, hub: HubFake, account: User) -> None:

@@ -430,7 +430,7 @@ class CiGitHub:
         item = {
             "number": number,
             "state": "open",
-            "draft": False,
+            "draft": data.get("draft") is True,  # GitHub opens a pull request without `draft: true` as ready
             "title": data["title"],
             "body": data.get("body"),
             "user": dict(BOT),

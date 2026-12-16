@@ -7,8 +7,8 @@ without a `GATED` field from a device that announced its feature; and it refuses
 each type that needs the field, with `runner_outdated`, never with a bare `params_invalid` (the production incident of
 2026-12-15: a hub released before its runners refused every `github.comment` of the older runners). A new field of the
 registration fails here until its pull request classifies it and names a type that carries it. The register follows
-the hub's actual checks: `review_once` is `OUTDATED` while check H3b refuses a registration without it from every
-device; a change that gates H3b on a feature of the runner fails here until it makes the entry `GATED`."""
+the hub's actual checks: `review_once` is `GATED` on `review.once` (check H3b, ADR-1145 as amended 2026-12-15); a
+device that announced the feature and leaves the field out is refused with the check's own `params_invalid`."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ import pytest
 
 from agent_hub import compat
 from agent_hub.device import features
-from agent_hub.operations import labels, releases, reviews
+from agent_hub.operations import labels, releases
 from agent_hub.operations.register import RegistrationRequest
 from agent_runner.operations import failures
 from agent_runner.operations import register as runner_register
@@ -34,7 +34,6 @@ REQUIRED = frozenset(name for name, field in RegistrationRequest.model_fields.it
 """The fields every runner since the first release sends (`contracts/api/device-operations.request.json` `required`)."""
 REFUSALS: dict[str, tuple[frozenset[str], Callable[[str], str | None]]] = {
     "label_ci": (labels.LABEL_TYPES, lambda op_type: labels.refusal(op_type, None)),
-    "review_once": (reviews.REVIEW_TYPES, lambda op_type: reviews.refusal(op_type, None)),
     "merge_release": (frozenset({releases.MERGE_TYPE}), lambda op_type: releases.refusal(op_type, None)),
 }
 """For every `OUTDATED` field: the types of the module that needs it and the module's refusal without it."""
@@ -63,6 +62,7 @@ def test_a_gated_field_names_a_feature_the_runner_announces() -> None:
             assert features.parse_features(fact.feature) == (fact.feature,), name
         else:
             assert fact.feature is None, name
+    assert compat.FACTS["review_once"].feature == features.REVIEW_ONCE  # the gate of check H3b
 
 
 def test_an_outdated_field_names_the_types_of_its_check() -> None:
@@ -89,6 +89,7 @@ CARRIER = {
     "child_profile": "subagent.request",
     "child_model": "subagent.request",
     "mac_booking": "mac.request",
+    "review_once": "github.comment",
 }
 """For every `OPTIONAL` and `GATED` field, a type whose registration carries it."""
 LEFT_OUT = {"label_ci": None, "review_once": None, "merge_release": None}
@@ -123,15 +124,19 @@ def test_a_device_without_the_feature_registers_without_the_field_and_is_not_rej
     assert response.json()["state"] != "rejected", (name, response.json())
 
 
-def test_a_device_with_the_feature_is_checked_for_the_field(ops: Ops) -> None:
-    """A gated field is required from a device that announced the feature of the runner that names it (no field is
-    gated while no check of the hub reads a feature of the runner that sends it)."""
-    for name in sorted(n for n, f in compat.FACTS.items() if f.when_missing == compat.GATED):
-        feature = compat.FACTS[name].feature
-        assert feature is not None
-        _announce(ops, feature)
-        _task, session = ops.session()
-        assert ops.register(_without(ops, session, name, CARRIER[name])).json()["state"] == "rejected", name
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("name", sorted(n for n, f in compat.FACTS.items() if f.when_missing == compat.GATED))
+def test_a_device_with_the_feature_is_checked_for_the_field(ops: Ops, name: str, known: bool) -> None:
+    """A gated field is required from a device that announced the feature of the runner that names it: such a device
+    runs a broken runner of the hub's release, not an outdated one, so the refusal keeps the check's own code
+    (`params_invalid`), never `runner_outdated` - also when the device knows that code."""
+    feature = compat.FACTS[name].feature
+    assert feature is not None
+    _announce(ops, feature, *([compat.KNOWS_CODE] if known else []))
+    _task, session = ops.session()
+    body = _without(ops, session, name, CARRIER[name])
+    assert ops.register(body).json() == {"state": "rejected", "error_code": "params_invalid"}, name
+    assert ops.operation(str(body["operation_id"]))[:2] == ("rejected", "params_invalid")
 
 
 @pytest.mark.parametrize("known", [True, False])
@@ -191,7 +196,8 @@ def test_the_fallback_follows_the_operation_type() -> None:
 def test_the_refusal_names_the_missing_field_of_its_type_only_to_a_device_that_knows_the_code() -> None:
     request = RegistrationRequest.model_construct(type="github.update_issue", label_ci=None, review_once=None)
     assert compat.missing(request) == "label_ci"
-    assert compat.missing(RegistrationRequest.model_construct(type="github.comment", label_ci=None)) == "review_once"
+    # a gated field is never the missing field of a refusal with `runner_outdated`
+    assert compat.missing(RegistrationRequest.model_construct(type="github.comment", review_once=None)) is None
     assert compat.missing(RegistrationRequest.model_construct(type="task.set_title", label_ci=None)) is None
     assert compat.refusal_field(compat.CODE, request, knows=True) == {"runner_outdated": {"needs": "label_ci"}}
     assert compat.refusal_field(compat.CODE, request, knows=False) == {}

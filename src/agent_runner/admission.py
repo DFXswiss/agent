@@ -73,7 +73,7 @@ import os
 import secrets
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -267,6 +267,8 @@ class Admission:
         """When the VMs of the last `START_S` were admitted (`started`)."""
         self.admitted: list[tuple[float, str]] = []
         """When and of which kind the VMs of the last `RATE_WINDOW_S` were admitted (`estimate_s`)."""
+        self.settling: list[tuple[float, str, int]] = []
+        """When the VMs of the last `START_S` started, their key and their memory with host share (`settle`)."""
         self.born = clock()
         self.refusals: dict[str, Verdict] = {}
         """The last refusal per kind (log and status)."""
@@ -275,8 +277,17 @@ class Admission:
         """Active instances per kind (or group) on this device, registered by the areas."""
         self.pending: Callable[[], int] = _nothing
         """MiB admitted for workgroup VMs that are not in the store yet (clones in flight; set by the VM manager)."""
+        self.pending_disk: Callable[[], int] = _nothing
+        """GiB of disk booked for workgroup VMs that the store's rows do not show yet (set by the VM manager,
+        `Pool.disk_in_flight`): the growth of a restarting VM whose row is still `stopped`, a clone before its row and
+        the pool VMs being filled. Every area's disk room counts it (`workvm.service.disk_room_of`, ADR-1085 D3)."""
         self.store: Any = None
         """The store for the mirror of the waiting requests (set by the VM area); None: no mirror."""
+
+    def disk_in_flight(self) -> int:
+        """`pending_disk` now: a bound method another area keeps (`workvm.service.disk_room_of`), so the provider the
+        VM manager sets after it was handed over still counts."""
+        return self.pending_disk()
 
     # -- the waiting requests --------------------------------------------------------------------------------------
 
@@ -342,14 +353,38 @@ class Admission:
         found.reason = known_reason(reason)
         await self.mirror()
 
-    async def started(self, kind: str, *, booked: bool = False) -> None:
+    async def started(self, kind: str, *, booked: bool = False, memory_mib: int = 0, key: str | None = None) -> None:
         """A VM of `kind` boots: it holds `START_CORES` for `START_S` from now (`booked`: the caller booked it with
-        `rebook` just before), its hold ends, and then it counts as admitted - a cancellation leaves no admission."""
+        `rebook` just before), its hold ends, and then it counts as admitted - a cancellation leaves no admission. Its
+        `memory_mib` (memory and host share) counts as booting for the same `START_S` under `key`, the VM's id
+        (`settle`) - a new VM and a stopped one started again alike."""
         if not booked:
             self.booting()
         await self.placed(kind)
         self.admitted.append((self.clock(), kind))
+        self.settle(memory_mib, key)
         self.refusals.pop(kind, None)
+
+    def settle(self, memory_mib: int, key: str | None) -> None:
+        """`memory_mib` (memory and host share) of the VM `key` (its id; a work VM pool entry: its Lima name) counts as
+        booting for `START_S` from now - the window a booting VM holds its core in - in place of an earlier entry of
+        the same VM. Also for a VM started without `started`: a
+        warm pool VM added or handed to a session (`vm.pool.Pool.fill_one`, `Pool.take`), a workgroup VM cloned or
+        restarted, a work VM handed over from its pool. Without a key nothing is recorded."""
+        if memory_mib > 0 and key:
+            self.settling = [entry for entry in self.settling if entry[1] != key]
+            self.settling.append((self.clock(), key, memory_mib))
+
+    def settling_mib(self, alive: Collection[str]) -> int:
+        """The memory and host share of the VMs that started less than `START_S` ago and still hold their memory (their
+        key in `alive`: a VM deleted or stopped meanwhile gives its entry up at once): their guests have not touched
+        their memory yet, so a measured host takes them off its room (`vm.capacity.Usage`, ADR-364 addendum of
+        2026-12-15). Kept in the daemon's memory: after a restart of the daemon the VMs started before it count by the
+        measurement alone. While a workgroup VM's start is still reserved (`pending`) it counts there as well, on the
+        safe side."""
+        now = self.clock()
+        self.settling = [entry for entry in self.settling if now - entry[0] < START_S]
+        return sum(mib for _at, key, mib in self.settling if key in alive)
 
     async def placed(self, kind: str) -> None:
         """A request of `kind` for the task the current start names got its place without a new VM - a running VM,
@@ -530,7 +565,10 @@ class Admission:
         short = self.short(demand, device)
         memory = {"free_mib": device.free_mib, "need_mib": demand.memory_mib}
         if short is not None:
-            return Verdict(False, short, memory | {"disk_free_gib": device.disk_free_gib or 0})
+            # the disk only when the caller measured it: a work VM's admission passes none (its disk quota is checked
+            # apart), and a `disk_free_gib=0` in the wait log read as a full disk (dfx26001, 2026-12-15)
+            disk = {} if device.disk_free_gib is None else {"disk_free_gib": device.disk_free_gib}
+            return Verdict(False, short, memory | disk)
         ahead = await self.ahead_mib(demand, own)
         if device.free_mib - ahead < demand.memory_mib:
             return Verdict(False, TURN, memory | {"ahead_mib": ahead})

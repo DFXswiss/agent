@@ -6,7 +6,8 @@ Rule: `docs/platform/runbooks/platform-release.md` §0.2, `src/agent_hub/compat.
 
 - `enums/operation-error-codes.json` (and `common.json#/$defs/operation_error_code`): `runner_outdated` - the hub refuses a registration because the runner of the device is older than the hub's release and does not send what the hub needs to judge the operation.
   Only the hub answers it; the guest never writes it.
-  Today the hub refuses with it a type that sets labels whose registration names no `label_ci` (check H3a, ADR-983) and a type that can write a review comment whose registration names no `review_once` (check H3b, ADR-1145), which it refused with `params_invalid` before, and a `github.merge` whose registration names no `merge_release` (check H3c), which it refused with `rights_denied` before.
+  Today the hub refuses with it a type that sets labels whose registration names no `label_ci` (check H3a, ADR-983), which it refused with `params_invalid` before, and a `github.merge` whose registration names no `merge_release` (check H3c), which it refused with `rights_denied` before.
+  Check H3b is gated on the runner's feature `review.once` (ADR-1145 as amended 2026-12-15): an older runner's comment passes, and a device that announced the feature and names no `review_once` is refused with `params_invalid` as before, never with `runner_outdated`.
 - Device feature `code.runner_outdated` (`Agent-Features`): the runner knows the code and the field below.
   The hub answers `runner_outdated` only to such a device.
   Every other device reads the code of the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`), in the registration answer, in `GET /v1/device/tasks/{task}` and in `GET /v1/device/workgroups/{wg}/operations` (list and counts).

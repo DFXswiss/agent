@@ -18,6 +18,7 @@
   "empty": "Noch kein Abo.",
   "primary": "Eigene Sessions",
   "unnamed": "Abo",
+  "email.unknown": "E-Mail unbekannt",
   "state.logged_in": "Angemeldet",
   "state.not_logged_in": "Nicht angemeldet",
   "state.login_needed": "Anmeldung nötig",

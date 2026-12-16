@@ -85,12 +85,13 @@ async def list_operations(call: QueryCall) -> QueryOutcome:
             hosts = await guest_features.current_guest(conn, call.session.vm_id, guest_features.HOSTS)
             labels = await guest_features.current_guest(conn, call.session.vm_id, guest_features.LABELS)
             reviews = await guest_features.current_guest(conn, call.session.vm_id, guest_features.REVIEWS)
+            sizes = await guest_features.current_guest(conn, call.session.vm_id, guest_features.VM_CPUS)
             releases = await guest_features.current_guest(conn, call.session.vm_id, guest_features.RELEASES)
             outdated = await guest_features.current_guest(conn, call.session.vm_id, guest_features.OUTDATED)
         # a guest before HOT-33 knows no `repo_read_only`, one without ADR-631 no `device_short`, one without
         # HOST-BRIDGE no `host_offline`, one without ADR-983 no `label_forbidden`, one without ADR-1145 no
-        # `review_duplicate`, one without MERGE-RELEASE-BASE no `merge_release_base`, one without RUNNER-OUTDATED no
-        # `runner_outdated` (`code_for`)
+        # `review_duplicate`, one without ADR-1085 no `vm_size_invalid`, one without MERGE-RELEASE-BASE no
+        # `merge_release_base`, one without RUNNER-OUTDATED no `runner_outdated` (`code_for`)
         found: list[dict[str, Any]] = [
             {
                 "operation_id": op_id,
@@ -104,6 +105,7 @@ async def list_operations(call: QueryCall) -> QueryOutcome:
                         hosts=hosts,
                         labels=labels,
                         reviews=reviews,
+                        sizes=sizes,
                         releases=releases,
                         outdated=outdated,
                         op_type=op_type,

@@ -21,7 +21,8 @@
 3. **VM**: a fresh VM of scope `run` (`WorkVms.obtain`: warm pool, else the FIFO queue and a cold clone); a failed
    start fails the operation (retryable: nothing ran). `ready_ms` is measured from here. Its cores are the larger of
    the requested `cpus` and what the resource declaration of the command's script in the exported workspace needs
-   (`resources.declared`, ADR-390); neither is `vm_size_invalid`, there is no default size. The result and the
+   (`resources.declared`, ADR-390); neither: the hub's default size (`default_cpus`, 1 core, KONZEPT E-84 point 2).
+   The result and the
    `test.run` event carry `resources` (declared need, cores, reason `declared` or `requested`), the event also
    `cpus`; an invalid declaration fails the operation `params_invalid`
    (`vm_size_invalid` for cores or RAM that are no package), more cores than the device gives `limit_exceeded`
@@ -85,7 +86,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from agent_runner import bulkio, sealfile, vm_size
 from agent_runner.operations import contentfree
@@ -387,9 +388,10 @@ class TestRuns:
 
     async def _choice(self, exported: Path, params: Mapping[str, Any], requested: int | None) -> Choice:
         """The cores of the run (ADR-390): the `requested` cores and what the resource declaration of the command's
-        script in the exported workspace needs, the larger of both (`enlarged` when the request named fewer); neither
-        is `vm_size_invalid` (no default size), an invalid declaration `params_invalid` (`vm_size_invalid` for cores or
-        RAM that are no package), more cores than the device gives `limit_exceeded`."""
+        script in the exported workspace needs, the larger of both (`enlarged` when the request named fewer); neither:
+        the default size the hub names (`WorkVms.default_cpus`, 1 core, KONZEPT E-84 point 2, `vm_size_invalid` while
+        the hub names none), an invalid declaration `params_invalid` (`vm_size_invalid` for cores or RAM that are no
+        package), more cores than the device gives `limit_exceeded`."""
 
         async def read(paths: Sequence[str]) -> Mapping[str, bytes]:
             wanted = [path for path in paths if sync.valid_path(path)]
@@ -400,8 +402,8 @@ class TestRuns:
         except resources.DeclarationError as error:
             raise OperationFailed(error.code, message=resources.printable(str(error))) from None
         choice = self.workvms.size_for(need, requested)
-        if choice is None:
-            raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.CORES_MISSING))
+        if choice is None:  # no size named: the hub's default (a named number of cores always gives a choice)
+            return cast(Choice, self.workvms.size_for(None, self.workvms.default_cpus()))
         return choice
 
     async def _run(

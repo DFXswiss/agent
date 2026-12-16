@@ -1695,7 +1695,7 @@
         },
         "cpus": {
           "$ref": "../common.json#/$defs/vm_cpus",
-          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus and without a resource declaration of the command is refused with vm_size_invalid; with both the larger number is taken"
+          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus and without a resource declaration of the command gets 1 core (KONZEPT E-84 point 2); with both the larger number is taken; an invalid size is refused at once with vm_size_invalid"
         },
         "command": {
           "type": "string",
@@ -2392,7 +2392,7 @@
       "properties": {
         "cpus": {
           "$ref": "../common.json#/$defs/vm_cpus",
-          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus is refused with vm_size_invalid"
+          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus gets 1 core (KONZEPT E-84 point 2); an invalid size is refused at once with vm_size_invalid"
         },
         "url": {
           "type": "string",
