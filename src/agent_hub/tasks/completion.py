@@ -455,7 +455,8 @@ def _close_all(
     closed = close_tasks(connection, [task for task, _pulls in closing], now, HUB, effects, refresh=False)
     stopped: list[AuditRow] = []
     stop_sessions_all(connection, closed, now, HUB, effects, audits=stopped, derive=False)
-    attention_store.refresh_all(connection, [task.id for task in closed], now, effects)
+    # closed by this request: their records need only the state and the counters (`attention_store.read_closed_all`)
+    attention_store.refresh_all(connection, [task.id for task in closed], now, effects, closed=True)
     audits: list[AuditRow] = []
     for task, (_task, pulls) in zip(closed, closing, strict=True):
         last = max(pulls, key=lambda row: (row[3], row[4]))
