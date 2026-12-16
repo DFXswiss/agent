@@ -99,7 +99,7 @@ If the disk refuses the removal, a `.partial` directory with a free lock stays, 
 In no case does a directory named `<dir>` hold part of a backup.
 A database that cannot be reached ends the call with exit code 3 and a configuration error with exit code 2, also with nothing left behind.
 A hub without any organization has no split backup (`failed org`, nothing written): the platform devices, the platform invitations and the hub's request nonces go only into org files, so a hub-wide file alone would be no whole backup, and the restore refuses one no org file names.
-A killed process leaves at most the hidden partial directory, never `<dir>`.
+A process killed before the rename leaves at most the hidden partial directory; one killed after the rename and before its end leaves the complete `<dir>`, a whole backup although the call did not end with exit code 0, and a later call with the same `<dir>` then ends with `failed out_exists`.
 One call per parent directory of `<dir>` runs at a time, for calls on one host and a local file system: a second backup into the same parent directory, also under another `<dir>` name, ends with `failed running <path>`.
 A call creates its directory empty as `.<dir name>.<16 hex digits>.creating`, takes an exclusive `flock` on it, renames it to `.<dir name>.<16 hex digits>.partial` and holds the lock until its end; only then does it look for the directories of other calls in the parent directory, of any `<dir>` name (`.<name>.<16 hex digits>.creating` or `.partial`).
 A nightly backup takes a new `<dir>` name each night, so a call killed in an earlier night (out of memory, a reboot, `SIGTERM`) left its directory under another name; the next call finds it all the same.
