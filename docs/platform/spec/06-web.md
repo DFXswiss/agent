@@ -5101,6 +5101,7 @@ The budget has three parts; a page held to it that exceeds a bound fails its che
 
 **The check.**
 The volume gate (`web/e2e/volume/page-budget.ts`) holds the pages of `HELD`, each by the id its spec measures it with in `openView` and a CSS selector of its content.
+The id is a route (`route:/community`) or, for a page whose tabs are measured one by one, a tab (`tab:details`, the tab "Details" of the task page); the visit opens the path the spec measured, the tab's included.
 After that measurement it opens the page a second time inside the app: from `/settings` (or `/notifications` for a page of the settings) through the app's router, as a link or back and forward do.
 It times the visit in the page, to the frame, until the selector is visible, and reads the hub's time of every API request that started and ended within it from `Server-Timing`.
 A held page fails when the visit took longer than its bound or a request took longer than 50 ms at the hub, both scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`).
@@ -5108,6 +5109,7 @@ Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>
 A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
 A held page reads what it shows at the visit: a visit that reads nothing from the hub, and a request whose answer names no hub time, fail the check, so the hub's bound is never passed blindly.
 `/community` is held: a visit of its running client reads `GET /v1/community` and the newest page of messages again, side by side, and the check waits for `data-read` of the screen, set once that read is back (`14-community.md` §6).
+The tab "Details" of the task page (`tab:details`) and the full list of a task's children (`route:/o/:org/t/:task/children`) are held with work management on (WM-08): each visit reads the children by rank again, and the check waits for a child of the list.
 
 **Measuring production.**
 A signed-in member measures a page in any environment with the developer tools of the browser, reading only:
