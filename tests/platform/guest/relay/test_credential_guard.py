@@ -179,9 +179,7 @@ def test_the_relay_form_of_the_second_program_carrying_a_secret_is_refused(
         "extra_headers": [{"name": "chatgpt-account-id", "value": "acct-1"}],
         "wire": "openai-responses",
     }
-    reply = control_client.request(
-        "PUT", f"/v1/sessions/{SESSION_ID}/credential", {**body, field: values[field]}
-    )
+    reply = control_client.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", {**body, field: values[field]})
     assert reply.status == 400
     assert handoff(context).waiting() == []
     assert recorded == []

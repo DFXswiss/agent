@@ -319,7 +319,7 @@ def test_the_second_programs_records_open_as_the_owners_records_under_ck(
     assert asked == [("owner-1", f"openai_{kind}")]
     if isinstance(found, families.Secret):
         assert (found.value, dict(found.fields)) == expected
-        assert "access-token" not in repr(found) and "provider-key" not in repr(found)
+        assert found.value not in repr(found)
     else:
         assert found == expected
 
