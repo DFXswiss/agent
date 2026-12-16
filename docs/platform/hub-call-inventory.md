@@ -263,7 +263,13 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1332 (merged 2026-12-15): the route of a 50-task page 71 to 95 ms before, 61 to 69 ms after, on its VM; the client measures about 20 ms more.
 - #1353 (closed without merge): develop 60392bf9 failed the bound three times in three CI parts of platform-runner run 49664884862, and earlier rounds on its VM gave it 77 to 119 ms; in its last session develop 60392bf9 had 0 of 96 pages over 100 ms (pages of 50 tasks: min 58.2 ms, median 79.5 ms, max 98.4 ms).
 - #1353 was closed without merge on 2026-12-16: its gain lay within the measuring noise, the test passed on develop 9893904f on a build host, and a change with real margin belongs in a pull request of its own; its audit append part became #1372 (merged 2026-12-16).
-- Volume: the test's own seeded workgroup, not a production-like volume.
+- #1428 (merged 2026-12-16) reads two more columns of the reported links and may write GitHub's time over a merge the hub booked from the conflict watch; its test `test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_100_ms` (production volume of `VOLUME` and `OWN`, 50 such merges per page, every task completing) on a work VM with 4 cores, slowest page by tasks per page.
+- Before #1428 (base 622e8601, same pages): 5 tasks 63.3 ms, 25 tasks 74.4 ms, 50 tasks 101.0 ms (1 of 12 pages over 100 ms).
+- After #1428 (head b6332e60): 5 tasks 60.2 ms, 25 tasks 65.7 ms, 50 tasks 86.4 ms (0 of 12 pages over 100 ms); Review 1 of its head measured 94.3 ms as the slowest page on another VM.
+- #1442 adds two conditions to the fix check `_FIX` (`agent_hub.tasks.obligations`), which runs behind the call; `test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_100_ms` (a page of 50 merged items with obligations in every state, its volume of `SEED`) on a work VM with 4 cores, 8 first and 30 repeated reports each.
+- Before #1442 (develop d8abf3ca): first reports 52.7 to 65.4 ms, repeated 19.3 to 35.4 ms.
+- After #1442 (head of its Review 2): first reports 57.8 to 86.7 ms, repeated 22.4 to 37.1 ms; 0 reports over 100 ms; the test of #1428 above in the same run: slowest page of 50 tasks 72.2 ms before, 69.9 ms after.
+- Volume: the test's own seeded workgroup, not a production-like volume, except the #1428 test above.
 - State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the entry stays until a measurement at production-like volume shows that the call holds.
 - Repair: none yet.
 
