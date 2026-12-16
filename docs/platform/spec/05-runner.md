@@ -3608,6 +3608,7 @@ device state and the stored platform log.
 Every runner of this release announces the features `central.requests` and
 `central.measurement` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
 `RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
+Since step P4 `sync.ws.CENTRAL_FEATURES` also holds `central.revocation`, under the same rule.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
 `quota_poll_owners` names, with the code of §10.6.
 
@@ -3648,6 +3649,25 @@ know yet waits for the log (`reason=sender_unknown`); a record it is itself writ
 another entry not yet confirmed, is taken after that one ended.
 A refusal closes only this executor's copy at the hub.
 Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `confirm_failed`.
+
+**A runner device hands its minted GitHub tokens over** (step P4, `central.minted.hand_all`, reconcile step
+`central_minted`, order 72): while `functions` names `revocation` and no valid certificate names this installation,
+every row of `runner.github_minted` (the owner and the SHA-256 of a token this device minted, `github.revoke`, KOR-40)
+is sealed for every central executor it confirmed (at most 8, by device ID; 04-crypto.md §4.15h), signed and sent with
+`POST /v1/device/minted-handovers`.
+The hub's answer is carried out: `handed: false` - the row stays and this device revokes the token itself on a disconnect, as before; `handed: true` - the row stays and is handed again with the next reconcile; `confirmed: true` with `outcome: kept` - one executor kept the hash and the row is deleted (`github.revoke.drop_digest`).
+`outcome: refused` (the newest copy of every executor is refused) is never a confirmation: the row stays, the log says so once (`runner.central minted_refused`), the device keeps revoking the token itself, and `doctor` `hardware_only` keeps naming `store:github_minted`, so the strip waits for it.
+No confirmed executor, a refusal or a transport error: the row stays, the log says so (`runner.central minted_waiting`, `minted_failed`), and the next reconcile tries again.
+Until the row is deleted the device still revokes the token itself on a disconnect.
+
+**A central executor keeps them** (`central.minted.take`, only while a valid certificate names the installation): for each entry of `central.minted` it checks the sender's signature with the sender's key from its own verified platform log, opens the seal with its device key and checks that the hash yields the entry's `ref`.
+It then notes the hash in its own `runner.github_minted` (`github.revoke.keep_digest`), reads the owner's GitHub records into its credential cache (`credentials.identities.refresh`) and confirms its copy `kept` (`POST /v1/device/minted-handovers/confirm`).
+It confirms only once a cached `github` record of the owner (the legacy kind or an identity record) opens to a token whose SHA-256 is the handed hash, or every record the hub names for the owner was read completely and none holds it.
+Read completely means: the legacy kind of a user was read (a record that opens, or `404`), and every identity record of the owner's list is cached at its listed version and opens; then a reconnect replaced the token or the owner has none, and keeping its hash is harmless.
+While a read failed or a listed record is missing, outdated or does not open, the copy stays open (`minted_take_waiting … reason=record_unread`) and is tried again with the next reconcile, so no copy stays open once the records are readable.
+A disconnect of the owner then revokes the token there exactly as `github.revoke` does on the minting device.
+An entry that does not open, names another hash or fields it cannot bind is confirmed `refused`; the platform log decides a wait (`sender_unknown`, `log_behind`) as for a renewal.
+Log: `runner.central minted_taken`, `minted_confirmed`, `minted_take_refused`, `minted_take_waiting`, `minted_confirm_failed`.
 
 Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
 issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over

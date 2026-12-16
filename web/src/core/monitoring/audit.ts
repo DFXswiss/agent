@@ -144,6 +144,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'milestone.state',
   'milestone.task_link',
   'milestone.task_unlink',
+  'minted_handover.confirm',
+  'minted_handover.put',
   'model.provider_outside_allowlist',
   'monitor.check_set',
   'monitor.delivered',

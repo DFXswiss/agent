@@ -662,6 +662,14 @@
       "group": "platform"
     },
     {
+      "action": "minted_handover.put",
+      "group": "platform"
+    },
+    {
+      "action": "minted_handover.confirm",
+      "group": "platform"
+    },
+    {
       "action": "read.device.credential",
       "group": "read"
     },

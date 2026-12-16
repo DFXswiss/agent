@@ -50,6 +50,7 @@
     "assignments": "execution:support",
     "billing": "execution:support",
     "catchup": "execution:support",
+    "central_minted": "credential",
     "credentials": "credential",
     "dfx_keys": "credential",
     "github_revoke": "credential",
@@ -99,6 +100,9 @@
     },
     "agent_runner.catchup.reconcile": {
       "/v1/device/wraps": "execution:support"
+    },
+    "agent_runner.central.minted": {
+      "/v1/device/minted-handovers": "credential"
     },
     "agent_runner.central.renewals": {
       "/v1/device/renewal-handovers": "credential"

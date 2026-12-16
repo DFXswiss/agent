@@ -5689,6 +5689,40 @@
       "owner": "ADR-538"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/minted-handovers",
+      "name": "device-minted-handovers-post",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-minted-handovers-post.request.json",
+      "response": "api/device-minted-handovers-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/minted-handovers/confirm",
+      "name": "device-minted-handovers-confirm",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-minted-handovers-confirm.request.json",
+      "response": "api/device-minted-handovers-confirm.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
       "method": "GET",
       "path": "/v1/vnc/{request}",
       "name": "vnc-client",
