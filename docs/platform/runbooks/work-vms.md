@@ -39,7 +39,8 @@ What it closes and what not:
 
 Effect on the device's own services (the guard is not tied to an account):
 - A device process whose new connection is not attributed loses that one packet: TCP sends the SYN again after about a second and pf looks it up again; a lost UDP datagram is repeated by DNS, NTP and DHCP clients.
-- Replies, established flows, RSTs of the kernel, ICMP and inbound connections are not affected.
+- TCP replies and established TCP flows (no SYN), packets of an existing pf state, RSTs of the kernel, ICMP and inbound packets are not affected.
+- An unattributed outbound UDP datagram is dropped whatever its flow, also a reply of a UDP service of the device, unless a pf state passes it; its sender or client repeats it.
 - New connections the host forwards for others on a non-tunnel interface (Internet Sharing, a VM on a vmnet bridge) are dropped; a runner device runs no such forwarding.
 
 How it arrives (no step by hand):
