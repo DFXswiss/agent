@@ -194,6 +194,17 @@ describe('the type of the task', () => {
     await waitFor(() => expect(choices()).toHaveLength(5));
   });
 
+  it('gives the focus to the type the task holds when the menu opens, also where it is not the first choice', async () => {
+    const { t, row } = await world({ issue_type: 'bug' });
+    mountWork(t, <TypeField row={row} writer />);
+    fireEvent.click(typeButton());
+    await waitFor(() => expect(choices().length).toBeGreaterThan(1));
+    const held = choices().find((choice) => choice.getAttribute('aria-checked') === 'true')!;
+    expect(held).toHaveAttribute('data-choice', 'bug ');
+    expect(held).not.toBe(choices()[0]);
+    await waitFor(() => expect(held).toHaveFocus());
+  });
+
   it('keeps the menu the keyboard menu of the drag and drop: arrows, Home, End, Escape, closed on leaving it', async () => {
     const { t, row } = await world({ issue_type: 'task' });
     mountWork(t, <TypeField row={row} writer />);

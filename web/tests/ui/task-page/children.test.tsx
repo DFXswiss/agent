@@ -203,6 +203,25 @@ describe('a move of a child by anchor', () => {
     expect(t.client.of('POST /v1/tasks/rank').at(-1)!.body).toEqual({ task_ids: [child(2)], after_task_id: child(1) });
   });
 
+  it('keeps a move pending until the list read again shows the hub order, and says it moved only then', async () => {
+    const { t, row, rows } = await world(2);
+    t.client.on('POST /v1/tasks/rank', () => ({ tasks: [rows[1]] }));
+    mountWork(t, <TaskChildren row={row} writer directory={EMPTY_DIRECTORY} />);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    // the hub accepted the move; its new order is read again and held
+    const reread = held<unknown>();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => reread.promise);
+    fireEvent.click(within(items()[1]!).getByTestId('task.children.up'));
+    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(2));
+    await act(async () => undefined);
+    expect(within(items()[1]!).getByTestId('task.children.pending')).toBeInTheDocument();
+    expect(screen.getByTestId('task.children.live')).not.toHaveTextContent('moved.');
+    await act(async () => reread.resolve({ tasks: [rows[1], rows[0]], next_before: null }));
+    await waitFor(() => expect(screen.getByTestId('task.children.live')).toHaveTextContent('SEC-101 Child 2 moved.'));
+    expect(items()[0]).toHaveAttribute('data-task', child(2));
+    expect(screen.queryByTestId('task.children.pending')).toBeNull();
+  });
+
   it('says a refused move and gives the focus back to the arrow it came from on dismissal', async () => {
     const { t, row } = await world(2);
     t.client.on('POST /v1/tasks/rank', () => {
