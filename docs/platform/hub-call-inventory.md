@@ -132,15 +132,25 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 ### V12
 
 - Call: `GET /v1/workgroups/{wg}/tasks`; with `query` (`parent = <task>`) and `order=rank` it is the children of a task, the read of the task page (`limit=10`) and of its full list (`limit=200`, WM-08).
-- Cells over 100 ms: warm, a hub started on the settled volume data set, 1,000 sequential requests of `limit=200`: 2 over 100 ms (slowest 116.1 ms), median 30.7 ms, p99 49.4 ms; the next page of 200 by the cursor: 0 over 100 ms (slowest 87.4 ms).
-- `limit=10`, the same hub: median 16.8 ms, p99 36.2 ms, slowest 60.3 ms, 0 over 100 ms; in an earlier settled run 0 of 3,000 over 100 ms for all three reads.
-- The single slow requests are waits on the commit of the request's own write (its nonce) while the work VM's disk flushes: with `synchronous_commit` off, 0 of 3,000 over 100 ms (slowest 88.0 ms); the same waits reached 141.8 ms on `GET /v1/me/github-identities`, a route #1395 does not change.
+- How it was measured: as #1393 (WM-07) measures, and each of its three points checked for this call.
+  - The hub is the served one (`agent_hub serve` of `scripts/hub_test_server.py`, `agent_hub.cli.build_server`), so its start ends with `freeze_start_heap` (ADR-1300); in the nine series with a probe of the garbage collector in the hub process, every full collection over 10 ms fell into the start (up to 40 ms, the last the one `freeze_start_heap` runs) and none into the series.
+  - The times are the hub's own (`hub.request ... ms=` of `agent_hub.http.timing`, around the app's ASGI stack), not a test client's.
+  - The statistics after the restore: `settle` runs `VACUUM (ANALYZE)` as the superuser of the test cluster, which PostgreSQL does not skip for a table of another owner (the tables belong to the database's owner role, the hub connects as its writer role); in the measured database all 84 tables of schema hub with rows carried a `last_analyze`, and `pg_stats` held the columns of `hub.pr_link`.
+- Each series is the first use of the call after a hub start on the restored, settled volume data set (the epic with 500 stories), 1,000 sequential requests from a browser of the volume lane, the first request counted; work VM with 16 CPUs, 2026-12-16.
+- Cells over 100 ms: warm, the first use after a hub start, `limit=200`, eight series: 0 over 100 ms in six; one over 100 ms (232.0 ms) in one series and one (115.9 ms) in another; the first requests 34.5 to 42.9 ms; medians 26.4 to 34.0 ms, p99 37.7 to 51.7 ms.
+- The next page of 200 by the cursor, three series (each after the first page of the hub's start, 37.6 to 40.6 ms): 0, 0 and 1 over 100 ms (126.0 ms); medians 27.9 to 32.5 ms.
+- `limit=10` (the task page), one series: 0 over 100 ms, the first request 28.3 ms, median 18.6 ms, slowest 51.5 ms.
+- 232.0 ms and 126.0 ms, in the first series without probes: no statement of the hub over 100 ms (`hub.statement`); the 232.0 ms grew in the database (124.0 ms instead of about 17 ms) and outside it (108 ms instead of about 13 ms), and a request of another route beside it took 75 ms in the database instead of 8 ms.
+- 115.9 ms, in a series with probes: no statement over 40 ms (PostgreSQL's `log_min_duration_statement`, which logs a slow `COMMIT` too), no garbage collection of the hub, and a stall of the whole work VM of 26 ms, measured by a separate process 23 ms before the request ended.
+- The same VM showed single disk syncs of up to 104 ms during the series; the series with such syncs and no stall stayed under 100 ms.
+- Control, the same method on `GET /v1/me/github-identities` (a route #1395 does not change), three series: 0 of 3,000 over 100 ms, the first requests 62.5 to 86.2 ms, medians 7.3 to 9.2 ms; a route of 8 ms absorbs such a stall, a read of 30 ms does not always.
 - The page of 200 before #1395: median 47.6 ms, 256 of 1,000 over 50 ms; three reads of `hub.pr_link` per row of `TASK_COLUMNS` scanned the table (inside a subquery the planner estimates a task's links as the average over all tasks).
 - That was 25.2 ms of the 200-row statement; #1395 reads the links once for the page (`agent_hub.sessions.rows.pr_links_join`).
 - Requests of 101.8 to 112.3 ms measured earlier were the measurement's own: a series beside the browser's load of the big task's page, and checkpoints forced by the restore's write-ahead log during the series; #1395 settles the volume database before the gate measures (`settle` of `scripts/hub_test_volume_cache.py`).
 - Without `query` (`limit=50`), measured by #1300 (merged 2026-12-15): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
-- Measured: 2026-12-16 by #1395 on a work VM with 16 CPUs, the hub's own timing (`hub.request ... ms=`).
-- Repair: none yet for the commit waits of a request's write; #1395 repaired the 200-row page (above).
+- Measured: 2026-12-16 by #1395.
+- State: a violation, because 3 of 12,003 requests of the call were over 100 ms; their time lies outside the call's statements and coincides with stalls of the work VM, so the call holds as soon as a measurement on a machine without such stalls has none over 100 ms.
+- Repair: #1395 repaired the 200-row page (above); none yet for the single slow requests.
 
 ## Held in every measured cell
 
