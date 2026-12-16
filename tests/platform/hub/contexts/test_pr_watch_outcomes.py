@@ -145,6 +145,30 @@ def test_an_outcome_newer_than_the_watchs_read_wins(checkpoints: Checkpoints, op
     del task
 
 
+def test_a_merge_base_link_is_no_fix_of_an_obligation(checkpoints: Checkpoints, ops: Ops) -> None:
+    """Review 1 of #1442: a link no device reports carries the hub's time of the watch's read for good, which says
+    nothing of when GitHub merged it, so it never fixes an obligation of its task (ADR-1153, `obligations._FIX`), also
+    when the watch read it after the Review 2 defect was seen."""
+    context = context_of(checkpoints)
+    checkpoints_wg[0] = str(ops.scene.wg)
+    _task, session = ops.session()
+    created = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, created, "created") == (200, {"replayed": False})
+    resolved = done(ops, session, "github.merge_base")
+    assert involve(ops, session, resolved, "resolved_conflicts", tag=OTHER) == (200, {"replayed": False})
+    defects = {"session_id": session, "epoch": 1, "tag": TAG, "outcome": "merged", "at": AT}
+    defects["reviews"] = {"review1": "ok", "review2": "defects"}
+    answer = error(checkpoints.client().post("/v1/device/pr-outcomes", json={"items": [defects]}))
+    assert (answer[0], answer[1]["items"][0]["obligation"]["state"]) == (200, "fix")
+    checkpoints.outbox.hub.clock.advance(1)
+    assert report(checkpoints, item("merged", tag=OTHER))[0] == 200
+    assert jobs.pr_watch_outcomes(context) == 1  # booked after the defect was seen, at the hub's time of the read
+    checkpoints.outbox.hub.clock.advance(1)
+    answer = error(checkpoints.client().post("/v1/device/pr-outcomes", json={"items": [defects]}))
+    assert (answer[0], answer[1]["items"][0]["obligation"]["state"]) == (200, "fix")
+    assert ops.desk.rows("SELECT kind FROM hub.merge_obligation_step WHERE kind IN ('fixed', 'met')") == []
+
+
 def test_a_link_its_device_has_not_reported_is_booked_and_waits_for_its_facts(
     checkpoints: Checkpoints, ops: Ops
 ) -> None:
