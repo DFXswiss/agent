@@ -170,6 +170,41 @@ def test_parse_json_is_strict() -> None:
             encoding.parse_json(raw)
 
 
+RELAY_RAW_BYTES = 196608
+"""The raw bytes whose base64url text is exactly the relay bound of 262144 characters (`handover.RELAY_BYTES`)."""
+
+
+def test_parse_json_refuses_nesting_beyond_the_recursion_limit() -> None:
+    # #1367: up to Python 3.13 the decoder signals such nesting as RecursionError, from 3.14 on it parses it; both
+    # are malformed input like any other
+    for opening, closing, depth in ((b"[", b"]", 50_000), (b'{"a":', b"}", 30_000)):
+        raw = opening * depth + b"1" + closing * depth
+        assert len(raw) < RELAY_RAW_BYTES
+        with refused("header_invalid"):
+            encoding.parse_json(raw)
+
+
+def test_parse_json_allows_the_depth_of_the_typescript_twin() -> None:
+    """The root is depth 0 and a value deeper than `MAX_DEPTH` (64) is refused, as in `web/src/core/encoding/json.ts`;
+    an empty container at depth 64 holds no deeper value."""
+    limit = encoding.MAX_DEPTH
+    assert limit == 64
+    expected: object = 1
+    for _ in range(limit):
+        expected = [expected]
+    assert encoding.parse_json(b"[" * limit + b"1" + b"]" * limit) == expected
+    assert encoding.parse_json(b'{"a":' * limit + b"null" + b"}" * limit) is not None
+    assert encoding.parse_json(b"[" * (limit + 1) + b"]" * (limit + 1)) is not None
+    for raw in (
+        b"[" * (limit + 1) + b"1" + b"]" * (limit + 1),
+        b'{"a":' * (limit + 1) + b"null" + b"}" * (limit + 1),
+        b'{"a":' * limit + b"[{}]" + b"}" * limit,
+        b"[" * (limit + 2) + b"]" * (limit + 2),
+    ):
+        with refused("header_invalid"):
+            encoding.parse_json(raw)
+
+
 def test_times() -> None:
     moment = datetime(2026, 11, 21, 13, 0, 0, 123999, tzinfo=timezone(timedelta(hours=1)))
     text = encoding.format_time(moment)

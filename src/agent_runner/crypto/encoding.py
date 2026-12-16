@@ -22,6 +22,10 @@ P = b"agent.dfx.swiss/v1/"
 MAX_SAFE_INTEGER = 2**53 - 1
 """Integers in canonical JSON stay within the exact range of a JavaScript number (the TypeScript twin)."""
 
+MAX_DEPTH = 64
+"""Nesting limit of `parse_json`, the same as `MAX_DEPTH` of the TypeScript twin (structures of this protocol are
+shallow)."""
+
 _B64U_RE = re.compile(r"[A-Za-z0-9_-]*")
 _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 _PRINTABLE_RE = re.compile(r"[\x20-\x7e]*")
@@ -125,17 +129,37 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def _within_depth(value: object) -> bool:
+    """True when no value of `value` lies deeper than `MAX_DEPTH` (the root is depth 0); without recursion."""
+    pending: list[tuple[object, int]] = [(value, 0)]
+    while pending:
+        item, depth = pending.pop()
+        if depth > MAX_DEPTH:
+            return False
+        if isinstance(item, dict):
+            pending.extend((child, depth + 1) for child in item.values())
+        elif isinstance(item, list):
+            pending.extend((child, depth + 1) for child in item)
+    return True
+
+
 def parse_json(raw: bytes) -> object:
-    """Parse UTF-8 JSON strictly: no repeated keys, no NaN/Infinity; anything else is `header_invalid`."""
+    """Parse UTF-8 JSON strictly: no repeated keys, no NaN/Infinity, no value deeper than `MAX_DEPTH`; anything else
+    is `header_invalid`.
+
+    Up to Python 3.13 the decoder signals nesting beyond the interpreter's recursion limit as `RecursionError`, not as
+    `ValueError`; from 3.14 on it parses far deeper. Both end as `header_invalid` (#1367), so no caller meets a value
+    its own recursive checks cannot walk.
+    """
     parsed: list[object] = []
     try:
         parsed.append(
             json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_refuse_constant)
         )
-    except ValueError:
+    except (ValueError, RecursionError):
         # the decode error holds the input (decrypted plaintext); it must not become the context of the refusal
         parsed.clear()
-    if not parsed:
+    if not parsed or not _within_depth(parsed[0]):
         fail("header_invalid")
     return parsed[0]
 

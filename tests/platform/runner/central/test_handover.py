@@ -424,6 +424,22 @@ def test_an_item_names_an_upward_transfer_of_its_kind_only() -> None:
         handover.open_item(executor.kem, no_dict, **named)
 
 
+def test_an_item_whose_body_nests_beyond_the_recursion_limit_is_refused() -> None:
+    """#1367: a guest that seals a body nested 50000 levels deep (about 100 KB, inside the relay bound) gets
+    `header_invalid` from the executor, never an unhandled RecursionError."""
+    executor = identity()
+    named: Json = {"operation_id": OPERATION, "session_id": SESSION, "executor": EXECUTOR, "seq": 7}
+    params = handover.item_fields(kind="params", operation_id=OPERATION, session_id=SESSION)
+    sealed: Json = handover.seal_item(
+        executor.kem_public(), params, {"params": {}}, executor=EXECUTOR, seq=7, key=bytes(32)
+    )
+    deep = b'{"params":' + b"[" * 50_000 + b"]" * 50_000 + b"}"
+    content = aead.seal_blob(bytes(32), deep, P + b"central-item\x00" + canonical(params))
+    assert handover.in_relay(content)
+    with refused("header_invalid"):
+        handover.open_item(executor.kem, {**sealed, "content": b64u_encode(content)}, **named)
+
+
 # -- the relay's bound is measured on the encoded value --------------------------------------------------------------
 
 AT_BOUND = handover.RELAY_BYTES * 3 // 4
