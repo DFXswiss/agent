@@ -177,8 +177,8 @@ row by hand.
 ## 6. A second central executor
 
 More than one central executor may run (ADR-538 §1).
-The decision of 2026-12-16 (D-538-2) names the hub host only; where a second executor would run is open for the owner, and none is installed on another host until then.
-Repeat steps 2 to 4 on the second host.
+No second central executor now: by D-538-2 as changed on 2026-12-16 the central executor runs only on the hub host, and a second one would be a new decision of the owner (answered on 2026-12-16 by the orchestrator under the owner's delegation of that day).
+Only after such a decision: repeat steps 2 to 4 on the second host.
 The election names one of
 them per owner (the online one with the smallest device ID); a runner device seals each hand-over for every central
 executor it confirms, and the first confirmation that ended the renewal (`written`, `gone`, `superseded`) ends it for

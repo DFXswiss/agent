@@ -157,7 +157,7 @@ sentence names devices of an organization itself, that sentence holds.
   session is placed on it.
   More than one central executor may run; the existing election of the measuring device picks one per owner for the
   periodic work, and any of them answers a request.
-  The decision of 2026-12-16 (D-538-2) names the hub host only; where a second executor would run is open for the owner, and none is installed on another host until then.
+  No second central executor now: by D-538-2 as changed on 2026-12-16 the central executor runs only on the hub host, and a second one would be a new decision of the owner (answered on 2026-12-16 by the orchestrator under the owner's delegation of that day).
 - **"Sealed to the central executor".**
   Before P5 this means sealed to the device key of every certified central
   executor (one recipient entry each, as the wraps of 04-crypto.md §6.3), so a replaced executor loses nothing; from
@@ -1179,7 +1179,8 @@ Until then they stay with the CI controller on the pool device, which takes no b
   by hand.
 - **New runner devices before P6** (exception of the owner of 2026-12-16 to rule [E-78](../KONZEPT.md#e-78), approved with the words "do it! jetzt umsetzen!"): new runner devices of the platform are added now, before P6.
   Each has no operator secret file or setting and runs with `LOGIN_AUTOMATION=off`; everything else is as for every runner device ([runner-installation.md](../runbooks/runner-installation.md)).
-  This record does not decide whether the platform-key sync of ADR-470 and the scope keys of the scopes `platform` and `cred` belong to "everything else"; until the owner decides, they stay as today's platform profile installs them.
+  Answered on 2026-12-16 by the orchestrator under the owner's delegation of that day ("beantworte du wenn du kannst"): such a device gets exactly what every runner device gets today, so the platform key of ADR-470 and the scope keys of the scopes `platform` and `cred` only if every existing runner device has them too.
+  It has no operator secret file or setting and runs with `LOGIN_AUTOMATION=off`; nothing wider.
   P6 strips them like every other runner device (section 7).
   The exception covers nothing else.
 
@@ -1496,6 +1497,7 @@ path is removed only after every running session moved over by itself.
   What still separates the hub application from the central executor: separate processes under separate accounts, no shared key, and the central executor's keys and the credentials it opens never enter the hub's process, so the hub application stays blind as a process (section 1).
   What no longer separates them: the host boundary; root on the hub host, or a process that escapes to it from the hub, from the central executor or from a login VM, reaches both.
   The zero knowledge towards the hub of [KONZEPT §5](../KONZEPT.md#k-5) holds for the hub application, not against whoever controls the hub host; the decision of 2026-12-16 places the executor there despite that reach.
+  This reach is recorded as an open deviation of its own: the row "[E-62](../KONZEPT.md#e-62) Kompromittierter Hub-Host" of the [open deviations](../KONZEPT.md#d-offen).
 
 ### 9. Open decisions
 
@@ -1735,7 +1737,7 @@ path is removed only after every running session moved over by itself.
 - Model traffic of every platform session passes the central executor's host, from P4 the workspace transfers and,
   with option (a) of D-538-3, from P7 all session content (prompts, events, checkpoints): its bandwidth and
   availability become a limit of the platform (more than one central executor, section 1).
-  The decision of 2026-12-16 (D-538-2) names the hub host only; where a second executor would run is open for the owner, and none is installed on another host until then.
+  No second central executor now: by D-538-2 as changed on 2026-12-16 the central executor runs only on the hub host, and a second one would be a new decision of the owner (answered on 2026-12-16 by the orchestrator under the owner's delegation of that day).
 - New platform devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps
   stay for the devices that still run the old path.
   New runner devices added before P6 take these steps under the owner's exception of 2026-12-16 (section 6), with no operator secret file or setting and with `LOGIN_AUTOMATION=off`.
