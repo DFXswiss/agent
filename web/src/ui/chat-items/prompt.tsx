@@ -22,12 +22,14 @@ import { useClipped } from '../lists/Clipped';
 import { knownPersonName } from '../names/names';
 import { useAuthorOverride, useSupportLabel } from '../names/support';
 import { PromptAttachments } from '../attachments/PromptAttachments';
+import { useTaskOrg } from '../task-org';
 
 /** The name of a prompt's verified author: "You", the member's name, "Support <Name>" (ADR-096) or "Member". */
 export function useAuthorName(author: string | null): string {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const org = useStore((state) => state.session.activeOrg ?? '', app.store);
+  // the org of the shown task (its page, also at `/orchestrator`), else the active one
+  const org = useTaskOrg(useStore((state) => state.session.activeOrg ?? '', app.store));
   const directory = useStore(selectDirectory(org), app.store);
   const me = useStore((state) => state.me.userId, app.store);
   // the support area names authors from `support.info`; a member sees a support person as "Support <Name>" (ADR-096)
