@@ -1,9 +1,12 @@
 // Settings section "Credentials" (06-web.md section 8.2, ADR-010, ADR-011): the stored credentials (list with version
 // and "Delete"), the Anthropic API key, the Claude subscription (relay or mailbox automation, `LoginFlow.tsx`) and the
-// mailbox of the automation. All records are encrypted and opened in the browser under the user's `CK`
+// mailbox of the automation. "Log in again" of an expired subscription token and `?renew=1` (`RENEW_PARAM`) open the
+// subscription's login at once. All records are encrypted and opened in the browser under the user's `CK`
 // (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own section (WEB-09).
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { MULTI_AGENT } from '../../../../core/credentials/central';
+import { RENEW_PARAM } from '../../../../core/subscriptions/subscriptions';
 import { loadCredentials } from '../../../../core/credentials/records';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { featureOn } from '../../../../core/work/features';
@@ -59,6 +62,29 @@ export function CredentialsSection() {
     );
   }, [app]);
   useFreshReload(app.store, refresh, SUBSCRIPTIONS_REFRESH_MS);
+  // "Log in again" of an expired subscription token, and a link that asks for it (`RENEW_PARAM`, the action of "My
+  // subscriptions" and the hub's notification): the login of this section opens at once; the link's mark is taken once
+  const renew = useCallback(() => {
+    setConnected(null);
+    setLogging(true);
+  }, []);
+  const [search, setSearch] = useSearchParams();
+  const wanted = search.get(RENEW_PARAM) !== null;
+  // state derived during render (as `?login=` of "My subscriptions"): the link is taken once
+  const [taken, setTaken] = useState(false);
+  if (wanted !== taken) {
+    setTaken(wanted);
+    if (wanted) {
+      setConnected(null);
+      setLogging(true);
+    }
+  }
+  useEffect(() => {
+    if (!wanted) return;
+    const next = new URLSearchParams(search);
+    next.delete(RENEW_PARAM);
+    setSearch(next, { replace: true });
+  }, [wanted, search, setSearch]);
   const done = useCallback(
     (email: string | null) => {
       setLogging(false);
@@ -87,7 +113,7 @@ export function CredentialsSection() {
           {t('credentials.load-failed', { reason: reason(refreshError) })}
         </p>
       )}
-      <CredentialList entries={entries} onChanged={load} />
+      <CredentialList entries={entries} onChanged={load} onRenew={renew} />
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
       <div className="flex flex-col gap-2" data-testid="claude">
         <h3 className="font-semibold">{t('credentials.claude.title')}</h3>

@@ -1,7 +1,8 @@
 // The stored credentials (06-web.md section 8.2): kind, version, last change and what may be shown of it (GitHub login,
 // subscription e-mail, mailbox address and host, the API URL and the number of released workgroups of the DFX debug
 // sign-in, the KAS login – never a token, key, password, signature or wallet address), unverifiable records with their
-// code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches). The Telegram
+// code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches). An expired
+// subscription token says why the platform cannot renew it and offers "Log in again", the section's login. The Telegram
 // bot is named only, with a link to its one place, the section "Telegram" on "Connections", which disconnects it.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -16,7 +17,7 @@ import { useAppEnv } from '../../../shell/context';
 import { pagePath, sectionAnchor } from '../../pages';
 import { useReason } from '../github/reason';
 import { section as telegram } from '../telegram';
-import { BUTTON } from './DevicePicker';
+import { BUTTON, PRIMARY } from './DevicePicker';
 import { useUnverifiable } from './unverifiable';
 // the texts of the Telegram bot's row (`telegram-bot.list.*`) load with the list, not with the first load
 import '../../../../core/i18n/lazy/telegram-bot';
@@ -91,13 +92,16 @@ function ProgramExpiry({
 }
 
 /** Origin ("long-lived token" / "from the Claude Code login", ADR-056 section 7) and expiry of a subscription token;
- *  an expired token is highlighted. */
+ *  an expired token is highlighted, with why the platform cannot renew it and the button "Log in again", which opens
+ *  the login of the section (`onRenew`, the flow of "Connect again"). */
 function SubscriptionOrigin({
   summary,
   now,
+  onRenew,
 }: {
   readonly summary: Extract<Summary, { kind: 'claude_subscription' }>;
   readonly now: number;
+  readonly onRenew: () => void;
 }) {
   const { t, locale } = useI18n();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -110,14 +114,27 @@ function SubscriptionOrigin({
       </span>
       {expires !== null &&
         (expired ? (
-          <span
-            className="font-semibold text-red-800"
-            role="alert"
-            data-testid="credentials.item.claude_subscription.expiry"
-            data-expired
-          >
-            {t('credentials.list.expired', { time: formatEventTime(expires, { locale, timeZone, now }) })}
-          </span>
+          <>
+            <span
+              className="font-semibold text-red-800"
+              role="alert"
+              data-testid="credentials.item.claude_subscription.expiry"
+              data-expired
+            >
+              {t('credentials.list.expired', { time: formatEventTime(expires, { locale, timeZone, now }) })}
+            </span>
+            <span className="text-sm text-gray-700" data-testid="credentials.item.claude_subscription.why">
+              {t(`credentials.list.renew.why.${summary.origin}`)}
+            </span>
+            <button
+              type="button"
+              className={`${PRIMARY} self-start`}
+              onClick={onRenew}
+              data-testid="credentials.item.claude_subscription.renew"
+            >
+              {t('credentials.list.renew')}
+            </button>
+          </>
         ) : (
           <span
             className="text-sm text-gray-700"
@@ -134,9 +151,12 @@ function SubscriptionOrigin({
 export function CredentialList({
   entries,
   onChanged,
+  onRenew,
 }: {
   readonly entries: readonly CredentialEntry[];
   readonly onChanged: () => void;
+  /** "Log in again" of an expired subscription token: opens the section's login. */
+  readonly onRenew: () => void;
 }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -186,7 +206,7 @@ export function CredentialList({
                 <span className="font-medium">{t(`credentials-shell.kind.${entry.kind}`)}</span>
                 {shown !== null && <span data-testid={`credentials.item.${entry.kind}.detail`}>{shown}</span>}
                 {entry.summary?.kind === 'claude_subscription' && (
-                  <SubscriptionOrigin summary={entry.summary} now={now} />
+                  <SubscriptionOrigin summary={entry.summary} now={now} onRenew={onRenew} />
                 )}
                 {entry.summary?.kind === 'openai_subscription' && <ProgramExpiry summary={entry.summary} now={now} />}
                 {entry.status === 'unverifiable' && (
