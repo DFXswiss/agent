@@ -7,6 +7,7 @@ of each link (amendment below).
 Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (2026-12-14): its section 9 replaces the instruction text of section 3 with version 2.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `github.pull_status` and the merge commit's GitHub calls run in the central executor for sessions on platform devices, never on the device assigned to the workgroup; the workspace transfers are sealed between the guest and the central executor (§4, P4);
 devices of an organization keep this decision until D-538-1 (§6).
+Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P2; ADR-538 §2, pull request #1320): `github.pull_status` leaves the central executor too - the hub answers from its own state; the merge commit's GitHub calls of `github.merge_base` stay with the central executor.
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 41](../KONZEPT.md#k-idee-41), [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

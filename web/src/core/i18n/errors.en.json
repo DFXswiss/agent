@@ -180,8 +180,8 @@
     "action": "Send the prompt again."
   },
   "device_failed": {
-    "title": "Cancelled because the device failed",
-    "body": "The device this ran on failed. The task continues from the last saved checkpoint once the device is back or another suitable device can take it over.",
+    "title": "Cancelled because the device failed or runs a runner below the minimum version",
+    "body": "The device this ran on failed or runs a runner below the minimum version. The task continues from the last saved checkpoint once the device is back or updated, or another suitable device can take it over.",
     "action": "Nothing to do – the task continues by itself."
   },
   "device_not_assigned": {
@@ -713,6 +713,11 @@
     "title": "Passkey for another site",
     "body": "The passkey belongs to another site.",
     "action": "Use a passkey created for this platform."
+  },
+  "runner_outdated": {
+    "title": "The device's runner is older than the platform",
+    "body": "The runner of the device that registered this operation is older than the platform's release and does not send what the platform needs to judge it, so nothing was done.",
+    "action": "Update the runner of the device to the platform's release, then let the agent try again."
   },
   "runtime_exceeded": {
     "title": "Time limit reached",

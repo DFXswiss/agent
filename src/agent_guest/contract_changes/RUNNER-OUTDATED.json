@@ -1,0 +1,6 @@
+{
+  "summary": "The operation error code runner_outdated, with which the hub refuses a registration of a runner older than its release that lacks what the hub needs to judge the operation; the guest itself never writes it.",
+  "parts": [
+    "contracts/common.json#/$defs/operation_error_code"
+  ]
+}

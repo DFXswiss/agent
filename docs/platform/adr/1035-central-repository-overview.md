@@ -1,6 +1,7 @@
 # ADR-1035: The central repository overview
 
 Status: Accepted (2026-12-12); amended by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (2026-12-14)
+The device reader of sections 2 to 4 is removed from the code (2026-12-15).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -24,6 +25,11 @@ Of sections 6 to 8, ADR-1137 section 9 names each part; in short:
   - the frame `repo_overview` per workgroup → the frame `pulls` `{org_id}`;
   - `GET /v1/orgs/{org}/repo-overview` with `watch=`, the watched list and the opening with workgroup keys → the clear routes per organization of ADR-1137 section 7.
 - Retired: `/o/:org/repos/manage`.
+
+Removed 2026-12-15: the device reader of sections 2 to 4 is gone from the code, as ADR-1137 section 9 retired it.
+`agent_runner/github/overview.py` and its daemon task, the routes `GET /v1/device/repo-overview` and `POST /v1/device/repo-overview/{watch}`, the device hint `repo_overview` and the runner's feature `central.repo_overview` no longer exist.
+The tables of section 4 keep their rows (E-66) and are no longer written; the read action `read.device.repo_overview` stays for the audit rows already stored.
+Sections 2 to 4 below describe that reader as it was.
 
 ## Context
 

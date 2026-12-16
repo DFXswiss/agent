@@ -161,7 +161,7 @@ Its lane comes from the method and the type of work
   - What: the reads of operations and of everything a person waits for
   - Goes while the budget's share left is: at least 5 % (`FLOOR_READ`)
 - Lane: `background`
-  - What: the branch keeper with the conflict watch and the moved-target check (`keeper`), the outcome reads (`outcomes`), since ADR-1035 the overview reads (`overview`), since 2026-12-15 the auto-merge facts of the watch's rounds (`auto_merge`)
+  - What: the branch keeper with the conflict watch and the moved-target check (`keeper`), the outcome reads (`outcomes`), since 2026-12-15 the auto-merge facts of the watch's rounds (`auto_merge`)
   - Goes while the budget's share left is: at least 30 % (`RESERVE_SHARE`, ADR-370's 20 % raised)
 
 Below 50 % (`FAIR_FROM`), and only while the budget is used faster than its window passes - less of it left than of

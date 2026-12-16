@@ -185,15 +185,27 @@ def _write_states(
     *,
     actor: Actor,
     effects: Effects,
+    activity: bool = False,
 ) -> list[TaskRow]:
     """Write one state of several locked tasks (each once) with their transitions, in one statement each (ADR-1191),
-    and record the signal `task.state` of each in their order."""
+    and record the signal `task.state` of each in their order. `activity` also sets their `last_activity_at` to `now` in
+    the same statement (`close_tasks`): a second update of the same rows would run the triggers of `hub.task` (its row
+    history) once more for every task."""
     closed = state == CLOSED
     ids = [task.id for task in tasks]
+    touched = ", last_activity_at = %s" if activity else ""
     connection.execute(
         "UPDATE hub.task SET state = %s, state_reason = %s, state_at = %s, closed_at = %s, completed_by = %s"
-        " WHERE id = ANY(%s::uuid[])",
-        (state, reason, now, now if closed else None, completed_by(actor) if closed else None, ids),
+        f"{touched} WHERE id = ANY(%s::uuid[])",
+        (
+            state,
+            reason,
+            now,
+            now if closed else None,
+            completed_by(actor) if closed else None,
+            *((now,) if activity else ()),
+            ids,
+        ),
     )
     connection.execute(
         "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) SELECT k.id,"
@@ -287,14 +299,19 @@ def close_task(connection: Connection, task: TaskRow, now: datetime, actor: Acto
 
 
 def close_tasks(
-    connection: Connection, tasks: Sequence[TaskRow], now: datetime, actor: Actor, effects: Effects
+    connection: Connection,
+    tasks: Sequence[TaskRow],
+    now: datetime,
+    actor: Actor,
+    effects: Effects,
+    *,
+    refresh: bool = True,
 ) -> list[TaskRow]:
     """Close several locked tasks (each once) as `close_task` closes one, each statement once for all of them
     (ADR-1191: the tasks one report of their pull requests completes, `agent_hub.tasks.completion.complete_all`); the
-    caller stops their sessions."""
-    closed = _write_states(connection, tasks, CLOSED, None, now, actor=actor, effects=effects)
-    connection.execute(
-        "UPDATE hub.task SET last_activity_at = %s WHERE id = ANY(%s::uuid[])", (now, [task.id for task in tasks])
-    )
-    attention.refresh_all(connection, [task.id for task in tasks], now, effects)
+    caller stops their sessions. `refresh` False leaves their attention records to the caller, which refreshes them
+    once after it stopped their sessions (`completion._close_all`), instead of once here and again after the stop."""
+    closed = _write_states(connection, tasks, CLOSED, None, now, actor=actor, effects=effects, activity=True)
+    if refresh:
+        attention.refresh_all(connection, [task.id for task in tasks], now, effects)
     return closed

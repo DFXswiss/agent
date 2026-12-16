@@ -12,7 +12,7 @@ since ADR-1051, 30 % since ADR-798, 20 % before): background work (the branch ke
 waits for keep the rest.
 
 **Meter** (`Meter`, one per daemon): every request by the type of work that made it (`CALLER`: the operation type,
-`keeper`, `outcomes`, `overview`, `auto_merge` or `auto_merge_attempt`, else `other`), its endpoint (`endpoint_of`:
+`keeper`, `outcomes`, `auto_merge` or `auto_merge_attempt`, else `other`), its endpoint (`endpoint_of`:
 the path with names, numbers and SHAs replaced, a bounded set) and its outcome - `counted` (GitHub counted it),
 `not_modified` (a conditional request answered `304`, which GitHub does not count), `cached` (an object named by its
 SHA, answered from `ResponseCache` without a request), `fresh` (a fresh answer, below), `coalesced` (the answer of the
@@ -109,14 +109,13 @@ DEFAULT_WAIT_S = 60.0
 """The wait when GitHub named no reset or `Retry-After`: of a held request, and of the client's refusals
 (`client.DEFAULT_RETRY_AFTER_S` is this value)."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
-BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "overview", "auto_merge"})
+BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
 """Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
-moved-target check, the reads of the pull requests' outcome, the reads of the repository overview (`overview`,
-`github.overview.KIND`, ADR-1035) and the auto-merge facts of the conflict watch's rounds (`auto_merge`,
-`github.automerge.KIND`; incident of 2026-12-15: they ran as `other` in the read lane), not their attempts, which read
-under `github.merge`'s lock (`github.automerge.ATTEMPT_KIND`, a read). Not the CI controller's polls
-(`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the background floor - the
-reads' whole demand of the hour above the write reserve - held them for 25 minutes on 2026-12-15 while GitHub had
+moved-target check, the reads of the pull requests' outcome, and the auto-merge facts of the conflict watch's rounds
+(`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they ran as `other` in the read lane), not their
+attempts, which read under `github.merge`'s lock (`github.automerge.ATTEMPT_KIND`, a read). Not the CI controller's
+polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the background floor -
+the reads' whole demand of the hour above the write reserve - held them for 25 minutes on 2026-12-15 while GitHub had
 5 490 of 7 850 left; they are reads."""
 WRITE_KINDS = frozenset(
     {
@@ -485,8 +484,8 @@ class Note:
 
 NOTE: ContextVar[Note | None] = ContextVar("github_quota_note", default=None)
 CALLER: ContextVar[tuple[str, str | None]] = ContextVar("github_caller", default=("other", None))
-"""The type of work and the session of the requests that follow (operation type, `keeper`, `outcomes`, `overview`,
-`auto_merge`, `auto_merge_attempt`, `other`)."""
+"""The type of work and the session of the requests that follow (operation type, `keeper`, `outcomes`, `auto_merge`,
+`auto_merge_attempt`, `other`)."""
 
 
 def wrote() -> None:

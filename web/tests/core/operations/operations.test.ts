@@ -504,7 +504,8 @@ describe('subjectOf and factsOf', () => {
     expect(subjectOf('github.checkout', { repo: 'a/b' })).toBe('a/b');
     expect(subjectOf('github.create_branch', { repo: 'a/b', branch: 'x', from: 'main' })).toBe('a/b x');
     expect(subjectOf('github.get_pull_request', { repo: 'a/b', number: 2 })).toBe('a/b#2');
-    // VM packages (owner rule of 2026-12-14): a request names its cores; no default size
+    // VM packages (owner rule of 2026-12-14): the size of a request is its cores (without them 1 core,
+    // E-84 point 2), and only named cores are a subject
     expect(subjectOf('workvm.request', {})).toBeNull();
     expect(subjectOf('workvm.request', { cpus: 6 })).toBe('6 CPU');
     expect(subjectOf('workvm.request', { cpus: 0 })).toBeNull();

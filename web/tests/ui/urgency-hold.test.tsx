@@ -1,0 +1,446 @@
+// U-WEB-ui-urgency-hold (ADR-1148 section 7): the pause of a task by its urgency in the web client - the line of the
+// task page beside the model switch (the hub's hold with its figure, or that none is measured), the line of "My
+// subscriptions" (the hub's count per organization, each a link to its paused tasks, and the thresholds), the state of
+// a held task on its card with the next step "urgency" - and nothing of it while the feature `urgency_quota_pause` is
+// off. Every number is the hub's.
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import type { PlatformConfig } from '../../src/core/config/check';
+import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
+import { isAttentionRow, putAttention } from '../../src/core/store/slices/attention';
+import { setConfig } from '../../src/core/store/slices/config';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { HubError } from '../../src/core/net/signedFetch';
+import { setPhase } from '../../src/core/store/slices/session';
+import { frames, putTasks, putUrgencyHold } from '../../src/core/store/slices/tasks';
+import { urgencyHolds } from '../../src/core/urgency/hold';
+import { useStore } from '../../src/ui/hooks/useStore';
+import { I18nProvider } from '../../src/ui/i18n';
+import { useAppEnv } from '../../src/ui/shell/context';
+import { Actions } from '../../src/ui/screens/home/Actions';
+import { AgentStateLine } from '../../src/ui/screens/home/AgentStateLine';
+import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { UrgencyHoldLine } from '../../src/ui/screens/task/UrgencyHoldLine';
+import { UrgencyHoldsLine } from '../../src/ui/subscriptions/UrgencyHolds';
+import { record } from '../core/attention/rows';
+import { credWorld } from '../core/credentials/world';
+import { T0 } from '../core/log/world';
+import { answer, SUMMARY, variant } from '../core/subscriptions/answer';
+import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
+import { MEASURED, servedHold, servedHolds } from '../core/urgency/served';
+import { mount } from './chat-world';
+
+// the hub's name of the switch (`src/agent_hub/features.json`), written out: the client must ask for exactly it
+const switched = (t: Pick<TaskWorld, 'store'>, on: boolean) =>
+  setConfig(t.store, { features: { urgency_quota_pause: on } } as unknown as PlatformConfig);
+
+const clock = (value: string) =>
+  formatClock(Date.parse(value), { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
+
+/** The line with the task row as the page has it: the store's, which the live frames replace. */
+function Live({ task }: { readonly task: string }) {
+  const { app } = useAppEnv();
+  const row = useStore((state) => state.tasks.tasks[task] ?? null, app.store);
+  return row === null ? null : <UrgencyHoldLine row={row} />;
+}
+
+describe('the line of the task page', () => {
+  it('names the hold the hub gives: urgency, figure with its time, threshold, and how the pause ends', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t);
+    switched(t, true);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t');
+    const line = screen.getByTestId('task.urgency-hold');
+    expect(line).toHaveTextContent(
+      `Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of ${clock(MEASURED)}); ` +
+        'the threshold of this urgency is 6%. It continues by itself once the figure is at 6% or above and the pause ' +
+        'has lasted at least 15 minutes; a higher urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does.',
+    );
+    expect(line).toHaveAttribute('data-urgency', 'normal');
+    expect(line).toHaveAttribute('data-variant', 'general');
+    expect(line).toHaveAttribute('data-measured', 'true');
+    // the hub names the task's current urgency and its threshold, also when it changed during the hold: the line
+    // states the threshold and never calls the figure "below" it (a hold stands for its minimum time also above it)
+    act(() => putUrgencyHold(t.store, row.task_id, servedHold({ urgency: 'low', threshold: 10 })));
+    expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+      /“Low”: the organization's free subscription quota is 4\.5% \(as of [^)]+\); the threshold of this urgency is 10%\. It continues by itself once the figure is at 10% or above and the pause has lasted at least 15 minutes;/,
+    );
+    // without a measured figure it says so; a session on Fable is held by the Fable quota
+    act(() => putUrgencyHold(t.store, row.task_id, servedHold({ figure: null, urgency: 'low', threshold: 10 })));
+    expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+      /^Paused by its urgency “Low”: the organization's free subscription quota is not measured right now; the threshold of this urgency is 10%\. It continues by itself once the figure is at 10% or above/,
+    );
+    expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-measured', 'false');
+    act(() => putUrgencyHold(t.store, row.task_id, servedHold({ variant: 'fable', urgency: 'high', threshold: 3 })));
+    expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+      /^Paused by its urgency “High”: the organization's free Fable quota is 4\.5%/,
+    );
+    // a malformed hold is none; and none at all
+    act(() => putUrgencyHold(t.store, row.task_id, servedHold({ urgency: 'urgent' })));
+    expect(screen.queryByTestId('task.urgency-hold')).toBeNull();
+    act(() => putUrgencyHold(t.store, row.task_id, null));
+    expect(screen.queryByTestId('task.urgency-hold')).toBeNull();
+  });
+
+  it('speaks German', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t);
+    switched(t, true);
+    putUrgencyHold(t.store, row.task_id, servedHold({ figure: null }));
+    mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t', 'de');
+    expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %\. Die Aufgabe geht von selbst weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „Dringend“ immer\.$/,
+    );
+  });
+
+  it('reads the task again when its urgency changes and the hold stands: the line names the new threshold', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { urgency: 'normal' });
+    switched(t, true);
+    putTasks(t.store, [row]);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    // the hub's answer after a raise to `high` whose threshold the figure does not reach: the hold stands
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => ({
+      task: { ...row, urgency: 'high' },
+      sessions: [],
+      urgency_hold: servedHold({ urgency: 'high', threshold: 3 }),
+    }));
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-urgency', 'normal');
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(0);
+    // the live `task` frame of `PUT /fields`: the urgency changed, the task's state and `state_at` did not
+    act(() => putTasks(t.store, [{ ...row, urgency: 'high' }]));
+    expect(await screen.findByText(/the threshold of this urgency is 3%/)).toBeVisible();
+    expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-urgency', 'high');
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1);
+  });
+
+  it('reads the task again when its attention record changes: a released hold disappears', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t);
+    switched(t, true);
+    putTasks(t.store, [row]);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    const held = record(row.task_id, { category: 'blocked', reason: 'urgency_hold', ref_kind: 'session', seq: 4 });
+    putAttention(t.store, row.org_id, held);
+    // the hub released the hold of a session held while idle: it stays `suspended`, no state of the page changes
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => ({ task: row, sessions: [], urgency_hold: null }));
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    expect(screen.getByTestId('task.urgency-hold')).toBeVisible();
+    // the live `attention` frame of the record the hub derived with the release
+    act(() => putAttention(t.store, row.org_id, { ...held, category: 'done', reason: 'unstarted', seq: 5 }));
+    await waitFor(() => expect(screen.queryByTestId('task.urgency-hold')).toBeNull());
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1);
+  });
+
+  // an open question stays above the hold (`needs_decision/question` before and after, ADR-076 rule 3a) and a session
+  // held while idle stays `suspended`: the live `session` frame the hub sends with every hold that begins or ends is
+  // the moment, although its row and newest transition are the same as before
+  const asking = (task: string) =>
+    record(task, { category: 'needs_decision', reason: 'question', ref_kind: 'operation', seq: 4 });
+  const sessionFrame = (t: TaskWorld, session: string) => {
+    const apply = frames.session;
+    if (apply === undefined) throw new Error('the tasks slice applies no session frame');
+    act(() =>
+      apply(
+        t.store,
+        { session: sessionRow(t, { session_id: session, state: 'suspended' }), transition: null },
+        Date.now(),
+      ),
+    );
+  };
+
+  it('reads the task again on a frame of its main session: a hold that begins under an open question shows', async () => {
+    const t = await taskWorld();
+    const main = '0190f000-0000-7000-8000-0000000000a1';
+    const row = taskRow(t, { state: 'idle', main_session_id: main });
+    switched(t, true);
+    putTasks(t.store, [row]);
+    putAttention(t.store, row.org_id, asking(row.task_id));
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => ({ task: row, sessions: [], urgency_hold: servedHold() }));
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    expect(screen.queryByTestId('task.urgency-hold')).toBeNull();
+    // a frame of another session reads nothing
+    sessionFrame(t, '0190f000-0000-7000-8000-0000000000a2');
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(0);
+    sessionFrame(t, main);
+    expect(await screen.findByTestId('task.urgency-hold')).toBeVisible();
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1);
+    expect(t.store.getState().attention.rows[row.task_id]?.reason).toBe('question');
+  });
+
+  it('reads the task again on a frame of its main session: a hold released under an open question goes', async () => {
+    const t = await taskWorld();
+    const main = '0190f000-0000-7000-8000-0000000000a1';
+    const row = taskRow(t, { state: 'idle', main_session_id: main });
+    switched(t, true);
+    putTasks(t.store, [row]);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    putAttention(t.store, row.org_id, asking(row.task_id));
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => ({ task: row, sessions: [], urgency_hold: null }));
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    expect(screen.getByTestId('task.urgency-hold')).toBeVisible();
+    sessionFrame(t, main);
+    await waitFor(() => expect(screen.queryByTestId('task.urgency-hold')).toBeNull());
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1);
+    // the read itself is no frame: it reads nothing again
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1);
+  });
+
+  it('keeps what it shows when the read fails', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { urgency: 'normal' });
+    switched(t, true);
+    putTasks(t.store, [row]);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    act(() => putTasks(t.store, [{ ...row, urgency: 'high' }]));
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1));
+    expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-urgency', 'normal');
+  });
+
+  it('reads nothing again while the feature is off', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { urgency: 'normal' });
+    switched(t, false);
+    putTasks(t.store, [row]);
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => ({ task: row, sessions: [] }));
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    act(() => putTasks(t.store, [{ ...row, urgency: 'high' }]));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(0);
+  });
+
+  it('shows nothing while the feature is off, also when a hold is stored', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t');
+    expect(screen.queryByTestId('task.urgency-hold')).toBeNull();
+    act(() => switched(t, false));
+    expect(screen.queryByTestId('task.urgency-hold')).toBeNull();
+    act(() => switched(t, true));
+    expect(screen.getByTestId('task.urgency-hold')).toBeVisible();
+  });
+});
+
+const ORG = '0190f000-0000-7000-8000-0000000000e1';
+const OTHER = '0190f000-0000-7000-8000-0000000000e2';
+
+/** A verified `org.profile` with the organization's name (what the pulled profiles give). */
+const named = (org: string, name: string): EventEntry => ({
+  org,
+  scopeId: org,
+  scopeSeq: 1,
+  receivedAt: null,
+  event: { header: { kind: 'org.profile' } },
+  status: 'verified',
+  code: null,
+  header: { kind: 'org.profile' },
+  body: { name },
+});
+
+describe('the line of "My subscriptions"', () => {
+  it('shows the count per organization the hub gives, each a link to its paused tasks, and the thresholds', async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    putEvents(t.store, ORG, [named(ORG, 'Acme')]);
+    const holds = urgencyHolds(
+      servedHolds({
+        orgs: [
+          { org_id: ORG, held: 2 },
+          { org_id: OTHER, held: 1 },
+        ],
+      }),
+    );
+    mount(t, [{ path: '/s', element: <UrgencyHoldsLine holds={holds} /> }], '/s');
+    const line = screen.getByTestId('subscriptions.urgency');
+    expect(line).toHaveTextContent(
+      'Tasks paused by their urgency now, in the workgroups you read: Acme: 2 · Organization: 1 – A task pauses while ' +
+        "its organization's free " +
+        'subscription quota is below 10% (urgency low), 6% (normal) or 3% (high); urgent tasks never pause.',
+    );
+    const links = screen.getAllByTestId('subscriptions.urgency.org');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      `/o/${ORG}?show=paused`,
+      `/o/${OTHER}?show=paused`,
+    ]);
+    expect(links.map((link) => link.getAttribute('data-held'))).toEqual(['2', '1']);
+    // ten organizations and fewer: no way to more
+    expect(screen.queryByTestId('subscriptions.urgency.more')).toBeNull();
+  });
+
+  it('names at most ten organizations in the line and the rest on request (calm pages, C3)', async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    // eleven and twelve organizations in the hub's order (the most held first)
+    const orgs = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        org_id: `0190f000-0000-7000-8000-${String(index + 1).padStart(12, '0')}`,
+        held: count - index,
+      }));
+    mount(
+      t,
+      [{ path: '/s', element: <UrgencyHoldsLine holds={urgencyHolds(servedHolds({ orgs: orgs(12) }))} /> }],
+      '/s',
+    );
+    const line = screen.getByTestId('subscriptions.urgency');
+    const inLine = within(line).getAllByTestId('subscriptions.urgency.org');
+    expect(inLine.map((link) => link.getAttribute('data-held'))).toEqual([
+      '12',
+      '11',
+      '10',
+      '9',
+      '8',
+      '7',
+      '6',
+      '5',
+      '4',
+      '3',
+    ]);
+    const more = screen.getByTestId('subscriptions.urgency.more');
+    expect(screen.getByTestId('subscriptions.urgency.more.toggle')).toHaveTextContent('2 more – show');
+    expect(more).toHaveAttribute('data-open', 'false');
+    expect(within(more).queryAllByTestId('subscriptions.urgency.org')).toEqual([]);
+    fireEvent.click(screen.getByTestId('subscriptions.urgency.more.toggle'));
+    // opened: only the eleventh and twelfth, each organization once on the page (06-web.md section 12.3b)
+    const rest = within(screen.getByTestId('subscriptions.urgency.more.panel')).getAllByTestId(
+      'subscriptions.urgency.org',
+    );
+    expect(rest.map((link) => link.getAttribute('data-org'))).toEqual(
+      orgs(12)
+        .slice(10)
+        .map((org) => org.org_id),
+    );
+    expect(rest[1]).toHaveAttribute('href', `/o/${orgs(12)[11]!.org_id}?show=paused`);
+    const shown = screen.getAllByTestId('subscriptions.urgency.org').map((link) => link.getAttribute('data-org'));
+    expect(shown).toEqual(orgs(12).map((org) => org.org_id));
+  });
+
+  it('shows the way to the rest from the eleventh organization on', async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    const orgs = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        org_id: `0190f000-0000-7000-8000-${String(index + 1).padStart(12, '0')}`,
+        held: 1,
+      }));
+    mount(
+      t,
+      [{ path: '/s', element: <UrgencyHoldsLine holds={urgencyHolds(servedHolds({ orgs: orgs(10) }))} /> }],
+      '/s',
+    );
+    expect(screen.getAllByTestId('subscriptions.urgency.org')).toHaveLength(10);
+    expect(screen.queryByTestId('subscriptions.urgency.more')).toBeNull();
+    const u = await taskWorld();
+    switched(u, true);
+    mount(
+      u,
+      [{ path: '/e', element: <UrgencyHoldsLine holds={urgencyHolds(servedHolds({ orgs: orgs(11) }))} /> }],
+      '/e',
+      'de',
+    );
+    expect(screen.getByTestId('subscriptions.urgency.more.toggle')).toHaveTextContent('1 weitere – anzeigen');
+  });
+
+  it('says none when the hub counts no organization, in German too', async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    mount(
+      t,
+      [{ path: '/s', element: <UrgencyHoldsLine holds={urgencyHolds(servedHolds({ orgs: [] }))} /> }],
+      '/s',
+      'de',
+    );
+    expect(screen.getByTestId('subscriptions.urgency')).toHaveTextContent(
+      'Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben in den Arbeitsgruppen, die du liest: keine – Eine Aufgabe ' +
+        'pausiert, solange das freie ' +
+        'Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; ' +
+        'dringende Aufgaben pausieren nie.',
+    );
+    expect(screen.queryByTestId('subscriptions.urgency.org')).toBeNull();
+  });
+
+  it('shows nothing while the feature is off or the hub names no holds', async () => {
+    const t = await taskWorld();
+    mount(t, [{ path: '/s', element: <UrgencyHoldsLine holds={urgencyHolds(servedHolds())} /> }], '/s');
+    expect(screen.queryByTestId('subscriptions.urgency')).toBeNull();
+    const u = await taskWorld();
+    switched(u, true);
+    mount(u, [{ path: '/n', element: <UrgencyHoldsLine holds={null} /> }], '/n');
+    expect(screen.queryByTestId('subscriptions.urgency')).toBeNull();
+  });
+
+  it('stands on the page with the summary that names the holds', async () => {
+    const t = await credWorld();
+    setPhase(t.store, 'unlocked');
+    switched(t, true);
+    const now = T0 + 10 * 60_000;
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], shared: [] }));
+    t.client.on(SUMMARY, () => ({ ...answer(now, variant(now, [])), urgency_holds: servedHolds() }));
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(/read: Organization: 2 – /);
+  });
+
+  it('takes the holds of the other variant read when the shown read names none (SUB-VARIANT)', async () => {
+    const t = await credWorld();
+    setPhase(t.store, 'unlocked');
+    switched(t, true);
+    const now = T0 + 10 * 60_000;
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], shared: [] }));
+    // the holds belong to no variant: here only the read of the variant behind the shown one names them
+    t.client.on(SUMMARY, (_body: unknown, target: string) => {
+      const body = answer(now, variant(now, []));
+      return target.includes('variant=fable') ? { ...body, urgency_holds: servedHolds() } : body;
+    });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(/read: Organization: 2 – /);
+    expect(t.client.of(SUMMARY).some((call) => call.target.includes('variant=general'))).toBe(true);
+  });
+});
+
+describe('the card of a held task', () => {
+  it('shows the state "Paused" with the reason, and the next step says how the pause ends', async () => {
+    const EN = createI18n('en');
+    const DE = createI18n('de');
+    const held = record('t', { category: 'blocked', reason: 'urgency_hold', ref_kind: 'session', ref_id: null });
+    expect(held.next_action).toBe('urgency');
+    // the hub's record is taken: its next step is one of the closed list
+    expect(isAttentionRow(held)).toBe(true);
+    render(
+      <I18nProvider value={EN}>
+        <AgentStateLine attention={held} now={Date.parse(MEASURED)} testId="card" />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId('card.state')).toHaveTextContent(
+      /Paused.*Paused by its urgency – the organization's free subscription quota is low/,
+    );
+    expect(DE.t('attention.reason.urgency_hold')).toBe(
+      'Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp',
+    );
+    const t = await taskWorld();
+    const row = taskRow(t);
+    mount(
+      t,
+      [{ path: '/a', element: <Actions org={t.org} task={row} row={held} action="urgency" assign={false} owner /> }],
+      '/a',
+    );
+    expect(screen.getByTestId('attention.urgency')).toHaveTextContent(
+      "The task continues by itself once the organization's free subscription quota is back at the threshold of its " +
+        'urgency and the pause has lasted at least 15 minutes. A higher urgency on the task lifts the pause at once ' +
+        'when the quota reaches its threshold, and “Urgent” always does.',
+    );
+    expect(DE.t('attention.urgency.hint')).toBe(
+      'Die Aufgabe geht von selbst weiter, sobald das freie Abo-Kontingent der Organisation wieder die Schwelle ihrer ' +
+        'Dringlichkeit erreicht und die Pause mindestens 15 Minuten gedauert hat. Eine höhere Dringlichkeit in der ' +
+        'Aufgabe hebt die Pause sofort auf, wenn das Kontingent ihre Schwelle erreicht, „Dringend“ immer.',
+    );
+  });
+});

@@ -6,7 +6,10 @@ the VMs of both warm pools - has N cores, N a size of the table of the device's 
 row of the table (`catalogue`, read from the one catalogue `contracts/vm/packages.json` the runner ships, a byte copy a
 test compares with it). A size name (`standard`, `large`, `xlarge`) is no input any more: it is read only from stored
 history, from an older device configuration and, during the transition, from the CI file of a repository
-(`from_old_name`, by the class's `legacy_names`).
+(`from_old_name`, by the class's `legacy_names`). A work VM request, test run or implicit start that names no size
+gets the cores the hub names in the device state (`default_cpus`, 1 core: KONZEPT E-84 point 2, owner decision of
+2026-12-15, ADR-1085 addendum), for every guest; the runner chooses no size itself, and without the hub's value the
+start fails visibly (`DEFAULT_MISSING`).
 
 Every invalid or missing size is the one error `vm_size_invalid` (`VmSizeInvalid`), whose message starts with
 `SENTENCE` and ends with one short reason (`CORES_MISSING`, `not_offered`, `memory_not_following`, `name_gone`,
@@ -290,6 +293,21 @@ def from_old_name(name: str, vm_class: str = DEFAULT_CLASS) -> int:
     found = CLASSES[vm_class].legacy_names.get(name)
     if found is None:
         raise VmSizeInvalid(name_gone(name))
+    return found
+
+
+DEFAULT_MISSING = f"{CORES_MISSING}; the hub named no default size (default_cpus)"
+"""The reason of a VM request without a size while the device state names no `default_cpus` (an older hub): the
+runner chooses no size itself (ADR-820), the start fails visibly (KONZEPT E-84 point 2, ADR-1085 addendum)."""
+
+
+def default_cpus(desired: Mapping[str, object] | None) -> int | None:
+    """The cores the hub names for a VM request that names no size (`default_cpus` of the device state, rule E-84
+    point 2, owner decision of 2026-12-15): the hub's value when it is one of `ALL_SIZES`, None when the hub names none
+    or a malformed one."""
+    found = (desired or {}).get("default_cpus")
+    if isinstance(found, bool) or not isinstance(found, int) or found not in ALL_SIZES:
+        return None
     return found
 
 

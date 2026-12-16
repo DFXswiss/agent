@@ -90,6 +90,7 @@
 - two devices differ: versions give different findings or a different number to take; `pull_status` settles only among the pull requests of one request while the status settles among all, so the view and the status can disagree; sessions on two devices are told different numbers.
 - verdict: moves
 - why: one assessment per base by the central executor (it already takes `github.pull_status`, the keeper's reads and the CI controller's GitHub calls), sent as result to view, keeper notice and status.
+  Amended 2026-12-15 by rule E-88: `github.pull_status` (ADR-1316 P2) and the keeper's reads (P9) run on the hub, not on the central executor ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md); ADR-538 §4b point 7).
 - adr538: P4
 - risk: high
 

@@ -296,16 +296,21 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   end with it (A25).
 - A change offers a VM size other than the sizes of the class table (class M6, the class sold: 1, 2, 4, 8 or 12 CPU cores,
   2 GiB RAM per core and all the device's VM memory at 12; class M5: 1, 2, 4, 8 or 16), keeps a list of sizes outside `contracts/vm/packages.json`, takes
-  a size input other than the number of cores (a size name, a free RAM or disk value, a rounding, fallback or default
-  for a request), gives a VM a disk other than 15 GiB per core or hands out more disk than a device of class M6 has, lowers how many VMs the operator's own devices of class M5 hold at once (ADR-1085 D15), treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
+  a size input other than the number of cores (a size name, a free RAM or disk value, a rounding or fallback for a
+  request, or a default other than 1 core), gives a VM a disk other than 15 GiB per core or hands out more disk than a device of class M6 has, lowers how many VMs the operator's own devices of class M5 hold at once (ADR-1085 D15), treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
   32 GB of RAM, or lets a customer choose the hardware (E-84 and E-79, [KONZEPT](docs/platform/KONZEPT.md#e-84),
   [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
   names.
+  Not a defect either, the default of E-84 point 2 (owner decision of 2026-12-15): default = 1 core when no size is
+  given - a VM request that names no cores and no resource declaration gets 1 core, for every guest, named by the hub
+  and only applied by the device; an invalid size is still refused at once.
 - A change records an exception to E-62, E-76, E-78, E-79 or E-84, weakens their text, adds an entry to `SERVICES` or
   `DEVIATIONS` of `tests/platform/test_runner_only_hosts_vms.py` or removes one from its `RULE_TEXTS`.
   Only the owner
   changes these rules.
+  The default of 1 core of E-84 point 2 (2026-12-15) above is the owner's own change, recorded in KONZEPT E-84 and
+  CONTRIBUTING.md.
   Not a defect: a row in part D and its `DEVIATIONS` entry for a contradiction that already exists
   on the base branch, when the pull request names the base commit and the place.
   A row about a runner device that does
@@ -384,6 +389,16 @@ Each of these is a defect of a change:
 - The change repairs a call over the bound without its figures before and after, or together with other work in the same pull request.
 
 Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after, and the change's topic is not that call.
+
+## No work below the minimum runner version (E-89)
+
+This is a rule of the owner ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a device whose running runner is below the runner version the hub release expects gets no work from the hub.
+Each of these is a defect of a change:
+
+- The change makes the hub need something of the runner of its own release that an older runner does not carry out (an order, a field, an answer, a hint) without raising `agent_runner.sync.ws.RUNNER_VERSION` and `agent_hub.device.runner_version.MINIMUM` together.
+- The change adds a path that gives a device work (a session, a VM, a child, a move, a handed operation or request) without the candidates of `agent_hub.scheduler.load` or another check of the minimum.
+- The change places work on a device below the minimum as a fallback or last resort, or stops running work there because of the rule.
+- The change keeps the minimum anywhere else - in a setting of a device or an environment, behind a feature switch, or as a second number - or lets the runner decide with it (E-76).
 
 ## Test coverage
 

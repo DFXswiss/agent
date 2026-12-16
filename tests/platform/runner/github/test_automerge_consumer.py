@@ -41,7 +41,9 @@ def attempt_world(monkeypatch: pytest.MonkeyPatch, on_read: Any) -> Merger:
     merger.install(monkeypatch)
     locked = [False]
 
-    async def read_facts(client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any) -> Any:
+    async def read_facts(
+        client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any = None, names: Any = None
+    ) -> Any:
         on_read(locked[0])
         return read_as()
 
@@ -91,6 +93,7 @@ def test_an_attempt_under_the_lock_does_not_wait_at_the_background_floor(
     merger = attempt_world(monkeypatch, on_read)
 
     async def body(env: Any) -> None:
+        env.desired = None  # a hub that names no release branches (`merge_release.release_names`)
         caller = quota.CALLER.set((automerge.KIND, SESSION))  # as `watch._auto_merge` sets it for the whole item
         try:
             await automerge.facts_of(env, TARGET, ORDER)  # the round's read

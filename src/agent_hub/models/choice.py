@@ -193,7 +193,7 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
     on the parent's own device, that device (which answers `get_subagent_result` from its own store) stops the child
     at its next reconcile once the hub no longer lists it - at the earliest `FRESH_S` (60 s) after the child was
     created (`agent_runner.subagents.controller`; a start it already began may run on the access default until
-    then) -, so the parent reads it `stopped`; on another device (ADR-631 section 7, `AGENT_HUB_CAPACITY_MOVE` on) the
+    then) -, so the parent reads it `stopped`; on another device (ADR-631 section 7) the
     parent's device holds only its remote record, which takes this `failed` (`agent_runner.subagents.remote`), so the
     parent's waiting `subagent.request` fails with `upstream_error` and a read answers `failed`. Either way the parent
     may ask again, and its next `subagent.request` follows the rule of the registration (refused while the parent's

@@ -110,7 +110,7 @@
   "sessions.device.reachable": "(erreichbar)",
   "sessions.device.unreachable": "(nicht erreichbar)",
   "sessions.runtime": "Laufzeit {duration}",
-  "sessions.device_failed": "Wegen Geräteausfall abgebrochen",
+  "sessions.device_failed": "Abgebrochen, weil das Gerät ausgefallen ist oder mit einem Runner unter der Mindestversion läuft",
   "sessions.tmux": "tmux starten",
   "sessions.tmux.title": "Öffnet das Terminal auf deinem Mac und hängt es an Claude Code dieser Session an",
   "sessions.tmux.missing": "Kein Terminal aufgegangen? Einmal auf dem Mac im Terminal ausführen: {command}",

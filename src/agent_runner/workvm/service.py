@@ -2,8 +2,8 @@
 
 `workvms_for(context)` builds the daemon's `WorkVms` once (None before enrollment and on a device where `agent-runner
 workvm install` did not run: its first slot account is missing). Slots are the accounts `<prefix>wvm00 …`
-(`accounts.slot_accounts`; their number `accounts.slot_count`: what the admission admits, the RAM above the reserve
-times the overcommit, no setting, ADR-059 addendum 4), or
+(`accounts.slot_accounts`; their number `accounts.slot_count`: the RAM above the reserve times the overcommit in work
+VMs of 4 cores, no setting, ADR-059 addendum 4), or
 the runner's own account in `TEST_MODE` with `WORKVM_SLOTS_SELF`. A new VM is admitted by the device's one admission
 (`agent_runner.admission.of(context)`, shared with the workgroup VMs: fewest active first, CPU, the RAM above the
 reserve that every
@@ -35,6 +35,7 @@ the base of an image `image build` retired (`WorkVms._delete_orphans`, HOT-60).
 from __future__ import annotations
 
 import asyncio
+import functools
 import math
 import pwd
 import subprocess
@@ -54,8 +55,10 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubTransportError
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.capacity import (
     Usage,
+    allocated_gib,
     compute,
     disk_room_gib,
     disk_total_gib,
@@ -695,22 +698,58 @@ class VolumeCheck:
             self.log("runner.workvm volume_restored")
 
 
-def disk_room_of(vm_class: str, db: Any, home: Callable[[], str]) -> Callable[[int], Awaitable[int | None]]:
+def disk_room_of(
+    vm_class: str, db: Any, home: Callable[[], str], in_flight: Callable[[], int] = lambda: 0
+) -> Callable[[int], Awaitable[int | None]]:
     """`Deps.disk_room_gib` of the device: the disk a new VM may still be promised (ADR-1085 D3,
     `vm.capacity.disk_room_gib`) - the volume of the workgroup VMs `home()` (its APFS container, which the volume of the
     slot homes shares) less the host reserve, less the disks of every workgroup VM, work VM and pool entry that is not
-    deleted, also of a stopped one; each pool entry with `pool_gib`, the disk a pool clone holds (`WorkVms.pool_gib`).
-    None (no bound) on a device of a class that is not sold (M5): only the sold class never overbooks the disk, so such
-    a device holds as many VMs as before the packages."""
+    deleted, also of a stopped one (a stopped workgroup VM with what it really allocated, `capacity.booked_disk_gib`, as
+    `Pool.disk_room_gib` counts it); each pool entry with `pool_gib`, the disk a pool clone holds (`WorkVms.pool_gib`);
+    less the workgroup VMs' disk in flight that no row shows yet (`in_flight`, the device's `Admission.disk_in_flight`:
+    the growth of a restarting VM whose row is still `stopped`, a clone before its row). None (no bound) on a device of
+    a class that is not sold (M5): only the sold class never overbooks the disk, so such a device holds as many VMs as
+    before the packages."""
 
     async def disk_room_gib_now(pool_gib: int) -> int | None:
         if vm_size.overcommit(vm_class):
             return None
         total = await asyncio.to_thread(disk_total_gib, home())
-        promised = await vm_records.disk_promised(db) + await records.disk_in_use(db, pool_gib)
-        return disk_room_gib(total, promised)
+
+        async def allocated(lima_name: str) -> int | None:
+            return await asyncio.to_thread(allocated_gib, home(), lima_name)
+
+        promised = await vm_records.disk_promised(db, allocated) + await records.disk_in_use(db, pool_gib)
+        return disk_room_gib(total, promised + in_flight())
 
     return disk_room_gib_now
+
+
+async def room_mib(db: Any, config: Any, device_admission: admission.Admission, *, settled: bool) -> int:
+    """The RAM a new VM may take now (ADR-364), negative when the host is short: the memory the host really has free
+    beyond its base need, less the VMs of every kind still booting (`Admission.settling_mib`) and the pool entries that
+    boot (`records.settling_mib`; `vm.capacity.compute`, ADR-364 addendum of 2026-12-15; without a measurement the
+    bounded promise of the VMs of every kind counts), less a workgroup VM admitted and in flight
+    (`Deps.free_memory_mib`). `settled`: without the VMs still booting - the figure of the pressure pass
+    (`Deps.real_free_memory_mib`, `WorkVms.pressure_pass`), which stops idle VMs only while the memory really free is
+    under the reserve."""
+    live = await records.live(db, *records.MEMORY_STATES)
+    pooled = await records.pool(db)
+    settling = 0
+    if not settled:
+        # a settling entry counts while its VM holds memory: the work VMs here, the workgroup VMs of the VM area
+        workgroup = {row.id for row in await vm_records.live(db, *VM_SLOT_STATES)}
+        alive = records.memory_keys(live, pooled) | workgroup
+        settling = records.settling_mib(pooled) + device_admission.settling_mib(alive)
+    found = compute(
+        physical_mib=int(physical_memory_mib()),
+        reserve_mib=config.memory_reserve_mib,
+        vm_memory_mib=config.vm_pool_memory_mib,
+        vms=await vm_records.slot_rows(db),
+        other=Usage(vms=len(live) + len(pooled), memory_mib=await records.memory_in_use(db), settling_mib=settling),
+        measured_used_mib=await asyncio.to_thread(measured_used_mib),
+    )
+    return found.balance_mib - device_admission.pending()
 
 
 def workvms_for(context: Any) -> WorkVms | None:
@@ -741,22 +780,15 @@ def workvms_for(context: Any) -> WorkVms | None:
     wall = service.env.wall
     device_admission = admission.of(context)
 
-    async def free_memory_mib() -> int:
-        """The RAM a new VM may take now (ADR-364), negative when the host is short: the memory the host really has
-        free beyond its base need and the bounded promise of the VMs of every kind (`vm.capacity.compute`; without a
-        measurement the promise counts), less a workgroup VM admitted and in flight."""
-        count = len(await records.live(db, *records.MEMORY_STATES)) + len(await records.pool(db))
-        found = compute(
-            physical_mib=int(physical_memory_mib()),
-            reserve_mib=config.memory_reserve_mib,
-            vm_memory_mib=config.vm_pool_memory_mib,
-            vms=await vm_records.slot_rows(db),
-            other=Usage(vms=count, memory_mib=await records.memory_in_use(db)),
-            measured_used_mib=await asyncio.to_thread(measured_used_mib),
-        )
-        return found.balance_mib - device_admission.pending()
+    # `Deps.free_memory_mib` with the VMs still booting, `Deps.real_free_memory_mib` without them (`room_mib`)
+    free_memory_mib = functools.partial(room_mib, db, config, device_admission, settled=False)
+    real_free_memory_mib = functools.partial(room_mib, db, config, device_admission, settled=True)
 
-    device_disk_room_gib = disk_room_of(config.vm_class, db, lambda: str(lima_home(context.host.env)))
+    # the workgroup VMs' disk in flight counts as well (`Admission.disk_in_flight`: reads `pending_disk`, which the VM
+    # manager sets later, at each call)
+    device_disk_room_gib = disk_room_of(
+        config.vm_class, db, lambda: str(lima_home(context.host.env)), device_admission.disk_in_flight
+    )
 
     def shell_for(vm: WorkVm) -> VmShell:
         return VmShell(command, vm.slot, vm.lima_name)
@@ -833,6 +865,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         boundary_ok=boundary,
         boundary_holds=boundary.holds,
         free_memory_mib=free_memory_mib,
+        real_free_memory_mib=real_free_memory_mib,
         disk_room_gib=device_disk_room_gib,
         admission=device_admission,
         log=_logger(context),
@@ -844,6 +877,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         ),
         report_memory=report_memory,
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
+        default_cpus=lambda: vm_size.default_cpus(service.env.desired),
         volume_ok=volume_check,
         volume_look=volume_check.fresh,
         volume_away_at=volume_check.last_away,

@@ -917,6 +917,18 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " fact in ended_by, a new limit adds a row (20261210100510_access_limits,"
             " 20261214163844_access_limit_ended_by, models/limits.py)",
         ),
+        "urgency_hold": (
+            "kept",
+            "never deleted; released_at, release_cause and release_percent are set once at the hold's end, a new hold"
+            " adds a row, and both are audited (session.urgency_held, session.urgency_released;"
+            " 20261214121724_urgency_hold, urgency/store.py)",
+        ),
+        "urgency_figure": (
+            "3c",
+            "the figure of an organization per variant, computed from its subscription readings, which the hub keeps"
+            " (subscriptions/summary.py); a newer computation overwrites it, and the figure a hold began at stays in"
+            " urgency_hold and its audit (20261215092422_urgency_figure, urgency/store.py)",
+        ),
     }
 )
 """Tables without a copy: table -> (class, reason) (module docstring)."""
