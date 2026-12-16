@@ -296,6 +296,9 @@ Every other triple is refused (`400 request_invalid`).
   This pull request adds the two registry entries and their wires (`agent_runner.relay.program_families`, for the
   API keys; the subscription rows stay reserved until the owner decides) and the guest gateway's routes for them; it
   changes neither the relay's design, the grant nor the protocol of ADR-538 §3a.
+  Since the amendment of 2026-12-14 the row `openai` serves both access kinds from the owner's records under `CK`,
+  opened as the first program's own records (ADR-538 §3a, row `openai`); only the row `google` opens records sealed
+  to the central executor.
   The guest's gateway reaches the relay
   at `<relay>/<wire>` with the session grant, so the program inside the VM is pointed at the gateway (section 9) and
   never holds a provider credential.

@@ -449,8 +449,9 @@ for it - never a change of the relay's design, of the grant or of the protocol a
 - Family: `openai` (ADR-1027)
   - Wire: `openai-responses`
   - Routes (`<relay>/<wire>` + path): `POST /v1/responses` (JSON and server-sent events; usage in `response.completed`); model in the body
-  - Access kind → credential kind → injection: `api_key` → `openai_api_key` → `Authorization: Bearer <key>`; `subscription` → `openai_subscription` → `Authorization: Bearer <access token>` and the account header the record names
-  - Upstream setting: per injection: `MODEL_UPSTREAM_OPENAI`, `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`
+  - Access kind → credential kind → injection: `api_key` → `openai_api_key` → `Authorization: Bearer <key>`; `subscription` → `openai_subscription` → `Authorization: Bearer <access token>` and `chatgpt-account-id: <account>`, the account the record names; the wire's `/v1/responses` goes to the backend's `/responses`
+  - Records: the owner's under `CK` (amendment of 2026-12-14, section 3), opened by the relay through the executor's credential cache exactly as the `claude` records, never from the records sealed only to the central executor; the headers and the upstreams are those of the direct path (`agent_runner.model.provision`)
+  - Upstream setting: per injection: `MODEL_UPSTREAM_OPENAI`, `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION` (the direct path's fixed base, no device setting)
 - Family: `google` (ADR-1027)
   - Wire: `gemini`
   - Routes (`<relay>/<wire>` + path): `POST /v1beta/models/{model}:generateContent`, `:streamGenerateContent` (`alt=sse`), `:countTokens`; model in the path

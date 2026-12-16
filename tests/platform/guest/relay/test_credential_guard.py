@@ -1,19 +1,27 @@
 """``PUT /v1/sessions/{id}/credential`` never takes a plaintext provider key for a relay-only program (ADR-1027,
 E-62), and takes a plaintext key of the second program only in that program's own direct form (owner decision of
-2026-12-14)."""
+2026-12-14). In the relay form of the second program (its own records under ``CK``, opened and injected by the central
+relay, ADR-538 section 3a row ``openai``) the guest holds the session grant only, never the key or login."""
 
 from __future__ import annotations
 
+import base64
 import json
+import secrets
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hpke
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_guest import relay, sessions
+from agent_guest import bootkey, relay, sessions
 from agent_guest.control import ControlContext
 from agent_guest.control_routes.credential import handoff
 from agent_guest.state import Session
+from agent_runner.relay import grants
 from tests.platform.guest.conftest import SESSION_ID, ControlClient
 
 BODY = {
@@ -90,6 +98,93 @@ def test_the_second_program_takes_its_direct_form(
     secret = "sk-not-real-0123456789"  # the key of `DIRECT`
     written = [path for path in tmp_path.rglob("*") if path.is_file() and secret in path.read_text(errors="replace")]
     assert written == []  # memory only: no file of the session holds the key
+
+
+def second_program_relay_form(context: ControlContext, access: str) -> tuple[dict[str, Any], str]:
+    """The relay form of a second-program session as the runner puts it (`agent_runner.model.relay.form`): the policy
+    and the grant the central executor sealed to this start's boot key; and the grant token, as text."""
+    boot = bootkey.BootKey(hpke, X25519PrivateKey.generate(), InvalidTag)
+    vars(context)["boot_key"] = boot
+    token = secrets.token_bytes(32)
+    issued = grants.issue(
+        session_id=SESSION_ID,
+        device_id="01a269d0-0000-7000-8000-000000000003",
+        executor="01a269d0-0000-7000-8000-000000000004",
+        boot_key=boot.public_text,
+        family="openai",
+        wire="openai-responses",
+        relay="https://relay.example/relay/v1",
+        now=datetime.now(UTC),
+        token=token,
+    )
+    body = {
+        "relay": {"grant_id": issued.grant_id, "sealed": issued.sealed},
+        "access": access,
+        "models_allowed": [{"model_id": "gpt-6-codex", "context_window": 1000}],
+    }
+    return body, base64.urlsafe_b64encode(token).rstrip(b"=").decode()
+
+
+@pytest.mark.parametrize("access", ["api_key", "subscription"])
+def test_the_second_program_takes_the_relay_form_of_its_own_records(
+    *,
+    control_client: ControlClient,
+    context: ControlContext,
+    session: Session,
+    recorded: list[str],
+    tmp_path: Path,
+    access: str,
+) -> None:
+    """Both own records of the second program run through the relay like the first program's: the guest opens the
+    grant and hands the gateway the grant only - no key, no login and no account reaches the VM (the relay injects
+    them, `agent_runner.relay.program_families`)."""
+    meta(tmp_path, {"program": "codex-app-server"})
+    body, token = second_program_relay_form(context, access)
+    carried = json.dumps(body)
+    assert token not in carried  # the runner carries ciphertext only
+    reply = control_client.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", body)
+    assert reply.status == 200, reply.body
+    assert reply.json()["grant"] == "opened"
+    assert recorded == [SESSION_ID]
+    waiting = handoff(context).take(SESSION_ID, {SESSION_ID})
+    assert waiting is not None
+    assert waiting["auth_value"] == f"Bearer {token}"
+    assert waiting["upstream_base_url"] == "https://relay.example/relay/v1/openai-responses"
+    assert (waiting["extra_headers"], waiting["relay"], waiting["access"]) == ([], True, access)
+    assert "chatgpt-account-id" not in json.dumps(waiting)
+    written = [path for path in tmp_path.rglob("*") if path.is_file() and token in path.read_text(errors="replace")]
+    assert written == []  # memory only
+
+
+@pytest.mark.parametrize("field", sorted(relay.PLAINTEXT_FIELDS))
+@pytest.mark.parametrize("access", ["api_key", "subscription"])
+def test_the_relay_form_of_the_second_program_carrying_a_secret_is_refused(
+    *,
+    control_client: ControlClient,
+    context: ControlContext,
+    session: Session,
+    recorded: list[str],
+    tmp_path: Path,
+    field: str,
+    access: str,
+) -> None:
+    """A relay form that also carries any field of a plaintext credential (a key, a login, an account header) is
+    refused and never kept, for the second program as for every family."""
+    meta(tmp_path, {"program": "codex-app-server"})
+    body, _token = second_program_relay_form(context, access)
+    values = {
+        "upstream_base_url": "https://api.example.test",
+        "auth_header": "authorization",
+        "auth_value": "Bearer sk-not-real-0123456789",
+        "extra_headers": [{"name": "chatgpt-account-id", "value": "acct-1"}],
+        "wire": "openai-responses",
+    }
+    reply = control_client.request(
+        "PUT", f"/v1/sessions/{SESSION_ID}/credential", {**body, field: values[field]}
+    )
+    assert reply.status == 400
+    assert handoff(context).waiting() == []
+    assert recorded == []
 
 
 def test_the_programs_own_configuration_names_no_credential_and_no_provider() -> None:

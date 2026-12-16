@@ -19,17 +19,34 @@ body unchanged):
 Neither provider names quota windows in its answer headers, so ``windows`` is empty for both (the hub keeps measuring
 their usage from the relay's usage reports).
 
-The injections (ADR-1027 section 7): ``openai`` / ``api_key`` -> record ``openai_api_key``, upstream
-``MODEL_UPSTREAM_OPENAI``, ``Authorization: Bearer <key>``; ``google`` / ``api_key`` -> record ``google_api_key``,
-upstream ``MODEL_UPSTREAM_GOOGLE``, ``x-goog-api-key: <key>``. The ``subscription`` rows are not registered: whether a
-plan login may and can be carried through the relay is the owner's open point (ADR-1027 section 12 b and c), so a
-session of that kind finds no injection - the hub never orders it (``combination_unavailable`` ``relay``) and the guest
-refuses to start it.
+The injections (ADR-1027 section 7; ADR-538 section 3a, the rows ``openai`` and ``google``):
 
-How the executor opens such a record (``upstream``, ``secret``, used by ``resolver.ExecutorResolver``): the record is
-no runner credential but one sealed only to the central executors (``agent_runner.central_models.records``); the
-upstream is the provider's base of ``central_models.checks.PROVIDERS`` (its setting, else its default). Every failure
-is a reason of ``access_refused``: ``missing`` (no record, or not sealed to this executor) or ``unreadable``.
+* ``openai`` / ``api_key`` -> the owner's record ``openai_api_key`` under ``CK``, upstream ``MODEL_UPSTREAM_OPENAI``,
+  ``Authorization: Bearer <key>``;
+* ``openai`` / ``subscription`` -> the owner's record ``openai_subscription`` under ``CK``, upstream
+  ``MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`` (the direct path's base, ``model.access.UPSTREAMS``), ``Authorization: Bearer
+  <access token>`` and ``chatgpt-account-id: <account>`` (the headers of the direct path, ``model.provision``), the
+  wire's ``/v1/responses`` sent to ``/responses`` (the direct path's ``agent_guest.relay_gateway.UPSTREAM_PATHS``);
+* ``google`` / ``api_key`` -> the record ``google_api_key`` sealed only to the central executors, upstream
+  ``MODEL_UPSTREAM_GOOGLE``, ``x-goog-api-key: <key>``. The ``google`` ``subscription`` row is not registered: whether
+  that plan login may and can be carried through the relay is the owner's open point (ADR-1027 section 12 b and c), so
+  a session of that kind finds no injection - the hub never orders it (``combination_unavailable`` ``relay``) and the
+  guest refuses to start it.
+
+How the executor opens such a record (``resolver.ExecutorResolver``):
+
+* the family ``openai`` (owner decision of 2026-12-14, ADR-538 section 3 as amended: "the relay opens them as it opens
+  the Claude records"): its records are the owner's under ``CK``, opened exactly as the first program's own records -
+  the executor's credential cache (``credentials.cache.opened``) for an ``own`` order, ``provision.owner_secret`` and
+  ``provision.owner_account`` for the value and the login's account; never ``central_models.records`` (the old
+  central-sealed rows of these kinds are kept by the hub but never written again and count for no access,
+  ``agent_hub.model_credentials.store.MOVED_KINDS``).
+* the family ``google`` (``KINDS``, ``upstream``, ``secret``): the record is no runner credential but one sealed only
+  to the central executors (``agent_runner.central_models.records``); the upstream is the provider's base of
+  ``central_models.checks.PROVIDERS`` (its setting, else its default).
+
+Every failure is a reason of ``access_refused``: ``missing`` (no record, or not sealed to this executor) or
+``unreadable``.
 """
 
 from __future__ import annotations
@@ -43,7 +60,7 @@ from typing import Any
 
 from agent_runner.central_models import checks, records
 from agent_runner.crypto import central_credential as fmt
-from agent_runner.model import orders
+from agent_runner.model import orders, provision
 
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 GEMINI_PATH_RE = re.compile(
@@ -59,14 +76,25 @@ REFUSAL_PARTS = (
 )
 """Parts of a provider's error message (lower case) that say the access does not cover the requested model."""
 UPSTREAM_OPENAI = "MODEL_UPSTREAM_OPENAI"
+UPSTREAM_OPENAI_SUBSCRIPTION = "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION"
+"""The upstream of the second program's subscription login: the direct path's fixed base, no device setting
+(``model.access.upstream_of``, read by ``resolver.ExecutorResolver.upstream``)."""
 UPSTREAM_GOOGLE = "MODEL_UPSTREAM_GOOGLE"
 UPSTREAMS = {
     UPSTREAM_OPENAI: checks.PROVIDERS[fmt.OPENAI_API_KEY],
     UPSTREAM_GOOGLE: checks.PROVIDERS[fmt.GOOGLE_API_KEY],
 }
-"""The upstream setting of an injection -> the provider whose base it names (the base the key check uses)."""
-KINDS = frozenset({fmt.OPENAI_API_KEY, fmt.GOOGLE_API_KEY})
-"""The record kinds the relay injects for these families: the API keys only (ADR-1027 section 12 b and c)."""
+"""The upstream setting of an API-key injection -> the provider whose base it names (the base the key check uses)."""
+KINDS = frozenset({fmt.GOOGLE_API_KEY})
+"""The record kinds the relay opens from the records sealed only to the central executors (``secret``): the family
+``google``'s API key (ADR-1027 section 12 b and c). The family ``openai``'s kinds are the owner's records under ``CK``
+(``OWN_KINDS``), never these."""
+OWN_KINDS = frozenset(provision.CREDENTIAL_KINDS[provision.OPENAI].values())
+"""The second program's record kinds (``openai_api_key``, ``openai_subscription``): owner records under ``CK``, opened
+by the relay exactly as the first program's own records (module docstring)."""
+SUBSCRIPTION_PATHS = (("/v1/responses", "/responses"),)
+"""The wire path -> the backend path of the second program's subscription login (the direct path's
+``agent_guest.relay_gateway.UPSTREAM_PATHS``)."""
 
 
 def _json(body: bytes) -> object:
@@ -154,6 +182,16 @@ def bearer(secret: Any) -> list[tuple[str, str]]:
     return [("authorization", f"Bearer {secret.value}")]
 
 
+def bearer_account(secret: Any) -> list[tuple[str, str]]:
+    """The headers of the second program's subscription login, as its direct path sends them (``model.provision``):
+    the access token and the login's account. A secret without a well-formed account is a programming error (the
+    resolver opens none, ``provision.owner_secret``): no header is sent without it."""
+    account = secret.fields.get(provision.ACCOUNT_FIELD)
+    if not isinstance(account, str) or not account:
+        raise ValueError("account missing")
+    return [("authorization", f"Bearer {secret.value}"), (provision.ACCOUNT_HEADER, account)]
+
+
 def goog_api_key(secret: Any) -> list[tuple[str, str]]:
     return [("x-goog-api-key", secret.value)]
 
@@ -161,14 +199,20 @@ def goog_api_key(secret: Any) -> list[tuple[str, str]]:
 def register(families: Any, wires: Any) -> None:
     """Enter the two wires into the relay's wire table and the two families into its registry (module docstring):
     ``wires.WIRES`` takes the wires by name, ``families.register`` takes ``families.Family(name, wire, {kind:
-    families.Injection(credential_kind, upstream, headers)})``."""
+    families.Injection(credential_kind, upstream, headers, ...)})``."""
     for wire in (OPENAI_RESPONSES, GEMINI):
         wires.WIRES.setdefault(wire.name, wire)
+    kinds = provision.CREDENTIAL_KINDS[provision.OPENAI]
     families.register(
         families.Family(
             "openai",
             OPENAI_RESPONSES,
-            {"api_key": families.Injection(fmt.OPENAI_API_KEY, UPSTREAM_OPENAI, bearer)},
+            {
+                "api_key": families.Injection(kinds["api_key"], UPSTREAM_OPENAI, bearer),
+                "subscription": families.Injection(
+                    kinds["subscription"], UPSTREAM_OPENAI_SUBSCRIPTION, bearer_account, paths=SUBSCRIPTION_PATHS
+                ),
+            },
         )
     )
     families.register(
