@@ -46,19 +46,19 @@ in every cell and in the baseline (`measured_whole`).
 | V6 | prompts of `Own.v6_task` (a template of its own, on `other_device`) | that task | - |
 | V7 | tasks and sessions in `Own.wg2` on `Own.device3` | that workgroup and device | - |
 | V8 | prompts of `Own.v8_task` (a template of its own, on `other_device`), withdrawn | that task's queue | - |
-| M6 | - | as `reader` (who does not read `wg2`): `wg`'s tasks by newest activity | `restore_activity`, page |
+| V12 | - | as `reader` (who does not read `wg2`): `wg`'s tasks by newest activity | `restore_activity`, page |
 | M7 | - | `wg`'s newest tasks (`WG_PAGE`) | `assert_created_page`: copies with histories |
 | M8 | - | the writer's host bridge | - |
 | all | the presence of every device (`online`) | - | `assert_online` |
 
 No call writes an object another call reads, with one exception: the tasks of V2, V6 and V8 are tasks of `wg`, and
-their writes move their tasks' activity, which orders M6's page; `restore_activity` puts their activity back before
-each M6 request and asserts the page's tasks. Shared without being an object a call reads: `other_device` carries the
+their writes move their tasks' activity, which orders V12's page; `restore_activity` puts their activity back before
+each V12 request and asserts the page's tasks. Shared without being an object a call reads: `other_device` carries the
 sessions of V2, V6 and V8 (no call reads its batch), and every writing call appends to the global tables (the audit
 chain, the events of its scope), which no call reads as a page. So what the assertions enforce is this: before each
-measured request every device is online, V1's batch, V3's queue and V4's session are as built, M6's and M7's pages
+measured request every device is online, V1's batch, V3's queue and V4's session are as built, V12's and M7's pages
 are the built pages (M7's of copies with the template's history), whatever calls ran before. Until #1382's sixth
-round this did not hold: V7 created its tasks in `wg` on the measured device, so M7's page was V7's new tasks and M6's
+round this did not hold: V7 created its tasks in `wg` on the measured device, so M7's page was V7's new tasks and V12's
 page led with them; V2's transitions went to `live`, which V4 then read; V6's follow-ups went to the template task,
 whose queue V8 then used.
 The hub's clock moves where the test moves it (each outbox push by 0.3 s), so `online` also keeps every device inside
@@ -477,7 +477,7 @@ CALLS = (
     Call("V6", "POST", "/v1/tasks/{task}/prompts", Bench.follow_up),
     Call("V7", "POST", "/v1/tasks", Bench.new_task),
     Call("V8", "POST", "/v1/tasks/{task}/prompts/{event}/withdraw", Bench.withdraw, Bench.waiting_prompt),
-    Call("M6", "GET", "/v1/orgs/{org}/session-starts", Bench.session_starts, ready=Bench.restore_activity),
+    Call("V12", "GET", "/v1/orgs/{org}/session-starts", Bench.session_starts, ready=Bench.restore_activity),
     Call("M7", "GET", "/v1/workgroups/{wg}/tasks", Bench.workgroup_tasks, ready=Bench.assert_created_page),
     Call("M8", "GET", "/v1/me/host", Bench.host),
 )
@@ -504,6 +504,11 @@ KNOWN_OVER: dict[str, Known] = {
         "V3",
         "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 100.3 ms); run 2 on the same head"
         " held, 0 of 20",
+    ),
+    "GET /v1/orgs/{org}/session-starts": Known(
+        "V12",
+        "2026-12-16, 65aabb8, 2 of 20 warm (run 9, the declared page, worst 170.9 ms, one read of the listed tasks"
+        " 62.3 ms); run 8 on the same head held, 0 of 20",
     ),
 }
 """The calls of `CALLS` that break the bound in this scene; checked by `tests/platform/test_volume_known_over.py`."""

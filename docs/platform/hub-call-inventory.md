@@ -25,7 +25,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 19 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 8 that held in every measured cell (since #1382: P3 became M8; M6 and M7 were the violations V12 and V13 for a while on figures of a wrong scene and hold again on #1300's).
+- Measured per request: 19 rows - 12 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell (since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
 - Partly measured: 4 rows.
 - Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
@@ -38,7 +38,7 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 The volume test of #1382 (`tests/platform/hub/volume/test_hub_calls_at_volume.py`, 2026-12-16) measured ten calls on work VMs with 8 CPUs and 15.6 GiB, in two cells: warm, and on fresh connections of the hub's pool (the page cache warm in both).
 An entry gives, per run, "warm / fresh": the requests over 100 ms of those sent, the slowest request and the slowest statement; its "Measured" line names no figure of its own, so it cannot disagree with them.
-Every run's scene had 12,035,898 audit rows, 5,385,500 session transitions and 1,625 tasks, as far as the run printed its counts (runs 1, 2, 3, 5 and 6); the runs and what else their scenes had:
+Runs 1 to 7 had 12,035,898 audit rows, 5,385,500 session transitions and 1,625 tasks, as far as a run printed its counts (runs 1, 2, 3, 5 and 6); runs 8 and 9 had 12,045,781 audit rows, 5,392,116 session transitions and 1,627 tasks (the copies and the two templates of V6 and V8); the runs and what else their scenes had:
 
 - Run 1, head 8286b60: failed; a machine slow overall (V1's 30 reads of context objects 84.3 ms in all, against 7.4 ms in run 2), no baseline yet; a database of 16,578 MiB.
 - Run 2, head 8286b60: passed; 16,642 MiB.
@@ -48,7 +48,9 @@ Every run's scene had 12,035,898 audit rows, 5,385,500 session transitions and 1
 - Runs 1 to 5: the writer had 2,617,875 unread notifications, copied from the template (1,611 × 1,625; counted at 50 tasks, not printed by the runs).
 - Run 6, head 55c30f5: passed; baseline `SELECT 1` median 0.14 ms, worst 0.24 ms; 15,829 MiB; 0 notifications; every device online before every request.
 - Run 7, head 55c30f5: passed; baseline `SELECT 1` median 0.14 ms, worst 0.46 ms; 0 notifications; its database size was not kept.
-- Runs 1 to 7: one call's writes landed in objects later calls read, in the test's order (the table in the test's module docstring, since #1382's sixth round): V4 read the session V2 had just moved, V8 used the template task's queue after V6's follow-ups, M6's and M7's pages led with or were the tasks V7 had just created; those figures are no evidence for those calls, and each entry says so.
+- Runs 1 to 7: one call's writes landed in objects later calls read, in the test's order (the table in the test's module docstring, since #1382's sixth round): V4 read the session V2 had just moved, V8 used the template task's queue after V6's follow-ups, V12's and M7's pages led with or were the tasks V7 had just created; those figures are no evidence for those calls, and each entry says so.
+- Run 8, head 65aabb8: passed; baseline `SELECT 1` median 0.08 ms, worst 0.27 ms, an indexed read median 0.08 ms; 15,847 MiB; 0 notifications; every call on objects of its own, the reading calls' objects asserted as built before each request.
+- Run 9, head 65aabb8: failed (V12 over); baseline `SELECT 1` median 0.17 ms, worst 0.43 ms, an indexed read median 0.18 ms, worst 0.61 ms; 15,788 MiB; the same scene as run 8.
 
 Whether a request over 100 ms is the code or the machine is not known for any run; a run on a dedicated runner decides.
 
@@ -67,6 +69,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 5 on 2633a82: 9 of 370, 159.4 ms, 60.6 ms / 1 of 5, 115.2 ms, 10.6 ms.
 - Volume test run 6 on 55c30f5: 4 of 370, 165.3 ms, 126.2 ms (a `COMMIT`) / 0 of 5, 79.0 ms, 9.2 ms.
 - Volume test run 7 on 55c30f5: 3 of 370, 115.8 ms, 37.1 ms / 0 of 5, 75.2 ms, 8.4 ms.
+- Volume test run 8 on 65aabb8: 1 of 370, 105.7 ms, 46.2 ms / 2 of 5, 109.8 ms, 12.0 ms.
+- Volume test run 9 on 65aabb8: 4 of 370, 126.6 ms, 40.0 ms / 1 of 5, 148.5 ms, 9.5 ms.
 - Measured: 2026-12-16 by #1382, the volume test runs above (heads and scenes in this section's introduction); V1 runs first and no call writes its batch, so every run measured its declared scene.
 - Repair: none yet; #1341 (merged 2026-12-16) repaired the warm cell (296 ms before).
 
@@ -83,6 +87,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 5 on 2633a82: 0 of 370, 93.1 ms, 57.2 ms / 0 of 5, 53.6 ms, 4.0 ms.
 - Volume test run 6 on 55c30f5: 0 of 370, 64.8 ms, 10.1 ms / 0 of 5, 31.1 ms, 2.8 ms.
 - Volume test run 7 on 55c30f5: 0 of 370, 75.7 ms, 52.0 ms / 0 of 5, 44.1 ms, 3.3 ms.
+- Volume test run 8 on 65aabb8 (one transition of a session of its own on another device): 0 of 20, 85.1 ms, 48.7 ms / 0 of 5, 50.2 ms, 4.0 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 55.1 ms, 7.2 ms / 0 of 5, 49.5 ms, 3.8 ms.
 - Measured: 2026-12-16 by #1382, the volume test runs above; runs 1 to 7 measured a session of the measured device, since #1382's sixth round the test measures a session of its own on another device.
 - Not known: whether the requests over 100 ms of run 1, on a machine slow overall, are the code or the machine; a run on a dedicated runner decides.
 - Repair: none yet.
@@ -99,6 +105,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 5 on 2633a82: 1 of 370, 108.1 ms, 9.8 ms / 0 of 5, 24.7 ms, 4.4 ms.
 - Volume test run 6 on 55c30f5: 0 of 370, 59.4 ms, 3.6 ms / 0 of 5, 27.6 ms, 3.6 ms.
 - Volume test run 7 on 55c30f5: 0 of 370, 85.0 ms, 3.8 ms / 0 of 5, 27.4 ms, 5.1 ms.
+- Volume test run 8 on 65aabb8: 0 of 370, 62.7 ms, 4.9 ms / 0 of 5, 24.7 ms, 4.2 ms.
+- Volume test run 9 on 65aabb8: 0 of 370, 71.7 ms, 4.1 ms / 0 of 5, 33.5 ms, 4.2 ms.
 - Measured: 2026-12-16 by #1382, the volume test runs above; no call before V3 wrote the template task's queue, so every run measured its declared scene.
 - Not known: whether a single request over 100 ms (run 1 on a slow machine, run 5 on a quiet one, no statement over 100 ms) is the code or the machine; a run on a dedicated runner decides.
 - Repair: none yet.
@@ -111,7 +119,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Volume test runs 1 to 7 measured a session V2 had just moved (25 transitions in runs 1 to 3, 375 in runs 5 to 7), not the declared scene, so they are no evidence for this entry, either way.
 - Their figures: run 1 0 of 20, 37.8 ms / 0 of 5, 29.8 ms; run 2 0 of 20, 22.8 ms / 0 of 5, 20.4 ms; run 3 0 of 20, 24.5 ms / 0 of 5, 21.9 ms; run 5 0 of 20, 30.7 ms / 0 of 5, 27.3 ms; run 6 0 of 20, 18.1 ms / 0 of 5, 22.0 ms; run 7 0 of 20, 24.8 ms / 0 of 5, 36.2 ms.
-- Measured: 2026-12-16 by #1382, the volume test runs above; the entry rests on #1341's cells.
+- Volume test run 8 on 65aabb8 (the declared session, asserted): 0 of 20, 23.0 ms, 1.8 ms / 0 of 5, 21.1 ms, 2.6 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 26.4 ms, 2.6 ms / 0 of 5, 28.3 ms, 2.0 ms.
+- Measured: 2026-12-16 by #1382, the volume test runs above; the entry rests on #1341's cells, and runs 8 and 9 held warm and on fresh connections.
 - Repair: none yet.
 
 ### V5
@@ -133,6 +143,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 3 on a9246d0: 0 of 20, 52.3 ms, 4.4 ms / 0 of 5, 46.6 ms, 3.9 ms.
 - Volume test run 6 on 55c30f5: 0 of 20, 27.6 ms, 2.7 ms / 0 of 5, 57.8 ms, 3.1 ms.
 - Volume test run 7 on 55c30f5: 0 of 20, 42.2 ms, 3.1 ms / 0 of 5, 45.1 ms, 2.7 ms.
+- Volume test run 8 on 65aabb8 (a follow-up to a template of its own on another device): 0 of 20, 39.5 ms, 3.8 ms / 0 of 5, 38.4 ms, 2.7 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 60.0 ms, 4.3 ms / 0 of 5, 51.0 ms, 3.2 ms.
 - Measured: 2026-12-16 by #1382, the volume test runs above; since #1382's sixth round the test follows up a task of its own on another device.
 - A follow-up while the device is offline (volume test run 5 on head 2633a82, not a path the test's row measures): warm 20 of 20, slowest 639.2 ms, of which one count of the recipient's unread notifications (statement [A10](#a10)) 578.6 ms; on fresh connections 5 of 5, slowest 133.1 ms.
 - That run measured an artifact of its scene as much as the call: the device was offline only because V2's 375 outbox pushes moved the test's clock past the presence window (fixed since #1382's fifth round).
@@ -152,6 +164,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 5 on 2633a82: 6 of 370, 173.8 ms, 91.4 ms / 0 of 5, 73.3 ms, 3.1 ms.
 - Volume test run 6 on 55c30f5: 1 of 370, 112.8 ms, 5.8 ms / 0 of 5, 62.1 ms, 2.9 ms.
 - Volume test run 7 on 55c30f5: 1 of 370, 101.5 ms, 63.1 ms / 0 of 5, 91.6 ms, 4.0 ms.
+- Volume test run 8 on 65aabb8 (tasks in a second workgroup on a device of their own): 0 of 20, 52.5 ms, 3.2 ms / 0 of 5, 69.5 ms, 3.2 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 84.5 ms, 4.6 ms / 0 of 5, 73.7 ms, 3.3 ms.
 - Measured: 2026-12-16 by #1382, the volume test runs above; since #1382's sixth round the test creates its tasks in a second workgroup on a device of their own.
 - Repair: none yet.
 
@@ -163,7 +177,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Volume test runs 1 to 7 withdrew prompts of the template task's queue after V6's follow-ups to that task (25 more waiting prompts), not the declared scene, so they are no evidence for this entry, either way.
 - Their figures: run 1 0 of 20, 47.0 ms / 0 of 5, 64.1 ms; run 2 0 of 20, 31.1 ms / 0 of 5, 42.9 ms; run 3 0 of 20, 34.9 ms / 0 of 5, 30.8 ms; run 5 (the device offline) 0 of 20, 39.2 ms / 1 of 5, 126.8 ms; run 6 0 of 20, 23.5 ms / 0 of 5, 41.8 ms; run 7 0 of 20, 43.1 ms / 0 of 5, 46.7 ms.
-- Measured: 2026-12-16 by #1382, the volume test runs above; the entry rests on #1341's cells.
+- Volume test run 8 on 65aabb8 (a waiting prompt of a template of its own on another device): 0 of 20, 24.7 ms, 3.3 ms / 0 of 5, 51.9 ms, 4.3 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 32.1 ms, 3.4 ms / 0 of 5, 50.8 ms, 4.6 ms.
+- Measured: 2026-12-16 by #1382, the volume test runs above; the entry rests on #1341's cells, and runs 8 and 9 held warm and on fresh connections.
 - Repair: none yet.
 
 ### V9
@@ -195,6 +211,18 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
 
+### V12
+
+- Call: `GET /v1/orgs/{org}/session-starts`, as a member who reads the scene's workgroup (its 200 tasks of the newest activity).
+- Cells over 100 ms: warm in run 9 of the volume test of #1382 (head 65aabb8), 2 of 20, slowest 170.9 ms; its slowest request ran 26 statements in 83.0 ms, one of them the page's read of the listed tasks (`SELECT l.pinned_at, ...`) 62.3 ms, against 6.9 ms in run 8.
+- Volume test run 8 on 65aabb8 (the declared page, asserted): 0 of 20, 81.0 ms, 10.1 ms / 0 of 5, 41.9 ms, 8.1 ms.
+- Volume test run 9 on 65aabb8: 2 of 20, 170.9 ms, 62.3 ms / 0 of 5, 55.5 ms, 10.7 ms.
+- Measured: 2026-12-16 by #1382, the volume test runs above, on the declared scene (every call on objects of its own, this page restored and asserted before each request).
+- Before: 1,000 requests, median 31.3 ms, p99 47.4 ms, slowest 50.9 ms, measured by #1300 (merged 2026-12-15) on its scene, as the entry M6 (held in every measured cell) until run 9.
+- The volume test's runs 1 to 7 read a page that led with the tasks V7 had just created, as the org's founder, not the declared scene, so they are no evidence, either way: run 1 1 of 20, 101.3 ms; run 2 0 of 20, 48.6 ms; run 3 0 of 20, 33.9 ms; run 5 2 of 370, 111.6 ms; run 6 0 of 370, 84.5 ms; run 7 1 of 370, 115.7 ms (warm).
+- Not known: whether run 9's two requests over 100 ms (about 88 ms of the slowest outside its statements, its machine's baseline twice run 8's) are the code or the machine; a run on a dedicated runner decides.
+- Repair: none yet.
+
 ## Held in every measured cell
 
 ### M1
@@ -225,21 +253,15 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Call: `GET /v1/me/invitees`: the first request after a start 19.5 to 25.1 ms, after a new platform log entry 6.1 to 6.9 ms.
 - Measured by #1300 (merged 2026-12-15); no series of warm requests.
 
-### M6
-
-- Call: `GET /v1/orgs/{org}/session-starts`: 1,000 requests, median 31.3 ms, p99 47.4 ms, slowest 50.9 ms.
-- Measured by #1300 (merged 2026-12-15).
-- The volume test of #1382 (section [Violations](#violations)) listed this call as the violation V12 from 2026-12-16 until its sixth round: its runs 1 to 7 read a page that led with the tasks V7 had just created (25 in runs 1 to 3, 375 in runs 5 to 7), as the workgroup's admin, not the declared scene, so they are no evidence for this entry, either way.
-- Their figures, warm / fresh: run 1 1 of 20, 101.3 ms / 0 of 5, 51.0 ms; run 2 0 of 20, 48.6 ms / 0 of 5, 37.0 ms; run 3 0 of 20, 33.9 ms / 0 of 5, 32.8 ms; run 5 2 of 370, 111.6 ms / 0 of 5, 41.5 ms; run 6 0 of 370, 84.5 ms / 0 of 5, 31.1 ms; run 7 1 of 370, 115.7 ms / 0 of 5, 39.9 ms.
-- The entry rests on #1300's measurement; since the sixth round the volume test reads the declared page (copied tasks, the writing calls' activity restored, asserted) as a member who does not read V7's workgroup.
-
 ### M7
 
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
 - Measured by #1300 (merged 2026-12-15).
 - The volume test of #1382 listed this call as the violation V13 from 2026-12-16 until its sixth round: its runs 1 to 7 read a page of tasks V7 had just created (25 of 50 in runs 1 to 3, all 50 in runs 5 to 7), without the copies' histories, so they are no evidence for this entry, either way.
 - Their figures, warm / fresh: run 1 1 of 20, 144.4 ms (a `COMMIT` of 121.2 ms) / 0 of 5, 33.0 ms; run 2 0 of 20, 26.3 ms / 0 of 5, 24.3 ms; run 3 0 of 20, 25.4 ms / 0 of 5, 17.4 ms; run 5 0 of 370, 30.0 ms / 0 of 5, 30.0 ms; run 6 0 of 370, 17.0 ms / 0 of 5, 24.7 ms; run 7 0 of 370, 88.2 ms / 0 of 5, 27.3 ms.
-- The entry rests on #1300's measurement; since the sixth round the volume test reads the declared page (the newest copied tasks, each with the template's history, asserted).
+- Volume test run 8 on 65aabb8 (the declared page, asserted), warm / fresh: 0 of 20, 19.5 ms, 3.4 ms / 0 of 5, 23.9 ms, 3.8 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 27.8 ms, 4.0 ms / 0 of 5, 33.8 ms, 5.9 ms.
+- The entry rests on #1300's measurement and on runs 8 and 9, which read the declared page (the newest copied tasks, each with the template's history, asserted) and held.
 
 ### M8
 
@@ -250,6 +272,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 5 on 2633a82: 0 of 20, 23.5 ms, 2.1 ms / 0 of 5, 20.3 ms, 4.7 ms.
 - Volume test run 6 on 55c30f5: 0 of 20, 8.7 ms, 1.1 ms / 0 of 5, 16.4 ms, 3.3 ms.
 - Volume test run 7 on 55c30f5: 0 of 20, 11.9 ms, 1.0 ms / 0 of 5, 19.3 ms, 1.9 ms.
+- Volume test run 8 on 65aabb8: 0 of 20, 10.8 ms, 1.0 ms / 0 of 5, 14.9 ms, 1.2 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 16.1 ms, 1.6 ms / 0 of 5, 20.6 ms, 1.6 ms.
 - Measured: 2026-12-16 by #1382, the volume test runs above; no call writes the writer's host bridge, so every run measured its declared scene: the current code per request at a volume like production's, so the call is no longer only partly measured.
 - Before, as the entry P3 until #1382: measured warm by #1199 on the hub suite's scene (small), work VM with 4 vCPU; on the code of fc514f6, before #1199's recording, 160.8 ms in an earlier three-run measurement (300 requests per call and run) and a slowest request of 128.8 ms in the run at 2147f95; after the recording the slowest request of that run 43.1 ms.
 - Not measured: a cold page cache; the cause of the slow requests on the code before #1199 is not examined.
@@ -739,7 +763,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | PUT | `/v1/orgs/{org}/resolutions/{resolution}` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/archive` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/unarchive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/session-starts` | browser | plain | holds [M6](#m6) |
+| GET | `/v1/orgs/{org}/session-starts` | browser | plain | violation [V12](#v12) |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
