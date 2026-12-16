@@ -8,8 +8,12 @@ again; before the anchor the chain is provable only up to the anchor.
 **Which rows** (`REMOVABLE`): an action of the three, written before the release that brought its fix to `main` (the
 production hub follows `main`): `read.session.get_operation` and `read.session.get_subagent_result` before
 2026-12-14T07:04:42Z (release #1047, the first `main` with #1019), `read.device.pull` before 2026-12-14T23:32:57Z
-(release #1152, the first `main` with #1128). The fixed code writes no row before its release reached `main`, so no
-row the fixed code wrote is removed. The same times bound the database function `hub.prune_audit_reads` (migration
+(release #1152, the first `main` with #1128). On the production hub the fixed code wrote no row before its release
+reached `main`, so there no row the fixed code wrote is removed. That holds only for production: on DEV and STG the
+fixes arrived earlier with `develop` (#1019 at 2026-12-12T14:31:47Z, #1128 at 2026-12-14T12:54:26Z), so there the same
+times would also take rows the fixed code wrote, which the owner's decision does not cover; DEV and STG do not run the
+removal, and `agent-hub audit prune-reads --apply` refuses every hub outside production (`agent_hub.audit.cli`). The
+same times bound the database function `hub.prune_audit_reads` (migration
 `20261215135608_audit_anchor`): the database itself refuses any other row, whoever calls it.
 
 **The anchor** is one row of `hub.audit_anchor`, at most one per hub, written by `agent_hub.audit.prune` in the

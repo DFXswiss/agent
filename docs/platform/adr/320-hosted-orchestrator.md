@@ -304,6 +304,9 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   A task counts as created so when its
   `task.create` audit row carries `orchestrator: true` (complete, because the audit is never shortened) or
   `hub.hosted_orchestrator` or `hub.hosted_orchestrator_task` names it.
+  The one exception to an audit that is never shortened is ADR-063 §6 (the owner's decision of 2026-12-15); it removes
+  only rows of `read.device.pull`, `read.session.get_operation` and `read.session.get_subagent_result`, so the
+  `task.create` rows are untouched and this stays complete.
   The rename keeps the snapshot's operation types (none) and read reach.
   It lifts
   every limit bound to the name `orchestrator` alone: the lock of the profile (its writers change it as any other

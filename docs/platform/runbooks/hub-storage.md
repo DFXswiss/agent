@@ -468,7 +468,9 @@ The hub then sets a signed anchor from which `agent-hub audit verify` proves the
 Before the anchor the chain is provable only up to the anchor.
 Expected gain about 3 GB of `hub.audit`.
 The rows are fixed by action and time in the code and in the database (`read.session.*` before 2026-12-14T07:04:42Z, `read.device.pull` before 2026-12-14T23:32:57Z, the releases that brought the fixes to `main`): the operator gives no date.
-It runs once per hub, by hand, with a release that carries migration `20261215135608_audit_anchor`.
+It runs once, on the production hub only, by hand, with a release that carries migration `20261215135608_audit_anchor`.
+DEV and STG do not run it: there #1019 reached `develop` at 2026-12-12T14:31:47Z and #1128 at 2026-12-14T12:54:26Z, so the same times would also remove rows the fixed code wrote, which the owner's decision does not cover.
+`agent-hub audit prune-reads --apply` refuses a hub whose public URL is not production's (`AGENT_HUB_PUBLIC_URL`, environment by ADR-758) with exit 2 and removes nothing; the dry run reads on every hub.
 
 1. Before, read-only, in a container of its own as `audit verify` (runbook [hub-operation](hub-operation.md) §5):
 
@@ -495,7 +497,10 @@ It runs once per hub, by hand, with a release that carries migration `2026121513
    A second run prints the existing anchor with `"created": false` and changes nothing.
 3. Check: `agent-hub audit verify` exits 0 with `"proof":"from_anchor"` and the anchor, and says on stderr that the chain is proven without a gap from the anchor on and only up to the anchor before it.
    `agent-hub audit prune-reads` (dry run) shows 0 rows per action and the anchor.
-   After the job's next pass the web's "Verify chain" (`GET /v1/orgs/{org}/audit/verify`) shows `"proof":"from_anchor"` with the anchor and no `broken_seq`.
+   After the job's next pass `GET /v1/orgs/{org}/audit/verify` answers `"proof":"from_anchor"` with the anchor (`anchor`: its `seq`, hash, key, time and the removed rows) and `"broken_seq":null`.
+   The web's "Verify chain" then shows the line "The chain is provable without a gap from the signed anchor at row <seq> (<time>) on; before it, only up to the anchor" (German „Die Kette ist ab dem signierten Ankerpunkt bei Eintrag <seq> (<Zeit>) lückenlos beweisbar; davor nur bis zum Ankerpunkt“).
+   Its re-check line names the anchor instead of row 1: "Last full re-check up to row <n>, started <time>; since the anchor, re-checks start at its row <seq>", or without a complete re-check "No full re-check yet; re-checks start at the anchor's row <seq>".
+   The re-check it names is the newest complete one the job stored, which may have started before the anchor; the first one that starts after the removal starts at the anchor.
    Keep the JSON line of the anchor with the release notes.
 4. Giving the space back (section 4): `AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --table audit`.
    `VACUUM FULL` of `hub.audit` holds its `ACCESS EXCLUSIVE` lock for the copy of the kept rows - about a minute per GB that remains (the audit was 9.3 GB on 2026-12-14) - and every request that writes an audit row waits: run it only in a maintenance window with the hub stopped.

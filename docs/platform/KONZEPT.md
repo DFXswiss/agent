@@ -2633,7 +2633,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Ergänzt am 2026-12-15 – Löschen mit neuem Ankerpunkt:**
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „Audit: Die Zeilen read.device.pull sowie read.session.get_operation und read.session.get_subagent_result aus der Zeit vor den Fixes #1128 und #1019 werden gelöscht,
     und der Hub setzt danach einen signierten Ankerpunkt (neuer Checkpoint mit hub key), ab dem der Befehl audit verify die Kette wieder lückenlos prüft; davor gilt die Kette ausdrücklich als nur bis zum Anker beweisbar.“
-  - **Was:** eine Löschung von Audit-Zeilen, vom Auftraggeber entschieden, einmal je Hub, von Hand mit `agent-hub audit prune-reads --apply`; erwartet sind etwa 3 GB von `hub.audit`.
+  - **Was:** eine Löschung von Audit-Zeilen, vom Auftraggeber entschieden, einmal und nur auf dem Hub der Produktion, von Hand mit `agent-hub audit prune-reads --apply`; erwartet sind etwa 3 GB von `hub.audit`.
+    DEV und STG führen sie nicht aus: Dort kamen die Fixes früher mit `develop` an (#1019 am 2026-12-12T14:31:47Z, #1128 am 2026-12-14T12:54:26Z), sodass dieselben Zeiten auch Zeilen des behobenen Codes nähmen, was der Entscheid nicht deckt.
+    `--apply` verweigert jeden Hub ausserhalb der Produktion (Umgebung nach der öffentlichen URL, ADR-758) und entfernt dort nichts.
     Es gehen nur Zeilen von `read.session.get_operation` und `read.session.get_subagent_result` vor 2026-12-14T07:04:42Z und von `read.device.pull` vor 2026-12-14T23:32:57Z (die Zeiten, zu denen #1019 und #1128 mit den Releases #1047 und #1152 auf `main` kamen); die Datenbank lässt keine andere Zeile gehen und keine mehr, sobald der Anker steht (Migration `20261215135608_audit_anchor`).
   - **Der Anker:** eine mit dem Hub-Schlüssel signierte Zeile in `hub.audit_anchor`; ab ihm prüft `agent-hub audit verify` die Kette lückenlos, davor nur so, wie der Anker sie versiegelt hat (`proof` `from_anchor`).
   - **Bleibt:** jede andere Audit-Zeile, auch Zeilen dieser drei Aktionen nach ihrem Stichtag.

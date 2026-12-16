@@ -195,8 +195,13 @@ Recorded as a residual risk.
 - **Which rows**: `read.session.get_operation` and `read.session.get_subagent_result` written before
   2026-12-14T07:04:42Z, `read.device.pull` written before 2026-12-14T23:32:57Z - the times the releases #1047 (with
   #1019) and #1152 (with #1128) reached `main`, which production follows.
-  The fixed code writes no such row before its release, so no row of the fixed code goes; rows written after the cut-off
-  stay, also of these actions.
+  On the production hub the fixed code wrote no such row before its release, so there no row of the fixed code goes;
+  rows written after the cut-off stay, also of these actions.
+  The removal runs on the production hub only; DEV and STG do not run it.
+  There the fixes arrived earlier with `develop` (#1019 at 2026-12-12T14:31:47Z, #1128 at 2026-12-14T12:54:26Z), so the
+  same times would also take rows the fixed code wrote, which the owner's decision does not cover.
+  `agent-hub audit prune-reads --apply` refuses a hub whose public URL is not production's (the environment of
+  `agent_hub.features.environment_of`, ADR-758) and removes nothing there.
   The times are fixed in the code (`agent_hub.audit.anchor.REMOVABLE`) and in the database
   (`hub.refuse_audit_change()`, migration `20261215135608_audit_anchor`): the operator chooses no date.
 - **How**: `agent-hub audit prune-reads` (`agent_hub.audit.prune`), a dry run by default; `--apply` as the owner role,

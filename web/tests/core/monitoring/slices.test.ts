@@ -558,7 +558,7 @@ describe('audit slice', () => {
     expect(verifyState(t.store.getState().audit, ORG)).toEqual({
       status: 'ready',
       code: null,
-      result: { ok: true, state: null, head, checkpoint: null, stored: null },
+      result: { ok: true, state: null, head, checkpoint: null, stored: null, proof: null, anchor: null },
       at: T0,
     });
     // the stored verification of the hub's job (ADR-1191), as the hub sent it

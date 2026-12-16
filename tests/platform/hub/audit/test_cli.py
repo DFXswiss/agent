@@ -134,6 +134,8 @@ def test_an_unreachable_database_is_not_reported_as_a_broken_chain(
 
 OLD = datetime(2026, 12, 13, 9, 0, tzinfo=UTC)
 NOW = datetime(2026, 12, 15, 14, 0, tzinfo=UTC)
+PRD_URL = "https://hub.example.com"
+"""A public URL of the production environment (`agent_hub.features.environment_of`): `--apply` runs only there."""
 
 
 def _prune(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, list[dict[str, Any]], str]:
@@ -170,7 +172,7 @@ def test_prune_reads_dry_run_then_apply_then_verify(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _legacy(writer)
-    environ = hub_environ(migrated_db)
+    environ = hub_environ(migrated_db, AGENT_HUB_PUBLIC_URL=PRD_URL)
     _set_env(monkeypatch, environ)
     code, lines, err = _prune(capsys)
     assert (code, err) == (0, "")
@@ -214,8 +216,37 @@ def test_prune_reads_dry_run_then_apply_then_verify(
 def test_prune_reads_with_nothing_to_remove_writes_no_anchor(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _set_env(monkeypatch, {**hub_environ(migrated_db), "AGENT_HUB_OWNER_DATABASE": migrated_db.owner_url})
+    environ = hub_environ(migrated_db, AGENT_HUB_PUBLIC_URL=PRD_URL)
+    _set_env(monkeypatch, {**environ, "AGENT_HUB_OWNER_DATABASE": migrated_db.owner_url})
     assert _prune(capsys, "--apply") == (0, [{"anchor": None, "created": False}], "")
+
+
+@pytest.mark.parametrize(
+    ("url", "environment"),
+    [("https://dev-hub.example.com", "dev"), ("https://stg-hub.example.com", "stg"), (None, "local")],
+)
+def test_prune_reads_applies_only_on_the_production_hub(
+    url: str | None,
+    environment: str,
+    *,
+    migrated_db: HubDatabase,
+    writer: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _legacy(writer)
+    environ = hub_environ(migrated_db) if url is None else hub_environ(migrated_db, AGENT_HUB_PUBLIC_URL=url)
+    _set_env(monkeypatch, {**environ, "AGENT_HUB_OWNER_DATABASE": migrated_db.owner_url})
+    code, lines, err = _prune(capsys, "--apply")
+    assert (code, lines) == (cli.EXIT_CONFIG, [])
+    assert err == (
+        f"agent-hub: prune-reads --apply runs only on the production hub (this hub is {environment});"
+        " nothing was removed\n"
+    )
+    assert writer.execute("SELECT count(*) FROM hub.audit").fetchone() == (4,)
+    # the dry run reads there as everywhere
+    code, lines, err = _prune(capsys)
+    assert (code, err, lines[0]["rows"]) == (0, "", 2)
 
 
 def test_prune_reads_refuses_a_broken_chain(
@@ -228,7 +259,8 @@ def test_prune_reads_refuses_a_broken_chain(
     with migrated_db.admin() as admin:
         admin.execute("ALTER TABLE hub.audit DISABLE TRIGGER audit_no_change")
         admin.execute("UPDATE hub.audit SET result = 'denied' WHERE seq = 3")
-    _set_env(monkeypatch, {**hub_environ(migrated_db), "AGENT_HUB_OWNER_DATABASE": migrated_db.owner_url})
+    environ = hub_environ(migrated_db, AGENT_HUB_PUBLIC_URL=PRD_URL)
+    _set_env(monkeypatch, {**environ, "AGENT_HUB_OWNER_DATABASE": migrated_db.owner_url})
     code, lines, err = _prune(capsys, "--apply")
     assert (code, lines) == (cli.EXIT_BROKEN, [])
     assert err == "agent-hub: the audit chain does not verify at seq 3; nothing was removed\n"
@@ -241,7 +273,7 @@ def test_prune_reads_configuration_errors(monkeypatch: pytest.MonkeyPatch, capsy
     assert (code, lines) == (cli.EXIT_CONFIG, [])
     assert "AGENT_HUB_SIGNING_KEY" in err
     assert "secret-value" not in err
-    _set_env(monkeypatch, hub_environ())
+    _set_env(monkeypatch, hub_environ(AGENT_HUB_PUBLIC_URL=PRD_URL))
     code, lines, err = _prune(capsys, "--apply")  # the owner's connection string is missing
     assert (code, lines, err) == (
         cli.EXIT_CONFIG,

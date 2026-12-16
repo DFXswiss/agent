@@ -18,6 +18,11 @@ run by default, which prints one JSON line per action (`{"action", "before", "ro
 the signed anchor as the owner (`AGENT_HUB_OWNER_DATABASE`, with the hub's configuration for its key) and prints
 `{"anchor", "created"}` (`anchor` null: nothing to remove). Exit codes as above; `EXIT_BROKEN` when the chain does not
 verify before the removal (nothing is removed then).
+`--apply` runs only on the production hub: the environment of the hub's public URL
+(`agent_hub.features.environment_of`, ADR-758) must be `prd`, else it exits with 2 and removes nothing. The cut-off
+times are production's releases; on DEV and STG the fixes reached `develop` earlier (#1019 at 2026-12-12T14:31:47Z,
+#1128 at 2026-12-14T12:54:26Z), so there the times would also take rows the fixed code wrote, which the owner's
+decision does not cover. The dry run reads anywhere.
 """
 
 from __future__ import annotations
@@ -47,6 +52,8 @@ CONNECT_TIMEOUT_SECONDS = 30.0
 HIGHEST_BATCH = 100_000
 CLOCK = [system_clock]
 """The hub clock of a run of `prune-reads` (replaced by tests)."""
+PRODUCTION = "prd"
+"""The one environment (`agent_hub.features.environment_of`, ADR-758) where `prune-reads --apply` runs."""
 
 
 def verify_command(_args: argparse.Namespace) -> int:
@@ -110,11 +117,22 @@ def _dry_run(connection: Any) -> None:
     _emit({"anchor": None if anchor is None else anchor_json(anchor), "apply": False})
 
 
+def _require_production(config: HubConfig) -> None:
+    """Refuse `--apply` on a hub that is not the production hub (module docstring) with a `ConfigError`."""
+    environment = config.features.environment
+    if environment != PRODUCTION:
+        raise ConfigError(
+            f"prune-reads --apply runs only on the production hub (this hub is {environment}); nothing was removed"
+        )
+
+
 def prune_command(args: argparse.Namespace) -> int:
     """Measure, or with `--apply` remove, the legacy read rows and anchor the chain (module docstring)."""
     try:
         # the hub's configuration refuses the owner's variable (it belongs to `migrate`): it is read apart
         config: HubConfig = load_config({name: value for name, value in os.environ.items() if name != OWNER_VARIABLE})
+        if args.apply:
+            _require_production(config)
         dsn = read_connection_string(os.environ, OWNER_VARIABLE) if args.apply else config.database
     except ConfigError as error:
         print(f"agent-hub: {error}", file=sys.stderr)
