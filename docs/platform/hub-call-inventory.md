@@ -24,9 +24,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
+- Measured per request: 21 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 10 that held in every measured cell (#1423 adds the three board routes of [M25](#m25)).
 - Partly measured: 5 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 372 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -168,6 +168,22 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 - Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
 - Measured by #1300 (merged 2026-12-15).
+
+### M25
+
+- Calls: the board's view, the cards of a column (first page of 50 and the next page) and the lanes (first page of 50 and the next page) of a board with three columns and the swimlane `epic`, read by the board's writer.
+- Measure: the hub's own recording (`agent_hub.http.timing`), a fresh recording per request; the route's request and the longest statement it owned.
+- Cells: 1,000 warm requests of each call in two rounds, then 20 of each on fresh connections (every idle connection of the hub's pool closed and replaced before the request).
+- After the repair (head dd7472f): the view median 25.7 ms, p95 29.7 ms, slowest 49.2 ms; the cards 20.1 ms, slowest 44.5 ms, the next page 21.4 ms, slowest 57.6 ms; the lanes 21.8 ms, slowest 36.5 ms, the next page 22.4 ms, slowest 37.8 ms.
+- Fresh connections after the repair: the view median 32.6 ms, the cards 41.3 ms, the next page 43.9 ms, the lanes 28.0 ms, the next page 33.6 ms; the slowest request 48.0 ms.
+- 0 of 5,000 warm and 0 of 100 fresh requests over 100 ms; the longest statement 23.2 ms.
+- Before the repair (622e860, the base of #1423), on the same scene: the view median 1,612 ms, slowest 1,723 ms; the cards 215 ms, slowest 453 ms; the lanes 556 ms, slowest 600 ms; 100 warm requests and 10 fresh ones of each call, 550 of 550 over 100 ms, the longest statement 319 ms.
+- The cause: every statement over the topic called `hub.board_status_key` and, for the swimlane `epic`, `hub.task_level` for every task, and the view ran six such statements.
+- Volume: 40,001 tasks in one workgroup and one topic (500 epics with 20 children each, the rest plain tasks), a workflow with two own statuses that half of the tasks stand in, 501 lanes.
+- The database was quieted first: autovacuum off, `VACUUM (ANALYZE)` of the seeded database as its superuser, a `CHECKPOINT`, and the test process's objects frozen (`gc.freeze`) before the timed requests.
+- An earlier run on the same machine without that quieting, with autovacuum on, had 2 of 5,000 warm requests over 100 ms (the cards 121.6 ms, the lanes 114.3 ms, its statement 83.6 ms); the quieted run above had none over 80 ms.
+- Machine: a work VM with 4 cores and 8 GiB, PostgreSQL 16.16; the verdict holds for that machine.
+- Measured: 2026-12-16 by #1423, with a measuring test outside the repository on a scene seeded in SQL.
 
 ## Partly measured
 
@@ -596,10 +612,10 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/boards/{board}/archive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/lanes` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/columns/{column}/cards` | browser | plain | holds [M25](#m25) |
+| GET | `/v1/orgs/{org}/boards/{board}/lanes` | browser | plain | holds [M25](#m25) |
 | POST | `/v1/orgs/{org}/boards/{board}/unarchive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/boards/{board}/view` | browser | plain | holds [M25](#m25) |
 | GET | `/v1/orgs/{org}/catch-up` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/costs` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/costs/people/{user}` | browser | plain | not measured |
