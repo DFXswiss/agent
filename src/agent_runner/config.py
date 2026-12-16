@@ -62,6 +62,9 @@ PROGRAM_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 """Token endpoint and client ID the pinned second program renews its login with (tag `rust-v0.166.0`:
 `codex-rs/login/src/auth/manager.rs` lines 230 and 1794; the JSON grant of `codex-rs/login/src/oauth/client.rs` lines
 97-112)."""
+PROGRAM_VERSION = "0.166.0"
+"""The pinned version of the second program (`images/versions.json` `codex`; a test keeps both equal): the version its
+client names in its `User-Agent` (`quota.program_quota.user_agent`)."""
 PROGRAM_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 """The usage endpoint of the second program's subscription login, the one its pinned client reads the windows of the
 login from (tag `rust-v0.166.0`): `GET <chatgpt base>/wham/usage` (`codex-rs/backend-client/src/client/

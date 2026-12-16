@@ -2,7 +2,10 @@
 agent program's own subscription login answer within 100 ms each at a volume like production's - the write of a
 reading (`agent_hub.subscriptions.store.UPSERT_FAMILY_READING`, through the device's outbox `POST /v1/device/outbox`
 with a `quota` item that names the family), its read (`FAMILY_READING`, `store.family_reading`) and the second
-program's own step that now reads it (`access.program_step`), and a whole decision of a pinned session.
+program's own step that now reads it (`access.program_step`), a whole decision of a pinned session, and the push of a
+reading that shows the subscription used up - which ends the streak marks of the family's key (`limits.read` with
+`full`) and decides again for every session on that key and for the sessions without an access (`_again`, `_serve`)
+inside the request.
 
 The volume is the one of `test_program_limits_timing.py` (`_estate`: many sessions of many owners, a long log of
 decisions and limits, many stored records of other owners) plus a reading kept for every stored subscription login of
@@ -23,7 +26,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import access
+from agent_hub.models import access, limits
 from agent_hub.subscriptions import store
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
@@ -85,5 +88,16 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
         )
         figures["access.program_step (with the reading)"] = _slowest(lambda: access.program_step(connection, facts))
     figures["access.decide (pinned session, with the reading)"] = _slowest(lambda: _decide(keys, codex, now, again=True))
+
+    def used_up() -> None:
+        # each push a newer reading at 100 % with a reset in the future: `limits.read` with `full=True`, the decision
+        # again for every session on the family's key (`_again`, `occasions.reported`) and `_serve` - all inside the
+        # request (`agent_hub.outbox.routes`), with the writer's pinned session of the volume on that key
+        assert meter.status("quota", _body(keys, -60 + next(counter) / 1000, 100), meter.low) == ("ok", None)
+
+    with keys.hub.pool.connection() as connection:
+        on_key = limits.sessions_on(connection, [limits.own_key(writer, FAMILY)])
+    assert UUID(codex) in on_key, on_key
+    figures["POST /v1/device/outbox (quota with family, used up)"] = _slowest(used_up)
     print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures

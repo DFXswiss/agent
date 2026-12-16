@@ -12,28 +12,35 @@ owner that is due:
 - **towards which hub**: only one that accepts the item's `family` (`subscriptions.api >= FAMILY_API`); an older hub
   would refuse the item form, so nothing is read for it;
 - **when**: as the first program's subscription, every `POLL_S` per owner; after `429` not before `max(Retry-After,
-  300 s)`; after a `401`/`403` the record version is not read again for `UNAVAILABLE_S` (a new login is read at once);
-- **how**: `GET` with `Authorization: Bearer <access token>`, `ChatGPT-Account-Id: <account>` (the record's account,
-  `provision.owner_account`) and `Accept: application/json`, 8 s timeout, no redirects - the request the pinned
-  program reads its windows with (`config.PROGRAM_USAGE_URL`). The record is opened for this request only
-  (`credentials.cache.opened`); the token and the account are never logged, stored or put into an error or an item;
+  300 s)`; after a refusal of the login (`refused`) the record version is not read again for `UNAVAILABLE_S` (a new
+  login is read at once);
+- **how**: `GET` with the header set the pinned program's own client sends (tag `rust-v0.166.0`,
+  `codex-rs/backend-client/src/client.rs` lines 257 and 294-313): its `User-Agent` (`user_agent`, the form of
+  `codex-rs/login/src/auth/default_client.rs` lines 152-178 for the pinned version `config.PROGRAM_VERSION`),
+  `Authorization: Bearer <access token>` and `ChatGPT-Account-Id: <account>` (the record's account,
+  `provision.owner_account`) - no `Accept` of its own; 8 s timeout, no redirects. The record is opened for this
+  request only (`credentials.cache.opened`); the token and the account are never logged, stored or put into an error
+  or an item;
 - **result**: `200` with a valid document -> `parsers.program_windows` -> one outbox item `quota {owner_id, family:
-  "openai", windows, fetched_at}` (none when the document names no window); `401`/`403` -> `quota {owner_id, family,
-  unavailable: true, fetched_at}`; a malformed document, another status or a transport error is logged (status or
-  error type only) and read again after the interval.
+  "openai", windows, fetched_at}` (none when the document names no window); a refusal of the login - `401`, or a
+  `403` whose body is the endpoint's JSON error (`refused`) - -> `quota {owner_id, family, unavailable: true,
+  fetched_at}`; a `403` with any other body (a page of an edge in front of the endpoint, a challenge) says nothing
+  about the login and is a failed read like a malformed document, another status or a transport error: logged
+  (status or error type only) and read again after the interval.
 - **no limits** (KONZEPT E-73, ADR-818 section 6): a reading marks nothing on this device; the hub keeps the readings
   under the family's own key (`own:<family>:<owner>`, `agent_hub.models.limits.own_key`) and decides from them.
 """
 
 from __future__ import annotations
 
+import platform
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
-from agent_runner.config import PROGRAM_USAGE_URL
+from agent_runner.config import PROGRAM_USAGE_URL, PROGRAM_VERSION
 from agent_runner.credentials import cache
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
@@ -53,6 +60,37 @@ ACCOUNT_HEADER = "ChatGPT-Account-Id"
 """The header name the pinned client sends the account with (`codex_http_client::CHATGPT_ACCOUNT_ID_HEADER`); HTTP
 header names compare without case, so it is the gateway's `provision.ACCOUNT_HEADER`."""
 ATTRIBUTE = "quota_program_poller"
+ORIGINATOR = "codex_cli_rs"
+"""The pinned client's default originator, the first word of its `User-Agent` (`default_client.rs` line 42)."""
+TERMINAL = "unknown"
+"""The terminal word of the `User-Agent` without a terminal (`codex-rs/terminal-detection/src/lib.rs` line 192): the
+daemon has none."""
+OS_NAMES = {"Darwin": "Mac OS", "Linux": "Linux"}
+"""`platform.system()` -> the operating system's name in the `User-Agent` (`os_info::Type`)."""
+
+
+def user_agent() -> str:
+    """The `User-Agent` the pinned client sends: `<originator>/<version> (<os> <os version>; <architecture>)
+    <terminal>` (`default_client.rs` lines 152-178), for the pinned version (`config.PROGRAM_VERSION`) on this host."""
+    system = platform.system()
+    version = platform.mac_ver()[0] if system == "Darwin" else platform.release()
+    name = OS_NAMES.get(system, system or "Unknown")
+    host = f"{name} {version or 'Unknown'}; {platform.machine() or 'unknown'}"
+    return f"{ORIGINATOR}/{PROGRAM_VERSION} ({host}) {TERMINAL}"
+
+
+def refused(response: httpx.Response) -> bool:
+    """The endpoint refused the login (module docstring): a `401`, or a `403` whose body is the endpoint's JSON error
+    (an object naming `error` or `detail`); a `403` with any other body is no answer about the login."""
+    if response.status_code == 401:
+        return True
+    if response.status_code != 403:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and ("error" in body or "detail" in body)
 
 
 def accepted(desired: Mapping[str, Any] | None) -> bool:
@@ -73,7 +111,8 @@ class Login:
         return "Login(<redacted>)"
 
     def headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.token}", ACCOUNT_HEADER: self.account, "Accept": "application/json"}
+        """The header set of the pinned client's read (module docstring)."""
+        return {"User-Agent": user_agent(), "Authorization": f"Bearer {self.token}", ACCOUNT_HEADER: self.account}
 
 
 @dataclass
@@ -163,7 +202,7 @@ class ProgramQuotaPoller:
     async def answer(self, owner: str, state: OwnerState, response: httpx.Response, now: float, version: int) -> None:
         """Act on the endpoint's answer (module docstring); `version` is the record version whose token was sent."""
         status = response.status_code
-        if status in (401, 403):
+        if refused(response):
             state.unavailable_version = version
             state.unavailable_until = now + UNAVAILABLE_S
             state.settled_at = now

@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.config import PROGRAM_USAGE_URL
+from agent_runner.config import PROGRAM_USAGE_URL, PROGRAM_VERSION
 from agent_runner.credentials import cache
 from agent_runner.login.program_login import KIND
 from agent_runner.quota import program_quota
@@ -130,9 +130,14 @@ def test_a_reading_is_reported_under_the_family(store_dsn: str) -> None:
         [request] = endpoint.seen
         assert str(request.url) == PROGRAM_USAGE_URL == "https://chatgpt.com/backend-api/wham/usage"
         assert request.method == "GET"
+        # the header set of the pinned client's read (client.rs lines 257 and 294-313): its User-Agent, the bearer
+        # token and the account - and no Accept of its own (httpx's transport default `*/*` only)
         assert request.headers["authorization"] == f"Bearer {ACCESS}"
         assert request.headers["chatgpt-account-id"] == ACCOUNT
-        assert request.headers["accept"] == "application/json"
+        assert request.headers["user-agent"] == program_quota.user_agent()
+        assert request.headers["user-agent"].startswith(f"codex_cli_rs/{PROGRAM_VERSION} (")
+        assert request.headers["user-agent"].endswith(") unknown")
+        assert request.headers.get("accept", "*/*") == "*/*"
         [item] = await quota_items(env)
         assert item == {
             "owner_id": ALICE,
@@ -215,6 +220,66 @@ def test_a_refused_login_is_reported_unavailable_until_a_new_login(store_dsn: st
         await assert_no_secret(env)
 
     run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(403, html="<html><body>Just a moment...</body></html>"),
+        httpx.Response(403, content=b""),
+        httpx.Response(403, json=["not", "the", "error"]),
+    ],
+    ids=["challenge-page", "empty", "other-json"],
+)
+def test_a_403_that_is_no_answer_of_the_endpoint_is_a_failed_read(store_dsn: str, answer: httpx.Response) -> None:
+    """A `403` whose body is not the endpoint's JSON error (an edge's challenge page in front of the endpoint) says
+    nothing about the login: no `unavailable` item, no hold of a day - the next read comes after the interval."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        found = poller(env, endpoint)
+        endpoint.answers.append(answer)
+        await found.tick(desired(ALICE), NOW)
+        assert await quota_items(env) == []
+        assert f"runner.quota program_poll_failed owner={ALICE} status=403" in env.log()
+        endpoint.answers.append(httpx.Response(200, json=USAGE))
+        await found.tick(desired(ALICE), NOW + POLL_S)
+        assert len(endpoint.seen) == 2
+        [item] = await quota_items(env)
+        assert item["windows"] == program_windows(USAGE)
+        await assert_no_secret(env)
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("answer", "refused"),
+    [
+        (httpx.Response(401), True),
+        (httpx.Response(401, html="<html></html>"), True),
+        (httpx.Response(403, json={"error": {"message": "forbidden", "code": "x"}}), True),
+        (httpx.Response(403, json={"detail": "Not allowed"}), True),
+        (httpx.Response(403, html="<html></html>"), False),
+        (httpx.Response(403, json={"message": "no"}), False),
+        (httpx.Response(429), False),
+        (httpx.Response(200, json={}), False),
+    ],
+)
+def test_only_a_real_refusal_is_a_refused_login(answer: httpx.Response, refused: bool) -> None:
+    assert program_quota.refused(answer) is refused
+
+
+def test_the_user_agent_is_the_pinned_clients() -> None:
+    """The pinned version is the one the images install (`images/versions.json`), in the client's form."""
+    import json  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    versions = json.loads((Path(__file__).resolve().parents[4] / "images" / "versions.json").read_text("utf-8"))
+    assert versions["codex"] == PROGRAM_VERSION
+    found = program_quota.user_agent()
+    assert found.startswith(f"codex_cli_rs/{PROGRAM_VERSION} (")
+    assert found.endswith(") unknown")
+    assert "; " in found
 
 
 def test_a_refusal_holds_a_day_for_the_same_version(store_dsn: str) -> None:
