@@ -20,6 +20,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - `open, section 5` marks exactly the open calls of ADR-1191 section 5 at its snapshot fc514f6 that still exist: the test holds them as a frozen list derived from that commit (every route section 5 names, its five WebSockets and every route of the web build of fc514f6), so a route that entered `develop` later can never be marked open here (section 6: only the owner adds one).
   The test also checks that its list equals `agent_hub.http.open_calls.OPEN_CALLS` (#1379), so the two copies cannot drift.
 - A pull request that repairs a violation, or measures a call, changes the call's state and entry here in the same pull request, with its figures and their source.
+- The volume test (`tests/platform/hub/volume/test_hub_calls_at_volume.py`, marker `volume`) names each of its calls and each of its known violations (`KNOWN_OVER`) by an entry of this file; `tests/platform/test_volume_known_over.py` fails when one names an entry this file does not have.
 
 ## Coverage
 
@@ -39,9 +40,11 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 
 - Call: `GET /v1/device/state` of a device with a large batch (30 tasks, 420 main sessions, 48,750 prompts).
 - Cells over 100 ms: audit cold 123 ms, p95 138 ms, slowest 144 ms, 19 of 20; fully cold 218 ms, p95 267 ms, slowest 289 ms, 20 of 20.
-- Warm it holds: 54 ms, p95 68 ms, slowest 75 ms, 0 of 50.
+- Warm at the volume below it held: 54 ms, p95 68 ms, slowest 75 ms, 0 of 50.
 - Volume: 4,072,203 audit rows, 2,060,960 transitions, 1,007,500 prompt events, 8,680 sessions in 620 tasks.
 - Measured: 2026-12-16, by #1341 at its final code (head 517dbfd); KONZEPT part D, row "Die Routen des Routings der Prompts nach Pull Request #1190".
+- Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 105 to 155 ms, 0 of 370 in one run and 6 of 370 in the next (slowest 154.7 ms); the request runs about 106 statements, their sum and single stalls of one of them (a read of context objects 88.7 ms) make the violation.
+- Measured: 2026-12-16 by #1382 (head ae7052b), with the volume test `tests/platform/hub/volume/test_hub_calls_at_volume.py`, two runs on one work VM.
 - Repair: none yet; #1341 (merged 2026-12-16) repaired the warm cell (296 ms before).
 
 ### V2
@@ -90,6 +93,8 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Call: `POST /v1/tasks`.
 - Cells over 100 ms: warm 1 of 50 (slowest 113 ms); audit cold 94 ms, p95 124 ms, 8 of 20; fully cold 147 ms, p95 190 ms, 19 of 20.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
+- Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 1 of 370 in one run and 3 of 370 in the next (slowest 200.0 ms), from single stalls of one statement (a read of credentials and their pool 105.8 ms).
+- Measured: 2026-12-16 by #1382 (head ae7052b), as V1.
 - Repair: none yet.
 
 ### V8
