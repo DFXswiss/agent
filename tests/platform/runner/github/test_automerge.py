@@ -2417,7 +2417,14 @@ def test_a_tell_out_of_form_has_no_notice(tell: Any) -> None:
 def test_a_reason_without_facts_hands_no_notice(reason: str) -> None:
     """ADR-1316 P5 (Review 1 of #1319): no device writes a notice of a reason without facts - the hub shows it with
     the link and its own notice tells the session; the device has no text for it."""
-    tell = {"event": "waiting", "reason": reason, "code": None, "head_key": None, "head_sha": None, "detail": {}}
+    tell: dict[str, Any] = {
+        "event": "waiting",
+        "reason": reason,
+        "code": None,
+        "head_key": None,
+        "head_sha": None,
+        "detail": {},
+    }
     assert automerge.tell_text(tell, REPO, 5) is None
 
 

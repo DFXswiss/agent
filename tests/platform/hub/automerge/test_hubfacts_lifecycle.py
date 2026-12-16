@@ -62,6 +62,7 @@ class Scene:
             found = self.builds.pop(0)
             if isinstance(found, Exception):
                 raise found
+            assert isinstance(found, hubfacts.Built), found
             return found
 
         monkeypatch.setattr(pull_reader.Reader, "_reconcile_due", nothing)
@@ -107,7 +108,8 @@ def test_a_reader_pass_builds_keeps_and_the_decision_orders_on_the_kept_facts(sc
     `hub.core_check` rows of its SHA), the next report orders the merge of exactly that head; a pass with nothing due
     builds nothing."""
     assert (scene.decided()["state"], scene.decided()["reason"]) == ("waiting", "not_read_yet")
-    merge = (MERGE, [{"name": "e2e", "status": "completed", "conclusion": "success", "id": 5}], [])
+    runs: list[dict[str, Any]] = [{"name": "e2e", "status": "completed", "conclusion": "success", "id": 5}]
+    merge: tuple[str, list[dict[str, Any]], list[dict[str, Any]]] = (MERGE, runs, [])
     scene.run(built(merge=merge))
     assert scene.built == [("invented-org/invented-core", support.NUMBER)]
     assert scene.row() == (HEAD, True, MERGE, None, True)
@@ -273,7 +275,7 @@ def test_the_named_checks_over_the_kept_rows(checks: tuple[Any, ...], read: bool
 def test_freshness_reads_every_condition() -> None:
     """`hubfacts.fresh` row by row (module docstring, "Decided on")."""
     now = FIXED_NOW
-    row = (HEAD, HEAD, {}, None, now, now, now, "ok", None, None)
+    row: tuple[Any, ...] = (HEAD, HEAD, {}, None, now, now, now, "ok", None, None)
     assert hubfacts.fresh(row, now)
     stale = [
         (HEAD, "b" * 40, *row[2:]),  # another head
