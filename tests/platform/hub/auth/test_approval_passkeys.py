@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.auth import approval_passkeys, jobs
+from agent_hub.auth.ceremonies import lock_credential_id
 from tests.platform.hub.auth.authenticator import (
     FLAG_AT,
     FLAG_ED,
@@ -240,6 +241,19 @@ def test_the_twenty_first_active_one_is_refused(
     started = begin(browser, client, account).json()
     refused = finish(client, started, browser.authenticator.create(started["options"]))
     assert (refused.status_code, refused.json()["error"]) == (413, "quota_exceeded")
+
+
+def test_a_registration_of_an_id_held_by_a_parallel_one_is_refused_without_waiting(
+    browser: FakeBrowser, account: Account, client: SignedClient
+) -> None:
+    started = begin(browser, client, account).json()
+    credential = browser.authenticator.create(started["options"])
+    raw = b64url_decode(credential["id"]) or b""
+    with browser.hub.pool.connection() as other, other.transaction():
+        lock_credential_id(other, raw)
+        refused = finish(client, started, credential)
+    assert (refused.status_code, refused.json()["error"]) == (400, "credential_invalid")
+    assert rows(browser.hub, "SELECT count(*) FROM hub.approval_passkey") == [(0,)]
 
 
 def test_a_sign_in_credential_id_never_becomes_an_approval_passkey(
