@@ -1512,6 +1512,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   and is kept instead of the volume's; 13 §6.1); a
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped.
+  When such a resume ran out of the queue time for `RESUME_TIMEOUTS` (2) queue times in a row while another VM held the stopped VM's own slot, the stopped VM goes (`failed`, its disk with it) and the call gets a new VM in a free slot (`runner.workvm resume_given_up`, 13 §6).
+  A stopped VM whose slot another VM holds is deleted without the mark `deleting`, which holds the slot (`runner.workvm deleted ... slot_held=true`); when Lima fails it stays stopped, and its release answers `upstream_error`.
   A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
   its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),
   and at a restart.

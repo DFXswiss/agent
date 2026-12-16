@@ -969,6 +969,8 @@ machine-id at first boot (cloud-init new instance-id).
   second listing failed or still names the instance, with the sentence that the stopped VM could not be started yet
   and is kept instead of the volume's. It
   is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped.
+  A stopped VM whose resume for a call ran out of the queue time for `RESUME_TIMEOUTS` (2) queue times in a row while another VM held its own slot goes as a failed start (`failed`; what was only on its disk is lost), and the call gets a new VM in a free slot (`runner.workvm resume_given_up`); a device that is only busy keeps the disk.
+  A stopped VM whose slot another VM holds is deleted without the mark `deleting`, which would hold the slot (`workvm_slot_held`); when Lima fails it stays stopped and a release of it answers `upstream_error`.
   The runner runs at most one `limactl start` per CPU of
   the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
