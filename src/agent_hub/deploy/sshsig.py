@@ -1,25 +1,34 @@
-"""OpenSSH SSHSIG signatures of a deploy device (ADR-849 section 3.2), pure functions.
+"""OpenSSH SSHSIG signatures of deploy approvals (ADR-849 sections 1 and 3.2), pure functions.
 
 A deploy device signs its hub requests, proposals and status texts with `ssh-keygen -Y sign` and its Ed25519 key, each
 in a namespace of its own. This module builds the SSHSIG signed-data blob, parses armored signatures and the one-line
 form of the hub request header, verifies an Ed25519 SSHSIG against one expected key and namespace, and signs (for the
-shared vectors and the tests only; a device signs with `ssh-keygen`). Every refusal is `header_invalid` for a malformed
-structure and `signature_invalid` for a key, namespace or signature that does not fit.
+shared vectors and the tests only; a device signs with `ssh-keygen`).
+
+The passkey part (section 1): an approval passkey is an `sk-ecdsa-sha2-nistp256@openssh.com` key whose `application`
+is the RP ID; its WebAuthn assertion over the signed-data blob is wrapped unchanged as an SSHSIG of type
+`webauthn-sk-ecdsa-sha2-nistp256@openssh.com`, which `ssh-keygen -Y verify` and the gate accept. `wrap_assertion`
+refuses with `header_invalid` what OpenSSH or the gate would refuse; `verify_webauthn` checks a wrapped signature as
+the approval page and the hub do. Every refusal is `header_invalid` for a malformed structure and `signature_invalid`
+for a key, namespace or signature that does not fit.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
 import struct
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.errors import fail
-from agent_hub.crypto.keys import ed25519_public_raw, ed25519_sign, ed25519_verify
+from agent_hub.crypto.keys import P256_ORDER, ed25519_public_raw, ed25519_sign, ed25519_verify, p256_verify_raw
 
 MAGIC = b"SSHSIG"
 VERSION = 1
@@ -205,3 +214,157 @@ def sign_ed25519(key: Ed25519PrivateKey, message: bytes, namespace: str) -> str:
 def key_fingerprint_of(armored: str) -> str:
     """The fingerprint of the public key inside an armored signature (the `meta.fingerprint` of a signature entry)."""
     return fingerprint(parse(blob_of_armored(armored)).public_key)
+
+
+# --- Approval passkeys (ADR-849 section 1) ---
+
+SK_ECDSA = b"sk-ecdsa-sha2-nistp256@openssh.com"
+WEBAUTHN_SK = b"webauthn-sk-ecdsa-sha2-nistp256@openssh.com"
+NISTP256 = b"nistp256"
+FLAG_UP = 0x01
+FLAG_UV = 0x04
+FLAG_AT = 0x40
+FLAG_ED = 0x80
+AUTH_DATA_BYTES = 37
+"""rpIdHash (32), flags (1) and counter (4): an assertion without attested data and without extensions."""
+PRINCIPAL_PLACEHOLDER = "<principal>"
+
+
+@dataclass(frozen=True)
+class Webauthn:
+    """The fields of the inner signature of a `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` SSHSIG."""
+
+    r: int
+    s: int
+    flags: int
+    counter: bytes
+    origin: bytes
+    client_data: bytes
+    extensions: bytes
+
+
+def sk_key_blob(point: bytes, application: str) -> bytes:
+    """The public key blob of an approval passkey: its 65-byte uncompressed P-256 point and the RP ID."""
+    if len(point) != 65 or point[0] != 0x04 or not application or not application.isascii():
+        fail("header_invalid")
+    return _string(SK_ECDSA) + _string(NISTP256) + _string(point) + _string(application.encode("ascii"))
+
+
+def sk_key_line(point: bytes, application: str) -> str:
+    """`sk-ecdsa-sha2-nistp256@openssh.com <base64 blob>`."""
+    return SK_ECDSA.decode("ascii") + " " + base64.b64encode(sk_key_blob(point, application)).decode("ascii")
+
+
+def allowed_signers_line(point: bytes, application: str) -> str:
+    """The line the settings show for the operators (ADR-849 section 5); they replace the principal by hand."""
+    return f'{PRINCIPAL_PLACEHOLDER} namespaces="{NS_PRD}" {sk_key_line(point, application)}'
+
+
+def client_data_prefix(challenge: bytes, origin: str) -> bytes:
+    """The start of a `clientDataJSON` that OpenSSH accepts: type, challenge (b64u) and origin, in this order."""
+    return f'{{"type":"webauthn.get","challenge":"{b64u_encode(challenge)}","origin":"{origin}"'.encode()
+
+
+def _mpint(value: int) -> bytes:
+    raw = value.to_bytes((value.bit_length() + 7) // 8, "big")
+    return _string(b"\x00" + raw if raw[0] & 0x80 else raw)
+
+
+def _scalar(raw: bytes) -> int:
+    """A positive mpint below 2^256 (at most 32 bytes after an optional leading zero)."""
+    if not raw or raw[0] & 0x80 or len(raw) > 33 or (len(raw) == 33 and raw[0] != 0):
+        fail("header_invalid")
+    return int.from_bytes(raw, "big")
+
+
+def _check_assertion(flags: int, client_data: bytes, challenge: bytes, origin: str, code: str) -> None:
+    """User presence and verification, no attested data or extensions, the clientDataJSON prefix and no crossOrigin."""
+    if not flags & FLAG_UP or not flags & FLAG_UV or flags & (FLAG_AT | FLAG_ED):
+        fail(code)
+    if not origin.isascii() or '"' in origin:
+        fail(code)
+    if not client_data.startswith(client_data_prefix(challenge, origin)):
+        fail(code)
+    parsed: object = None
+    try:
+        parsed = json.loads(client_data)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict) or parsed.get("crossOrigin") is True:
+        fail(code)
+
+
+def wrap_assertion(
+    *,
+    message: bytes,
+    point: bytes,
+    application: str,
+    origin: str,
+    authenticator_data: bytes,
+    client_data_json: bytes,
+    der_signature: bytes,
+    namespace: str = NS_PRD,
+) -> str:
+    """The armored SSHSIG of one WebAuthn assertion over `signed_data(message, namespace)`, unchanged in every byte."""
+    key_blob = sk_key_blob(point, application)
+    if len(authenticator_data) != AUTH_DATA_BYTES or authenticator_data[:32] != _sha256(application.encode("ascii")):
+        fail("header_invalid")
+    flags = authenticator_data[32]
+    _check_assertion(flags, client_data_json, signed_data(message, namespace), origin, "header_invalid")
+    rs: tuple[int, int] | None
+    try:
+        rs = decode_dss_signature(der_signature)
+    except ValueError:
+        rs = None
+    if rs is None or not all(1 <= value < P256_ORDER for value in rs):
+        fail("header_invalid")
+    inner = [
+        _string(WEBAUTHN_SK),
+        _string(_mpint(rs[0]) + _mpint(rs[1])),
+        bytes([flags]),
+        authenticator_data[33:37],
+        _string(origin.encode("ascii")),
+        _string(client_data_json),
+        _string(b""),
+    ]
+    head = [MAGIC, struct.pack(">I", VERSION), _string(key_blob), _string(namespace.encode("ascii")), _string(b"")]
+    return armor(b"".join([*head, _string(b"sha512"), _string(b"".join(inner))]))
+
+
+def parse_webauthn(signature: bytes) -> Webauthn:
+    """The fields of a webauthn-sk inner signature; another type or trailing bytes are `header_invalid`."""
+    sig_type, pos = _read(signature, 0)
+    rs, pos = _read(signature, pos)
+    if sig_type != WEBAUTHN_SK or pos + 5 > len(signature):
+        fail("header_invalid")
+    flags = signature[pos]
+    counter = signature[pos + 1 : pos + 5]
+    origin, pos = _read(signature, pos + 5)
+    client_data, pos = _read(signature, pos)
+    extensions, pos = _read(signature, pos)
+    r_raw, rs_pos = _read(rs, 0)
+    s_raw, rs_pos = _read(rs, rs_pos)
+    if pos != len(signature) or rs_pos != len(rs):
+        fail("header_invalid")
+    return Webauthn(_scalar(r_raw), _scalar(s_raw), flags, counter, origin, client_data, extensions)
+
+
+def verify_webauthn(
+    blob: bytes, message: bytes, *, point: bytes, application: str, origin: str, namespace: str = NS_PRD
+) -> None:
+    """Verify a wrapped passkey approval over `message` as OpenSSH does, plus user verification and the origin.
+
+    The signed bytes are `SHA-256(application) || flags || counter || SHA-256(clientDataJSON)` under the passkey's
+    P-256 key; the gate reads the same fields (T2).
+    """
+    sig = parse(blob)
+    if sig.public_key != sk_key_blob(point, application) or sig.namespace != namespace or sig.hash_alg not in HASHES:
+        fail("signature_invalid")
+    inner = parse_webauthn(sig.signature)
+    challenge = signed_data(message, namespace, sig.hash_alg)
+    _check_assertion(inner.flags, inner.client_data, challenge, origin, "signature_invalid")
+    if inner.origin != origin.encode("ascii") or inner.extensions:
+        fail("signature_invalid")
+    auth_data = _sha256(application.encode("ascii")) + bytes([inner.flags]) + inner.counter
+    raw = inner.r.to_bytes(32, "big") + inner.s.to_bytes(32, "big")
+    p256_verify_raw(point, raw, auth_data + _sha256(inner.client_data))

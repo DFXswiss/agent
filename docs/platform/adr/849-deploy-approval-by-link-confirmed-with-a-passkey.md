@@ -291,7 +291,9 @@ Each step is one pull request, small enough for one worker, with its tests:
 1. **This rework** and the reference functions of section 3: `agent_hub.deploy.mailbox` (entry seal and open, the hub's checks, the device request text and its verification) and `agent_hub.deploy.sshsig` (SSHSIG parsing, Ed25519 verification and signing for the vectors).
    The vector cases `agent_hub.deploy.vectors` and tests cross-check every device signature with the system's `ssh-keygen -Y verify`.
 2. **Signature format** (section 1): the passkey part of `agent_hub.deploy.sshsig` and `web/src/core/deploy/sshsig.ts`.
-   Tests build a software-key assertion, wrap it, verify it with `ssh-keygen -Y verify` and with the checks of `deploy_gate.py`, and show that two keys of one person count two, the same key twice one; the section `deploy-mailbox` is registered and its vectors file written.
+   Tests build a software-key assertion, wrap it, verify it with `ssh-keygen -Y verify` and count keys as `deploy_gate.py` does, and show that two keys of one person count two, the same key twice one.
+   Both implementations build the recorded assertion `contracts/vectors/deploy/passkey.json` byte for byte.
+   The section `deploy-mailbox` is registered and its vectors file written in the first step that runs with a work VM, because the file is generated, not written by hand.
 3. **Approval passkeys** (section 5).
 4. **Deploy targets** (section 4).
 5. **Mailbox and device API** (section 3) with its hub migration.
