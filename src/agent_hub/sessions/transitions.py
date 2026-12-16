@@ -373,6 +373,8 @@ def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effect
         # back from a pause: the restore of a missing claim is ordered again and its bound starts anew (ADR-320 §4)
         orchestrator.resumed(connection, session.id, received_at)
     if ending:
+        # the end may make the next main session a start of the routing, when one exists already (ADR-1191)
+        prompts.record_starts_after_end(connection, entry.task.id, session.id, received_at)
         # ADR-631 section 7: a child on another device ends with its parent; its parent's device ends only local ones
         from agent_hub.operations import remote  # noqa: PLC0415 - the remote children use this module's transitions
 

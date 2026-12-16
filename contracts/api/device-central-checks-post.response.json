@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-central-checks-post.response.json",
+  "title": "POST /v1/device/central-checks response",
+  "description": "Body of a successful response to POST /v1/device/central-checks (03-api.md section 4.16a): empty; the device reads the executor's answer with POST /v1/device/central-transfers/peek.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

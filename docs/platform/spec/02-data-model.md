@@ -1190,6 +1190,12 @@ the column, so the migration writes no history row) keep every overwritten value
 - Table: `prompt_steps_by_time`
   - Columns: `only_row` boolean PK (always true), `since` timestamptz
   - Notes: one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered")
+- Table: `prompt_route_start` [AO]
+  - Columns: `session_id` uuid, `task_id` uuid, `created_at` timestamptz, `seq_mark` bigint (≥ 0), `sessions_before` integer (≥ 1), `recorded_at` timestamptz; PK (`session_id`, `seq_mark`, `sessions_before`); index (`task_id`, `created_at`, `session_id`)
+  - Notes: the starts of the prompt routing (ADR-1191, migration `20261215234412_prompt_route_start`): a main session whose predecessor ended (`stopped`/`failed`) and hands it nothing; the routing of the later sessions reads only the sessions and prompts from the newest start before them on (`agent_hub.sessions.prompts`, "Starts").
+    Each row keeps the fingerprint it was recorded with: `seq_mark` (the highest `scope_seq` of the task's prompt events in its workgroup's scope then; `scope_seq` is counted per scope) and `sessions_before` (the number of main sessions before it then); a reader uses a row only while no prompt event above the mark was received before it and the number of main sessions before it is the same.
+    Written in the transaction that creates the next main session or ends its predecessor, and by the job `prompts.route_starts` for the history; derived from the sessions, transitions, audit rows and prompt events, not exported; a missing or unusable row only makes the routing read more.
+    The routing reads a task's prompts from the partial index `event_task_prompt_route` of `event` and checks a row through `event_task_prompt_seq` (migration `20261215234413_prompt_route_start_index`)
 - Table: `metric_total`
   - Columns: (`entity_kind`,`entity_id`) PK, `entity_kind` CHECK in (`session`,`workvm`); `session_id` uuid, `task_id` uuid (indexed); `samples` bigint (≥ 1), `measured_seconds` bigint, `cpu_seconds` bigint, `cpu_core_seconds` double precision NULL, `cpu_peak` real NULL, `mem_seconds` bigint, `mem_byte_seconds` double precision NULL, `mem_peak_bytes` bigint NULL, `first_at`, `last_at` timestamptz,
     `net_tx_last` bigint NULL (≥ 0)
@@ -1324,24 +1330,36 @@ the column, so the migration writes no history row) keep every overwritten value
 - Table: `central_channel` **(Target of ADR-538 §4b, step P4, not built)**
   - Columns: PK `id` bigserial, `executor_id` → `device`, `url`, `reported_at`; writer grants SELECT, INSERT
   - Notes: the URLs of the central executors' archive channels (outbox item `central_channel`, accepted only from a valid central executor; 03-api.md §4.16a and §6.1): routing metadata, appended, never changed or deleted (E-66); the newest row per executor counts and is named as `channel` in the answer of `central-checks/route` and in `central.transfers`
+- Table: `central_route`
+  - Columns: PK `id` bigserial, `operation_id`, `session_id`, `device_id` (the session's device that asked), `type`, `executor_id`, `executor_seq` bigint ≥ 0 (the executor's certification the guest seals to), `routed_at`; index (`operation_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216020141_central_transfer`)
+  - Notes: the central executor the hub named for an operation's pre-check (`POST /v1/device/central-checks/route`, ADR-538 §4b, `agent_hub.central.transfers`): appended, never changed or deleted (E-66); a new route of the same operation is a new row, and the newest row counts.
+- Table: `central_transfer`
+  - Columns: PK `id` bigserial, `operation_id`, `session_id`, `step` (`came`, `taken`, `redeliver`), `kind` NULL (`params`, `check`, `gitstate`, `result`, `result_gone`; NULL exactly for `redeliver`),
+    `device_id` (the session's device: the sender of `params`, the receiver of every other kind, the requester of a re-delivery), `executor_id`, `boot_key` bytea(32) NULL and `boot_sig` bytea(64) NULL (exactly for `redeliver`), `at`;
+    index (`operation_id`, `id`); writer grants SELECT, INSERT (hub migration `20261216020141_central_transfer`)
+  - Notes: the hub's record of the transfer relay of a handed-over operation (03-api.md §4.16a): every value that came into the relay, every value a receiver took and every request for re-delivery, metadata only - no item, no seal, no size.
+    `peek` answers `pending`, `lost` and `gone` from it, also after a restart of the hub, which loses what the relay held in memory; appended, never changed or deleted (E-66).
 - Table: `relay_grant`
   - Columns: PK `grant_id`, `session_id` → `session`, `executor_id`, `boot_key` bytea (32 bytes), `sealed` bytea (48-3072 bytes), `created_at`; writer grants SELECT, INSERT (hub migration `20261212130513_relay_grants`)
   - Notes: the session grants of the central model relay a central executor issued (`POST /v1/device/relay-grants`): ciphertext sealed to the boot key (04-crypto.md §4.15d) that the hub cannot open; appended, never changed or deleted; the newest row of a session and key counts
 - Table: `central_certificate`
   - Columns: PK (`device_id`, `seq`), `seq` bigint ≥ 0, `sig` bytea (64 bytes), `created_at`; writer grants SELECT, INSERT (hub migration `20261210111730_central_executor`)
   - Notes: the root-signed central certificates of central executors (ADR-538 §1, step P1; 04-crypto.md §4.15a): every certificate is kept, one row per device and `seq`, nothing is changed or deleted (E-66); only the newest of a device (its highest `seq`) counts, a certificate with a higher `seq` takes the place of the older ones;
-    it is valid while the device's certification in the verified platform log lies at or before `seq` and has not ended (`agent_hub.central.store`); hub-wide, every org export carries it completely
+    it is valid while the device's certification in the verified platform log lies at or before `seq` and has not ended (`agent_hub.central.store`); hub-wide, every org export carries it completely.
+    In the split form of a backup the hub-wide file carries it once.
 - Table: `renewal_handover`
   - Columns: `id` PK, `device_id` (the sender), `executor_id`, `executor_seq` bigint ≥ 0 (the `platform_seq` of the executor's certification whose keys the copy is sealed to), `subscription_id`, `owner_id`, `base_version` bigint ≥ 0, `sealed` bytea (48 to 196608 bytes), `sig` bytea (64 bytes), `created_at`, `confirmed_at` NULL, `confirmed_by` NULL, `outcome` NULL (`written`, `gone`, `superseded`,
     `refused`; the three set together); UNIQUE (`device_id`, `subscription_id`, `base_version`, `executor_id`, `executor_seq`); index (`executor_id`, `executor_seq`, `created_at`) WHERE `confirmed_at` IS NULL; writer grants SELECT, INSERT, UPDATE (hub migration `20261211140635_renewal_handover`)
   - Notes: the pending renewals of further subscriptions that runner devices handed to a central executor (ADR-538 §6, step P2; 03-api.md §4.16a, 04-crypto.md §4.15c):
     one row per sender, record, replaced version, executor and certification of the executor with the two sealed records sealed to that executor's device key (ciphertext only) and the sender's signature, so an executor certified again under the same device ID gets a new copy;
-    the executor that wrote the renewal confirms every open row of the same sender, record and version once, a refusal closes only the refusing executor's copy; nothing is deleted (E-66); hub-wide, every org export carries it completely
+    the executor that wrote the renewal confirms every open row of the same sender, record and version once, a refusal closes only the refusing executor's copy; nothing is deleted (E-66); hub-wide, every org export carries it completely.
+    In the split form of a backup the hub-wide file carries it once.
 - Table: `minted_handover`
   - Columns: `id` PK, `device_id` (the sender), `executor_id`, `executor_seq` bigint ≥ 0 (as in `renewal_handover`), `owner_id`, `ref` text (64 lower-case hex digits, 04-crypto.md §4.15h), `sealed` bytea (48 to 4096 bytes), `sig` bytea (64 bytes), `created_at`, `confirmed_at` NULL, `confirmed_by` NULL, `outcome` NULL (`kept`, `refused`; the three set together);
     UNIQUE (`device_id`, `owner_id`, `ref`, `executor_id`, `executor_seq`); index (`executor_id`, `executor_seq`, `created_at`) WHERE `confirmed_at` IS NULL; writer grants SELECT, INSERT, UPDATE (hub migration `20261215193222_minted_handover`)
   - Notes: the hashes of the GitHub tokens runner devices minted and handed to a central executor (ADR-538 §6 and §7 item 5, step P4; 03-api.md §4.16a): one row per sender, owner, reference, executor and certification of the executor with the hash sealed to that executor's device key (ciphertext only) and the sender's signature.
     Each executor confirms only its own copy once; nothing is deleted (E-66); hub-wide, every org export carries it completely.
+    In the split form of a backup the hub-wide file carries it once.
 - Table: `dfx_key`
   - Columns: `request_id` PK, `org_id`, `device_id`, `requested_at`, `issuer_device_id` NULL, `key_ref` NULL UNIQUE, `envelope` NULL (ciphertext to the org device), `issued_at` NULL, `booked_micro_usd` bigint ≥ 0, `booked_at` NULL, `revoked_at` NULL, `closed_at` NULL
   - Notes: one live key per org device and organization; the highest cumulative provider spend booked (`12-billing.md` §3)
@@ -1351,7 +1369,8 @@ the column, so the migration writes no history row) keep every overwritten value
 - Table: `ui_health_daily`
   - Columns: (`day` date,`version`,`view`) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint
   - Notes: anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept (E-66;
-    the former 90-day purge job is removed, and the trigger `ui_health_daily_kept` turns a delete into nothing); hub-wide (`08-monitoring.md` §6.1), so every org export carries all rows
+    the former 90-day purge job is removed, and the trigger `ui_health_daily_kept` turns a delete into nothing); hub-wide (`08-monitoring.md` §6.1), so every org export carries all rows.
+    In the split form of a backup the hub-wide file carries them once.
 
 CPU health (CPU-HEALTH, hub migration `20261210090918_cpu_health`): `metric_sample` also holds, for a workgroup VM and
 a work VM, what the runner measured inside the guest - `cpu_busy_ratio` (real, 0..1), for a work VM
@@ -1651,6 +1670,7 @@ where the trigger names a hub-wide table; a row without any owner is stored with
 `row_history` rows go to the export of the
 scope they name (org, its workgroups, users, devices, tasks and sessions); rows of kind `hub` (the hub-wide tables:
 the community, the platform's invitations) go into every export.
+In the split form of a backup (§3) they go into every org file, since `row_history` is no hub-wide table.
 The history of a VM start queue follows its live
 rule: only the queues of devices the organization owns, with only the entries that name the organization's own tasks.
 The archives follow their live tables (objects by `org_id`, chunks by their archived object, receipts, samples and
@@ -1658,6 +1678,7 @@ rollups by device).
 The restore
 inserts tables with an identity column (`removed_seq`) with `OVERRIDING SYSTEM VALUE`, keeping the exported numbers,
 and moves the column's sequence past the highest (`setval`).
+It moves the sequence of the `bigserial` ID of `relay_key` past the highest restored ID the same way.
 
 ## 3. Event log format
 
@@ -1676,6 +1697,15 @@ and moves the column's sequence past the highest (`setval`).
   holds the hub-wide single chains complete – platform log and the whole audit chain with checkpoints, including
   other orgs' entries – so it is an operator backup, not an org data takeout (DR-01 decision 1,
   `runbooks/export-restore.md`).
+  In the split form of a backup the hub-wide file holds them instead.
+  An org file of the split form stays an operator file, not an org data takeout: it still holds the platform devices, the platform invitations, the hub's request nonces, the `row_history` rows of kind `hub` and the rows of principals of several orgs.
+  Split form of a backup of every org (`runbooks/export-restore.md` §1a): `agent-hub export --split --out-dir <dir> [--org <id> …]` writes, from ONE `REPEATABLE READ, READ ONLY` snapshot while the hub runs, `hub-wide.jsonl` and `org-<id>.jsonl` of every named org (every org when none is named) into a directory that exists only once every file is complete.
+  `hub-wide.jsonl` holds the tables every self-contained export selects completely once, as `agent-hub-export-hub-wide-v1` (header `format`, `exported_at`, `hub_key_id`, `schema`, `platform_head`, `audit_head`, `orgs`; the rows; a trailer `trailer`, `rows`, `sha256`, `signature`, the signature over `agent-hub-export-hub-wide-v1`, the hub key ID, the rows and the digest).
+  Its `orgs` are the sorted IDs of the orgs of the backup.
+  An org file of the split form leaves those tables out; its header ends with `hub_wide` `{"sha256","rows"}`, the trailer digest and row count of its hub-wide file.
+  Restore takes the org files with their one hub-wide file and refuses a missing, second or other hub-wide file; nothing is left out, and the audit chain is complete in the hub-wide file.
+  It refuses a set of files without an org the hub-wide file lists, or with an org file of the split form it does not list (`file:org_missing`).
+  A hub without any org has no split backup (`failed org`): the platform devices, the platform invitations and the hub's request nonces go only into org files, so a hub-wide file alone is no whole backup, and restore refuses one no org file names.
   Required for disaster recovery tests (`07-testing.md` §5.6).
 
 ## 4. Runner store (PostgreSQL schema `runner`, local cluster)

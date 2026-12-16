@@ -114,6 +114,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, cast
 
 from agent_hub import vm_size
@@ -159,15 +160,40 @@ BINDING_MODEL_OF = (
 """The `CASE` branches of the model of that `binding`, from the same session as `BINDING_OF`."""
 
 
-def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | None:
-    row = request.connection.execute(
-        "SELECT p.id, p.ended_at IS NOT NULL AND p.ended_at <= s.created_at"
-        " FROM hub.session s JOIN hub.session p ON p.task_id = s.task_id AND p.depth = 0"
-        " AND (p.created_at, p.id) < (s.created_at, s.id) WHERE s.id = %s AND s.task_id = %s"
-        f" AND NOT {ran_no_agent_sql('p')} ORDER BY p.created_at DESC, p.id DESC LIMIT 1",
-        (session_id, task_id),
-    ).fetchone()
-    return str(row[0]) if row is not None and row[1] else None
+RESUME_FROM_SQL = (
+    "SELECT s.id::text, p.id::text, p.ended_at IS NOT NULL AND p.ended_at <= s.created_at"
+    " FROM unnest(%s::uuid[], %s::uuid[]) AS w(id, task_id) JOIN hub.session s ON s.id = w.id AND s.task_id = w.task_id"
+    " CROSS JOIN LATERAL (SELECT p.id, p.ended_at FROM hub.session p WHERE p.task_id = s.task_id AND p.depth = 0"
+    f" AND (p.created_at, p.id) < (s.created_at, s.id) AND NOT {ran_no_agent_sql('p')}"
+    " ORDER BY p.created_at DESC, p.id DESC LIMIT 1) p"
+)
+"""`resume_from` of the main sessions (module docstring): per session the task's newest main session before it that
+did not end without an agent, named when it had ended by the time the session was created."""
+
+
+@dataclass(frozen=True)
+class _Mains:
+    """What the entries of the main sessions name, read for all of them at once (ADR-1191: one read per session and
+    field took about 40 ms for a device with 30 tasks)."""
+
+    kept: set[str]
+    """`orchestrator_kept`: the main sessions of a hosted orchestrator (`hosted.kept_on_suspend`)."""
+    resumed: dict[str, str]
+    """`resume_from` by session (`RESUME_FROM_SQL`)."""
+    overflowed: dict[str, list[str]]
+    """`overflowed_sessions` by task (`start_failures.overflowed_sessions_of`)."""
+
+
+def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
+    mains = [(str(row[0]), str(row[1])) for row in rows if row[6] == 0]
+    resumed = request.connection.execute(
+        RESUME_FROM_SQL, ([session for session, _task in mains], [task for _session, task in mains])
+    ).fetchall()
+    return _Mains(
+        kept=hosted.kept_on_suspend(request.connection, [session for session, _task in mains]),
+        resumed={str(row[0]): str(row[1]) for row in resumed if row[2]},
+        overflowed=start_failures.overflowed_sessions_of(request.connection, sorted({task for _s, task in mains})),
+    )
 
 
 def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
@@ -253,7 +279,7 @@ def _program(item: dict[str, Any], program: str | None, family: str | None, mode
         item["model_required"] = True
 
 
-def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
+def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[str, Any]:
     """The entry of one session of `sessions` (module docstring) from a row of `provide`'s query."""
     item: dict[str, Any] = {
         "session_id": str(row[0]),
@@ -294,10 +320,10 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
     item.update({} if row[23] is None else {"agent_program": row[23]})
     _program(item, row[23], row[24], row[25])
     if row[6] == 0:
-        if hosted.keeps_on_suspend(request.connection, row[0]):
+        if item["session_id"] in mains.kept:
             # a suspend keeps its orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM
             item["orchestrator_kept"] = True
-        previous = _resume_from(request, item["task_id"], item["session_id"])
+        previous = mains.resumed.get(item["session_id"])
         if previous is not None:
             item["resume_from"] = previous
         checkpoint, refused = start_failures.offered(
@@ -307,7 +333,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
             item["context"] = checkpoint
         elif refused is not None:
             item["context_refused"] = refused
-        overflowed = start_failures.overflowed_sessions(request.connection, item["task_id"])
+        overflowed = mains.overflowed.get(item["task_id"], [])
         if overflowed:
             item["overflowed_sessions"] = overflowed  # whatever is offered or refused (ADR-064 section 1a)
     return item
@@ -341,14 +367,17 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " ORDER BY s.created_at, s.id",
         (LOGS_READ_OUTCOME, request.device_id),
     ).fetchall()
-    sessions = [_entry(request, row) for row in rows if request.view.reads_wg(row[3])]
+    listed = [row for row in rows if request.view.reads_wg(row[3])]
+    mains_read = _mains(request, listed)
+    sessions = [_entry(request, row, mains_read) for row in listed]
     below = runner_version.device_below(request.connection, request.device_id)
     _placed(request, sessions, below)
     _interrupts(request, sessions)
     _orders(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     held = _moves(request, mains)
-    routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))
+    # only the main sessions and prompts of each task from its newest start of the routing on (ADR-1191, KONZEPT E-87)
+    routed = prompts.routing_of(request.connection, [item["session_id"] for item in mains])
     pending: list[dict[str, Any]] = []
     delivered: dict[str, list[str]] = {}
     for item in mains:

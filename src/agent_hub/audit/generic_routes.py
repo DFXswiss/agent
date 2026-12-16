@@ -29,7 +29,12 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   (ADR-798 A1), so an audit row each would only repeat that table;
 * it is a central executor's report of its GitHub budgets: `POST /v1/device/github-budgets` stores the report in
   `hub.github_budget_word`, `hub.github_budget_count` and `hub.github_budget_window` (its own record) and answers the
-  shared view; every executor reports every ten seconds (ADR-1051), so an audit row each would only repeat them.
+  shared view; every executor reports every ten seconds (ADR-1051), so an audit row each would only repeat them;
+* it is a step of the operation protocol of a handed-over operation (ADR-538 section 4b): the route of a pre-check, the
+  pre-check request, a value of the central executor, a receiver's read and take of it and a request for re-delivery
+  (`POST /v1/device/central-checks/route`, `POST /v1/device/central-checks`, `POST /v1/device/central-transfers/answer`,
+  `/peek`, `/take`, `/redeliver`) are recorded as metadata in `hub.central_route` and `hub.central_transfer` (their own
+  record, append-only), several per operation, and the operation itself is audited by its registration and steps.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -56,5 +61,11 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/github/webhooks"),
         ("POST", "/v1/device/github-budgets"),
         ("POST", "/v1/me/host/poll"),
+        ("POST", "/v1/device/central-checks/route"),
+        ("POST", "/v1/device/central-checks"),
+        ("POST", "/v1/device/central-transfers/answer"),
+        ("POST", "/v1/device/central-transfers/peek"),
+        ("POST", "/v1/device/central-transfers/take"),
+        ("POST", "/v1/device/central-transfers/redeliver"),
     }
 )

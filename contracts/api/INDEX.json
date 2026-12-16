@@ -5760,6 +5760,108 @@
       "owner": "ADR-538"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/central-checks/route",
+      "name": "device-central-checks-route",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-checks-route.request.json",
+      "response": "api/device-central-checks-route.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-checks",
+      "name": "device-central-checks-post",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-checks-post.request.json",
+      "response": "api/device-central-checks-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-transfers/answer",
+      "name": "device-central-transfers-answer",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-transfers-answer.request.json",
+      "response": "api/device-central-transfers-answer.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-transfers/peek",
+      "name": "device-central-transfers-peek",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-transfers-peek.request.json",
+      "response": "api/device-central-transfers-peek.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-transfers/take",
+      "name": "device-central-transfers-take",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-transfers-take.request.json",
+      "response": "api/device-central-transfers-take.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/central-transfers/redeliver",
+      "name": "device-central-transfers-redeliver",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-central-transfers-redeliver.request.json",
+      "response": "api/device-central-transfers-redeliver.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
       "method": "GET",
       "path": "/v1/vnc/{request}",
       "name": "vnc-client",

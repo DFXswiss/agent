@@ -79,9 +79,11 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " AND wg_id = ANY(%s::uuid[]) ORDER BY created_at, id",
         (request.device_id, wgs),
     ).fetchall()
+    # the profiles of all sessions in one read (ADR-1191: one read per session took 15 ms for a device with 30 tasks)
+    effective = store.effective_many(request.connection, [session_id for (session_id,) in rows])
     sessions: dict[str, Any] = {}
     for (session_id,) in rows:
-        found = store.effective(request.connection, session_id)
+        found = effective.get(str(session_id))
         sessions[str(session_id)] = None if found is None else device_json(found, lookups=lookups, tools=tools)
     workgroups = {
         wg: {
