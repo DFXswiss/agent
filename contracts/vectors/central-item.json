@@ -1,0 +1,359 @@
+{
+  "description": "04-crypto.md section 4.15g: items the guest (params) and the session's runner (gitstate) seal to the central executor the hub named for an operation",
+  "executors": [
+    {
+      "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+      "kem": "3U-e_CPjzkJXyWMNc_RYPpkVxeqvd-hcTbJp2VY2QXQ",
+      "kem_private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+      "seq": 7,
+      "sig": "-vtex1lpqTF1VaSPpe5Pj9jFtA6XBmHW-hjBrh-j0wY",
+      "sig_private": "HXbvqcsxQSSL9qIekxMtGP6tAQZw0wGgXYXvelOK9SI"
+    },
+    {
+      "device": "01a1ee56-5e00-7b3b-85a4-f06ccd2fb24c",
+      "kem": "W7CJLstCgukSTHvva_FM05vhxDZPLYrGZY2RzNE0LHo",
+      "kem_private": "I1si52i1f_1g6VMN2EPeRwyXbZ5g5hR4aEPIHSie5gI",
+      "seq": 9,
+      "sig": "IO3K4Tqk0_iYIEkCy8OWKxkpBWYwn8F2LUTyuSnOuOI",
+      "sig_private": "bVVYpZfhj8P6JnVwaVplaGc4Ztf7j0KnRByMsSP7xBc"
+    }
+  ],
+  "ids": {
+    "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+    "other_operation_id": "01a1ee56-5e00-7a61-8430-3839c1bd1df3",
+    "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+  },
+  "items": {
+    "gitstate": {
+      "body": {
+        "base_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "merge_prep": null,
+        "modes_kept": true,
+        "workspace_digest": "UCEWrii17y7hkP4KFllqZVEDGW2TESvjCjJqZcce234"
+      },
+      "item": {
+        "content": "7z8i39LHbPBsKLztZCAEV5zBv9BylrkKqiP5uwTIv6_zyeACvrjHVBvFQtsC0dKh-QGGcTdPxPtgZHODnHEFitggMt0ztNwT2cqXrxDtLoZpeNwXU7PN6pAdFZqAGRUjF6X4I_M_32lO8BstINSSZnFqyFHGiIZ9ODfcii48f-mUcyNBCD_6pvj6aqD1flWNbEu_Axbj1AT1s8nX6ZVgFOXvaHZ9G5mp47zG2GvhZcbA1-EFrreAaQ",
+        "fields": {
+          "kind": "gitstate",
+          "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+          "sender": "runner",
+          "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+          "v": 1
+        },
+        "keys": [
+          {
+            "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+            "sealed": "jPMf2HagEY19Rh_bP8_LQat5QemSo56QxorZsatJQSZxDD83_Ogdg4JaFagYMrK_grbgSS69UdJUQ99XPRzOQK463mKfjXbAwzF24-HMPaA",
+            "seq": 7
+          }
+        ]
+      },
+      "kind": "gitstate"
+    },
+    "large_gitstate": {
+      "body": {
+        "transfer": {
+          "bytes": 156,
+          "key": "uFiqmhGL5qJrjW7UGTrOGP-Iz1qSddXONLpalgvI1xkXUooHgpN-fzwWqbc-NSLVc2-hySOgZIZ3hbxSiirm-AZImjHNXvACO9xYUi32Xx0",
+          "kind": "gitstate",
+          "parts": 2,
+          "sha256": "KQm1kFsVIHIypwdwyfaXtTMrUsj5piuwVKtr220haJk"
+        }
+      },
+      "item": {
+        "content": "YhRo5-KPfnc2Y_rKiHGiGQSNQ8VHayL-ajCnzvGO6H7tOnfYk4zVpC1dlwO9h4A68IKNLW3gbbrPW4DDUXz5YxXdRJuFz1La1zzL7UQpwN7Kp3bd5N057ayMACE_4MXVVbRUQ8cKP7Vpn_hKMORR1lMFTtXjKZT5LrVh_P8LyDz7kKmCF2psRehrEInrk65gZuAj88S1njLFN4XqU5MhG9gcVpF_2JairWbF5XwUZdmaBjIj5k-dJn8Ds-HVfJo4M8Tp_yWpkOb-7-pDyHezFC3GmY1iCq79YmGm9ppzEwU3zxQ22EMNBnxXGqvJMWlAgDatm0Nlyrb6Cxrl3A",
+        "fields": {
+          "kind": "gitstate",
+          "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+          "sender": "runner",
+          "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+          "v": 1
+        },
+        "keys": [
+          {
+            "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+            "sealed": "KfYdADeDzpmxhCegK0rRS1wsZ6Z6K-VgPPmVniVoJgLEXhkQcJ2uwXj24OOFec_AewTeYdcTKWPvjswcu8qobLsYvmsMbn46Ri_fqwOTQhQ",
+            "seq": 7
+          }
+        ]
+      },
+      "kind": "gitstate"
+    },
+    "params": {
+      "body": {
+        "params": {
+          "body": "{\"name\":\"Zürich\"}",
+          "method": "POST",
+          "url": "https://api.example.com/v1/items"
+        }
+      },
+      "item": {
+        "content": "AS-guAxrNIKATCccpC3cc41laSE02pXvV2etyvOjgdgqzFhReevv-RPm8yN6AqFojy1CleoGvWZgEZRUqizJ94-Uq5Mexu8njr_pgaI9xfksm7rITpfydyZXN7idmPlivAE9bnieMVFLRqYX2GnJacZ9tKp5f_PTMu-coee8IqwZ",
+        "fields": {
+          "kind": "params",
+          "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+          "sender": "guest",
+          "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+          "v": 1
+        },
+        "keys": [
+          {
+            "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+            "sealed": "aQutiAlZoWf2AqAGFzZG-UNoLUoAyGI2T_ihBlMt7Wgp6Zi4ANsrr29he6ILU8Kf3KYqPIJ5p8J0wZ_SIbS2z_STlEg7Z1QFYYxJk1ygqks",
+            "seq": 7
+          }
+        ]
+      },
+      "kind": "params"
+    },
+    "params_with_snapshot": {
+      "body": {
+        "params": {
+          "body": "{\"name\":\"Zürich\"}",
+          "method": "POST",
+          "url": "https://api.example.com/v1/items"
+        },
+        "transfer": {
+          "bytes": 53,
+          "key": "hnSjNzFmEXxmjBNxioWz7Pljc8Yf3uziKJPZLF7EJkx9Fn8qvoh4gOPOr7cZAnmGw43IMk-58D8WyE4AnbZaticAW-izKPrmyZ_UyCOJBLQ",
+          "kind": "commit_snapshot",
+          "parts": 2,
+          "sha256": "ZAKMAl84XM2FZkvaOaIpW1oyQy8VFxWJzrIIfqSpX54"
+        }
+      },
+      "item": {
+        "content": "jgJ4PpyQSl5NdyDeSDFSdyhXSABfQaoqgJDNtwlnlH-MdJpKEMpO9F9reI6vFkJ5K_CCA9hK3FR07LXXX6PU_CRXmvNzuISxNd2EiYpS3aRL9HKPTPobn-iIaImWYubgsI2AG5lm7_75PXZ5n6XgTq_kSodBpKrM134R6U8VlA5j-5sw9W1H32lXYA7pJbCU6iLuXS3856qZExzJPlY5v9iqTN2pR2n8aXy9FOm-CsSzHSBALIup38RZYG0lFPEkIhub88OEfo2GIm88pa495zeDStyjY8dBSbKFz3aMceGnXM9Q1B6gXMh76HA1HSmKRcK1CCsy0U6ALJg7B4_v9oMfsAytlKel7MdEl646_w6WzIRyo5qsQ05WeZhr6MK0zROYBUrP974D8-x7VDeVy2fJJoxvtGSyT6lKjpkx0Nc_KHu_-Z9ljESmcCgiwWm7mEzYsd98TrK0SUQ2FyktyX8K4HkJlkk",
+        "fields": {
+          "kind": "params",
+          "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+          "sender": "guest",
+          "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+          "v": 1
+        },
+        "keys": [
+          {
+            "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+            "sealed": "-IuEBYjwTAr9xRTGoXlTK69SKKmsVfUHgMcE_nlZGQqD3g_PZmERphZ17A2yX_k7woypjC4ODMaG1O6jtCM07Q3je-Q_xi9p_s8JDEJEvEQ",
+            "seq": 7
+          }
+        ]
+      },
+      "kind": "params"
+    }
+  },
+  "refused": [
+    {
+      "args": {
+        "envelope": {
+          "bytes": 53,
+          "key": "hnSjNzFmEXxmjBNxioWz7Pljc8Yf3uziKJPZLF7EJkx9Fn8qvoh4gOPOr7cZAnmGw43IMk-58D8WyE4AnbZaticAW-izKPrmyZ_UyCOJBLQ",
+          "kind": "commit_snapshot",
+          "parts": 2,
+          "sha256": "KQm1kFsVIHIypwdwyfaXtTMrUsj5piuwVKtr220haJk"
+        },
+        "executor": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "envelope_descriptor_does_not_match_key_item",
+      "error": "decrypt_failed",
+      "op": "open_envelope"
+    },
+    {
+      "args": {
+        "executor": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+        "item": {
+          "content": "Gdvzt-5lBAjVbASDZel9XzUlHbLHefx3yMNu2QGfDFxd_mqkFdESc0gBPpxbAJ_B08KPSrovHaUxSthjzirkCUFXIFa9h6DcgBx7qIcOp88pzGzGqv2RhweI5ZQjni9cKw_W1z-4cKbemLXJ8RY8172t044eIZdOrCRPcUW2K7B4",
+          "fields": {
+            "kind": "params",
+            "operation_id": "01a1ee56-5e00-7a61-8430-3839c1bd1df3",
+            "sender": "guest",
+            "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+            "v": 1
+          },
+          "keys": [
+            {
+              "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+              "sealed": "3a47DN0kHd7gYIMyZgb5soCdHlw-0pg12ayy8xGYKyi1C_3xEpSb0BA73tB8Z3y7LfjqQMURbreqH2aiAaQRuHy0guuyHmntLsAYCiD1Ulo",
+              "seq": 7
+            }
+          ]
+        },
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+        "seq": 7,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "item_of_another_operation",
+      "error": "params_invalid",
+      "op": "open_item"
+    },
+    {
+      "args": {
+        "executor": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+        "item": {
+          "content": "kfYG2A2qQ7NGfRYnrCLaw5QR0d1saAflHv_PjAws3avOcupRP6tKGcqMMeX9428VRbvH5X5xWCOJ2-0XtNUxo3l8hzdEdwSAvS8ocncxQDUxa7Ah6771HzPjSfHqSpOeXYxlZ44e_wfpGVtJ2KkPNGzV2wMek2vXXWVH3qjw7Si6",
+          "fields": {
+            "kind": "params",
+            "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+            "sender": "guest",
+            "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+            "v": 1
+          },
+          "keys": [
+            {
+              "device": "01a1ee56-5e00-7b3b-85a4-f06ccd2fb24c",
+              "sealed": "mG7R1ZpvisPm8gpqhAi9_3hn8J6lJtdKS3pi11V-vjerMQqU3-YgjKmUs-hKPmpKmqjowV1NkQb1oX6dYsmRBwGe5cyEfEhP1mVAf3_iXVw",
+              "seq": 9
+            }
+          ]
+        },
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+        "seq": 7,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "item_for_another_executor",
+      "error": "params_invalid",
+      "op": "open_item"
+    },
+    {
+      "args": {
+        "executor": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+        "item": {
+          "content": "BW07PWvbz31rR-AAQu2aOL96Gxrg6AihYncAcX1C7G2mwrf-2Q__LZj4odqZkVUOSAmwcS6833xIdDADj3fHsi_C1SXKN6Yh0Xzlr-9P4l5_NVXqNSSCfamCHUt0URlq4dLLbvks4kytCwILe3Kspyj4Zgnh7RXA1m812ZlP4wBz",
+          "fields": {
+            "kind": "params",
+            "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+            "sender": "guest",
+            "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+            "v": 1
+          },
+          "keys": [
+            {
+              "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+              "sealed": "yUSeugzWuP8GMkbKySSKAmMGa0nGT2aj8_PTOHRZrgd8Lq1SHlMsKIRP5a1rFAAUDviCccUd8WW25xPQ2lN3_91-OcxR0TTWdOzSFM6ivqM",
+              "seq": 7
+            }
+          ]
+        },
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+        "seq": 7,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "key_entry_under_the_second_executors_info",
+      "error": "decrypt_failed",
+      "op": "open_item"
+    },
+    {
+      "args": {
+        "executor": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+        "item": {
+          "content": "AS-guAxrNIKATCccpC3cc41laSE12pXvV2etyvOjgdgqzFhReevv-RPm8yN6AqFojy1CleoGvWZgEZRUqizJ94-Uq5Mexu8njr_pgaI9xfksm7rITpfydyZXN7idmPlivAE9bnieMVFLRqYX2GnJacZ9tKp5f_PTMu-coee8IqwZ",
+          "fields": {
+            "kind": "params",
+            "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+            "sender": "guest",
+            "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+            "v": 1
+          },
+          "keys": [
+            {
+              "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+              "sealed": "aQutiAlZoWf2AqAGFzZG-UNoLUoAyGI2T_ihBlMt7Wgp6Zi4ANsrr29he6ILU8Kf3KYqPIJ5p8J0wZ_SIbS2z_STlEg7Z1QFYYxJk1ygqks",
+              "seq": 7
+            }
+          ]
+        },
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+        "seq": 7,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "content_changed_byte",
+      "error": "decrypt_failed",
+      "op": "open_item"
+    },
+    {
+      "args": {
+        "executor": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+        "item": {
+          "content": "AS-guAxrNIKATCccpC3cc41laSE02pXvV2etyvOjgdgqzFhReevv-RPm8yN6AqFojy1CleoGvWZgEZRUqizJ94-Uq5Mexu8njr_pgaI9xfksm7rITpfydyZXN7idmPlivAE9bnieMVFLRqYX2GnJacZ9tKp5f_PTMu-coee8IqwZ",
+          "fields": {
+            "kind": "params",
+            "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+            "sender": "guest",
+            "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+            "v": 1
+          },
+          "keys": [
+            {
+              "device": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+              "sealed": "aQutiAlZoWf2AqAGFzZG-UNoLUoAyGI2T_ihBlMt7Wgp6Zi4ANsrr25he6ILU8Kf3KYqPIJ5p8J0wZ_SIbS2z_STlEg7Z1QFYYxJk1ygqks",
+              "seq": 7
+            }
+          ]
+        },
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "private": "iCuu3WrCfUnp0ZhXACuhI2RkjZvW5F4JTStdL1d7jG8",
+        "seq": 7,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6"
+      },
+      "case": "key_changed_byte",
+      "error": "decrypt_failed",
+      "op": "open_item"
+    }
+  ],
+  "transfers": {
+    "large_gitstate": {
+      "header": {
+        "bytes": 156,
+        "direction": "up",
+        "kind": "gitstate",
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "parts": 2,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+        "sha256": "KQm1kFsVIHIypwdwyfaXtTMrUsj5piuwVKtr220haJk",
+        "v": 1
+      },
+      "key": "ygnQrnMCyq8xUIJe_nnP0UhkycKoSCHqO4mOsMZri4Y",
+      "key_items": [
+        {
+          "recipient": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+          "sealed": "uFiqmhGL5qJrjW7UGTrOGP-Iz1qSddXONLpalgvI1xkXUooHgpN-fzwWqbc-NSLVc2-hySOgZIZ3hbxSiirm-AZImjHNXvACO9xYUi32Xx0"
+        }
+      ],
+      "parts": [
+        "qrHQPENrv8E4WQe5TSYzYfIECzJYBpb06XYWAVWQ7zVxLIZvLm0Hprt5l7TIJHoOjFP1bgQmvXrp_LRHytCuINRg8u0lVBjcu-QeoNy5KY_EWjgFB9V_HYQvjwALhxrgofBn3oej9fml3A",
+        "NHzF0F1ZkqosLjVrVB2ZMyqbU75Ur7prO8O66FkEPvEG7vOwol6UU1QVSgttURQCquieax-b_fl8hcUOr35Y_mNRrsNcvdPVBrSqtHKQHA6HA9hbUcwVxic9kkVsBviQ8g_EzELQcl_CEQ"
+      ],
+      "plaintext": "eyJiYXNlX3NoYSI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJtZXJnZV9wcmVwIjpudWxsLCJtb2Rlc19rZXB0Ijp0cnVlLCJ3b3Jrc3BhY2VfZGlnZXN0IjoiVUNFV3JpaTE3eTdoa1A0S0ZsbHFaVkVER1cyVEVTdmpDakpxWmNjZTIzNCJ9"
+    },
+    "params_with_snapshot": {
+      "header": {
+        "bytes": 53,
+        "direction": "up",
+        "kind": "commit_snapshot",
+        "operation_id": "01a1ee56-5e00-70c7-a781-0c1f2b41f474",
+        "parts": 2,
+        "session_id": "01a1ee56-5e00-7f34-875c-370558e810b6",
+        "sha256": "ZAKMAl84XM2FZkvaOaIpW1oyQy8VFxWJzrIIfqSpX54",
+        "v": 1
+      },
+      "key": "28LZrGA-VzLu8S-URMxsJJZJVOrSJqmXp6R6nZ02VGo",
+      "key_items": [
+        {
+          "recipient": "01a1ee56-5e00-7765-a2b4-37cc21b9537c",
+          "sealed": "hnSjNzFmEXxmjBNxioWz7Pljc8Yf3uziKJPZLF7EJkx9Fn8qvoh4gOPOr7cZAnmGw43IMk-58D8WyE4AnbZaticAW-izKPrmyZ_UyCOJBLQ"
+        }
+      ],
+      "parts": [
+        "LUpmoKEefT38sGiuHeS5hHl7i8M8PIdAe7-Y3U_enM6UKye4CkU96LNBUswUvQ8wHqtecMgUoA",
+        "dvh45T5109yU-fKUVSGbOfmhy737zbQ0mxp2gPYPkAc2TKhb2Zu7roATIKQEwMhpxEobO8p-"
+      ],
+      "plaintext": "dGhlIGJ5dGVzIG9mIHRoZSB0YXIgb2Ygb25lIGNvbW1pdCBzbmFwc2hvdCAtIEdyw7xzc2U"
+    }
+  }
+}
