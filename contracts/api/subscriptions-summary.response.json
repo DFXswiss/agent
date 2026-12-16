@@ -22,7 +22,7 @@
             "type": "string",
             "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|operator:[A-Za-z0-9][A-Za-z0-9._-]{0,63})$"
           },
-          "maxItems": 6200,
+          "maxItems": 6201,
           "uniqueItems": true
         }
       },
@@ -474,7 +474,7 @@
             ],
             "additionalProperties": false
           },
-          "maxItems": 6200
+          "maxItems": 6201
         }
       },
       "required": [
@@ -583,7 +583,7 @@
             ],
             "additionalProperties": false
           },
-          "maxItems": 6200
+          "maxItems": 6201
         },
         "groups": {
           "type": "array",
@@ -617,7 +617,7 @@
           "items": {
             "$ref": "#/$defs/subscription"
           },
-          "maxItems": 6200
+          "maxItems": 6201
         },
         "orders": {
           "type": "object",
@@ -643,7 +643,7 @@
                 ],
                 "additionalProperties": false
               },
-              "maxItems": 6200
+              "maxItems": 6201
             },
             "usable_again": {
               "type": "array",
@@ -665,7 +665,7 @@
                 ],
                 "additionalProperties": false
               },
-              "maxItems": 6200
+              "maxItems": 6201
             }
           },
           "required": [
@@ -866,7 +866,7 @@
                         "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|operator:[A-Za-z0-9][A-Za-z0-9._-]{0,63})$"
                       },
                       "minItems": 1,
-                      "maxItems": 6200,
+                      "maxItems": 6201,
                       "uniqueItems": true
                     }
                   },

@@ -16,6 +16,7 @@ fixture whole); `AGENT_WRITE_FIXTURES=1` writes it again.
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import Iterator
 from datetime import timedelta
@@ -24,7 +25,7 @@ from typing import Any
 import pytest
 
 from agent_hub.attention import routes as attention_routes
-from agent_hub.credentials.records import SUBSCRIPTION
+from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, SUBSCRIPTION
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.models import limits
@@ -32,6 +33,7 @@ from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import routes as subscription_routes
 from agent_hub.subscriptions import verdict
+from agent_hub.subscriptions.shared import SHARED_ANSWER
 from agent_hub.subscriptions.store import FAMILY_KINDS
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
@@ -298,6 +300,18 @@ def test_the_verdict_judges_the_kinds_of_both_programs_own_subscriptions() -> No
     """The kinds the verdict rule judges are the first program's subscription and every family's own login the summary
     reads (`store.FAMILY_KINDS`), so no row of `program_rows` escapes the rule."""
     assert frozenset({SUBSCRIPTION, *FAMILY_KINDS.values()}) == verdict.KINDS
+
+
+def test_the_contract_bounds_the_rows_with_one_login_per_family() -> None:
+    """The summary's lists of subscriptions hold the caller's records (`MAX_SUBSCRIPTIONS`), 1000 token files, the
+    subscriptions of other owners one answer holds (`shared.SHARED_ANSWER`) and, while `multi_agent` is on, one own
+    login per family of the further programs (`store.FAMILY_KINDS`): every `maxItems` of the contract is that sum."""
+    text = (FIXTURES.parents[2] / "api" / "subscriptions-summary.response.json").read_text()
+    bound = MAX_SUBSCRIPTIONS + 1000 + SHARED_ANSWER + len(FAMILY_KINDS)
+    found = [int(value) for value in re.findall(r'"maxItems": (\d+)', text)]
+    # every list of subscriptions, parts and ranks; the windows, points and lines have bounds of their own, all
+    # below 5000
+    assert [value for value in found if value > 5000] == [bound] * 7
 
 
 def test_with_multi_agent_off_nothing_of_the_second_program_shows(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -131,9 +131,10 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - With 50,000 more heap objects: 0.46 to 0.53 s after (0.78 to 1.03 s before); with 200,000 more: 0.49 to 0.52 s after (0.70 to 1.06 s before).
 - Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
-- #1403 measured the route end to end for a caller with two own subscriptions at the volume of `tests/platform/hub/models/test_subscription_summary_program_timing.py` (300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations, 100,000 records of other owners with their readings), the slowest of 20 single requests per run, work VM with 4 cores.
-- On the base of #1403 (f0949e4, three runs): 19.7 to 23.1 ms without a course, 30.0 to 34.7 ms with the page's course of 24 hours.
-- With #1403 (590df37, which adds the row of the second agent program with its verdict, three runs): 23.0 to 24.2 ms and 38.7 to 42.8 ms.
+- #1403 measured the route end to end for a caller with two own subscriptions at the volume of `tests/platform/hub/models/test_subscription_summary_program_timing.py`, the slowest of 20 single requests per run, work VM with 4 cores and 8 GiB.
+- That volume: 300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations, 100,000 records of other owners with their readings, 2.88 million samples of 1,000 of them, the caller's records with 90 days of samples.
+- On the base of #1403 (f0949e4, three runs): 22.0, 25.6 and 24.1 ms without a course, 36.4, 43.8 and 55.1 ms with the page's course of 24 hours; its read of the caller's samples (`history.own_rows`, 24 hours) 5.2, 3.4 and 3.3 ms.
+- With #1403 (ab94353, which adds the row of the second agent program with its verdict and its samples, three runs): 24.7, 24.7 and 25.7 ms, 53.8, 50.2 and 59.2 ms, and `history.own_rows` 22.6, 13.2 and 17.5 ms.
 - These figures do not touch the case of 200 subscriptions over 90 days above.
 
 ### V12
@@ -141,7 +142,7 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Call: `GET /v1/me/attention/summary` at the volume of `tests/platform/hub/models/test_subscription_summary_program_timing.py` named in [V11](#v11).
 - Cells over 100 ms: warm, the slowest of 20 single requests: 127.3 ms on develop 1ae552d, in the one run #1403 made there.
 - Measured: 2026-12-16 by #1403, through the hub's application in a test process on a work VM with 4 cores.
-- On the base of #1403 (f0949e4, three runs): 24.7, 21.4 and 25.2 ms; with #1403 (590df37, three runs): 29.3, 24.4 and 26.3 ms.
+- On the base of #1403 (f0949e4, three runs): 33.7, 65.8 and 22.7 ms; with #1403 (ab94353, three runs): 36.2, 28.5 and 32.6 ms.
 - The cause of the request over 100 ms is not examined; #1403 changes nothing that would repair it, and the later runs without one are no proof that the call holds.
 - Repair: none yet.
 
