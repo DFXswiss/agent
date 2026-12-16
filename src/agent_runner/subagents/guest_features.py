@@ -54,6 +54,10 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   registration of a runner older than its release): `without_outdated_codes(answer, op_type)` and `code_for` name it
   `params_invalid`, for a `github.merge` `rights_denied` (the code by the operation's type, `OUTDATED_FALLBACKS`), with
   the same message, which names the reason (`OUTDATED_CODES`).
+- A guest without `LOST` (`PARAMS-LOST`) knows no operation error code `params_lost` (the hub could not route the
+  hand-over of a registration, ADR-538 section 4b; nothing ran): `without_lost_codes(answer)` and `code_for` name it
+  `upstream_error` with the same message (`LOST_CODES`). Such a guest is never handed over itself, but it may read the
+  operation of another session of its task or workgroup (`list_operations`, `list_workgroup_operations`).
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -183,8 +187,9 @@ async def answer_for(
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
-    `without_outdated_codes` without `OUTDATED`, `without_app_logins` before `APP_LOGINS`, `task_scope` before
-    `MAC_BOOKING`), in the order of `older_forms`; `without_outdated_codes` names `runner_outdated` by `op_type`."""
+    `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_app_logins` before
+    `APP_LOGINS`, `task_scope` before `MAC_BOOKING`), in the order of `older_forms`; `without_outdated_codes` names
+    `runner_outdated` by `op_type`."""
     out = dict(answer)
     for feature, form in older_forms(op_type):
         if not await current_guest(db_or_conn, vm_id, feature):
@@ -210,6 +215,7 @@ def older_forms(
         (VM_CPUS, without_size_codes),
         (RELEASES, without_release_codes),
         (OUTDATED, without_outdated),
+        (LOST, without_lost_codes),
         (RESOURCES, without_resources),
         (RELEASE_IN_USE, without_in_use),
         (WAITING, without_waiting),
@@ -308,12 +314,13 @@ def code_for(
     sizes: bool = True,
     releases: bool = True,
     outdated: bool = True,
+    lost: bool = True,
     op_type: str | None = None,
 ) -> Any:
     """An operation error code of an operation of `op_type` in the form a guest accepts: `older_code` before `FORKS`,
     `move_code` without `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without
-    `REVIEWS`, `size_code` without `VM_CPUS`, `release_code` without `RELEASES`, `outdated_code` without `OUTDATED`
-    (`list_operations`, `list_workgroup_operations`)."""
+    `REVIEWS`, `size_code` without `VM_CPUS`, `release_code` without `RELEASES`, `outdated_code` without `OUTDATED`,
+    `lost_code` without `LOST` (`list_operations`, `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
     found = found if moves else move_code(found)
     found = found if hosts else host_code(found)
@@ -321,7 +328,8 @@ def code_for(
     found = found if sizes else size_code(found)
     found = found if reviews else review_code(found)
     found = found if releases else release_code(found)
-    return found if outdated else outdated_code(found, op_type)
+    found = found if outdated else outdated_code(found, op_type)
+    return found if lost else lost_code(found)
 
 
 VM_CPUS = Change("ADR-1085-vm-cpus")
@@ -438,6 +446,28 @@ def without_outdated_codes(answer: Mapping[str, Any], op_type: str | None = None
     error = out.get("error")
     if isinstance(error, dict):
         out["error"] = {**error, "code": outdated_code(error.get("code"), op_type)}
+    return out
+
+
+LOST = Change("PARAMS-LOST")
+"""The guest change that knows the operation error code `params_lost` (the hub could not route the hand-over of a
+registration to a central executor, ADR-538 section 4b; nothing ran)."""
+LOST_CODES = {"params_lost": "upstream_error"}
+"""The operation error code of `PARAMS-LOST` -> the code a guest without `LOST` knows (the message stays)."""
+
+
+def lost_code(code: Any) -> Any:
+    """The code a guest without `LOST` knows; any other value as it is."""
+    return LOST_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_lost_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `LOST` accepts: `params_lost` named `upstream_error`, with its
+    message."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": lost_code(error.get("code"))}
     return out
 
 
