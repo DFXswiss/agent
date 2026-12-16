@@ -9,7 +9,7 @@
 //
 // Focus: opening the picker gives the focus to its search field; Escape, "Cancel" and a choice close it and give the
 // focus back to "Change the parent", which keeps it while the write waits and after the hub's answer.
-import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../../core/i18n';
 import type { OrgTypes } from '../../../../core/store/slices/work';
@@ -37,7 +37,7 @@ import { PendingMark } from '../../../work/DragDrop';
 import { useOwnType } from '../../../work/hooks';
 import { TaskKey } from '../../../work/TaskName';
 import { useRowInfo, useTitle, useTitles } from '../../tasks/hooks';
-import { DetailItem, RefusedNote, refusedText, Said, useTaskWords } from './parts';
+import { DetailItem, focusBack, RefusedNote, refusedText, Said, useTaskWords } from './parts';
 import { useFieldWrite } from './useFieldWrite';
 import { useKeyLookup } from './useKeyLookup';
 import '../../../../core/i18n/lazy/work';
@@ -60,12 +60,13 @@ function useSettled(text: string | null): string {
 }
 
 /** The parent as a link: its key before its title. */
-function ParentLink({ parent }: { readonly parent: TaskRow }) {
+function ParentLink({ parent, linkRef }: { readonly parent: TaskRow; readonly linkRef: RefObject<HTMLAnchorElement> }) {
   const words = useTaskWords(parent);
   const { t } = useI18n();
   const title = useTitle(parent);
   return (
     <Link
+      ref={linkRef}
       className="inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]"
       to={`/o/${encodeURIComponent(parent.org_id)}/t/${encodeURIComponent(parent.task_id)}`}
       aria-label={words}
@@ -156,6 +157,14 @@ function Picker({
   }, [app, row.wg_id, query, round]);
   // the pages shown are those of the current query only (an earlier query's answer shows nothing of it)
   const page: Page = read.query === query ? read : { status: 'loading', query, ids: [], next: null, pages: 0 };
+  // "Search further" goes after the last page (or the fourth): the focus it had moves to the search field, never the body
+  const further = useRef<HTMLButtonElement>(null);
+  const furthered = useRef(false);
+  useEffect(() => {
+    if (!furthered.current || page.status === 'loading') return;
+    furthered.current = false;
+    if (further.current === null) focusBack(input.current);
+  }, [page.status, page.pages]);
   useEffect(() => {
     if (number === null) return;
     let live = true;
@@ -274,6 +283,8 @@ function Picker({
           type="button"
           className="min-h-11 self-start rounded border border-theme-border px-3 text-sm text-theme-text"
           onClick={() => {
+            // the button goes while the number is read again: the focus waits on the search field, never the body
+            input.current?.focus();
             setNumbered(null);
             setNumberRound((value) => value + 1);
           }}
@@ -297,10 +308,15 @@ function Picker({
           )}
           {(page.status === 'error' || (page.next !== null && page.pages < PARENT_PAGES)) && (
             <button
+              ref={further}
               type="button"
-              className="min-h-11 rounded border border-theme-border px-3 text-theme-text"
-              disabled={page.status === 'loading'}
+              className="min-h-11 rounded border border-theme-border px-3 text-theme-text aria-disabled:opacity-50"
+              // while a page is read the button stays focusable (a disabled control would drop the focus) and ignores
+              // activation
+              aria-disabled={page.status === 'loading' || undefined}
               onClick={() => {
+                if (page.status === 'loading') return;
+                furthered.current = true;
                 setPage((was) => ({ ...was, status: 'loading' }));
                 setRound((value) => value + 1);
               }}
@@ -369,19 +385,34 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
   // said with "Try again", never left as "loading"
   const [unread, setUnread] = useState<{ readonly parent: string; readonly code: string } | null>(null);
   const [parentRound, setParentRound] = useState(0);
+  // "Read the parent again" stays while the parent is read again (focusable, ignoring activation), so its focus never
+  // falls to the body; once the parent arrives, the focus it had goes to the parent's link
+  const [rereading, setRereading] = useState(false);
+  const link = useRef<HTMLAnchorElement>(null);
   const missing = parentId !== null && parent === null;
   useEffect(() => {
     if (!missing) return;
     let live = true;
     loadTask(app.tasks, parentId!).then(
       () => undefined,
-      (failure: unknown) => live && setUnread({ parent: parentId, code: sendErrorCode(failure) }),
+      (failure: unknown) => {
+        if (!live) return;
+        setUnread({ parent: parentId, code: sendErrorCode(failure) });
+        setRereading(false);
+      },
     );
     return () => {
       live = false;
     };
   }, [app, parentId, missing, parentRound]);
   const parentFailed = unread !== null && unread.parent === parentId && parent === null ? unread.code : null;
+  const retried = useRef(false);
+  useEffect(() => {
+    if (parent === null || !retried.current) return;
+    // the parent arrived after a retry: the retry's focus, lost with its button, goes to the parent's link
+    retried.current = false;
+    focusBack(link.current);
+  }, [parent]);
   const types = useStore(
     writer ? (state: StoreState) => state.work.types[row.org_id] ?? NO_TYPES : () => NO_TYPES,
     app.store,
@@ -438,10 +469,13 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
           </span>
           <button
             type="button"
-            className="min-h-11 rounded border border-theme-border px-3 text-sm text-theme-text"
+            className="min-h-11 rounded border border-theme-border px-3 text-sm text-theme-text aria-disabled:cursor-progress"
+            aria-disabled={rereading || undefined}
             onClick={() => {
-              setUnread(null);
-              setParentRound((value) => value + 1);
+              if (rereading) return;
+              retried.current = true;
+              setRereading(true);
+              setParentRound((round) => round + 1);
             }}
             data-testid="task.parent.retry"
           >
@@ -454,7 +488,7 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
           {t('tasks.title.loading')}
         </span>
       ) : (
-        <ParentLink parent={parent} />
+        <ParentLink parent={parent} linkRef={link} />
       )}
       {writer && (
         <button

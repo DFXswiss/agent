@@ -189,7 +189,11 @@ function FirstFailed({ code, retry }: { readonly code: string; readonly retry: (
       <button
         type="button"
         className="min-h-11 rounded border border-theme-border px-3 text-theme-text"
-        onClick={retry}
+        onClick={(event) => {
+          // the button goes while the page is read again: the focus waits on the page's search field, never the body
+          event.currentTarget.closest('main')!.querySelector<HTMLElement>('input[type="search"]')!.focus();
+          retry();
+        }}
         data-testid="task.children.page.retry"
       >
         {t('work.page.children.retry')}

@@ -95,7 +95,7 @@ describe('the type of the task', () => {
     expect(screen.getByTestId('task.type.name')).toHaveTextContent('Task');
     await act(async () => answer.resolve({ task: { ...row, issue_type: 'custom', type_id: OWN_TYPE } }));
     await waitFor(() => expect(screen.queryByTestId('task.type.pending')).toBeNull());
-    expect(screen.getByTestId('task.type.live')).toHaveTextContent('#9 Fix the login is now a Research spike.');
+    expect(screen.getByTestId('task.type.live')).toHaveTextContent('#9 Fix the login now has the type Research spike.');
     expect(t.store.getState().tasks.tasks[TASK]).toMatchObject({ type_id: OWN_TYPE });
   });
 
@@ -115,9 +115,9 @@ describe('the type of the task', () => {
     await waitFor(() => expect(said.texts).toHaveLength(4));
     said.stop();
     expect(said.texts).toEqual([
-      '#9 Fix the login becomes a Bug, waiting for confirmation.',
+      '#9 Fix the login gets the type Bug, waiting for confirmation.',
       '#9 Fix the login keeps its type: its topic does not offer Bug.',
-      '#9 Fix the login becomes a Bug, waiting for confirmation.',
+      '#9 Fix the login gets the type Bug, waiting for confirmation.',
       '#9 Fix the login keeps its type: its topic does not offer Bug.',
     ]);
   });
@@ -250,7 +250,7 @@ describe('the epic and its colour', () => {
     t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => answer.promise);
     mountWork(t, <EpicField row={row} writer />);
     const group = screen.getByRole('group', { name: 'Colour of the epic' });
-    const buttons = within(group).getAllByTestId('task.color.choice');
+    const buttons = within(group).getAllByTestId(/^task\.color\.choices\./);
     expect(buttons.map((button) => button.textContent)).toEqual([
       'Gray',
       'Red',
@@ -287,7 +287,7 @@ describe('the epic and its colour', () => {
       throw new HubError('request_invalid', 400);
     });
     mountWork(t, <EpicField row={row} writer />);
-    const buttons = screen.getAllByTestId('task.color.choice');
+    const buttons = screen.getAllByTestId(/^task\.color\.choices\./);
     // no colour: the neutral one
     expect(buttons[0]).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(buttons[1]!);
@@ -305,7 +305,7 @@ describe('the epic and its colour', () => {
     mountWork(t, <EpicField row={row} writer />);
     const said = heard(screen.getByTestId('task.color.live'));
     for (let round = 0; round < 2; round += 1) {
-      fireEvent.click(screen.getAllByTestId('task.color.choice')[1]!);
+      fireEvent.click(screen.getAllByTestId(/^task\.color\.choices\./)[1]!);
       fireEvent.click(
         within(await screen.findByTestId('task.color.refused')).getByTestId('task.color.refused.dismiss'),
       );
@@ -323,7 +323,7 @@ describe('the epic and its colour', () => {
       throw new HubError('conflict', 409, { reason: 'hierarchy' });
     });
     mountWork(t, <EpicField row={row} writer />);
-    fireEvent.click(screen.getAllByTestId('task.color.choice')[2]!);
+    fireEvent.click(screen.getAllByTestId(/^task\.color\.choices\./)[2]!);
     expect(await screen.findByTestId('task.color.refused')).toHaveTextContent('it changed meanwhile');
   });
 

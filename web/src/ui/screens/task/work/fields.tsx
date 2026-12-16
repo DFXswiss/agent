@@ -9,7 +9,7 @@
 //   by the shared epic badge.
 // - **Key.** The key of the task (`<prefix>-<number>`; the handle `#<number>` where the topic has no keys and for a
 //   reader without the organization key), as a value that can be copied.
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { COLORS, type ColorName, isColorName, isIssueType } from '../../../../core/work/codes';
 import { ownTypeId, type TypeLabel, typeLabel, type WorkRow } from '../../../../core/work/naming';
 import { ownOf } from '../../../../core/work/parents';
@@ -22,6 +22,7 @@ import type { StoreState } from '../../../../core/store/store';
 import { CopyButton } from '../../../calm/CopyButton';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { ToggleGroup } from '../../../responsive/ToggleGroup';
 import { useAppEnv } from '../../../shell/context';
 import { PendingMark } from '../../../work/DragDrop';
 import { EpicBadge } from '../../../work/EpicBadge';
@@ -164,15 +165,13 @@ export function TypeField({ row, writer }: { readonly row: WorkRow; readonly wri
 /** The colour of an epic: a writer picks one of the closed list; every colour is named in words (module comment). */
 function EpicColour({ row, writer }: { readonly row: WorkRow; readonly writer: boolean }) {
   const { t } = useI18n();
-  const id = useId();
   const task = useTaskWords(row);
   const color: ColorName = isColorName(row.color) ? row.color : 'gray';
   const { pending, refused, said, write, dismiss } = useFieldWrite(row);
-  const group = useRef<HTMLDivElement>(null);
   // the control a choice came from keeps the focus; after a dismissal the colour the hub holds takes it
   const chosen = useRef<string>(color);
   // the group is mounted whenever a choice can be made (a writer's)
-  const control = (name: string) => group.current!.querySelector<HTMLElement>(`[data-color="${name}"]`);
+  const control = (name: string) => document.querySelector<HTMLElement>(`[data-testid="task.color.choices.${name}"]`);
   const swatch = (name: ColorName) => (
     <span
       className={`inline-block h-4 w-4 shrink-0 rounded-full border border-theme-border-strong ${COLOR_SURFACE[name]}`}
@@ -180,47 +179,34 @@ function EpicColour({ row, writer }: { readonly row: WorkRow; readonly writer: b
     />
   );
   return (
-    <DetailItem label={<span id={`${id}-label`}>{t('work.page.color.label')}</span>} testId="task.color">
+    <DetailItem label={t('work.page.color.label')} testId="task.color">
       {writer ? (
-        // buttons, not radios: the arrow keys of a radio group would choose - and write - on every step
-        <div
-          ref={group}
-          role="group"
-          aria-labelledby={`${id}-label`}
-          aria-busy={pending || undefined}
-          className="grid w-full grid-cols-2 gap-1"
-          data-testid="task.color.choices"
-        >
-          {COLORS.map((name) => (
-            <button
-              key={name}
-              type="button"
-              className="flex min-h-11 min-w-0 items-center gap-2 rounded px-2 text-left text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-pressed:bg-theme-accent-surface aria-pressed:font-semibold"
-              // the colour the hub holds; a choice waits for its answer
-              aria-pressed={name === color}
-              aria-disabled={pending || undefined}
-              onClick={() => {
-                if (pending || name === color) return;
-                chosen.current = name;
-                const words = t(`ticketing.color.${name}`);
-                void write(
-                  { color: name },
-                  {
-                    pending: t('work.page.color.pending', { task, color: words }),
-                    accepted: t('work.page.color.accepted', { task, color: words }),
-                    refused: (found) => refusedText(t, found, task, words, 'field'),
-                  },
-                  () => control(chosen.current),
-                );
-              }}
-              data-testid="task.color.choice"
-              data-color={name}
-            >
-              {swatch(name)}
-              {t(`ticketing.color.${name}`)}
-            </button>
-          ))}
-        </div>
+        // the switch of a closed list of values (`ToggleGroup`): buttons, not radios - the arrow keys of a radio group
+        // would choose, and write, on every step; the colour the hub holds is pressed, a choice waits for its answer
+        <ToggleGroup<ColorName>
+          value={color}
+          values={COLORS}
+          label={t('work.page.color.label')}
+          text={(name) => t(`ticketing.color.${name}`)}
+          icon={swatch}
+          grid
+          busy={pending}
+          onChange={(name) => {
+            if (name === color) return;
+            chosen.current = name;
+            const words = t(`ticketing.color.${name}`);
+            void write(
+              { color: name },
+              {
+                pending: t('work.page.color.pending', { task, color: words }),
+                accepted: t('work.page.color.accepted', { task, color: words }),
+                refused: (found) => refusedText(t, found, task, words, 'field'),
+              },
+              () => control(chosen.current),
+            );
+          }}
+          testId="task.color.choices"
+        />
       ) : (
         <span className="inline-flex items-center gap-2" data-testid="task.color.value" data-color={color}>
           {swatch(color)}

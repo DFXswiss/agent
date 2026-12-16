@@ -157,10 +157,15 @@ describe('the parent picker', () => {
     expect(screen.getByTestId('task.parent.status')).not.toHaveTextContent('No task one level above matches.');
     expect(candidates()).toHaveLength(0);
     fail = false;
-    fireEvent.click(screen.getByTestId('task.parent.number.retry'));
+    const retry = screen.getByTestId('task.parent.number.retry');
+    retry.focus();
+    fireEvent.click(retry);
+    // the button goes while the number is read again: the focus waits on the search field, never the body
+    expect(search()).toHaveFocus();
     expect(screen.getByTestId('task.parent.status')).toHaveTextContent('Searching …');
     await waitFor(() => expect(candidates().map((item) => item.textContent)).toEqual(['SEC-21 Payments']));
     expect(screen.queryByTestId('task.parent.number.retry')).toBeNull();
+    expect(search()).toHaveFocus();
   });
 
   it('says a failed read of the pages as a failure, not as "no task matches"', async () => {
@@ -236,17 +241,54 @@ describe('the parent picker', () => {
   it('says a parent whose read failed, with a retry', async () => {
     const { t, row } = await world();
     const unknown = '0190f000-0000-7000-8000-00000000e0e9';
-    let fail = true;
-    t.client.on(`GET /v1/tasks/${unknown}`, () => {
-      if (fail) throw new HubError('unavailable', 503);
-      return { task: taskRow(t, { task_id: unknown }), sessions: [] };
-    });
+    let answer: (() => unknown) | null = () => {
+      throw new HubError('unavailable', 503);
+    };
+    const again = held<unknown>();
+    t.client.on(`GET /v1/tasks/${unknown}`, () => (answer === null ? again.promise : answer()));
     mountWork(t, <ParentField row={{ ...row, parent_id: unknown }} writer={false} />);
     expect(await screen.findByTestId('task.parent.failed')).toHaveTextContent('The parent could not be read');
     expect(screen.queryByTestId('task.parent.unread')).toBeNull();
-    fail = false;
-    fireEvent.click(screen.getByTestId('task.parent.retry'));
-    expect(await screen.findByTestId('task.parent.link')).toBeInTheDocument();
+    // a retry that fails again keeps the button and its focus
+    const retry = screen.getByTestId('task.parent.retry');
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${unknown}`)).toHaveLength(2));
+    await waitFor(() => expect(retry).not.toHaveAttribute('aria-disabled'));
+    expect(retry).toHaveFocus();
+    // while the parent is read again the button stays, focusable and ignoring activation, never the body
+    answer = null;
+    fireEvent.click(retry);
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${unknown}`)).toHaveLength(3));
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(retry).toHaveFocus();
+    fireEvent.click(retry);
+    expect(t.client.of(`GET /v1/tasks/${unknown}`)).toHaveLength(3);
+    // the parent arrived: the focus goes to its link
+    await act(async () => again.resolve({ task: taskRow(t, { task_id: unknown }), sessions: [] }));
+    const link = await screen.findByTestId('task.parent.link');
+    await waitFor(() => expect(link).toHaveFocus());
+  });
+
+  it('drops a failed read of the parent that arrives after the field went', async () => {
+    const { t, row } = await world();
+    const unknown = '0190f000-0000-7000-8000-00000000e0e7';
+    const answer = held<unknown>();
+    t.client.on(`GET /v1/tasks/${unknown}`, () => answer.promise);
+    const view = mountWork(t, <ParentField row={{ ...row, parent_id: unknown }} writer={false} />);
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${unknown}`)).toHaveLength(1));
+    view.unmount();
+    await act(async () => answer.reject(new HubError('unavailable', 503)));
+    expect(screen.queryByTestId('task.parent.failed')).toBeNull();
+  });
+
+  it('leaves the focus where it is when a parent arrives without a retry', async () => {
+    const { t, row } = await world();
+    const unknown = '0190f000-0000-7000-8000-00000000e0e8';
+    t.client.on(`GET /v1/tasks/${unknown}`, () => ({ task: taskRow(t, { task_id: unknown }), sessions: [] }));
+    mountWork(t, <ParentField row={{ ...row, parent_id: unknown }} writer={false} />);
+    await screen.findByTestId('task.parent.link');
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('finds the parent by its key through the hub, and says a key of no task, of another level or a former one', async () => {
@@ -333,10 +375,20 @@ describe('the parent picker', () => {
     mountWork(t, <ParentField row={row} writer />);
     fireEvent.click(change());
     await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('1 tasks one level above'));
-    fireEvent.click(screen.getByTestId('task.parent.further'));
+    const further = () => screen.getByTestId('task.parent.further');
+    further().focus();
+    fireEvent.click(further());
+    // while the page is read the button stays, focusable and ignoring activation (never disabled, never the body)
+    expect(further()).toHaveAttribute('aria-disabled', 'true');
+    expect(further()).not.toBeDisabled();
+    expect(further()).toHaveFocus();
+    fireEvent.click(further());
     await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('could not be read'));
-    fireEvent.click(screen.getByTestId('task.parent.further'));
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(2);
+    expect(further()).toHaveFocus();
+    fireEvent.click(further());
     await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('2 tasks one level above'));
+    expect(further()).toHaveFocus();
     // the cursor of the page before
     expect(
       new URL(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target, 'https://x').searchParams.get('before'),
@@ -347,8 +399,26 @@ describe('the parent picker', () => {
         expect(screen.getByTestId('task.parent.scan')).toHaveTextContent(`${more + 1} tasks one level above`),
       );
     }
-    // the bound: no further page
+    // the bound: no further page, and the focus the button had is on the search field
     expect(screen.queryByTestId('task.parent.further')).toBeNull();
+    expect(search()).toHaveFocus();
+  });
+
+  it('gives the focus of "Search further" to the search field once the last page is read', async () => {
+    const { t, row, epic1 } = await world();
+    let page = 0;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+      page += 1;
+      return { tasks: [{ ...epic1, task_id: `e-${page}` }], next_before: page === 1 ? 'c1' : null };
+    });
+    mountWork(t, <ParentField row={row} writer />);
+    fireEvent.click(change());
+    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('1 tasks one level above'));
+    screen.getByTestId('task.parent.further').focus();
+    fireEvent.click(screen.getByTestId('task.parent.further'));
+    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('Every task one level above'));
+    expect(screen.queryByTestId('task.parent.further')).toBeNull();
+    expect(search()).toHaveFocus();
   });
 
   it('removes the parent of a standard task, never of a sub-task, and closes on Escape and Cancel', async () => {

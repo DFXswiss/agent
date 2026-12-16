@@ -330,7 +330,7 @@ test('the type, the parent and the epic colour change through the hub, by keyboa
   await colours.getByRole('button', { name: 'Blue' }).focus();
   await page.keyboard.press('Enter');
   await expect(colours.getByRole('button', { name: 'Blue', pressed: true })).toBeVisible();
-  expect(await focused(page)).toBe('task.color.choice');
+  expect(await focused(page)).toBe('task.color.choices.blue');
   await checks(page);
   await picture(page, info, '10-epic-colour', colours);
   // the epic lists its children by rank; a story moves up by anchor and keeps the focus on its control

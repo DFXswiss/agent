@@ -2715,6 +2715,8 @@ blocks (§12.3c).
   `PUT …/fields` with `parent_id`; `409 hierarchy` reads "… is not one level above it in the same workgroup."
 - **Epic** (`task.epic`, `task.color`): on an epic, a writer chooses its colour among the eight label colours (buttons
   with `aria-pressed`, each named in words, drawn with the theme's tokens); `PUT …/fields` with `color`.
+  The choice is the switch of a closed list of values (`ToggleGroup`, `web/src/ui/responsive/ToggleGroup.tsx`), each
+  colour with its swatch in a grid of two columns, busy while the hub has not answered.
   Any other task
   shows the badge of its epic (`epic_id`, derived by the hub).
 - **Key** (`task.key.field`): the key `<prefix>-<number>` - for a task without a key and for a reader without the
@@ -2744,6 +2746,11 @@ blocks (§12.3c).
 - **Focus and announcements**: the control a write came from keeps the focus through the pending state, after the
   hub's answer and after "Dismiss" of a refusal; a picker or menu that closes gives it back to its button; the focus
   never falls to the body.
+  A control that reads again keeps the focus while it reads or hands it on before it goes: "Read the parent again"
+  stays (`aria-disabled`) until the parent arrives and then gives it to the parent's link; "Search again" of a number
+  gives it to the picker's search field; "Search further" stays (`aria-disabled`) while a page is read and, gone after
+  the last or the fourth page, gives it to the search field; "Read the children again" stays until the children are
+  read and then gives it to the section; "Try again" of the full list's first page gives it to the page's search field.
   The step that asks for a resolution takes the focus on its group while the resolutions are read, the retry when
   their read failed ("Read the resolutions again"), the first resolution once they arrive while the focus is still in
   the step; Escape cancels it from anywhere in it and gives the focus back to the status button.

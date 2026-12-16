@@ -22,7 +22,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason:
       'the choices of one segmented switch (a handful, closed lists of its callers: groupings, view modes, board ' +
-      'columns)',
+      'columns, the eight colours of an epic)',
   },
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
   'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
@@ -311,10 +311,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/task/work/TaskChildren.tsx': {
     count: 1,
     reason: 'the first ten children of a task (calm pages C3); the full list is a windowed list on its sub-page',
-  },
-  'src/ui/screens/task/work/fields.tsx': {
-    count: 1,
-    reason: 'the eight colours of the closed list of an epic (`label_color`)',
   },
   'src/ui/screens/task/glance/GlancePulls.tsx': {
     count: 1,

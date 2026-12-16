@@ -33,7 +33,7 @@ import { TaskKey } from '../../../work/TaskName';
 import { RowLozenge, RowTypeIcon } from '../../../work/TicketParts';
 import { useTitle, useTitles } from '../../tasks/hooks';
 import { taskWords } from '../../../../core/work/label';
-import { useTaskWords } from './parts';
+import { focusBack, useTaskWords } from './parts';
 import '../../../../core/i18n/lazy/work';
 
 /** A move of a child: its arrow and what it asks the hub. */
@@ -221,6 +221,14 @@ export function TaskChildren({
     app.store,
   );
   useTitles(rows);
+  // "Read the children again" stays until the hub answers (a failure again keeps it, and its focus); once the children
+  // are read it goes, and the focus it had goes to the section, never the body
+  const retried = useRef(false);
+  useEffect(() => {
+    if (!retried.current || read.status === 'error') return;
+    retried.current = false;
+    focusBack(section.current);
+  }, [read]);
   if (subtask) return null;
   // a move by anchor: up before the child above, down after the child below (the child's own place is its ID)
   const move = (child: TaskRow, step: Step, at: number) => {
@@ -283,7 +291,10 @@ export function TaskChildren({
           <button
             type="button"
             className="min-h-11 rounded border border-theme-border px-3 text-theme-text"
-            onClick={() => setRound((value) => value + 1)}
+            onClick={() => {
+              retried.current = true;
+              setRound((value) => value + 1);
+            }}
             data-testid="task.children.retry"
           >
             {t('work.page.children.retry')}

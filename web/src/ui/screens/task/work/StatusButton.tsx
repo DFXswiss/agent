@@ -337,9 +337,11 @@ export function StatusButton({
     onMove: async (_item, target, resolution) => {
       try {
         await moveTask(app.tasks, row, moveOf(target), resolution ?? null);
-      } finally {
-        // the moves of the new (or kept) status: read again
+      } catch (failure) {
+        // the moves of the kept status, read again: the hub may answer them differently now. An accepted move needs no
+        // such step - the store's new row changes the task's version, which reads the moves of the new status once
         setRound((value) => value + 1);
+        throw failure;
       }
     },
   });

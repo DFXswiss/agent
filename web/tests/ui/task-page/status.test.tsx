@@ -194,7 +194,7 @@ describe('the status button of a writer', () => {
     const { t, row } = await world();
     const answer = held<unknown>();
     t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => answer.promise);
-    mountWork(t, <StatusButton row={row} writer />);
+    const view = mountWork(t, <StatusButton row={row} writer />);
     await openMenu();
     fireEvent.click(items()[0]!);
     expect(screen.queryByRole('menu')).toBeNull();
@@ -214,7 +214,38 @@ describe('the status button of a writer', () => {
     expect(live()).toHaveTextContent('#9 Fix the login is now in In review.');
     expect(button()).toHaveFocus();
     expect(t.store.getState().tasks.tasks[TASK]).toMatchObject({ status_id: STATUS });
+    // the page passes the store's new row: the moves of the new status are read
+    view.update(<StatusButton row={t.store.getState().tasks.tasks[TASK]!} writer />);
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(2));
+  });
+
+  it('reads the moves once after a move: by the new status when accepted, again when refused', async () => {
+    const { t, row } = await world();
+    const reads = () => t.client.of(`GET /v1/tasks/${TASK}/transitions`).length;
+    const settle = async () => {
+      for (let tick = 0; tick < 5; tick += 1) await act(async () => undefined);
+    };
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => ({ task: { ...row, status: 'inProgress', status_id: STATUS } }));
+    const view = mountWork(t, <StatusButton row={row} writer />);
+    await openMenu();
+    expect(reads()).toBe(1);
+    fireEvent.click(items()[0]!);
+    await waitFor(() => expect(live()).toHaveTextContent('is now in In review.'));
+    // the task page passes the store's new row: its new version reads the moves of the new status - once
+    view.update(<StatusButton row={t.store.getState().tasks.tasks[TASK]!} writer />);
+    await waitFor(() => expect(reads()).toBe(2));
+    await settle();
+    expect(reads()).toBe(2);
+    // refused: the task keeps its version, and the moves of the kept status are read again - once
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      throw new HubError('conflict', 409, { reason: 'transition' });
+    });
+    await openMenu();
+    fireEvent.click(items()[0]!);
+    await screen.findByTestId('task.status.refused');
+    await waitFor(() => expect(reads()).toBe(3));
+    await settle();
+    expect(reads()).toBe(3);
   });
 
   it('says each event again, also the same refusal of the same move twice in a row', async () => {

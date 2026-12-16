@@ -141,9 +141,18 @@ describe('the children on the task page', () => {
     });
     mountWork(t, <TaskChildren row={row} writer directory={EMPTY_DIRECTORY} />);
     expect(await screen.findByTestId('task.children.failed')).toHaveTextContent('The children could not be read');
+    // a retry that fails again keeps the button and its focus
+    const retry = screen.getByTestId('task.children.retry');
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(2));
+    await act(async () => undefined);
+    expect(screen.getByTestId('task.children.retry')).toHaveFocus();
+    // read: the button goes, and its focus goes to the section, never the body
     fail = false;
     fireEvent.click(screen.getByTestId('task.children.retry'));
     await waitFor(() => expect(items()).toHaveLength(2));
+    expect(screen.getByTestId('task.children')).toHaveFocus();
   });
 
   it('reads the list again when the hub count changes, not at its first answer', async () => {
@@ -449,10 +458,16 @@ describe('the full list of the children', () => {
     expect(screen.queryByText(/No children yet/)).toBeNull();
     expect(screen.queryByTestId('task.children.page.count')).toBeNull();
     fail = false;
-    fireEvent.click(screen.getByTestId('task.children.page.retry'));
+    const retry = screen.getByTestId('task.children.page.retry');
+    retry.focus();
+    fireEvent.click(retry);
     expect(screen.getByTestId('task.children.page.empty')).toHaveAttribute('data-state', 'loading');
+    // the button went: its focus waits on the page's search field, never the body
+    const field = screen.getByRole('searchbox');
+    expect(field).toHaveFocus();
     await waitFor(() => expect(screen.getAllByTestId('task.children.item')).toHaveLength(2));
     expect(screen.queryByTestId('task.children.page.failed')).toBeNull();
+    expect(field).toHaveFocus();
     // no empty introduction stands above the list
     expect(screen.queryByTestId('task.children.page.intro')).toBeNull();
   });

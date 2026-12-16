@@ -64,8 +64,8 @@
   "page.type.change": "Typ ändern",
   "page.type.loading": "Die Typen werden geladen …",
   "page.type.failed": "Die Typen konnten nicht gelesen werden: {reason}",
-  "page.type.accepted": "{task} ist jetzt ein {type}.",
-  "page.type.pending": "{task} wird ein {type}, die Bestätigung steht aus.",
+  "page.type.accepted": "{task} hat jetzt den Typ {type}.",
+  "page.type.pending": "{task} bekommt den Typ {type}, die Bestätigung steht aus.",
   "page.color.pending": "Die Farbe von {task} wird {color}, die Bestätigung steht aus.",
   "page.parent.pending": "{parent} wird der Eltern-Task von {task}, die Bestätigung steht aus.",
   "page.parent.removing": "Der Eltern-Task von {task} wird entfernt, die Bestätigung steht aus.",
@@ -128,6 +128,5 @@
   "page.children.search": "Unter-Tasks durchsuchen",
   "page.children.sort.rank": "Rang",
   "page.children.sort.status": "Status",
-  "page.children.off": "Dieser Hub kennt keine Unter-Tasks.",
   "page.link.former": "{key} ist ein früherer Schlüssel dieses Tasks."
 }
