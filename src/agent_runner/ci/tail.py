@@ -49,13 +49,15 @@ _URL_PASSWORD = re.compile(r"(://[^/\s:@]{1,256}:)[^@\s/]+(@)")
 _AUTHORIZATION = re.compile(r"(?i)(\b(?:bearer|basic|token)\s{1,8})[A-Za-z0-9._~+/=-]{8,}")
 _WORD = r"(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential)"
 _ASSIGNMENT = re.compile(
-    rf"(?i)((?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{{0,64}}{_WORD}[A-Za-z0-9_.-]{{0,64}}[\"']?\s{{0,8}}=\s{{0,8}}"
-    rf"|(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{{0,64}}{_WORD}[A-Za-z0-9_-]{{0,64}}[\"']?\s{{0,8}}:(?!:)\s{{0,8}})"
-    r"(\"[^\"\n]*\"?|'[^'\n]*'?|[^\s\"',;}\]]+)"
+    rf"(?i)((?<![A-Za-z0-9])[A-Za-z0-9_.-]{{0,64}}{_WORD}[A-Za-z0-9_.-]{{0,64}}[\"']?\s{{0,8}}=\s{{0,8}}"
+    rf"|(?<![A-Za-z0-9])[A-Za-z0-9_.-]{{0,64}}{_WORD}[A-Za-z0-9_-]{{0,64}}[\"']?\s{{0,8}}:(?!:)\s{{0,8}})"
+    r"(\[masked\]|\"[^\"\n]*\"?|'[^'\n]*'?|[^\s\"',;}\]]+)"
 )
 """The value of an assignment whose name holds a secret's word, to its closing quote or the end of its token or line,
-however long. The name starts where a run of name characters starts (one try per run, so a long run costs linear
-time). With `=` the name may hold dots anywhere (`jwt.secret.key=`); with `:` only before the word (`db.password:`),
+however long; a value a token form masked already stays `[masked]`. The name starts after any character that is no
+letter or digit, so a part of a long dotted name (`a.very.long.namespace.db.password=`) is one, and each start does
+bounded work (`{0,64}`), so a long run costs linear time. With `=` the name may hold dots anywhere
+(`jwt.secret.key=`); with `:` only before the word (`db.password:`),
 and `::` is no assignment, so a file name with such a word (`tests/test_token.py::test_refresh`,
 `src/credential.ts:12:5`) keeps its test name and line."""
 

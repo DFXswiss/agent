@@ -51,6 +51,26 @@ SLACK = "xo" + "xb-" + "1234567890-abc"
         ("password:12345678", "password:[masked]"),
         ("PGPASSWORD:5ecret", "PGPASSWORD:[masked]"),
         ("API_KEY:4f3e9a0b1c2d3e4f", "API_KEY:[masked]"),
+        # a token inside an assignment is masked once, not as `[masked]]` (Review 1, pass 6)
+        (f"TOKEN={GH}", "TOKEN=[masked]"),
+        ("password=sk-" + "a" * 24, "password=[masked]"),
+        (f"export GITHUB_TOKEN={GH}\nnext", "export GITHUB_TOKEN=[masked]\nnext"),
+        # a name with more than 64 characters before the secret's word
+        (
+            "a.very.long.spring.cloud.configuration.namespace.for.the.service.db.password=hunter2",
+            "a.very.long.spring.cloud.configuration.namespace.for.the.service.db.password=[masked]",
+        ),
+        ("X" * 70 + "_PASSWORD=hunter2", "X" * 70 + "_PASSWORD=[masked]"),
+        (
+            "spring.security.oauth2.client.registration.azure-active-directory.client-secret=s3cr3tvalue",
+            "spring.security.oauth2.client.registration.azure-active-directory.client-secret=[masked]",
+        ),
+        (
+            "SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_AZURE_ACTIVE_DIRECTORY_CLIENT_SECRET=s3cr3tvalue",
+            "SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_AZURE_ACTIVE_DIRECTORY_CLIENT_SECRET=[masked]",
+        ),
+        ("tests/test_token.py:12: AssertionError", "tests/test_token.py:12: AssertionError"),
+        ("token_test.go:45: want 3", "token_test.go:45: want 3"),
         ("token:9abcdef0123", "token:[masked]"),
         ("x=eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl", "x=[masked]"),
         ('{"api_key":12345}', '{"api_key":[masked]}'),

@@ -1591,7 +1591,7 @@ def test_a_red_check_reports_its_masked_failure_tail_and_nothing_more(world: Wor
     assert isinstance(tail, str)
     assert len(tail.encode()) == TAIL_BYTES
     assert tail.endswith("Tests: 1 failed, 41 passed, 42 total\n")
-    assert "export GITHUB_TOKEN=[masked]" in tail
+    assert "export GITHUB_TOKEN=[masked]\n" in tail  # masked once, not `[masked]]`
     assert "ghp_" not in tail
     Contracts.load().validate("events/ci.check.json", failed)
 
