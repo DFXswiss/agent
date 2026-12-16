@@ -13,5 +13,6 @@
 
 ALTER TABLE hub.operation ADD COLUMN boot_key bytea NULL, ADD COLUMN boot_sig bytea NULL;
 ALTER TABLE hub.operation ADD CONSTRAINT operation_handover_boot CHECK (
-  (boot_key IS NULL AND boot_sig IS NULL) OR (octet_length(boot_key) = 32 AND octet_length(boot_sig) = 64)
+  (boot_key IS NULL AND boot_sig IS NULL)
+  OR (boot_key IS NOT NULL AND boot_sig IS NOT NULL AND octet_length(boot_key) = 32 AND octet_length(boot_sig) = 64)
 ) NOT VALID;
