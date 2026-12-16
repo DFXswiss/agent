@@ -12,6 +12,7 @@ import { useI18n } from '../i18n';
 import { saveBlob } from '../logs/LogView';
 import { useAppEnv } from '../shell/context';
 import { sizeText } from '../composer/Attachments';
+import { useTaskOrg } from '../task-org';
 import '../../core/i18n/lazy/attach';
 
 /** The `data:` URL of the bytes of a picture (base64 in pieces). */
@@ -117,7 +118,8 @@ function FileEntry({
 export function PromptAttachments({ seq, body }: { readonly seq: number; readonly body: unknown }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const org = useStore((state) => state.session.activeOrg ?? '', app.store);
+  // the org of the shown task (its page, also at `/orchestrator`), else the active one
+  const org = useTaskOrg(useStore((state) => state.session.activeOrg ?? '', app.store));
   const wg = useStore((state) => locateEvent(state, seq, body)?.wg ?? '', app.store);
   const refs = promptAttachments(body);
   if (refs.length === 0 || wg === '') return null;

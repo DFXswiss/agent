@@ -13,7 +13,7 @@ import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from agent_hub.central import renewals, store
+from agent_hub.central import device_state, renewals, store
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -139,7 +139,7 @@ def test_the_flag_names_the_measurement(desk: Desk, pair: tuple[Actor, Actor]) -
     name(desk, executor)
     for device in (runner, executor):
         seen = central_state(desk, device)
-        assert (seen["api"], seen["functions"], seen["renewals"]) == (2, ["measurement"], [])
+        assert (seen["api"], seen["functions"], seen["renewals"]) == (device_state.API, ["measurement"], [])
     assert central_state(desk, executor)["executor"] is True
     # a device of an organization is the recorded exception until D-538-1
     assert central_state(desk, desk.scene.device)["functions"] == []

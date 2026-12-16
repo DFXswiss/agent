@@ -52,6 +52,7 @@
     "billing": "execution:support",
     "catchup": "execution:support",
     "central_builds": "credential",
+    "central_channel": "credential",
     "central_device_builds": "execution:CI",
     "central_minted": "credential",
     "credentials": "credential",

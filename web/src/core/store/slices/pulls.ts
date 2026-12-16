@@ -49,7 +49,8 @@ export interface PullLink {
   /** What the hub knows became of the pull request (contracts/changes/PR-LINKS.md): null while it is open or nothing
    *  was reported. A link with an outcome is shown as it is, without a device read. */
   readonly outcome: PullOutcome | null;
-  /** GitHub's time of the outcome; null exactly when `outcome` is null. */
+  /** GitHub's time of the outcome (the hub's time of the conflict watch's read for a merge the hub booked before the
+   *  device reported it); null exactly when `outcome` is null. */
   readonly outcomeAt: string | null;
   /** The link's auto-merge as the hub decided it (ADR-695 §10, `core/pulls/autoMerge.ts`); absent from a hub before
    *  it. The client computes none of it (E-58). */
