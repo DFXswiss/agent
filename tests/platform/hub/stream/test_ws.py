@@ -296,26 +296,17 @@ def test_announced_features_are_recorded_and_replaced_on_every_connection(hub: H
     assert _features(hub, device) == []
 
 
-def test_a_reader_of_the_repository_overview_is_hinted_on_every_connection(
-    scene: Scene, hub: HubHarness, live: LiveHub
-) -> None:
-    """ADR-1035 section 2, rule E-76: the first read of the assignment after a connection is the hub's to start."""
+def test_an_older_reader_of_the_repository_overview_gets_no_hint(hub: HubHarness, live: LiveHub) -> None:
+    """The device reader of ADR-1035 is removed (ADR-1137 section 9): a runner that still announces its feature gets
+    only `hello` on its connection."""
     key = hub.keys.device()
     reader = live.device(
         key, headers=signed_headers(key, live.clock, "/v1/device/ws") | {"Agent-Features": "central.repo_overview"}
     )
     assert reader.hint() == HELLO
-    assert reader.hint() == {"type": "repo_overview"}
-    reader.close()
-    # a device of an organization is never a reader (its read is refused): it gets no hint
-    other = device_key(hub.keys, scene.device, scene.org)
-    org_device = live.device(
-        other, headers=signed_headers(other, live.clock, "/v1/device/ws") | {"Agent-Features": "central.repo_overview"}
-    )
-    assert org_device.hint() == HELLO
     with pytest.raises(TimeoutError):
-        org_device.hint(timeout=0.3)
-    org_device.close()
+        reader.hint(timeout=0.3)
+    reader.close()
 
 
 def _name_hint(hub: HubHarness, device: uuid.UUID) -> str | None:

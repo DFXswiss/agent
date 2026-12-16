@@ -1,7 +1,8 @@
 # ADR-695: Auto-merge per task and per pull request; people merge only the releases
 
 Status: Accepted (2026-12-11; the owner took the decisions of §9 as proposed, built as §10 says)
-Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5) and the merge is carried out there (P6, after the owner's decision D-1).
+Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5) and the hub merges with its write App (P6, decision D-1 of 2026-12-15).
+The condition `criteria` is checked right before the merge call, by the pre-merge check under the merge lock (decision D-7 of ADR-1316).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -338,8 +339,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    Each order and outcome is audited `pr.auto_merge` with the facts the hub decided on, and
    counted in `agent_auto_merge_total{result}`.
    So is every new head or new first missing condition of a waiting
-   candidate, and a candidate whose facts could not be read once it starts to wait `unread` (event `waiting`, the
-   condition or `unread` as `reason`, attempt null): the task records why its candidate waits, and its sessions read it
+   candidate, and a candidate without facts with the reason the hub names for it and its detail whenever either changes (event `waiting`, the
+   condition or the reason without facts as `reason`, attempt null; addendum of 2026-12-15 below): the task records why its candidate waits, and its sessions read it
    from the task's audit (#1028 waited an hour on `guard` `missing`, while no approval gate judged its repository,
    without such a record).
    A link the workgroup holds (`workgroup_off`, `no_merge_account`) is no candidate: its
@@ -362,6 +363,27 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in
 `docs/platform/runbooks/auto-merge.md`.
+
+## Addendum of 2026-12-15: the hub names why it has no facts (ADR-1316 P5)
+
+On 2026-12-15 from about 18:30 to 19:10 UTC ten finished pull requests waited with the reason `unread`, and nothing said why.
+The watching device read the facts with the shared company installation, whose budget was spent; `facts_of` turned the error into no facts and only logged it, and the hub turned missing facts into `unread`.
+Since this addendum the hub never decides `unread` any more.
+A report of a candidate without facts carries why the device's read failed (`read_error`: its client's code, the HTTP status, the points remaining and GitHub's reset - the device's own state, no decision), and waits with the reason the hub names from it and from its own records of the link's pull request (`agent_hub.automerge.reads`), the first that applies:
+- `read_throttled` with `source` `device`: GitHub held the device's read by a rate limit (`rate_limited`, `429`, or `403` with no points left) - the incident's case; `read_failed` with `source` `device` for any other failure the device reported.
+  The device's cause comes first, also for a link the hub cannot tie or of an unlisted repository: it is the cause of the missing facts.
+- `not_tied`: no involvement row of the link carries a task link of a core pull request, so the hub cannot tie the sealed link to a pull request it reads (ADR-1137) and cannot tell why.
+  It may be a repository outside the core list, a person's row, rows written before the core pull requests, or a device that does not send the pull request.
+  The owner decided D-2 of ADR-1316 on 2026-12-15: the hub's coordination covers every repository the hub's Apps are installed on; until that is built, `not_tied` and `not_core` hold for a link outside the core list, and there is no fallback.
+- `not_core`: the link's pull request is in a repository that is no longer on the core list.
+- Without a cause from the device, the hub's reader only where it is what is missing, the hub's own row of the pull request: `read_failed` with `source` `hub` (no App, GitHub does not let the App read the repository, or the reader's newest read failed), `read_throttled` with `source` `hub` (the reader's guard holds every read), or `not_read_yet` (the period of its reconciliation).
+- `read_failed` with `source` `device` and no cause: the hub reads the pull request, but the device read no facts and named no cause (a runner before this addendum).
+
+The reader records every read GitHub refused or that did not reach it on the repository (`hub.core_repo.read_failure*`) until a reconciliation succeeds.
+The reason and its detail are kept with the link's state (`hub.auto_merge_state.reason_detail`), audited `pr.auto_merge` (event `waiting`, the detail as `read_*` without GitHub's message) whenever either changes, and shown with the link (`detail`, absent with every other reason; `pr show`, the task's pull request page).
+No device writes a notice of it (no coordination on the device, E-88): the hub-written notice of ADR-1316 P4 tells the session.
+`unread` stays only on a row a previous hub wrote.
+The facts themselves are still read by the watching device in this step; that the hub builds them from its own reader and the device stops reading them is the next step of work package P5 of ADR-1316.
 
 ## Addendum of 2026-12-14: Markdown-only and tests-only pull requests
 

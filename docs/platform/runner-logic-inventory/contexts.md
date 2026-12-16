@@ -391,6 +391,7 @@
 - two devices differ: only the device that opened a pull request reads it; while that device is off, failed or stripped, the task is never booked as done.
 - verdict: moves
 - why: the central executor reads the outcome with the acting person's identity and reports it, as ADR-538 section 4 states.
+  Amended 2026-12-15 by rule E-88: the outcomes come from the hub's own state ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8; ADR-538 §4b point 6), not from the central executor.
 - adr538: P4
 - risk: high
 

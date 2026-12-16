@@ -33,7 +33,11 @@ and the workflow name of each check run (its check suite's workflow run).
 
 A repository GitHub does not let the App read keeps its read error (`not_installed`, `forbidden`). A refusal of the
 rate guard (`throttled`) or of GitHub (`rate_limited`) ends the pass and keeps what it was reading in the queue; any
-other failure of a read is logged with its code only and left to the next reconciliation (within 60 seconds).
+other failure of a read is logged with its code only and left to the next reconciliation (within 60 seconds). Every
+read GitHub refused or that did not reach it - `rate_limited` too, never the guard's own `throttled` - is recorded on
+the repository with GitHub's code, status and message and the guard's budget (`store.set_read_failure`, ADR-1316 P5),
+until a reconciliation of the repository succeeds; auto-merge names it as the reason it has no facts
+(`agent_hub.automerge.reads`).
 """
 
 from __future__ import annotations
@@ -149,19 +153,39 @@ class Reader:
             if self.due[repo.id] > at:
                 continue
             self.due[repo.id] = max(self.due[repo.id] + period, at)
-            await self._guarded(self.reconcile(context, repo), repo, changed)
+            await self._guarded(context, self.reconcile(context, repo), repo, changed)
 
-    async def _guarded(self, work: Any, repo: store.Repo, changed: set[UUID]) -> None:
-        """Run one read; a hold ends the pass, any other failure is logged with its code."""
+    async def _guarded(self, context: Any, work: Any, repo: store.Repo, changed: set[UUID]) -> None:
+        """Run one read; a hold ends the pass, any other failure is logged with its code. A read GitHub refused or that
+        did not reach it is recorded on the repository with GitHub's words and the budget then (`_failed`)."""
         try:
             if await work:
                 changed.add(repo.org_id)
         except GitHubAppError as error:
+            if error.code != "throttled":  # the guard refused it before any request: the reader's state names it
+                self._failed(context, repo, error)
             if error.code in HOLDING:
                 raise Held from None
             LOG.warning("pulls.read repo=%s failed: %s", repo.id, error.code)
         except AnswerInvalid:
+            self._failed(context, repo, GitHubAppError("invalid_answer"))
             LOG.warning("pulls.read repo=%s failed: invalid_answer", repo.id)
+
+    def _failed(self, context: Any, repo: store.Repo, error: GitHubAppError) -> None:
+        """Record the failed read (`store.set_read_failure`, ADR-1316 P5): the code, status and message of GitHub's
+        answer, and the guard's remaining points and reset - the time a rate limit names, else the window's."""
+        assert self.app is not None
+        guard = self.app.guard
+        reset = error.reset_at if error.reset_at is not None else guard.reset_at
+        failure = store.Failure(
+            code=error.code,
+            status=error.status,
+            message=error.message,
+            remaining=guard.remaining,
+            reset_at=None if reset is None else datetime.fromtimestamp(reset, UTC),
+        )
+        with transaction(context.pool) as connection:
+            store.set_read_failure(connection, repo, failure, context.clock())
 
     async def reconcile(self, context: Any, repo: store.Repo) -> bool:
         """Read every page of a repository's open pull requests (module docstring); True when an answer changed."""
@@ -248,7 +272,7 @@ class Reader:
                 item = pending[0]
                 repo = repos.get(item.key.repo_id)
                 if repo is not None:
-                    await self._guarded(self._read(context, repo, item), repo, changed)
+                    await self._guarded(context, self._read(context, repo, item), repo, changed)
                 self.queue.done(pending.pop(0).key)
         finally:
             for item in pending:

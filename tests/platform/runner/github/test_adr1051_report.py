@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import budgets, events, overview, quota
+from agent_runner.github import budgets, events, quota
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubSettings, RateGate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -412,7 +412,7 @@ def test_a_query_with_a_rest_fallback_that_fails_at_once_is_no_hold_and_alarms_n
     assert "github_person_held" not in ctx.log.getvalue()
 
 
-def overview_client(ctx: Any, status: int, remaining: int = 4000) -> tuple[GitHubClient, list[str]]:
+def background_client(ctx: Any, status: int, remaining: int = 4000) -> tuple[GitHubClient, list[str]]:
     """A client of `installation:31` whose `graphql` budget has `remaining` of 6 750 left and whose GitHub answers
     every query with `status`: `200` and an empty repository, or `403` with the budget used up for 2 400 s."""
     seen(gate(ctx).budget("graphql"), remaining)
@@ -446,23 +446,31 @@ def overview_client(ctx: Any, status: int, remaining: int = 4000) -> tuple[GitHu
 
 
 @pytest.mark.parametrize("case", ["counted", "floor", "github"])
-def test_the_repository_overview_s_queries_are_background_work_and_alarm_nobody(case: str) -> None:
-    """ADR-1035's overview (`github.overview`) reads with GraphQL on the shared budget: its queries are background
-    work - counted in the background lane, held below the background floor (40 %, while reads still go above 15 %),
-    and a hold of them, the scheduler's or GitHub's own, raises no `github_person_held` alarm: nobody waits for it."""
+def test_background_graphql_queries_are_background_work_and_alarm_nobody(case: str) -> None:
+    """A GraphQL read of a type of work of `quota.BACKGROUND_KINDS` (the branch keeper's, `keeper`) on the shared
+    budget is background work - counted in the background lane, held below the background floor (40 %, while reads
+    still go above 15 %), and a hold of it, the scheduler's or GitHub's own, raises no `github_person_held` alarm:
+    nobody waits for it."""
     hub = Hub()
     hub.answer = answer()
     ctx = context(hub)
     status, remaining = {"counted": (200, 4000), "floor": (200, 2000), "github": (403, 4000)}[case]
-    client, sent = overview_client(ctx, status, remaining)
+    client, sent = background_client(ctx, status, remaining)
+
+    async def query() -> Any:
+        caller = quota.CALLER.set(("keeper", None))
+        try:
+            return await client.graphql_read("query RepoFacts { x }", {})
+        finally:
+            quota.CALLER.reset(caller)
 
     async def main() -> None:
         async with client:
             if case == "counted":
-                assert await overview._query(client, "query RepoFacts { x }", {}) == {}
+                assert await query() == ({"repository": {}}, [])
             else:
                 with pytest.raises(GitHubError, match="rate_limited"):
-                    await overview._query(client, "query RepoFacts { x }", {})
+                    await query()
 
     asyncio.run(main())
     budget = gate(ctx).budget("graphql")

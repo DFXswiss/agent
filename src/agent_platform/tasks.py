@@ -96,6 +96,10 @@ list` and `task show` name the task's `handling` while the hub has the switch on
 The link of the task: the answers of `task create`, `task prompt` (also `--cancel`), `task follow` and `task wait`, the
 task of `task show` and every row of `task list` carry `url` beside `task_id`, the task's page in the web client
 (`agent_platform.weblinks`).
+
+ADR-1148: `task show` names the urgency hold of the task's main session while the hub names one (`urgency_hold`: the
+session, urgency, threshold, variant, since when and the figure now, with a sentence and the command that lifts it;
+`urgencyhold.task_hold`); nothing of it without the field.
 """
 
 from __future__ import annotations
@@ -107,7 +111,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import attachments, autofix, customfields, removed, stalled, tickets
+from agent_platform import attachments, autofix, customfields, removed, stalled, tickets, urgencyhold
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
@@ -834,6 +838,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "placement": row.get("placement"),
         "main_session": main_session(answer),
         "device_failure": device_failure(_main_row(answer)),
+        **urgencyhold.task_hold(answer),
         "agent_state": record_field(row, answer.get("attention"), "agent_state"),
         "next_action": record_field(row, answer.get("attention"), "next_action"),
         "last_change": _time(row.get("last_change_at")),

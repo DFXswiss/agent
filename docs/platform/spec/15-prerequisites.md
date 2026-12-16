@@ -732,8 +732,8 @@ packages that add them.
 - Code: `params_invalid`
   - Where: operation, request
   - Class: `input`
-  - Why it is needed: the parameters do not fit the contract; also the hub's refusal of a type that can set labels (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`) whose registration names no facts `label_ci` (fail closed, ADR-983 as amended 2026-12-14: a code a runner older than ADR-983 knows).
-    The same holds for a type that can write a review comment (`github.comment`, `web.request`) whose registration names no facts `review_once`, only from a device that announced the feature `review.once` (fail closed, ADR-1145; a runner older than ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 2026-12-15)
+  - Why it is needed: the parameters do not fit the contract; also the form of the hub's `runner_outdated` that a device whose runner does not know that code reads for a type that can set labels without facts `label_ci` (ADR-983).
+    It is also the hub's refusal of a type that can write a review comment (`github.comment`, `web.request`) whose registration names no facts `review_once`, only from a device that announced the feature `review.once` (fail closed, ADR-1145; a runner older than ADR-1145 sends no facts, and its comments pass as before, ADR-1145 as amended 2026-12-15)
   - Handling: the step the platform starts (E-05): the agent or client corrects the request; a runner that sends no facts `label_ci` or `review_once` is updated
   - Started by: agent, client, operator
 - Code: `path_invalid`
@@ -1133,7 +1133,7 @@ packages that add them.
 - Code: `label_forbidden`
   - Where: operation (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`; hub, check H3a)
   - Class: `rights`
-  - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue (ADR-983); a registration that names no facts `label_ci` is refused with `params_invalid` instead
+  - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue (ADR-983); a registration that names no facts `label_ci` is refused with `runner_outdated` instead
   - Handling: the step the platform starts (E-05): the session posts Review 1 for the current head and sets `ci` only then, or leaves the label to a person on GitHub
   - Started by: agent, person
 - Code: `review_duplicate`
@@ -1143,6 +1143,14 @@ packages that add them.
     a registration that names no facts `review_once` is refused with `params_invalid` instead, only from a device that announced the feature `review.once`
   - Handling: the step the platform starts (E-05): the message names the existing comment; the session posts a new review only for a new head or with another result, and the label `ci` set after the comment starts the light checks without a second comment
   - Started by: agent, person
+- Code: `runner_outdated`
+  - Where: operation (hub, a check that needs a newer runner and refuses without its field: H3a without `label_ci`, H3c without `merge_release`)
+  - Class: `technical`
+  - Why it is needed: the runner of the device is older than the hub's release and does not send what the hub needs to judge the operation, and letting it pass would be unsafe (`agent_hub.compat`).
+    The rule is in [platform-release.md §0.2](../runbooks/platform-release.md#02-release-order-and-the-compatibility-window).
+    A device whose runner does not know the code reads the code it read for the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`)
+  - Handling: the step the platform starts (E-05): the message names the missing registration field; the operator updates the device's runner to the hub's release
+  - Started by: operator
 - Code: `device_failed`
   - Where: operation (hub, after a device failure, or when a device runs a runner below the minimum version)
   - Class: `technical`
@@ -1165,7 +1173,7 @@ packages that add them.
 - Code: `merge_release_base`
   - Where: operation (`github.merge`; hub, check H3c)
   - Class: `rights`
-  - Why it is needed: the pull request is a release - its base is `staging` or `main`, or its head is the branch `develop`, `staging` or `main` of the same repository - or its base or head could not be read, and a person merges releases (ADR-695 addendum of 2026-12-14)
+  - Why it is needed: the pull request is a release - its base is `staging` or `main`, or its head is the branch `develop`, `staging` or `main` of the same repository - or its base or head could not be read, and a person merges releases (ADR-695 addendum of 2026-12-14); a registration that names no facts `merge_release` is refused with `runner_outdated` instead
   - Handling: the step the platform starts (E-05): nothing is merged; a person merges the release at GitHub
   - Started by: person
 - Code: `merge_pending`
