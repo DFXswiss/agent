@@ -4422,6 +4422,9 @@ the client shows nothing of this section and sends no `handling`.
   Its statement is the hub's `state`, each with its catalog text and colour: `intact` (the chain is intact), `pending` (no broken row found so far, not every row verified yet), `broken` (the chain is broken) and `broken_row` (broken at the row of `broken_seq`).
   An answer without `state` (an older hub) shows what `ok` says, as before.
   Below that it shows the last verified row with the time of `verified.at`, the number of rows not verified yet, and the newest complete re-check from row 1 (`swept`) or that there was none yet.
+  When `proof` is `from_anchor` (ADR-063 §6), it says that the chain is provable without a gap from the signed anchor (its `seq` and `published_at`) on and before it only up to the anchor.
+  Its re-check line then names the anchor's row as where re-checks start instead of row 1, next to the newest complete re-check as stored (which may have started before the anchor).
+  An answer with an unknown `proof`, a `from_anchor` without a well-formed anchor or an anchor next to `full` is unavailable.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the
