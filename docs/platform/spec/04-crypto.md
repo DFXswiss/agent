@@ -2117,6 +2117,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: handles, responsibility view, audit actor
 - Data: Operation type, state, decision, error code, dedupe tag, timestamps, actor; the GitHub identity (record ID) an operation acted with and the human who triggered it (ADR-078)
   - Purpose: duplicate protection, audit, limits, traceability
+- Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
+  - Purpose: naming the executor and its channel to the session's device
 - Data: Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; anonymous UI health counters per day, web client version and view type (`ui_health_daily`, ADR-081: no user, org, device or object ID)
   - Purpose: monitoring, limits, display (KONZEPT §6, §7)
 - Data: Notification records (recipient, kind, target IDs)

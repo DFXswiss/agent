@@ -108,6 +108,21 @@ def test_the_relay_settings_of_a_central_executor(base: dict[str, str]) -> None:
     refused({**relay, PREFIX + "RELAY_URL": "ftp://x"}, "RELAY_URL")
 
 
+def test_the_archive_channel_setting_of_a_central_executor(base: dict[str, str]) -> None:
+    """`ARCHIVE_URL` (ADR-538 section 4b point 3): the form the hub takes in the outbox item `central_channel` - an
+    `https` URL of printable ASCII of at most 2048 characters, also in test mode -, never on an org device."""
+    assert load(base).archive_url is None
+    assert PREFIX + "ARCHIVE_URL" not in environment(load(base))
+    archive = {**base, PREFIX + "ARCHIVE_URL": "https://archive.example/archive/v1/"}
+    cfg = load(archive, device_kind="platform")
+    assert cfg.archive_url == "https://archive.example/archive/v1"
+    assert environment(cfg)[PREFIX + "ARCHIVE_URL"] == "https://archive.example/archive/v1"
+    assert load(archive).archive_url == cfg.archive_url  # before enrollment the kind is not known yet
+    refused(archive, "ARCHIVE_URL", device_kind="org")
+    for url in ("http://127.0.0.1:7444/archive", "ftp://x", "https://archive.example/ä", "https://" + "a" * 2041):
+        refused({**base, PREFIX + "ARCHIVE_URL": url}, "ARCHIVE_URL")
+
+
 def test_default_home_expands_user(base: dict[str, str]) -> None:
     del base["AGENT_RUNNER_HOME"]
     cfg = load(base, expand_user=lambda text: text.replace("~", "/nonexistent-test-root"))
@@ -117,8 +132,9 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 def test_every_name_is_listed_once() -> None:
     # VM_CPUS and VM_MEMORY_MIB became VM_POOL_CPUS, WORKVM_MAX_SIZE became WORKVM_MAX_CPUS, VM_DISK_GIB is retired
     # (the sizes in cores, ADR-1085)
-    assert len(NAMES) == len(set(NAMES)) == 69
+    assert len(NAMES) == len(set(NAMES)) == 70
     assert {"RELAY_URL", "RELAY_LISTEN"} <= set(NAMES)  # the central model relay (ADR-538 section 3a)
+    assert "ARCHIVE_URL" in NAMES  # the address of a central executor's archive channel (ADR-538 section 4b)
     # the direct path of the second agent program has no device setting (E-76): its upstreams, login command and token
     # endpoint are constants (`PROGRAM_API_UPSTREAM`, `PROGRAM_SUBSCRIPTION_UPSTREAM`, `PROGRAM_LOGIN_ARGV`,
     # `PROGRAM_TOKEN_URL`)

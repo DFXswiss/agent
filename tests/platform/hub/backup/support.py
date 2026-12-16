@@ -995,6 +995,12 @@ class Estate:
                 " stored_at) VALUES (%s, 1, %s, 'operator_subscription', 'pool-a', %s, %s, %s, %s)",
                 (new_id(), device.id, now, secrets.token_bytes(96), secrets.token_bytes(64), now),
             ),
+            # the address of a central executor's archive channel (ADR-538 section 4b point 3): hub-wide routing
+            # metadata like the certificates
+            (
+                "INSERT INTO hub.central_channel (executor_id, url, reported_at) VALUES (%s, %s, %s)",
+                (device.id, "https://archive.example/archive/v1", now),
+            ),
             # the boot key of the org's session and a grant of the central model relay sealed to it (ADR-538 3a)
             (
                 "INSERT INTO hub.relay_key (session_id, device_id, boot_key, reported_at) VALUES (%s, %s, %s, %s)",

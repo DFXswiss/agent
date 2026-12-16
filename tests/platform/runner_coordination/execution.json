@@ -51,6 +51,7 @@
     "assignments": "execution:support",
     "billing": "execution:support",
     "catchup": "execution:support",
+    "central_channel": "credential",
     "central_minted": "credential",
     "credentials": "credential",
     "dfx_keys": "credential",

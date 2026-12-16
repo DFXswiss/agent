@@ -58,6 +58,7 @@ ITEM_KINDS = (
     "job_memory",
     "orchestrator_claim",
     "relay_key",
+    "central_channel",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -175,6 +176,7 @@ ItemKind = Literal[
     "job_memory",
     "orchestrator_claim",
     "relay_key",
+    "central_channel",
 ]
 Time = Annotated[
     str,
@@ -741,6 +743,14 @@ class RelayKeyBody(Strict):
 
     session_id: Uuid7
     boot_key: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
+    at: Time
+
+
+class CentralChannelBody(Strict):
+    """`central_channel` (ADR-538 section 4b point 3): the URL of a central executor's archive channel, its setting
+    `ARCHIVE_URL`; the hub keeps it as routing metadata of that executor (`agent_hub.central.channel`)."""
+
+    url: Annotated[str, StringConstraints(pattern=r"^https://[!-~]+$", max_length=2048)]
     at: Time
 
 
@@ -1383,6 +1393,7 @@ BODIES: dict[str, type[Strict]] = {
     "job_memory": JobMemoryBody,
     "orchestrator_claim": OrchestratorClaimBody,
     "relay_key": RelayKeyBody,
+    "central_channel": CentralChannelBody,
 }
 
 

@@ -3543,6 +3543,7 @@ covers that.
   - Where: `src/agent_runner/relay/loop.py` `Relay.run_pass`, `PASS_S`, `WINDOW_S`, `quota_body`; `src/agent_runner/relay/server.py` `Relay.handle`; `src/agent_runner/relay/resolver.py` `ExecutorResolver.secret`; `src/agent_runner/relay/secrets.py` `CentralSecrets.take`, `import_pool`; `src/agent_runner/relay/tasks.py` `run`
   - Decides: the central model relay and the operator's central secrets run only in a central executor (`RELAY_URL`, `RELAY_LISTEN`; ADR-538 section 1: a principal of the platform, never a runner device): it issues and ends grants as the hub lists the sessions, serves the hub's current order, takes the newest version of a secret and reports one quota reading per access per `WINDOW_S`.
     No runner device runs it.
+    The address of its archive channel (`ARCHIVE_URL`, ADR-538 section 4b point 3) is a setting of a central executor as well, which it only reports to the hub (`central/channel.py`).
   - Package: -
 - ID: RV-04
   - Risk: low
@@ -4886,12 +4887,14 @@ covers that.
   - Items: SE-61
 - Module: `src/agent_runner/central/__init__.py`
   - Items: none - docstring only
+- Module: `src/agent_runner/central/channel.py`
+  - Items: none - a central executor reports its setting `ARCHIVE_URL` to the hub (ADR-538 section 4b point 3) while the hub's level and the root's certificate allow it; nothing is chosen
 - Module: `src/agent_runner/central/handover.py`
   - Items: none - crypto: the sealed formats of an operation handed to a central executor and the runner's signature over the boot key (ADR-538 step P4; 04-crypto.md sections 4.15f and 4.15g); seal, open, sign and verify only, nothing is chosen
 - Module: `src/agent_runner/central/minted.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P4): a runner device seals and sends the hash of a GitHub token it minted and carries out the hub's answer; the executor keeps what verifies and confirms it; nothing is chosen
 - Module: `src/agent_runner/central/reconcile.py`
-  - Items: none - registers the reconcile step that calls `central/minted.py` with the desired state; nothing is chosen
+  - Items: none - registers the reconcile steps that call `central/minted.py` and `central/channel.py` with the desired state; nothing is chosen
 - Module: `src/agent_runner/central/renewals.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P2): a runner device seals and sends a pending renewal and carries out the hub's answer; nothing is chosen
 - Module: `src/agent_runner/central/role.py`

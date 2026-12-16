@@ -147,6 +147,8 @@ NAMES = (
     # The central model relay of a central executor (ADR-538 section 3a)
     "RELAY_URL",
     "RELAY_LISTEN",
+    # The address of a central executor's archive channel (ADR-538 section 4b point 3)
+    "ARCHIVE_URL",
     # DFX model access on own hardware (ADR-081 section 7)
     "OPENROUTER_MANAGEMENT_KEY_FILE",
     "DFX_KEY_MAX_HEADROOM_USD",
@@ -299,6 +301,9 @@ class Config:
     named in every grant it issues; ADR-538 section 3a). Unset: this installation runs no relay."""
     relay_listen: tuple[str, int] | None = None
     """`RELAY_LISTEN`: `host:port` the relay listens on behind the host's TLS front (ADR-538 section 3a)."""
+    archive_url: str | None = None
+    """`ARCHIVE_URL`: the `https` URL of this central executor's archive channel (ADR-538 section 4b point 3), which it
+    reports to the hub (`agent_runner.central.channel`). Unset: it reports none."""
     operator_subscription_orgs: frozenset[str] = frozenset()
     """Organizations whose sessions may use the operator's subscriptions; only together with the directory."""
     operator_github_token_file: Path | None = None
@@ -603,7 +608,23 @@ def load_config(
         guest_operator_root=operator_root_raw == "on",
         guest_operator_root_set=raw("GUEST_OPERATOR_ROOT") != "",
         **_relay(raw, device_kind, test_mode),
+        archive_url=_archive_url(raw("ARCHIVE_URL"), device_kind),
     )
+
+
+ARCHIVE_URL_CHARS = 2048
+"""The longest `ARCHIVE_URL` the hub takes in the outbox item `central_channel` (03-api.md section 6.1)."""
+
+
+def _archive_url(value: str, device_kind: str | None) -> str | None:
+    """`ARCHIVE_URL` (ADR-538 section 4b point 3): empty, or an `https` URL of printable ASCII of at most
+    `ARCHIVE_URL_CHARS` characters - the form the hub takes, so no loopback `http` even in test mode -, never on a
+    device of an organization (the central executor is a platform device)."""
+    if not value:
+        return None
+    if device_kind == "org" or len(value) > ARCHIVE_URL_CHARS or not all("!" <= char <= "~" for char in value):
+        raise RunnerError("config_invalid", "ARCHIVE_URL")
+    return _url(value, "ARCHIVE_URL", False)
 
 
 class _RelaySettings(TypedDict):
@@ -765,6 +786,7 @@ def environment(config: Config) -> dict[str, str]:
         "LOGIN_SANDBOX": None if config.login_sandbox == "vm" else config.login_sandbox,
         "RELAY_URL": config.relay_url,
         "RELAY_LISTEN": None if config.relay_listen is None else f"{config.relay_listen[0]}:{config.relay_listen[1]}",
+        "ARCHIVE_URL": config.archive_url,
     }
     for name, value in optional_text.items():
         if value is not None:

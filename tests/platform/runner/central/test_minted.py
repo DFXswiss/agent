@@ -628,7 +628,7 @@ def test_a_hand_over_the_hub_no_longer_addresses_here_ends(store_dsn: str) -> No
 def test_the_reconcile_step_takes_and_hands_over(store_dsn: str, acting: bool) -> None:
     async def body(rig: Rig) -> None:
         context = rig.env.context
-        [step] = STEPS
+        step, _channel = STEPS
         assert (step.order, step.name) == (72, "central_minted")
         await revoke.remember(context, ALICE, TOKEN)
         await step.run(type("Run", (), {"context": context, "desired": None})())

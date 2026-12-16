@@ -1619,12 +1619,12 @@
         },
         "central": {
           "type": "object",
-          "description": "rule E-62, ADR-538 steps P1 and P2 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes, measurement central.measurement - the election of the device that measures and renews an owner's subscriptions runs among such executors, and a runner device hands its pending renewals to them; revocation central.revocation, step P4 - a runner device hands the hashes of the GitHub tokens it minted to them), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour; renewals (api 2, step P2) - for a central executor, the pending renewals runner devices handed to it that nobody confirmed, oldest first (agent_hub.central.renewals; 04-crypto.md section 4.15c); platform_head (api 2, step P2) - for a central executor, the seq of the hub's stored platform-log head, up to which it verifies its copy before it refuses a handed renewal. Always sent by a hub of this release, absent from older hubs",
+          "description": "rule E-62, ADR-538 steps P1 and P2 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes, measurement central.measurement - the election of the device that measures and renews an owner's subscriptions runs among such executors, and a runner device hands its pending renewals to them; revocation central.revocation, step P4 - a runner device hands the hashes of the GitHub tokens it minted to them), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour; renewals (api 2, step P2) - for a central executor, the pending renewals runner devices handed to it that nobody confirmed, oldest first (agent_hub.central.renewals; 04-crypto.md section 4.15c); platform_head (api 2, step P2) - for a central executor, the seq of the hub's stored platform-log head, up to which it verifies its copy before it refuses a handed renewal; checks, redeliveries and transfers (api 3, step P4) - the lists of the operation protocol of ADR-538 section 4b. Always sent by a hub of this release, absent from older hubs",
           "properties": {
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "central interface version (2 since ADR-538 step P2: the function measurement and the field renewals)"
+              "description": "central interface version (2 since ADR-538 step P2: the function measurement and the field renewals; 3 since step P4, with limits.api 6: handover, boot_key and boot_sig of operations and the fields checks, redeliveries and transfers of the operation protocol, ADR-538 section 4b, which an older runner ignores; a central executor reports the outbox item central_channel only to a hub of 3 or more)"
             },
             "functions": {
               "type": "array",
@@ -1783,6 +1783,32 @@
                   },
                   "decided_at": {
                     "$ref": "../common.json#/$defs/time"
+                  },
+                  "handover": {
+                    "type": "boolean",
+                    "description": "api 3: the registration named the hand-over (ADR-538 section 4b point 1); absent from an older hub"
+                  },
+                  "boot_key": {
+                    "description": "api 3: the session's boot key the executor seals the result to (04-crypto.md section 4.15f); null without hand-over",
+                    "oneOf": [
+                      {
+                        "$ref": "../common.json#/$defs/b64u_32"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "boot_sig": {
+                    "description": "api 3: the session device's handover-boot signature over the boot key, which the executor verifies against that device's key; null without hand-over",
+                    "oneOf": [
+                      {
+                        "$ref": "../common.json#/$defs/b64u_64"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -1928,6 +1954,126 @@
                   "ref",
                   "sealed",
                   "sig"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "checks": {
+              "type": "array",
+              "maxItems": 500,
+              "description": "api 3 (ADR-538 section 4b): for a central executor, the open pre-check requests the hub named it for - the newest request of an operation whose newest route still names this executor and the requesting device and that no answer followed, within the 30 minutes the transfer relay holds its items - oldest first; absent for every other device",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "operation_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "session_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "device_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "type": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z_]*(\\.[a-z][a-z_]*)+$",
+                    "maxLength": 64
+                  },
+                  "at": {
+                    "$ref": "../common.json#/$defs/time"
+                  }
+                },
+                "required": [
+                  "operation_id",
+                  "session_id",
+                  "device_id",
+                  "type",
+                  "at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "redeliveries": {
+              "type": "array",
+              "maxItems": 500,
+              "description": "api 3 (ADR-538 section 4b point 3): for a central executor, the results of operations routed to it that the session's current device asked for again and that no result or result_gone answered yet, within 30 minutes of the request, oldest first; device_id the device that asked, against whose key the executor verifies boot_sig and to which alone it gives the result's parts; absent for every other device",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "operation_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "session_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "device_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "boot_key": {
+                    "$ref": "../common.json#/$defs/b64u_32"
+                  },
+                  "boot_sig": {
+                    "$ref": "../common.json#/$defs/b64u_64"
+                  },
+                  "at": {
+                    "$ref": "../common.json#/$defs/time"
+                  }
+                },
+                "required": [
+                  "operation_id",
+                  "session_id",
+                  "device_id",
+                  "boot_key",
+                  "boot_sig",
+                  "at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "transfers": {
+              "type": "array",
+              "maxItems": 500,
+              "description": "api 3 (ADR-538 section 4b point 3): for the device of a session, a platform device that announced central.handover, the values that came for it in the transfer relay and it has not taken - an answered pre-check, a git metadata answer, a posted result, also a re-delivered one, and result_gone - within 30 minutes, oldest first; channel the executor's archive channel as it reported it last (routing metadata), null while it reported none; absent for every other device",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "operation_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "check",
+                      "gitstate",
+                      "result",
+                      "result_gone"
+                    ]
+                  },
+                  "executor_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "channel": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^https://[!-~]+$",
+                        "maxLength": 2048
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "at": {
+                    "$ref": "../common.json#/$defs/time"
+                  }
+                },
+                "required": [
+                  "operation_id",
+                  "kind",
+                  "executor_id",
+                  "channel",
+                  "at"
                 ],
                 "additionalProperties": false
               }

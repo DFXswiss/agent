@@ -54,6 +54,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   access the session runs on, while the session's order in effect at that time named it - made before that time of
   the record's current version, and the record's probation (`limits.worked`); the hub then decides again as after a
   reading that ended a limit, with the trigger `observation`.
+- `relay_key` and `central_channel` (ADR-538 sections 3a and 4b): the boot key a runner reported for a session
+  (`relay_key`), and the address of a valid central executor's archive channel (`central_channel`, any other device
+  `403 forbidden`, `agent_hub.central.channel`); both appended, never changed (E-66).
 
 **Deciding again** (`access_observation`, `access_refused`, `quota`, `operator_quota`). The handler keeps the fact and
 its limit in the push and finds the sessions concerned (`limits.sessions_on`), but it does not decide in the push: a
@@ -94,7 +97,8 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.central import relay
+from agent_hub.central import channel, relay
+from agent_hub.central import store as central_store
 from agent_hub.errors import HubError
 from agent_hub.models import access, dfx, limits, occasions, quotas
 from agent_hub.notifications import rules
@@ -103,6 +107,7 @@ from agent_hub.outbox.bodies import (
     AccessObservationBody,
     AccessRefusedBody,
     AuditBody,
+    CentralChannelBody,
     DfxKeyStateBody,
     OperatorQuotaBody,
     QuotaBody,
@@ -254,6 +259,15 @@ def relay_key(item: ItemContext, body: RelayKeyBody) -> None:
 
     if told:
         item.after.append(tell)
+
+
+def central_channel(item: ItemContext, body: CentralChannelBody) -> None:
+    """Keep the address of a central executor's archive channel (ADR-538 section 4b point 3,
+    `agent_hub.central.channel`): only from a valid central executor (any other device `403 forbidden`), appended as
+    routing metadata at the executor's time, never later than the hub's."""
+    if not central_store.is_executor(item.connection, item.device, item.push.root_key):
+        raise HubError("forbidden")
+    channel.record(item.connection, item.device, body.url, min(moment(body.at), item.now))
 
 
 def relayed_elsewhere(item: ItemContext, session_id: str) -> bool:
@@ -411,6 +425,7 @@ HANDLERS: Mapping[str, Handler] = {
     "access_observation": access_observation,
     "access_refused": access_refused,
     "relay_key": relay_key,
+    "central_channel": central_channel,
 }
 BASE_KINDS = frozenset(
     {
@@ -422,6 +437,7 @@ BASE_KINDS = frozenset(
         "access_observation",
         "access_refused",
         "relay_key",
+        "central_channel",
     }
 )
 """This area's handlers are the base handlers of these kinds (`agent_hub.outbox.chains`, ADR-037)."""

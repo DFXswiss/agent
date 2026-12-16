@@ -12,7 +12,10 @@ the record of its own operation would show. The tables of the executor's routing
 well: `DEVICES` further certified platform devices (a few hundred, enrolled and certified in the platform log),
 `EXECUTORS` online central executors of the workgroup in all, and `MEMBERSHIP_ENTRIES` rows of `hub.membership_entry`
 over `ORGS` other organizations, some of them naming the executors as subject, which the self-join check of the
-candidates statement reads. Then every route runs `RUNS` times on new operations of the scene, each
+candidates statement reads, and `CHANNELS` addresses of the executors' archive channels (`hub.central_channel`). The
+desired state of the executor and of the session's device (`GET /v1/device/state`, the section `central` api 3 with
+its lists `checks`, `redeliveries` and `transfers`) and the outbox item `central_channel` (`POST /v1/device/outbox`)
+are measured with the routes. Then every route runs `RUNS` times on new operations of the scene, each
 measured as ADR-1191 section 2 says, at the hub: from the request handed to the application (the outermost ASGI
 layer, `HubTime`) to the last byte of the answer handed to the transport. The bound is asserted for every single
 request, never a percentile; a failure names each request over the bound with its time and the route's max, p50 and
@@ -35,7 +38,8 @@ from uuid import UUID
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from agent_hub.central import store, transfers
+from agent_hub.central import channel, device_state, store, transfers
+from agent_hub.central.transfer import KEEP
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_central_transfers import (
     ANSWER,
@@ -47,6 +51,7 @@ from tests.platform.hub.operations.test_central_transfers import (
     Scene,
 )
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.outbox.support import item as outbox_item
 
 OPERATIONS = int(os.environ.get("AGENT_HUB_TRANSFER_VOLUME_OPERATIONS", "1000000"))
 TRANSFERS_PER_OPERATION = 4
@@ -57,7 +62,12 @@ ORGS = 1_000
 RUNS = 100
 BOUND_S = 0.100
 REGISTER = "/v1/device/operations"
-PATHS = frozenset({ROUTE, CHECKS, ANSWER, PEEK, TAKE, REDELIVER, REGISTER})
+STATE = "/v1/device/state"
+OUTBOX = "/v1/device/outbox"
+CHANNELS = 10_000
+"""Rows of `hub.central_channel` seeded over the executors (ADR-538 section 4b point 3): one executor reports its
+address once per change of its setting and daemon start, so this is far above what production holds."""
+PATHS = frozenset({ROUTE, CHECKS, ANSWER, PEEK, TAKE, REDELIVER, REGISTER, STATE, OUTBOX})
 V7 = (
     "(substr(md5(random()::text), 1, 12) || '7' || substr(md5(random()::text), 1, 3) || '8'"
     " || substr(md5(random()::text), 1, 15))::uuid"
@@ -146,6 +156,15 @@ def seed_routing(ops: Ops, scene: Scene) -> list[Actor]:
     )
     for table in ("membership_entry", "device", "org_member", "wg_device"):
         ops.desk.execute(f"ANALYZE hub.{table}")
+    ops.desk.execute(
+        "INSERT INTO hub.central_channel (executor_id, url, reported_at)"
+        " SELECT (%s::uuid[])[1 + n %% %s], 'https://archive-' || n || '.example/archive/v1',"
+        " now() - make_interval(secs => n) FROM generate_series(1, %s) AS n",
+        executors,
+        len(executors),
+        CHANNELS,
+    )
+    ops.desk.execute("ANALYZE hub.central_channel")
     return found
 
 
@@ -180,6 +199,15 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
     ):
         assert "Seq Scan" not in text, text
     executors = seed_routing(ops, scene)
+    # the statements of `central` api 3 and of the channel (ADR-538 section 4b), on the seeded record
+    since = ops.hub.clock() - KEEP
+    for text in (
+        plan(ops, device_state.CHECKS, UUID(scene.executor.id), since, device_state.PAGE),
+        plan(ops, device_state.REDELIVERIES, UUID(scene.executor.id), since, device_state.PAGE),
+        plan(ops, device_state.TRANSFERS, UUID(scene.device.id), since, device_state.PAGE),
+        plan(ops, channel.NEWEST, UUID(executors[0].id)),
+    ):
+        assert "Seq Scan on central_transfer" not in text and "Seq Scan on central_channel" not in text, text
     scene.executor = executors[0]  # the one the routing names
     assert ops.desk.rows("SELECT count(*) >= %s FROM hub.membership_entry", MEMBERSHIP_ENTRIES) == [(True,)]
     assert ops.desk.rows("SELECT count(*) >= %s FROM hub.device WHERE kind = 'platform'", DEVICES) == [(True,)]
@@ -210,6 +238,12 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
         scene.expire(operation)
         assert scene.redeliver(scene.device, operation).status_code == 200
         assert scene.peek(scene.device, operation, "result") == {"pending": True}
+        # the outbox item `central_channel` and the section `central` api 3 of both parties
+        seq = ops.outbox.position(scene.executor) + 1
+        body = {"url": f"https://archive.example/archive/{seq}", "at": ops.outbox.now(-0.01)}
+        assert ops.outbox.statuses(outbox_item(seq, "central_channel", body), device=scene.executor)[0][1] == "ok"
+        for device in (scene.executor, scene.device):
+            assert ops.fleet.client(device).get(STATE).json()["central"]["api"] == device_state.API
     found = {path: figures(path, seconds) for path, seconds in sorted(hub_time.seconds.items())}
     assert set(found) == PATHS
     over = [
