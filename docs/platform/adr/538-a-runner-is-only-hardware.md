@@ -138,7 +138,7 @@ sentence names devices of an organization itself, that sentence holds.
   §6).
 - **Central executor.**
   A principal of the platform that runs on a host the platform operates – never on a runner
-  device; its host must run the login VMs of section 2 (virtualization, the work image, room for parallel logins);
+  device; its host must run the logins of section 2 in a sandbox of their own each: the login VMs (virtualization, the work image, room for parallel logins) on a host that is not itself a VM, a container per login on the hub host;
   by decision D-538-2 of the owner, changed on 2026-12-16 (section 9), it runs on the hub host, never on a runner device.
   There the logins run in a container each, not in nested VMs, by the owner's decision of 2026-12-16 (section 2, the row of the full login's browser).
   It is the only holder of the
@@ -1231,6 +1231,7 @@ path is removed only after every running session moved over by itself.
    While it acts it reports no VM capacity and keeps no warm session VM, keeps the login VMs of its own
    logins (`LOGIN_SANDBOX=vm`, the work VMs of scope `login`); `doctor` `hardware_only` answers `central_executor`
    there by the same check.
+   On the hub host each login runs in a container of its own (a target of P4, not built yet), never in a nested VM.
    Every runner of this step announces `central.requests` and `central.measurement` (from P3 an
    installation with `RELAY_URL` and `RELAY_LISTEN` also `central.relay` and `central.secrets`) as a
    capability of the release, which the hub uses only for a device a valid certificate names.
@@ -1539,8 +1540,10 @@ path is removed only after every running session moved over by itself.
   the hub host; (b) a service VM on the hub host, which would need nested virtualization; (c) a host of its own that
   the platform operates, chosen with virtualization.
   The
-  requirement stays: the host must run the login VMs - hardware virtualization for Lima, the work image with its
-  updates, and room for the parallel logins of ADR-100.
+  requirement of 2026-12-12 that the host must run the login VMs - hardware virtualization for Lima, the work image
+  with its updates, and room for the parallel logins of ADR-100 - no longer applies to the hub host: there each login
+  runs in a container of its own (section 2, not built yet), and only if the owner finds the container not enough in a
+  separate Lima VM next to the hub host's VM, never nested in it.
   The two further questions the text of D-538-2 named are not
   part of this decision and stay open as D-538-4 and D-538-5.
 - **D-538-3** Sealed session content (P7, section 4a): (a) the central executor is the session's executing principal

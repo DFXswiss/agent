@@ -62,13 +62,17 @@ ADR-538 moves `dfx.debug` to the central executor (P4), which runs on the hub ho
 
 ### 2. Key: where it sits and how it signs
 
-- **Host:** the YubiKey sits in a USB port of the central executor's host (ADR-538, D-538-2), which is the hub host since the owner's decision of 2026-12-16, and never in a runner device (E-62).
+- **Host:** the YubiKey serves the central executor (ADR-538, D-538-2), which runs on the hub host since the owner's decision of 2026-12-16, and never sits in a runner device (E-62).
+  The hub host is a vz VM on a Mac, so a plugged-in key would sit in that Mac, and vz guests have no general USB passthrough.
+  Where the key is plugged in and how the central executor in the hub host's VM reaches it is open for the owner; the options are: the Mac signs on behalf of the guest over a local channel; a USB passthrough that the VM type would first have to offer; a network-attached signer.
+  No step of this decision (section 4) runs until the owner has decided it.
   The hub application never uses it and stays blind to secrets ([A25](../KONZEPT.md#a-25)), but whoever controls the hub host reaches it as root on the executor's host does (section 5).
 - **One executor holds the key:** ADR-538 allows more than one central executor, but the key is on one host.
   The executor that holds it reports the capability `dfx_hardware_key` with its health, and the hub routes `dfx.debug` only to that executor.
   While it is down, `dfx.debug` answers `upstream_error` ("the platform's hardware key is not reachable", retryable) and nothing else signs in; the spare key of section 4 can be registered and plugged into a second executor's host to remove that single point.
   No second central executor now: by D-538-2 as changed on 2026-12-16 the central executor runs only on the hub host, and a second one would be a new decision of the owner (answered on 2026-12-16 by the orchestrator under the owner's delegation of that day).
-- **No passthrough:** the key is not passed through into a VM (`agent-core`, a login VM or a work VM): the central executor is the runner program as a host process (ADR-538 section 1), so the signing stays on the host.
+- **Reach of the key:** the key never reaches a login VM, a login's container or a work VM.
+  The central executor is the runner program as a process of the hub host's VM (ADR-538 section 1); how the signing reaches it from where the key is plugged in is the open question of the owner above.
 - **The socket:** the central executor starts its own `ssh-agent` as its own service user, on a socket in a directory of that user with mode 0700, and loads only the YubiKey's slot 9a key into it with `ssh-add -s <libykcs11>`.
   ssh-agent serves only clients of its own uid (it refuses a peer with another uid whatever the file mode), so no group or second user can be given access; nothing listens on a network port, and no `ssh-add -c` confirmation is used, as nobody could confirm.
 - **OpenSSH 10.1 or newer:** ssh-agent loads Ed25519 keys of a PKCS#11 token only from OpenSSH 10.1 (2025-10); Ubuntu 24.04 ships 9.6p1, which skips the key as an unsupported type.
@@ -99,7 +103,8 @@ ADR-538 moves `dfx.debug` to the central executor (P4), which runs on the hub ho
 
 ### 4. What the owner does by hand
 
-1. Check the central executor's host, the hub host since 2026-12-16 (D-538-2): it must be always on, with a free USB port and an OpenSSH of 10.1 or newer.
+1. Check the central executor's host, the hub host since 2026-12-16 (D-538-2): it must be always on, with an OpenSSH of 10.1 or newer.
+   Where the key is plugged in and how the executor in the hub host's VM reaches it is open for the owner (section 2, "Host"); no step of this section runs until that is decided.
    The hub host is a Lima VM (`vmType: vz`, aarch64, a Linux guest from Lima's `docker-rootful` template with Docker rootful, 8 CPU, 16 GiB) on a Mac Studio M3 Ultra running macOS, with Lima 2.3.0 on the Mac that runs it (the operator's infrastructure records).
    The operator measures the exact releases with `cat /etc/os-release` inside the hub host and `sw_vers` on that Mac ([central-executor.md](../runbooks/central-executor.md)).
    The commands of steps 5 to 8 are an example for a Linux host on x86_64 (the path of `libykcs11` and the packages differ on another system, also on the aarch64 guest of the hub host).

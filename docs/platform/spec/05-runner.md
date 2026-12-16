@@ -4247,6 +4247,7 @@ Hermetic tests only (login-CLI double
 > Built with step P2 (§10.6b): the hub
 > prefers a central executor for the logins and their screen (`subscription_screen`, 03-api.md §4.1), and its
 > installation keeps the login VMs.
+> On the hub host each login runs in a container of its own (a target of ADR-538 P4, not built yet), never in a nested VM.
 > `session` and `mac` stay on the runner device.
 > Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
 > `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable

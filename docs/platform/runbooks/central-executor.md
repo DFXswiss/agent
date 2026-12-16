@@ -41,11 +41,10 @@ announced a central function.
   [platform-release.md](platform-release.md)).
   A runner device of an older release keeps a pending renewal it cannot
   write any more (§5 "A runner device of an older release").
-- The host of D-538-2, the hub host, must meet the prerequisites of a platform device
-  ([runner-installation.md §1](runner-installation.md#1-prerequisites)): macOS, Lima, the work image for the login VMs,
-  Claude Code at the golden's pin and the `login` extra with Chromium - on this host these are **not** a legacy path:
-  the login programs belong to the central executor (ADR-538 §2).
-  This runbook does not state that the hub host meets them.
+- The host of D-538-2 is the hub host.
+  Of the prerequisites of a platform device ([runner-installation.md §1](runner-installation.md#1-prerequisites)) these apply inside it: Claude Code at the golden's pin and the `login` extra - on this host they are **not** a legacy path: the login programs belong to the central executor (ADR-538 §2).
+  These do not apply inside it: macOS, and Lima with the work image for the login VMs, because no login VM runs inside the hub host.
+  Once the container mode of the logins is built (a later step of ADR-538 P4), the hub host needs Docker for the login containers; it already runs Docker rootful.
   The hub host is a Lima VM (`vmType: vz`, aarch64, a Linux guest from Lima's `docker-rootful` template with Docker rootful, 8 CPU, 16 GiB) on a Mac Studio M3 Ultra running macOS, with Lima 2.3.0 on the Mac that runs it (the operator's infrastructure records).
   The operator measures the exact releases with `cat /etc/os-release` inside the hub host and `sw_vers` on the Mac that runs it.
   The hub host is itself a vz VM, so login VMs inside it would need nested virtualization; the owner's decision of 2026-12-16 above rules that out: the logins run in containers on the hub host, or, only if that is judged not enough, in a separate Lima VM next to it on the Mac that runs it.
@@ -59,12 +58,14 @@ announced a central function.
 Install the runner program as on a platform device ([runner-installation.md §2 and §3](runner-installation.md#2-configuration)).
 There is no setting of the role: the root names the central executor with the central certificate (step 4), the hub
 sends it, and the program checks it against its own verified platform log (ADR-538 §1, ADR-820 §3).
-Keep
+On a host of a central executor that is not itself a VM, keep
 `LOGIN_SANDBOX` at its default `vm`: the browser of a login runs in a login VM of this host, one per login, never as a
 process of the host that holds the keys (ADR-538 §2, ADR-100 §3).
 The login VMs are the host's work VMs of the scope
 `login`; they need no setting of their own.
-On the hub host the logins run in a container each instead (the owner's decision of 2026-12-16, above); that mode of `LOGIN_SANDBOX` is not built yet (a later step of ADR-538 P4), and no login runs in a nested VM there.
+The hub host is itself a VM: there the logins run in a container each (the owner's decision of 2026-12-16, above), and no login runs in a nested VM.
+That mode of `LOGIN_SANDBOX` is not built yet (a later step of ADR-538 P4).
+Until it is built, no subscription login runs on the hub host: the logins stay where they run today, on the runner devices, which keep them until P6.
 
 Every runner of this release announces the central functions it can take (`central.requests`,
 `central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
