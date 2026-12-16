@@ -235,7 +235,8 @@ def place(hub: Any, scene: Any, pinned: str | None) -> str:
             root_key=hub.config.platform_root_key,
             trigger=access.START,
         )
-    assert order is not None and order.kind is not None, order
+    assert order is not None
+    assert order.kind is not None, order
     return str(session)
 
 

@@ -322,10 +322,13 @@ def test_a_runner_refusal_bars_only_the_refused_programs_own_step(keys: Keys, ki
 def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys) -> None:
     """`program_step` with the limits the hub keeps of the second program's subscription: used up until the end of a
     streak mark or of a refused model (for the session's model), refused for the session that runs on it while its
-    provider refuses it, with the release it has besides that - and none of the first program's limits counts."""
+    provider refuses it, with the release it has besides that - and none of the first program's limits counts. The
+    session that runs on the refused record keeps its order exactly as a first-program session on its own
+    subscription does under the same limits (`_holds`, ADR-818 section 6)."""
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
     first, second = _keys(keys)
     _record(keys, "subscription")
-    codex = _pinned(keys, "subscription")
+    codex, claude = _pinned(keys, "subscription"), _claude(keys)
     now = _now(keys)
     soon, later = now + timedelta(minutes=5), now + timedelta(minutes=10)
     # the first program's limits mean nothing for it
@@ -346,8 +349,15 @@ def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys)
         # a block of its provider: refused, with the release besides it
         _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
         assert access.program_step(connection, facts) == access.Step(access.REFUSED, until=soon)
-    # the session that runs on it waits for nothing it could start on; a new session tries it on its release
-    assert _decide(keys, codex, now, again=True) == Order(wait_until=soon, reason=access.UNAVAILABLE)
+    # the session that runs on it keeps its order, as the first program's session does while its own record is
+    # refused by its provider with a mark besides it (the first program's limits above): its runner continues it on
+    # the renewed record - no wait, no other access, and the stored order stays as it was
+    for session in (codex, claude):
+        made = _decisions(keys, session)
+        assert _decide(keys, session, now, again=True) == Order("subscription", "own")
+        assert _current(keys, session)[1:5] == ("subscription", "own", None, None)
+        assert _decisions(keys, session) == made
+    # a new session tries it on its release
     fresh = _session(keys)
     keys.execute(
         "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
