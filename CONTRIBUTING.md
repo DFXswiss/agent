@@ -43,6 +43,8 @@ The review does not change files.
   Test: can the device be replaced at any time by an empty one with the same installation, losing no more than the VMs running on it and what is not yet synchronized?
   If not, the rule is broken.
   No task order, ADR, runbook or review grants an exception; only the owner changes the rule.
+  The owner's exception of 2026-12-16 ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) §6), in the owner's words "do it! jetzt umsetzen!": new runner devices of the platform are added before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`.
+  Everything else on such a device is as for a runner device, and P6 strips it like every other runner device; the exception covers nothing else.
   What contradicts it today (KONZEPT part D) is being removed and is no permission: never set it up on a device and never extend it.
   All private keys and the whole key management lie centrally (those that open content at the central executor; the hub application stays blind), never on a runner device; the key a device signs in with is none of them as long as it only shows that it is a device of the platform, opens nothing and can be re-issued at any time without loss ([A25](docs/platform/KONZEPT.md#a-25)).
   Changed by [E-83](docs/platform/KONZEPT.md#e-83) (2026-12-14): for the pull requests of the core repositories the hub application is not blind; it reads them itself with the key of a read-only GitHub App and keeps their state in the clear ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
