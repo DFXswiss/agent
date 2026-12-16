@@ -1,0 +1,276 @@
+"""U-HUB-coordinator: the job `coordinator.sweep` on the hub's pull request state and its jobs as notices of the kind
+`coordinator` (ADR-1417 sections 2 and 5; `agent_hub.coordinator.store`, `agent_hub.coordinator.jobs`,
+`agent_hub.notices.coordinator`), against a real PostgreSQL."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+from agent_hub.autofix.delivery import prompt_id
+from agent_hub.coordinator import jobs, machine, store, texts
+from agent_hub.crypto.ids import uuid7
+from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.tasks.support import audit_rows
+
+HEAD = "c" * 40
+NUMBER = 41
+REPO = "invented-org/invented-core"
+
+
+def _now(ops: Ops) -> datetime:
+    now: datetime = ops.hub.app.state.hub.clock()
+    return now
+
+
+def _sweep(ops: Ops, now: datetime) -> int:
+    return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=ops.hub.app.state.hub.config))
+
+
+def _on(ops: Ops, mode: str = "coordinator") -> tuple[str, str]:
+    """A task with a main session on the test's device and the mode on."""
+    task, session = ops.session()
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/{mode}", json={}).status_code == 200
+    return task, session
+
+
+def _off(ops: Ops, task: str) -> None:
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/coordinator").status_code == 200
+
+
+def _session(ops: Ops, session: str, state: str) -> None:
+    ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
+
+
+def _pull(ops: Ops, task: str, **columns: Any) -> str:
+    """The task's pull request in a listed repository of the hub's state, linked by its title (ADR-1137)."""
+    repo = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
+        repo,
+        ops.desk.org,
+        REPO,
+    )
+    pull = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile')",
+        pull,
+        ops.desk.org,
+        repo,
+        NUMBER,
+        HEAD,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
+        " 'title', now())",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        task,
+    )
+    _set(ops, repo, **columns)
+    return repo
+
+
+def _set(ops: Ops, repo: str, **columns: Any) -> None:
+    for name, value in columns.items():
+        ops.desk.execute(f"UPDATE hub.core_pull SET {name} = %s WHERE repo_id = %s", value, repo)
+
+
+def _review(ops: Ops, repo: str, run: int, result: str, *, comment: int, at: datetime, head: str = HEAD) -> None:
+    defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        comment,
+        run,
+        head,
+        result,
+        defects,
+        at,
+        at,
+    )
+
+
+def _state(ops: Ops, task: str) -> machine.State:
+    [(value,)] = ops.desk.rows(
+        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator'", task
+    )
+    return machine.State.of(value)
+
+
+def _jobs(ops: Ops, device: Any = None) -> list[dict[str, Any]]:
+    answer = ops.fleet.client(device or ops.device).get("/v1/device/notices")
+    assert answer.status_code == 200, answer.text
+    return [item for item in answer.json()["notices"] if item["kind"] == "coordinator"]
+
+
+def _post(ops: Ops, key: str, session: str, *, outcome: str = "delivered", covers: list[str] | None = None) -> Any:
+    body = {"kind": "coordinator", "outcome": outcome, "session_id": session, "covers": covers or [key]}
+    return ops.fleet.client(ops.device).post(f"/v1/device/notices/{key}", json=body)
+
+
+def _hinted(published: MemoryPublisher) -> list[str]:
+    return [str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT]
+
+
+def test_the_mode_is_offered_opt_in_and_does_nothing_without_a_pull_request(ops: Ops) -> None:
+    listed = ops.scene.writer.browser.get("/v1/modes").json()
+    [entry] = [mode for mode in listed["modes"] if mode["name"] == "coordinator"]
+    assert (entry["version"], entry["drivers"], entry["test"], entry["needs_all"]) == (1, [], False, [])
+    task, _session = _on(ops)
+    assert _sweep(ops, _now(ops)) == 0
+    assert _state(ops, task) == machine.State()  # no pull request the hub keeps: start, nothing written
+
+
+def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: MemoryPublisher) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "working")
+    assert _sweep(ops, now) == 0  # the turn runs: the head is observed, nothing ordered
+    assert (_state(ops, task).step, _state(ops, task).head) == ("observe", HEAD)
+    assert _jobs(ops) == []
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    assert _hinted(published) == [str(ops.device.id)]
+    state = _state(ops, task)
+    assert state.order is not None
+    order = state.order
+    assert (state.step, order.kind, order.head) == ("review_1", "review_1", HEAD)
+    [job] = _jobs(ops)
+    assert job == {
+        "id": str(order.id),
+        "kind": "coordinator",
+        "session_id": session,
+        "prompt_id": str(prompt_id(order.id, UUID(session))),
+        "text": texts.text(order, REPO, NUMBER),
+        "line": "the coordinator of the task's pull request has a job for this session.",
+        "covers": [str(order.id)],
+    }
+    assert _jobs(ops, ops.scene.other_device) == []  # not the session's device
+    assert _sweep(ops, now) == 0  # not delivered yet: nothing new
+    for wrong in (_post(ops, str(uuid7()), session), _post(ops, job["id"], str(uuid7()))):
+        assert wrong.status_code == 404
+    assert _post(ops, job["id"], session, covers=[str(uuid7())]).status_code == 400
+    held = _post(ops, job["id"], session, outcome="held")
+    assert (held.status_code, held.json()) == (200, {"state": "open"})
+    assert len(_jobs(ops)) == 1
+    taken = _post(ops, job["id"], session)
+    assert (taken.status_code, taken.json()) == (200, {"state": "delivered"}), taken.text
+    assert _post(ops, job["id"], session).json() == {"state": "delivered"}  # a repeat changes nothing
+    assert _jobs(ops) == []
+    assert _state(ops, task).order.delivered_at is not None  # type: ignore[union-attr]
+    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    assert _sweep(ops, now + timedelta(minutes=5)) == 1
+    review2 = _state(ops, task).order
+    assert review2 is not None
+    assert (review2.kind, review2.comments, review2.labels, review2.report) == ("review_2", (501,), ("ci",), False)
+    _post(ops, str(review2.id), session)
+    _review(ops, repo, 2, "no_defect", comment=502, at=now)
+    _set(ops, repo, ci="pending", labels=["ci"])
+    assert _sweep(ops, now + timedelta(minutes=10)) == 0
+    assert _state(ops, task).step == "checks"
+    _set(ops, repo, ci="success")
+    assert _sweep(ops, now + timedelta(minutes=15)) == 1
+    closing = _state(ops, task).order
+    assert closing is not None
+    assert (closing.kind, closing.comments) == ("closing", (501, 502))
+    _post(ops, str(closing.id), session)
+    assert _sweep(ops, now + timedelta(minutes=20)) == 0
+    assert _state(ops, task).step == "done"
+    steps = [(row[0], row[3]["step"]) for row in audit_rows(ops.desk, "task.mode_driver")]
+    hub = [step for actor, step in steps if actor == "hub"]
+    assert hub == ["observe", "review_1", "review_2", "checks", "closing", "done"]
+    assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
+
+
+def test_a_conflict_waits_for_auto_fix_or_is_given_to_the_session(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task, mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True)
+    _session(ops, session, "suspended")
+    assert _sweep(ops, now) == 0
+    assert (_state(ops, task).step, _state(ops, task).order) == ("conflict", None)  # auto-fix orders it
+    [(pull,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at) VALUES (%s, %s, 'off', %s, now())",
+        pull,
+        ops.desk.org,
+        ops.scene.writer.id,
+    )
+    assert _sweep(ops, now) == 1
+    assert _state(ops, task).order.kind == "conflict"  # type: ignore[union-attr]
+    _set(ops, repo, mergeable_current=False)  # GitHub's answer is no longer current for the head
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), None)
+    assert found is not None
+    assert (found[0].mergeable, found[0].fixer, str(found[1])) == ("unknown", False, str(ops.device.id))
+
+
+def test_a_mode_switched_off_rests_and_on_again_starts_over(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    _off(ops, task)
+    assert _state(ops, task).step == "review_1"  # off keeps the state
+    assert _sweep(ops, now + timedelta(hours=5)) == 0
+    order = _state(ops, task).order
+    assert order is not None
+    assert _jobs(ops) == []
+    with ops.hub.pool.connection() as connection:
+        assert not store.delivered(
+            connection, UUID(task), order.id, UUID(session), now, device=UUID(str(ops.device.id))
+        )
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={}).status_code == 200
+    assert _state(ops, task) == machine.State()  # on again: the state is cleared
+    assert _sweep(ops, now) == 1
+
+
+def test_a_held_row_is_skipped_and_a_held_outcome_is_answered_busy(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator' FOR UPDATE", (task,))
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            assert store.step(connection, UUID(task), now, None) is None  # skipped, decided by the next pass
+    assert _sweep(ops, now) == 1
+    [job] = _jobs(ops)
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator' FOR UPDATE", (task,))
+        busy = _post(ops, job["id"], session)
+        assert (busy.status_code, busy.headers.get("retry-after")) == (503, "1")
+    assert _post(ops, job["id"], session).status_code == 200
+
+
+def test_a_job_that_is_no_longer_current_is_not_delivered(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert not store.delivered(
+            connection, UUID(task), UUID(str(uuid7())), UUID(session), now, device=UUID(str(ops.device.id))
+        )
+    _sweep(ops, now)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert not store.delivered(
+            connection, UUID(task), UUID(str(uuid7())), UUID(session), now, device=UUID(str(ops.device.id))
+        )

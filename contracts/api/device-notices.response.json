@@ -18,7 +18,8 @@
           "kind": {
             "type": "string",
             "enum": [
-              "monitor"
+              "monitor",
+              "coordinator"
             ]
           },
           "session_id": {

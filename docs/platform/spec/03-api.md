@@ -4428,7 +4428,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kind` `monitor`: the notices of the owner's monitors to the owner's hosted orchestrator (ADR-940 §7), for the owners whose orchestrator's newest main session is live on the device.
     They are one prompt per session naming each task's number and its latest event (`text`, ending with the line that it is a notice of the platform), keyed by its newest notice (`id`); `covers` lists the newest undelivered notice of each task that the prompt carries.
     `prompt_id` is the same for every hand-over of the same notice (a UUIDv7 with the key's time and bits of SHA-256 over `monitor.notice:<id>`), `line` the sender line the device shows with it.
-    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
+    `kind` `coordinator`: the current job of the working mode `coordinator` (ADR-1417 §5) of each task whose newest main session runs on the device and has ended its turn (`idle`, `suspended`), while the job is not delivered: one prompt per job with the hub's text, `id` and `covers` the job's ID, `prompt_id` derived from the job and the session (as an auto-fix order's).
+    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new job of `coordinator.sweep`); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
 - Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**
   - Right: device:any
@@ -4436,6 +4437,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `held` (the session cannot take a prompt now) and `refused` (the guest refused it, with its `code`) change nothing: the notice stays listed (`state` `open`) and is never dropped.
     A notice no live orchestrator session of the calling device takes now, another `session_id`, an unknown notice, notices of several owners or a path outside `covers` `404`; a repeat changes nothing.
     A device below the minimum runner version still reports the outcome of a notice it was handed before.
+    `kind` `coordinator` (ADR-1417 §5): `delivered` marks the task's current job delivered once (audit `task.mode_driver {mode, step}` by the device); `held` and `refused` change nothing.
+    A job that is not the current job of a session the device runs is `404`, `covers` other than the job alone `400`; while another transaction holds the mode's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
   - Right: device:wg
   - Request → Response: `{ids:[uuid]}` (1–100: the auto-merge attempts the device holds rows of that are not reported yet, its oldest first) → `{settled:[uuid]}`: of the IDs asked, in the order asked and each once, those the hub no longer awaits - no pull-request link is `merging` with the attempt any more (`hub.auto_merge_state.attempt`, `agent_hub.automerge.store.settled`):

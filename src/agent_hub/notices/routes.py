@@ -28,13 +28,18 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.monitorops.notices import LIST_MAX
 from agent_hub.workgroups.routes import path_id
 
-from . import monitor
+from . import coordinator, monitor
 
 router = HubRouter()
 NOTICE_HINT = "notice_now"
 """The content-free hint to the device that is to hand a notice now (`03-api.md` section 6.2)."""
-KINDS = (monitor.KIND,)
+KINDS = (monitor.KIND, coordinator.KIND)
 OUTCOMES = ("delivered", "held", "refused")
+OUTCOMES_OF: dict[str, Callable[..., dict[str, Any]]] = {
+    monitor.KIND: monitor.outcome,
+    coordinator.KIND: coordinator.outcome,
+}
+"""The function of each kind that takes the device's outcome of one of its notices."""
 CODE_MAX = 64
 
 
@@ -42,7 +47,7 @@ class OutcomeBody(Strict):
     """Body of `POST /v1/device/notices/{id}`: the kind, the outcome, the session the prompt went to, the stored notices
     it carried (the listed `covers`) and the guest's code of a refusal."""
 
-    kind: Literal["monitor"]
+    kind: Literal["monitor", "coordinator"]
     outcome: Literal["delivered", "held", "refused"]
     session_id: Uuid7
     covers: Annotated[list[Uuid7], Field(min_length=1, max_length=LIST_MAX)]
@@ -71,7 +76,7 @@ def _listed(connection: Any, device: UUID) -> list[dict[str, Any]]:
     # the outcome of a notice it was handed before
     if runner_version.device_below(connection, device):
         return []
-    return monitor.listed(connection, device)
+    return [*monitor.listed(connection, device), *coordinator.listed(connection, device)]
 
 
 @router.post("/v1/device/notices/{id}", auth="device", right="device:any")
@@ -81,7 +86,7 @@ async def post_notice(context: Context, principal: ActiveDevice, id: str, body: 
     covers = [UUID(item) for item in body.covers]
     return await _in_transaction(
         context,
-        lambda connection: monitor.outcome(
+        lambda connection: OUTCOMES_OF[body.kind](
             connection, device, key, body.outcome, session=UUID(body.session_id), covers=covers, now=now
         ),
     )

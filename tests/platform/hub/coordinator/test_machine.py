@@ -1,0 +1,244 @@
+"""U-HUB-coordinator machine: the state machine of the working mode `coordinator` and the texts of its jobs
+(ADR-1417 sections 3 to 5; `agent_hub.coordinator.machine`, `agent_hub.coordinator.texts`), without a database."""
+
+from __future__ import annotations
+
+import itertools
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from agent_hub.coordinator import machine, texts
+from agent_hub.coordinator.machine import Facts, Order, Review, State, decide
+
+NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+HEAD = "a" * 40
+OTHER = "b" * 40
+REPO = "invented-org/invented-core"
+_ids = itertools.count(1)
+
+
+def make_id() -> UUID:
+    return UUID(int=(0x0193 << 112) | (0x7 << 76) | (0x2 << 62) | next(_ids))
+
+
+def facts(**changes: object) -> Facts:
+    base = Facts(
+        repo=REPO,
+        number=7,
+        open=True,
+        head=HEAD,
+        draft=True,
+        labels=("platform",),
+        private=False,
+        mergeable="clean",
+        ci="none",
+        review1=None,
+        review2=None,
+        turn_ended=True,
+        fixer=False,
+    )
+    return replace(base, **changes)  # type: ignore[arg-type]
+
+
+def clean(run: int, at: datetime = NOW) -> Review:
+    return Review(machine.NO_DEFECT, 100 + run, at)
+
+
+def step(found: Facts | None, state: State, later: timedelta = timedelta()) -> State:
+    return decide(found, state, NOW + later, make_id)
+
+
+def delivered(state: State) -> State:
+    """The state after the device handed its job to the session."""
+    assert state.order is not None
+    return replace(state, order=replace(state.order, delivered_at=NOW, session_id=UUID(int=7)))
+
+
+def test_without_a_pull_request_the_machine_waits_in_start() -> None:
+    assert step(None, State()) == State()
+    rounds = replace(State(), step=machine.CHECKS, rounds=3)
+    assert step(None, rounds) == State(rounds=3)  # the pull request is gone from the hub's state: start again
+
+
+def test_a_new_head_starts_the_head_s_steps_and_waits_for_the_turn() -> None:
+    state = step(facts(turn_ended=False), State())
+    assert (state.step, state.head, state.repo, state.number, state.order) == (machine.OBSERVE, HEAD, REPO, 7, None)
+    assert step(facts(turn_ended=False), state) == state  # the session's turn runs: nothing is decided
+
+
+def test_review_1_is_ordered_retried_once_and_then_asked() -> None:
+    first = step(facts(), State())
+    assert first.order is not None
+    assert (first.step, first.tries, first.order.kind, first.order.run, first.order.head) == (
+        "review_1",
+        1,
+        "review_1",
+        1,
+        HEAD,
+    )
+    assert step(facts(), first) == first  # not delivered yet
+    first = delivered(first)
+    assert step(facts(), first, timedelta(hours=1)) == first  # within REVIEW_WAIT
+    second = step(facts(), first, machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert (second.step, second.tries) == ("review_1", 2)
+    asked = step(facts(), delivered(second), machine.REVIEW_WAIT * 3)
+    assert asked.order is not None
+    assert (asked.step, asked.order.kind, asked.order.reason, asked.order.run) == ("asked", "ask", "no_verdict", 1)
+    assert step(facts(), delivered(asked), timedelta(days=1)) == delivered(asked)  # asked: waits for a person
+
+
+def test_an_invalid_record_after_the_job_starts_the_run_again_at_once() -> None:
+    ordered = delivered(step(facts(), State()))
+    older = facts(review1=Review(machine.INVALID, 5, NOW - timedelta(minutes=1)))
+    assert step(older, ordered, timedelta(minutes=5)) == ordered  # a record from before the job is no result
+    fresh = facts(review1=Review(machine.INVALID, 6, NOW + timedelta(minutes=1)))
+    again = step(fresh, ordered, timedelta(minutes=5))
+    assert (again.step, again.tries) == ("review_1", 2)
+
+
+def test_review_findings_are_fixed_and_a_missing_push_is_asked() -> None:
+    found = facts(review1=Review(machine.DEFECTS, 41, NOW))
+    fixing = step(found, State())
+    assert fixing.order is not None
+    assert (fixing.step, fixing.rounds, fixing.order.kind, fixing.order.comment_id) == ("fixing", 1, "fix_review", 41)
+    fixing = delivered(fixing)
+    assert step(found, fixing, timedelta(hours=1)) == fixing
+    asked = step(found, fixing, machine.FIX_WAIT + timedelta(seconds=1))
+    assert asked.order is not None
+    assert (asked.order.kind, asked.order.reason) == ("ask", "no_push")
+    pushed = step(replace(found, head=OTHER, review1=None, turn_ended=False), delivered(asked))
+    assert (pushed.step, pushed.rounds, pushed.head) == ("observe", 0, OTHER)  # a new head after asked: rounds from 0
+
+
+def test_review_2_names_review_1_the_label_and_the_report() -> None:
+    draft = step(facts(review1=clean(1), private=True), State())
+    assert draft.order is not None
+    order = draft.order
+    assert (order.kind, order.run, order.comments, order.labels, order.report) == (
+        "review_2",
+        2,
+        (101,),
+        ("platform", "ci"),
+        True,
+    )
+    labelled = step(facts(review1=clean(1), labels=(" CI ",)), State())
+    assert labelled.order is not None
+    assert (labelled.order.labels, labelled.order.report) == (None, False)
+    ready = step(facts(review1=clean(1), draft=False), State())
+    assert ready.order is not None
+    assert ready.order.labels is None
+    found = facts(review1=clean(1), review2=Review(machine.DEFECTS, 52, NOW))
+    fixing = step(found, State())
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.order.run, fixing.order.comment_id) == ("fix_review", 2, 52)
+
+
+def test_clean_reviews_wait_for_the_checks_and_close_once() -> None:
+    reviewed = {"review1": clean(1), "review2": clean(2)}
+    waiting = step(facts(**reviewed, ci="pending"), State())
+    assert (waiting.step, waiting.order) == ("checks", None)
+    assert step(facts(**reviewed, ci="pending"), waiting, timedelta(hours=1)) == waiting
+    asked = step(facts(**reviewed, ci="none"), waiting, machine.CHECKS_WAIT + timedelta(seconds=1))
+    assert asked.order is not None
+    assert (asked.order.kind, asked.order.reason) == ("ask", "checks")
+    closing = step(facts(**reviewed, ci="success"), waiting)
+    assert closing.order is not None
+    assert (closing.step, closing.closed_head, closing.order.kind, closing.order.comments) == (
+        "closing",
+        True,
+        "closing",
+        (101, 102),
+    )
+    done = step(facts(**reviewed, ci="success"), delivered(closing))
+    assert (done.step, done.order) == ("done", delivered(closing).order)
+    assert step(facts(**reviewed, ci="success"), done) == done  # one closing comment per head
+
+
+def test_red_checks_are_fixed_once_per_head() -> None:
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "failure"}
+    fixing = step(facts(**reviewed), State())
+    assert fixing.order is not None
+    assert (fixing.step, fixing.order.kind, fixing.rounds) == ("fixing", "fix_checks", 1)
+    assert step(facts(**reviewed), delivered(fixing), timedelta(minutes=30)) == delivered(fixing)
+
+
+def test_a_conflict_is_resolved_by_the_session_or_left_to_auto_fix() -> None:
+    conflict = step(facts(mergeable="conflict"), State())
+    assert conflict.order is not None
+    assert (conflict.step, conflict.order.kind, conflict.rounds) == ("conflict", "conflict", 1)
+    assert step(facts(mergeable="conflict"), delivered(conflict), timedelta(minutes=10)) == delivered(conflict)
+    left = step(facts(mergeable="conflict", fixer=True), State())
+    assert (left.step, left.order, left.rounds) == ("conflict", None, 0)
+    assert step(facts(mergeable="conflict", fixer=True), left) == left
+
+
+def test_the_round_after_the_limit_asks_the_person() -> None:
+    state = replace(step(facts(turn_ended=False), State()), rounds=machine.ROUNDS)
+    asked = step(facts(review1=Review(machine.DEFECTS, 9, NOW)), state)
+    assert asked.order is not None
+    assert (asked.step, asked.order.reason, asked.rounds) == ("asked", "rounds", machine.ROUNDS)
+
+
+def test_a_closed_pull_request_ends_and_a_reopened_one_starts_over() -> None:
+    started = delivered(step(facts(), State()))
+    closed = step(facts(open=False), started)
+    assert (closed.step, closed.order) == ("closed", None)
+    assert step(facts(open=False), closed) == closed
+    reopened = step(facts(turn_ended=False), replace(closed, rounds=4))
+    assert (reopened.step, reopened.rounds) == ("observe", 0)
+
+
+def test_the_state_survives_its_json() -> None:
+    assert State.of(None) == State() == State.of({})
+    state = delivered(step(facts(review1=clean(1), private=True), State()))
+    assert State.of(state.json(NOW)) == state
+    assert state.json(NOW)["at"] == "2026-12-16T12:00:00.000Z"
+    bare = step(facts(), State())
+    assert State.of(bare.json(NOW)) == bare
+    assert State.of(step(facts(turn_ended=False), State()).json(NOW)).order is None
+
+
+def _order(kind: str, **params: object) -> Order:
+    return Order(id=UUID(int=1), kind=kind, head=HEAD, at=NOW, **params)  # type: ignore[arg-type]
+
+
+def test_every_job_has_the_hub_s_text() -> None:
+    head = f"Platform job review_1 of the working mode coordinator for pull request {REPO}#7 at head {HEAD[:12]}"
+    review1 = texts.text(_order("review_1", run=1), REPO, 7)
+    assert review1.startswith(head)
+    assert "agent a38 review-scope" in review1
+    assert f"Review 1 (A38 review run 1) of pull request {REPO}#7 at head {HEAD}." in review1
+    assert review1.endswith(texts.END)
+    review2 = texts.text(_order("review_2", run=2, comments=(101,), labels=("x", "ci"), report=True), REPO, 7)
+    assert "(comment 101)" in review2
+    assert '["x", "ci"]' in review2
+    assert "agent a38 run" in review2
+    plain = texts.text(_order("review_2", run=2, comments=(101,)), REPO, 7)
+    assert "0a." not in plain
+    assert "0b." not in plain
+    fix = texts.text(_order("fix_review", run=2, comment_id=52), REPO, 7)
+    assert "Review 2 of this head found defects: its review comment 52 lists them" in fix
+    assert "github.get_job_logs" in texts.text(_order("fix_checks"), REPO, 7)
+    assert f'github.merge_base with {{"repo": "{REPO}", "number": 7}}' in texts.text(_order("conflict"), REPO, 7)
+    closing = texts.text(_order("closing", comments=(101, 102)), REPO, 7)
+    comment = texts.closing_comment(_order("closing", comments=(101, 102)), REPO, 7)
+    assert comment in closing
+    assert comment.splitlines()[0] == (
+        f"Finished at head {HEAD[:12]}: Review 1 and Review 2 report no defect and every check of the head passed."
+    )
+    assert "- Review 2: comment 102" in comment
+
+
+def test_every_question_names_its_reason() -> None:
+    reasons = {
+        "rounds": "it took 10 rounds of fixes",
+        "no_verdict": "review run 1 gave no valid result for this head after 2 starts",
+        "no_push": "no new head came within 2 hours",
+        "checks": "did not finish within 6 hours",
+    }
+    for reason, words in reasons.items():
+        text = texts.text(_order("ask", reason=reason, run=1), REPO, 7)
+        assert words in text
+        assert "human.question" in text
+    assert set(reasons) == set(machine.REASONS)

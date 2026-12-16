@@ -1,0 +1,90 @@
+"""The jobs of the working mode `coordinator` as the hub hands them (ADR-1417 section 5, ADR-1316 P4).
+
+- `listed`: for every task with the mode on whose newest main session runs on the requesting device and has ended its
+  turn (`idle`, `suspended`), the task's current job while it is not delivered (`driver_state.order`, written by
+  `agent_hub.coordinator.store.step`), with the hub's text (`agent_hub.coordinator.texts.text`). `prompt_id` is derived
+  from the job and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over to the same session is
+  the same prompt and the guest takes it once.
+- `outcome`: `delivered` sets the job's `delivered_at` once (`agent_hub.coordinator.store.delivered`); `held` and
+  `refused` change nothing - the job stays listed. A job that is not the task's current job of a session the device
+  runs is `404 not_found`. The mode's row is waited for at most `LOCK_WAIT_MS` (ADR-1191); a held row answers `503`
+  with `Retry-After` and the device reports again.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.recorder import unchanged
+from agent_hub.autofix.delivery import prompt_id
+from agent_hub.coordinator import store, texts
+from agent_hub.coordinator.machine import Order, State
+from agent_hub.errors import HubError, busy
+
+KIND = "coordinator"
+LINE = "the coordinator of the task's pull request has a job for this session."
+LIST_MAX = 100
+LOCK_WAIT_MS = 50
+_NEWEST = (
+    "JOIN LATERAL (SELECT s.id, s.device_id, s.state FROM hub.session s WHERE s.task_id = tm.task_id AND s.depth = 0"
+    " ORDER BY s.created_at DESC, s.id DESC LIMIT 1) s ON true"
+)
+_LISTED = (
+    f"SELECT tm.task_id, tm.driver_state, s.id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
+    " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND s.device_id = %s AND s.state = ANY(%s)"
+    " AND jsonb_typeof(tm.driver_state -> 'order') = 'object'"
+    " AND jsonb_typeof(tm.driver_state -> 'order' -> 'delivered_at') = 'null'"
+    " ORDER BY tm.driver_state -> 'order' ->> 'at', tm.task_id LIMIT %s"
+)
+
+
+def listed(connection: Any, device: UUID) -> list[dict[str, Any]]:
+    """The jobs the device is to hand now (module docstring), the oldest first."""
+    rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), LIST_MAX)).fetchall()
+    found = []
+    for _task, value, session in rows:
+        state = State.of(value)
+        order = cast(Order, state.order)  # the query lists only states with a job
+        found.append(
+            {
+                "id": str(order.id),
+                "kind": KIND,
+                "session_id": str(session),
+                "prompt_id": str(prompt_id(order.id, session)),
+                "text": texts.text(order, cast(str, state.repo), cast(int, state.number)),
+                "line": LINE,
+                "covers": [str(order.id)],
+            }
+        )
+    return found
+
+
+def outcome(
+    connection: Any, device: UUID, key: UUID, outcome: str, *, session: UUID, covers: list[UUID], now: datetime
+) -> dict[str, Any]:
+    """The device's outcome of the job `key` handed to `session` (module docstring)."""
+    if covers != [key]:
+        raise HubError("request_invalid", detail={"pointers": ["/covers"]})
+    row = connection.execute(
+        f"SELECT tm.task_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
+        " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND s.id = %s AND s.device_id = %s"
+        " AND tm.driver_state -> 'order' ->> 'id' = %s",
+        (store.MODE, session, device, str(key)),
+    ).fetchone()
+    if row is None:
+        raise HubError("not_found")
+    if outcome != "delivered":
+        unchanged()
+        return {"state": "open"}
+    connection.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT_MS}ms'")
+    try:
+        changed = store.delivered(connection, row[0], key, session, now, device=device)
+    except psycopg.errors.LockNotAvailable as held:
+        raise busy() from held
+    if not changed:
+        unchanged()  # a repeated report
+    return {"state": "delivered"}

@@ -1,0 +1,156 @@
+# ADR-1417: Working mode `coordinator` - the hub runs the pull-request process of a task as a static state machine
+
+Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-slice.md); amends [ADR-098](098-working-modes.md) §5 (the row `coordinator`).
+
+- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2)
+- Deviates from DESIGN.md: no
+- Summary: A person switches the working mode `coordinator` on for a pull-request task.
+  From then on the hub, not the model, decides every step of the task's pull request: it reads the head, the conflict state, both review runs and the checks from its own pull request state (ADR-1137), decides the next step with a fixed state machine and gives the task's session one bounded job at a time.
+  The model only writes code, fixes findings and red checks, resolves conflicts and carries out the GitHub writes the hub names.
+  Version 1 moves today's process 1:1 from the model to the hub: same steps, same order, same review, CI and Ready rules.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Owner decisions of 2026-12-16
+
+David May, an owner of this repository, decided on 2026-12-16 (quoted from the task's order):
+
+- "bau mal opt-in, dann können wir testen und später alles switchen": the mode is opt-in (ADR-098 §2, nothing switches it on by itself); making it the default of every pull-request task is a later, separate owner decision and not part of this ADR.
+- "alles, was statisch geht soll statisch sein": every step that needs no model is decided and sequenced by the hub.
+- "Zuerst auf statisch umbauen und dann optimieren.": version 1 ports today's process without redesigning it; optimizations come later in separate tasks (section "Later").
+- The reduction of the session brief for tasks in this mode comes in a follow-up pull request, not in this one.
+
+## Context
+
+- [ADR-840](840-coordinator-mode-first-slice.md) designed the first slice of this mode as a driver on the runner device; its pull requests (#842, #1120) were closed unmerged on 2026-12-14.
+  The reason: the driver decided on the device (poll intervals, wait limits, review retries, round limit), which rule E-76 ([ADR-820](820-a-device-decides-nothing.md)) forbids, and #886 already wakes a waiting main session.
+- Rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md), 2026-12-15) moves all coordination to the hub: the hub decides and carries out coordination itself.
+  That removes the reason for the closing, provided the state machine lives entirely on the hub.
+- The hub already holds every fact the process needs, for every pull request its reader keeps ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
+  These are the head, the draft state, the labels and GitHub's conflict state (`hub.core_pull`), the A38 review comments per run and head (`hub.core_review`), the checks of the head (`hub.core_pull.ci`) and the task links (`hub.core_pull_task`).
+- The hub already tells a session of work without the device deciding anything: the notices of ADR-1316 P4 (`GET /v1/device/notices`), where the hub writes the text and the device only hands it to its session.
+- `hub.task_mode` already keeps a driver state per task and mode, with its history (ADR-098 §3, E-66), and the audit action `task.mode_driver {mode, step}`.
+- The legacy coordinator (`docs/issue-coordinator.md`, `src/agent_cli/coordinator*.py`) is the reference for the order of the steps: implementation, review pair 1 and its comment, review pair 2 and its comment, CI, Ready.
+
+## Decision
+
+### 1. An opt-in working mode
+
+- Catalogue entry `coordinator`, version 1, `test: false`, no driver (`drivers: []`, the hub decides, as for `auto_merge` and `monitor`), settings the empty closed object, needs none, accesses none, `passes_on: false`.
+- `operations` lists the types the jobs of section 5 ask of the session.
+- Brief: the section "Working mode: coordinator" of `images/harness/RULES.md`.
+- A person switches it on in the web (task page, "Arbeitsweisen"), with the agent tool (`agent-platform task mode on --task <task> --mode coordinator`) or with a sentence of the instruction (`task.mode` with the quote, ADR-098 §3).
+- Without the mode a task works exactly as today; nothing of this ADR runs for it.
+- `off` stops the machine at once and keeps its state; a later `on` clears the state (`agent_hub.modes.store.switch_on`), so the machine starts over.
+
+### 2. Where it runs: only on the hub
+
+- The job `coordinator.sweep` of the hub (`agent_hub.coordinator.jobs`) decides every task with the mode on once a minute, each task in a transaction of its own, so no request waits behind it longer than one decision (ADR-1191 section 3).
+- It reads only the hub's own tables (section "Context"); it calls no device and reads nothing on GitHub itself.
+- It keeps its state in `hub.task_mode.driver_state` of the task's mode row: the step, the pull request, the head, the round counter, the tries of a review run, the time the step began, whether the head got its closing comment, and the current job.
+  The hub deletes nothing (E-66): the history of the row keeps every earlier state.
+- A new step is audited `task.mode_driver {mode, step}` by the hub.
+- The device decides nothing (E-76) and coordinates nothing (E-88): it fetches the job like every other notice and hands the hub's text unchanged to the session (section 5).
+- The task's pull request is the highest number among the pull requests it opened (link role `created`) or names in its title, among those the hub's reader keeps.
+
+### 3. The state machine
+
+The machine is a pure function of the facts and the stored state (`agent_hub.coordinator.machine.decide`).
+It decides only while the task's newest main session has ended its turn (`idle`, `suspended`) and its current job was delivered, so a session that pushes in steps is never reviewed in the middle of its work.
+The steps, in the order of today's process:
+
+- Step: `start`
+  - The hub: waits until the task has a pull request the hub keeps.
+- Step: `observe`
+  - The hub: a new head starts here; the next of the steps below that applies decides.
+- Step: `conflict`
+  - The hub: GitHub reports a conflict for the head (`mergeable` current for that head; a moved base alone is none).
+    It gives the job `conflict` and counts a round - unless auto-fix (ADR-1088) is in effect for the pull request, which orders the same fix; then it only waits.
+- Step: `review_1`, `review_2`
+  - The hub: no valid Review 1 (then Review 2) comment names the head.
+    It gives the job `review_1` / `review_2`.
+    No result within `REVIEW_WAIT`, or an invalid record posted after the job, gives the job once more; the second time it asks the person (`no_verdict`).
+- Step: `fixing`
+  - The hub: a review comment of the head reports defects (job `fix_review`), or a check of the head failed (job `fix_checks`); each counts a round.
+    No new head within `FIX_WAIT` after the job asks the person (`no_push`).
+- Step: `checks`
+  - The hub: both reviews of the head are clean and its checks are pending or not started; after `CHECKS_WAIT` it asks the person (`checks`).
+- Step: `closing`, `done`
+  - The hub: both reviews are clean and the checks of the head passed: the job `closing` once per head, then `done`.
+    From there the existing auto-merge of the hub takes over where it applies (ADR-695, ADR-1276); a person merges everything else.
+- Step: `asked`
+  - The hub: the job `ask` once; the machine then waits for a new head (which starts the rounds from zero) or for the person to switch the mode off and on.
+- Step: `closed`
+  - The hub: the pull request is merged or closed; reopened, the machine starts over.
+
+A round that would exceed `ROUNDS` asks the person (`rounds`) instead of waking the session.
+Every new head goes through both review runs again, as today; the reduced review of a merge-only or Markdown-only head (ADR-1193) is part of the job `review_1`, as it is part of the session's work today.
+
+### 4. The constants of version 1
+
+`ROUNDS` 10, `REVIEW_TRIES` 2, `REVIEW_WAIT` 4 hours, `FIX_WAIT` 2 hours, `CHECKS_WAIT` 6 hours, one pass a minute.
+They are the hub's decisions, constants of version 1, the values of ADR-840; they become settings with the first mode version that has settings (ADR-098 §4).
+
+### 5. The jobs and how they reach the session
+
+The hub writes every job (`agent_hub.coordinator.texts`): a head line that names the pull request, the head and the job, its steps, and the line "Do only this job, then end your turn: the hub decides the next step."
+A job reaches the session as a notice of the kind `coordinator` of `GET /v1/device/notices` (ADR-1316 P4), only while the task's newest main session runs on the requesting device and has ended its turn; the device reports `delivered` and the hub marks the job delivered.
+The runner hands the kind as a mode's prompt (cause `mode`); a runner of version 2 drops it, so this change raises the runner version to 3 (E-89).
+
+- Job: `review_1`, `review_2`
+  - The session: requests `subagent.request` with an explicit `model_id` and the hub's fixed review prompt for exactly this head (read CONTRIBUTING.md and REVIEW.md at the base, review, post the A38 review comment of the run with `github.comment` and `a38_review`, give `review.verdict`, change nothing).
+    Before Review 2: on a draft without the label `ci` it sets the labels the hub names (ADR-902), and in a private repository it runs the full suite and posts the local CI report (ADR-655).
+- Job: `fix_review`
+  - The session: reads the named review comment, fixes every finding on the same branch, runs the targeted tests, commits and pushes.
+- Job: `fix_checks`
+  - The session: reads the failed jobs (`github.get_job_logs`), fixes them, commits and pushes; a failure the change did not cause is re-run (`github.rerun`).
+- Job: `conflict`
+  - The session: `github.merge_base`, resolves the conflicts, commits with `merge: true` and pushes to the same branch; for a fork head it uses `github.rebase` of its own fork branch.
+- Job: `closing`
+  - The session: posts the closing comment the hub wrote, filled from the review comments and the checks of the head, and requests Ready (`github.update_pull_request` with `draft: false`), which the platform grants only under ADR-1298.
+- Job: `ask`
+  - The session: asks the person with `human.question` in the hub's words.
+
+The session does not decide the next step; it ends its turn after each job.
+
+### 6. The writes the hub cannot make yet, and the other gaps
+
+- **GitHub writes (open decision D-1 of ADR-1316).**
+  The hub holds no write credential, so every GitHub write of the process - the review comments, the label `ci`, `merge_base`, the closing comment, Ready - is an operation of the task's session (or of its review subagent) carried out on the hub's job.
+  With D-1 the hub makes the label, the closing comment and Ready itself, and the session keeps only the jobs that need the model.
+- **Review runs.**
+  The hub cannot create a subagent session outside the operation pipeline today, so the session starts each review run on the hub's job; that costs one short turn per run.
+- **Pull requests the hub does not keep.**
+  The machine works on the pull requests of `hub.core_pull`; for another repository it stays in `start`.
+- **An ended main session.**
+  A job waits until the task has a live main session again (a person's next instruction starts one); the hub does not start a session for it.
+
+### 7. What stays as it is
+
+- The review rule, the CI rule (ADR-902, ADR-655), the Ready rule (ADR-1298), the merge rules and auto-merge (ADR-695, ADR-1276) are unchanged; the mode only moves who sequences them.
+- No new rule, refusal or gate.
+- The session brief is unchanged in version 1; a follow-up pull request gives the tasks in this mode a short brief instead of the pull-request sections of `images/harness/RULES.md`.
+
+## Later
+
+One line each, for separate tasks after the comparison with established systems:
+
+- The hub writes the label `ci`, the closing comment and Ready itself once D-1 is decided.
+- The hub starts the review subagents itself instead of the session.
+- Review 1 and Review 2 in parallel where the rules allow it.
+- A merge queue or batching of finished pull requests.
+- The constants of section 4 as settings of a mode version.
+- The hub starts a main session for a waiting job (as auto-fix wakes a task, ADR-1088 section 6a).
+- Repositories outside the hub's reader.
+
+## Consequences
+
+- A task with the mode spends no model turn on sequencing: waiting, reading checks and verdicts, deciding the next step, counting rounds and asking at a limit are the hub's.
+- Plaintext at the hub: the mode's state (step names, counters, times, the repository, the number and the head of the pull request, the IDs of the review comments), as ADR-098 §3 and ADR-1137 allow.
+- A release with this change releases its runners first, then its hub (runner version 3, [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)).
+
+## Alternatives considered
+
+- **The driver of ADR-840 on the device**: refused by E-76 and E-88.
+- **A new table for the machine's state**: `hub.task_mode.driver_state` exists for exactly this, with its history; a table of its own would add a migration and nothing else.
+- **The hub writes on GitHub with the read-only App of ADR-1137**: it cannot write; a write App is D-1, the owner's decision.

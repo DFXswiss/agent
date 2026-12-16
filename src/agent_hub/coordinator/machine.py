@@ -1,0 +1,310 @@
+"""The state machine of the working mode `coordinator` (ADR-1417 section 3): a pure function without I/O.
+
+`decide(facts, state, now, make_id)` answers the next driver state from the facts the hub holds of the task's pull
+request (`Facts`, None while the task has none) and the stored driver state (`State`). A state that carries an order
+not delivered yet (`Order.delivered_at` None) is the one job the session is to get next (`agent_hub.notices`).
+
+The order of the steps is today's process of the harness rules, moved unchanged from the model to the hub:
+
+1. A pull request that is no longer open: `closed`; reopened, the machine starts over.
+2. A new head starts the head's steps again (the rounds count on; after `asked` they start from zero).
+3. Nothing is decided while the session's turn runs or its job is not delivered yet: a session that pushes in steps is
+   never reviewed in the middle of its work.
+4. A conflict GitHub reports for the head: the job `conflict` - unless auto-fix (ADR-1088) orders it, then the machine
+   waits in `conflict`.
+5. Review 1, then Review 2 of the head (the newest comment of each run that names the head): none yet - the job
+   `review_1` / `review_2`, which the session starts as a subagent; no result within `REVIEW_WAIT`, or an invalid
+   record, starts the run once more, then `asked`; defects - the job `fix_review`.
+6. Both clean: the checks of the head. `success` - the job `closing` once per head, then `done`; `failure` - the job
+   `fix_checks`; still pending or none - `checks`, and `asked` after `CHECKS_WAIT`.
+
+A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
+new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+from agent_hub.crypto.encoding import format_time, parse_time
+
+START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT = "start", "observe", "review_1", "review_2", "fixing", "conflict"
+CHECKS, CLOSING, DONE, ASKED, CLOSED = "checks", "closing", "done", "asked", "closed"
+STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, CLOSING, DONE, ASKED, CLOSED)
+FIX_REVIEW, FIX_CHECKS, ASK = "fix_review", "fix_checks", "ask"
+KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, CONFLICT, CLOSING, ASK)
+"""The kinds of job (`Order.kind`)."""
+STEP_OF = {
+    REVIEW_1: REVIEW_1,
+    REVIEW_2: REVIEW_2,
+    FIX_REVIEW: FIXING,
+    FIX_CHECKS: FIXING,
+    CONFLICT: CONFLICT,
+    CLOSING: CLOSING,
+    ASK: ASKED,
+}
+ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON = "rounds", "no_verdict", "no_push", "checks"
+REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
+"""Why the machine asks the person (`Order.reason` of the job `ask`)."""
+NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
+ROUNDS = 10
+REVIEW_TRIES = 2
+REVIEW_WAIT = timedelta(hours=4)
+FIX_WAIT = timedelta(hours=2)
+CHECKS_WAIT = timedelta(hours=6)
+
+
+@dataclass(frozen=True)
+class Review:
+    """The newest A38 review comment of one run that names the head (`hub.core_review`)."""
+
+    result: str
+    comment_id: int
+    at: datetime
+
+
+@dataclass(frozen=True)
+class Facts:
+    """What the hub holds of the task's pull request and its main session (`store.facts`)."""
+
+    repo: str
+    number: int
+    open: bool
+    head: str
+    draft: bool
+    labels: tuple[str, ...]
+    private: bool
+    mergeable: str
+    ci: str
+    review1: Review | None
+    review2: Review | None
+    turn_ended: bool
+    fixer: bool
+
+    @property
+    def labelled(self) -> bool:
+        """The pull request carries the label `ci` (any case, surrounding whitespace ignored, as ADR-983 compares)."""
+        return any(label.strip().lower() == "ci" for label in self.labels)
+
+
+@dataclass(frozen=True)
+class Order:
+    """One job for the session: its kind, the head it is for and the facts its text names (`texts.text`)."""
+
+    id: UUID
+    kind: str
+    head: str
+    at: datetime
+    run: int | None = None
+    comment_id: int | None = None
+    reason: str | None = None
+    comments: tuple[int, ...] = ()
+    labels: tuple[str, ...] | None = None
+    report: bool = False
+    delivered_at: datetime | None = None
+    session_id: UUID | None = None
+
+    def json(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "kind": self.kind,
+            "head": self.head,
+            "at": format_time(self.at),
+            "run": self.run,
+            "comment_id": self.comment_id,
+            "reason": self.reason,
+            "comments": list(self.comments),
+            "labels": None if self.labels is None else list(self.labels),
+            "report": self.report,
+            "delivered_at": None if self.delivered_at is None else format_time(self.delivered_at),
+            "session_id": None if self.session_id is None else str(self.session_id),
+        }
+
+    @staticmethod
+    def of(value: Mapping[str, Any]) -> Order:
+        labels, delivered, session = value["labels"], value["delivered_at"], value["session_id"]
+        return Order(
+            id=UUID(value["id"]),
+            kind=value["kind"],
+            head=value["head"],
+            at=parse_time(value["at"]),
+            run=value["run"],
+            comment_id=value["comment_id"],
+            reason=value["reason"],
+            comments=tuple(value["comments"]),
+            labels=None if labels is None else tuple(labels),
+            report=value["report"],
+            delivered_at=None if delivered is None else parse_time(delivered),
+            session_id=None if session is None else UUID(session),
+        )
+
+
+@dataclass(frozen=True)
+class State:
+    """The driver state kept in `hub.task_mode.driver_state` (`json`, `of`); `{}` and null are the start."""
+
+    step: str = START
+    repo: str | None = None
+    number: int | None = None
+    head: str | None = None
+    rounds: int = 0
+    tries: int = 0
+    since: datetime | None = None
+    closed_head: bool = False
+    order: Order | None = field(default=None)
+
+    @property
+    def waiting(self) -> bool:
+        """The state holds a job not delivered yet."""
+        return self.order is not None and self.order.delivered_at is None
+
+    def json(self, now: datetime) -> dict[str, Any]:
+        return {
+            "step": self.step,
+            "at": format_time(now),
+            "repo": self.repo,
+            "number": self.number,
+            "head": self.head,
+            "rounds": self.rounds,
+            "tries": self.tries,
+            "since": None if self.since is None else format_time(self.since),
+            "closed_head": self.closed_head,
+            "order": None if self.order is None else self.order.json(),
+        }
+
+    @staticmethod
+    def of(value: Mapping[str, Any] | None) -> State:
+        if not value:
+            return State()
+        since, order = value["since"], value["order"]
+        return State(
+            step=value["step"],
+            repo=value["repo"],
+            number=value["number"],
+            head=value["head"],
+            rounds=value["rounds"],
+            tries=value["tries"],
+            since=None if since is None else parse_time(since),
+            closed_head=value["closed_head"],
+            order=None if order is None else Order.of(order),
+        )
+
+
+MakeId = Callable[[], UUID]
+
+
+def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId) -> State:
+    """The next driver state (module docstring)."""
+    if facts is None:
+        return state if state.step == START else State(rounds=state.rounds)
+    if not facts.open:
+        return state if state.step == CLOSED else replace(state, step=CLOSED, order=None, since=now)
+    if state.step == CLOSED:
+        state = State()  # reopened: the machine starts over
+    if facts.head != state.head or facts.repo != state.repo or facts.number != state.number:
+        rounds = 0 if state.step == ASKED else state.rounds
+        state = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
+    if not facts.turn_ended or state.waiting or state.step == ASKED:
+        return state
+    return _head(facts, state, now, make_id)
+
+
+def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """The steps of the head (module docstring, points 4 to 6)."""
+    if facts.mergeable == "conflict":
+        return _conflict(facts, state, now, make_id)
+    for run, review in ((1, facts.review1), (2, facts.review2)):
+        if review is None or review.result == INVALID:
+            return _review(facts, state, run, now, make_id)
+        if review.result == DEFECTS:
+            if _fixing(state, FIX_REVIEW, review.comment_id):
+                return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+            return _round(state, FIX_REVIEW, now, make_id, run=run, comment_id=review.comment_id)
+    return _checks(facts, state, now, make_id)
+
+
+def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """GitHub reports a conflict for the head (module docstring, point 4)."""
+    if facts.fixer:
+        return state if state.step == CONFLICT else _step(state, CONFLICT, now)
+    if _fixing(state, CONFLICT):
+        return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+    return _round(state, CONFLICT, now, make_id)
+
+
+def _review(facts: Facts, state: State, run: int, now: datetime, make_id: MakeId) -> State:
+    """Review run `run` has no valid result for the head (module docstring, point 5)."""
+    kind, review = (REVIEW_1, facts.review1) if run == 1 else (REVIEW_2, facts.review2)
+    if state.step != kind:
+        return _order(state, now, make_id, kind, tries=1, **_review_facts(facts, run))
+    since = cast(datetime, state.since)  # every step after `start` has its time
+    fresh_invalid = review is not None and review.at >= since  # an invalid record from before the job is no result
+    if not fresh_invalid and now - since <= REVIEW_WAIT:
+        return state
+    if state.tries >= REVIEW_TRIES:
+        return _ask(state, now, make_id, NO_VERDICT, run=run)
+    return _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, run))
+
+
+def _review_facts(facts: Facts, run: int) -> dict[str, Any]:
+    """What the job of review run 2 names: Review 1's comment, the labels with `ci` while a draft lacks it (ADR-902) and
+    whether the head needs the local CI report of a private repository (ADR-655)."""
+    if run == 1:
+        return {"run": 1}
+    review1 = cast(Review, facts.review1)  # run 2 is ordered only after a clean Review 1
+    labels = (*facts.labels, "ci") if facts.draft and not facts.labelled else None
+    return {"run": 2, "comments": (review1.comment_id,), "labels": labels, "report": facts.private}
+
+
+def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """Both reviews of the head are clean (module docstring, point 6)."""
+    if facts.ci == "success":
+        if state.closed_head:
+            return state if state.step == DONE else _step(state, DONE, now)
+        comments = (cast(Review, facts.review1).comment_id, cast(Review, facts.review2).comment_id)
+        return replace(_order(state, now, make_id, CLOSING, comments=comments), closed_head=True)
+    if facts.ci == "failure":
+        if _fixing(state, FIX_CHECKS):
+            return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+        return _round(state, FIX_CHECKS, now, make_id)
+    if state.step != CHECKS:
+        return _step(state, CHECKS, now)
+    return _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
+
+
+def _fixing(state: State, kind: str, comment_id: int | None = None) -> bool:
+    """The session got the fix job `kind` for this head (and this comment) already."""
+    order = state.order
+    return state.step == STEP_OF[kind] and order is not None and order.kind == kind and order.comment_id == comment_id
+
+
+def _step(state: State, step: str, now: datetime) -> State:
+    return replace(state, step=step, since=now, tries=0)
+
+
+def _waited(state: State, now: datetime, limit: timedelta, reason: str, make_id: MakeId) -> State:
+    """Wait in the step until `limit` after it began, then ask the person."""
+    if now - cast(datetime, state.since) <= limit:
+        return state
+    return _ask(state, now, make_id, reason)
+
+
+def _round(state: State, kind: str, now: datetime, make_id: MakeId, **params: Any) -> State:
+    """A job that fixes something: one round more, or the person after `ROUNDS`."""
+    if state.rounds >= ROUNDS:
+        return _ask(state, now, make_id, ROUNDS_REASON)
+    return replace(_order(state, now, make_id, kind, **params), rounds=state.rounds + 1)
+
+
+def _ask(state: State, now: datetime, make_id: MakeId, reason: str, **params: Any) -> State:
+    return _order(state, now, make_id, ASK, reason=reason, **params)
+
+
+def _order(state: State, now: datetime, make_id: MakeId, kind: str, *, tries: int = 0, **params: Any) -> State:
+    """A new job of `kind` for the head; it replaces the state's previous one."""
+    order = Order(id=make_id(), kind=kind, head=cast(str, state.head), at=now, **params)
+    return replace(state, step=STEP_OF[kind], since=now, tries=tries, order=order)
