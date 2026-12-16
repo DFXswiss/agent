@@ -1254,7 +1254,8 @@ def test_a_failed_fsync_of_the_new_name_leaves_nothing(
     estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, split: bool
 ) -> None:
     """The rename (or link) to the new name succeeded and the `fsync` of the directory that holds it fails: `failed
-    write`, exit code 1, and the new name is removed again, as on every other failure."""
+    write`, exit code 1, and nothing is left: the file is unlinked, the directory renamed back to its partial name and
+    removed, as on every other failure."""
     target = tmp_path / ("exports" if split else "org.jsonl")
     named: list[bool] = []
 
@@ -1271,6 +1272,78 @@ def test_a_failed_fsync_of_the_new_name_leaves_nothing(
     assert capsys.readouterr().err == "failed write\n"
     assert named == [True]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_refused_removal_after_a_failed_fsync_of_the_new_name_leaves_no_part_of_a_backup_under_it(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The `fsync` of the new name fails and the disk refuses every removal of a file after the first: `<dir>` was
+    renamed back to its partial name before the removal, so no `<dir>` stays, only one `.partial` directory with a
+    free lock, which the next run reports as a leftover."""
+    target = tmp_path / "exports"
+    root = os.path.realpath(tmp_path)
+    removed: list[str] = []
+    real_unlink, real_sync = os.unlink, backup_cli._sync_dir
+
+    def failing(path: Path) -> None:
+        raise OSError(errno.EIO, "input/output error")
+
+    def unlink(path: str, *, dir_fd: int | None = None) -> None:
+        full = os.path.join(os.readlink(f"/proc/self/fd/{dir_fd}"), path) if dir_fd is not None else os.fspath(path)
+        if full.startswith(root + os.sep) and full.endswith(".jsonl"):
+            removed.append(full)
+            if len(removed) > 1:
+                raise OSError(errno.EROFS, "read-only file system")
+        real_unlink(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(backup_cli, "_sync_dir", failing)
+    monkeypatch.setattr(os, "unlink", unlink)
+    assert main_cli.main(["export", "--split", "--out-dir", str(target)]) == 1
+    assert capsys.readouterr().err == "failed write\n"
+    left = leftovers(target)
+    assert [path.suffix for path in left] == [".partial"]
+    assert [path.name for path in tmp_path.iterdir()] == [left[0].name]
+    monkeypatch.setattr(os, "unlink", real_unlink)
+    monkeypatch.setattr(backup_cli, "_sync_dir", real_sync)
+    assert len(removed) == len(split_backup(estate)[0]) > 1
+    assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "next")]) == 1
+    assert capsys.readouterr().err == f"failed leftover {left[0]}\n"
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_refused_rename_back_after_a_failed_fsync_of_the_new_name_leaves_the_complete_backup(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The `fsync` of the new name fails and the disk refuses the rename back to the partial name: the complete
+    `<dir>` stays with every file, the run ends with the error of the `fsync` (`failed write`, exit code 1)."""
+    target = tmp_path / "exports"
+    errors: list[int | None] = []
+    real_rename, real_write_dir = os.rename, backup_cli._write_dir
+
+    def failing(path: Path) -> None:
+        raise OSError(errno.EIO, "input/output error")
+
+    def rename(source: Path, destination: Path) -> None:
+        if Path(source) == target:
+            raise OSError(errno.EROFS, "read-only file system")
+        real_rename(source, destination)
+
+    def write_dir(*args: Any, **kwargs: Any) -> dict[str, int]:
+        try:
+            return real_write_dir(*args, **kwargs)
+        except OSError as error:
+            errors.append(error.errno)
+            raise
+
+    monkeypatch.setattr(backup_cli, "_sync_dir", failing)
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(backup_cli, "_write_dir", write_dir)
+    assert main_cli.main(["export", "--split", "--out-dir", str(target)]) == 1
+    assert capsys.readouterr().err == "failed write\n"
+    assert errors == [errno.EIO]
+    assert [path.name for path in tmp_path.iterdir()] == ["exports"]
+    assert sorted(path.name for path in target.iterdir()) == sorted(split_backup(estate)[0])
 
 
 @pytest.mark.usefixtures("source_env")

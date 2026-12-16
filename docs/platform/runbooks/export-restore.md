@@ -91,7 +91,11 @@ Its memory is bounded as for one export (section 2: blocks of at most 500 rows a
 The files (mode 0600) are written into a private partial directory next to `<dir>` (`.<dir>.<random>.partial`, mode 0700), which is renamed to `<dir>` only when every file is complete.
 Each complete file and then the partial directory are written to the disk (`fsync`) before the rename, and the rename before the call ends, so a crash of the host never leaves `<dir>` with files whose data is not on the disk.
 Any refusal removes the partial directory and ends the call with `failed <step>` and exit code 1: a full disk is `failed write`, an unknown organization `failed org`, a lost database connection or another database error `failed database`, a table lock the export does not get `failed lock` (also for the self-contained form).
-When the `fsync` that writes the new name `<dir>` (or the file of `--out`) to the disk fails, the call removes `<dir>` (or that file) again and ends with `failed write`; only if the disk also refuses that removal does a complete `<dir>` (or file) stay.
+When the `fsync` that writes the new name of the file of `--out` to the disk fails, the call removes that file again and ends with `failed write`; only if the disk also refuses that removal does the complete file stay.
+When the `fsync` that writes the new name `<dir>` to the disk fails, the call renames `<dir>` back to its partial name in one step, removes it under that name and ends with `failed write`.
+Only if the disk refuses that rename back does the complete `<dir>` stay.
+If the disk refuses the removal, a `.partial` directory with a free lock stays, which the next call reports as `failed leftover <path>` or removes with `--clean-leftovers`.
+In no case does a directory named `<dir>` hold part of a backup.
 A database that cannot be reached ends the call with exit code 3 and a configuration error with exit code 2, also with nothing left behind.
 A hub without any organization has no split backup (`failed org`, nothing written): the platform devices, the platform invitations and the hub's request nonces go only into org files, so a hub-wide file alone would be no whole backup, and the restore refuses one no org file names.
 A killed process leaves at most the hidden partial directory, never `<dir>`.
