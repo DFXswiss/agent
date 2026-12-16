@@ -79,7 +79,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: verification via `agent_core.passkey`
 - Table: `approval_passkey`
   - Columns: `credential_id` bytea PK, `user_id` (index with `created_at`), `public_key` bytea(65) (uncompressed P-256 point, ES256 only), `sign_count` bigint, `created_at`, `retired_at` NULL
-  - Notes: the approval passkeys of deploy approvals (ADR-849 section 5, migration `20261216011500_approval_passkey`), apart from `passkey`, so the sign-in never knows them; several per user, retired and never deleted, no name (the authenticator keeps it)
+  - Notes: the approval passkeys of deploy approvals (ADR-849 section 5, migration `20261216011500_approval_passkey`), apart from `passkey`, so the sign-in never knows them; several per user, retired and never deleted (only the release of an unaccepted registration deletes them, kept by the history trigger), no name (the authenticator keeps it)
 - Table: `ceremony`
   - Columns: `id` PK, `kind` CHECK in (`register`,`login`,`add_passkey`,`recovery`,`recovery_rotate`,`add_approval_passkey`), `challenge` bytea(32), `user_id` NULL, `invite_id` NULL, `hub_value` bytea NULL, `created_at`, `expires_at` (= +300 s), `used_at` NULL, `pairing_id` NULL (a login that confirms an agent pairing, KOR-24)
   - Notes: leaves the table after 1 day (job `auth.ceremony_purge`); the row is kept in `row_history` without `challenge` and `hub_value` (§2.10); exported for the org's users with `challenge` replaced by 32 zero bytes, `hub_value` replaced by 32 zero bytes where it was set (NULL stays NULL) and `expires_at` = `GREATEST(LEAST(expires_at, export time), created_at + 1 µs)`, `used_at` untouched;

@@ -291,7 +291,7 @@ The hub is operated as exactly one process
   - Request → Response: → `{bundle_ct}`; unlock without PRF (unlocking does not rotate the code; replacing it: `PUT /v1/me/bundles/recovery`)
 - Endpoint: `POST /v1/me/recovery/begin`
   - Right: user
-  - Request → Response: `{}` → `{ceremony_id,challenge,options}` (ceremony `recovery_rotate`, 300 s, one attempt; `options` as for login; KOR-01); its assertion authorises one recovery-code replacement or one `register/begin {add:true}`
+  - Request → Response: `{}` → `{ceremony_id,challenge,options}` (ceremony `recovery_rotate`, 300 s, one attempt; `options` as for login; KOR-01); its assertion authorises one recovery-code replacement, one `register/begin {add:true}` or one `POST /v1/me/approval-passkeys/register/begin` (section 4.1b)
 - Endpoint: `PUT /v1/me/bundles/{slot}`
   - Right: user
   - Request → Response: `{bundle_ct}` → `{}`; slot must be `passkey:<own credential>` or `recovery` (recovery replace requires `{new_recovery_id}` and either `assertion{ceremony_id,credential_id,authenticator_data,client_data_json,signature}` – an active own passkey over a `recovery_rotate` challenge, checked like a login, counter included – or, without it,
