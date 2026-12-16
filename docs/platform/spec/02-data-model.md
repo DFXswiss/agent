@@ -899,7 +899,8 @@ CHECK `task_dates_order` (`start_date` ≤ `due_date` where both are set).
 NULL is no date, which every existing task takes without a rewrite of its row.
 Indexes: `task_due` (`wg_id`, `due_date`) WHERE `due_date` IS NOT NULL and `task_start` (`wg_id`, `start_date`) WHERE
 `start_date` IS NOT NULL serve a query over a date within the workgroup of the task list; `task_due_open` (`due_date`,
-`id`) WHERE `due_date` IS NOT NULL AND `status` <> 'completed' serves the scan of the due-day job.
+`id`) WHERE `due_date` IS NOT NULL AND `status` <> 'completed' serves the scan of the due-day job; `task_topic_epic`
+(`topic_id`, `rank`) WHERE `issue_type` IN ('epic', 'custom') serves the timeline, which reads a topic's epics by rank.
 The history trigger `task_history_dates` (watching `start_date`, `due_date`) keeps every overwritten date (§2.10), a
 cleared one included.
 The previous hub code names neither column nor the table (ADR-906 §12 invariant 6).

@@ -10,6 +10,8 @@
 --
 -- Indexes: `task_due` and `task_start` serve a query over a date within the workgroup of the task list (ADR-906 section
 -- 6), `task_due_open` the scan of the due-day job (`agent_hub.dates.due`): the open tasks whose due date is the day.
+-- `task_topic_epic` holds the tasks of a topic that can be of level epic (`issue_type` epic, or an own type), by rank:
+-- the timeline (`agent_hub.dates.timeline`) reads a topic's epics through it, not through every task of the topic.
 --
 -- `hub.task_due_day`: the record of the due-day job, one row per task and UTC day on which the task's due day was
 -- reached (ADR-906 section 9, invariant 15: the hub's day without a reader is the UTC day). It is the record of "once"
@@ -30,6 +32,7 @@ ALTER TABLE hub.task ADD CONSTRAINT task_dates_order CHECK (start_date <= due_da
 CREATE INDEX task_due ON hub.task (wg_id, due_date) WHERE due_date IS NOT NULL;
 CREATE INDEX task_start ON hub.task (wg_id, start_date) WHERE start_date IS NOT NULL;
 CREATE INDEX task_due_open ON hub.task (due_date, id) WHERE due_date IS NOT NULL AND status <> 'completed';
+CREATE INDEX task_topic_epic ON hub.task (topic_id, rank) WHERE issue_type IN ('epic', 'custom');
 
 CREATE TABLE hub.task_due_day (
   task_id  uuid        NOT NULL,

@@ -64,7 +64,8 @@ EPIC = (
     " AND {t}.type_id IN (SELECT o.id FROM hub.issue_type o WHERE o.level = 'epic')))"
 )
 """A task `{t}` of level epic: `hub.task_level(issue_type, type_id) = 'epic'` written out, so the planner filters by
-columns and reads the custom types once instead of calling the function for every task of the topic (E-87)."""
+columns, reads the custom types once instead of calling the function for every task of the topic, and reads a topic's
+epics through the index `task_topic_epic` (E-87)."""
 SPAN = (
     "COALESCE({t}.start_date, {t}.due_date), COALESCE({t}.due_date, {t}.start_date),"
     " (SELECT min(COALESCE(c.start_date, c.due_date)) FROM hub.task c WHERE c.parent_id = {t}.id),"
