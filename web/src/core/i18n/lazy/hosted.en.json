@@ -39,6 +39,8 @@
   "stop.claim.body": "The approval was sent, but the orchestrator's session has not taken it over within three minutes. It may still be starting.",
   "stop.claim_failed.title": "The approval was not taken over",
   "stop.claim_failed.body": "The platform no longer lists the approval of the orchestrator as pending: its session did not take it over.",
+  "stop.expired.title": "The approval expired",
+  "stop.expired.body": "This browser did not finish the approval of the orchestrator before it expired: it was still waiting for its own check of your organizations. Try again.",
   "stop.changed.title": "Your orchestrator changed",
   "stop.changed.body": "The platform names no orchestrator or a different one than this page was following.",
   "task.title": "Orchestrator",
