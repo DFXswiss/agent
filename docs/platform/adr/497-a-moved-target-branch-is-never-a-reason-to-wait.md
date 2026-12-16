@@ -7,6 +7,7 @@ session in a turn, a session on another device and a failed task, once per confl
 moved-target check uses the task owner's identities while the owner writes in the workgroup, and the person of the
 last turn is the answer's attribution in the audit only.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the keeper's GitHub reads with the person's identity, its merge commit and the moved-target check run in the central executor, never on a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
+Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P9; ADR-538 §4b point 7, pull request #1320): the keeper's reads and the moved-target check leave the central executor for the hub; who writes the keeper's merge commit is ADR-1316 D-4, where the moved-target check runs is its D-5.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no

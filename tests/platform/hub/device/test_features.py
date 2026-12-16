@@ -46,7 +46,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
         *runner_ws.RUNTIME_FEATURES.values(),
     )
     # capacity.move (ADR-1284), review.once (ADR-1145) and subagent.retry (the owner's order of 2026-12-15)
-    assert len(announced) == 43
+    assert len(announced) == 42
     assert len(set(announced)) == len(announced) < features.MAX_FEATURES
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     assert features.CI_CHECKS in announced
