@@ -120,6 +120,7 @@ For equal devices that is a difference of at least two units; afterwards the rev
 Each move lowers the sum of the squared shares, so the moves end once the devices are within one unit (convergence).
 The shares count the moves in flight: an open mark counts on its target and, while its session takes a place, no longer on its source.
 The targets are tried in the order of their share once they take the session, as the scheduler orders, so with devices of different cores no improving target is passed over.
+Equal shares keep the scheduler's order of the candidates (load score, then turn), never a device ID.
 At most one such request per source device and round, never in a round in which another release was asked on the device, and at most five sessions judged per device and round.
 
 **What stays in place:** every running turn and every state but `idle`; a `suspended` session; a session with live work VMs; a subagent; a task bound to its device or chosen onto it by an operator; a task within the cooldown; every session on a device without `capacity.move`; every session for which no eligible target improves the distribution.

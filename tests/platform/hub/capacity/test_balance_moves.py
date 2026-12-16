@@ -237,6 +237,14 @@ def test_the_targets_are_tried_by_their_share_once_they_take_the_session() -> No
     assert balance.improves(found.share("S"), found.units["A"], found.weights["A"]) is False
 
 
+def test_equal_targets_keep_the_schedulers_order_never_a_device_id() -> None:
+    """Two equal empty targets: the order they come in (the scheduler's, load score then turn) stays, whichever ID is
+    smaller, so the leftover unit does not always fall on the smallest ID."""
+    found = balance.Fleet({"S": 2, "A": 0, "B": 0}, {"S": 1, "A": 1, "B": 1})
+    assert sorted(["B", "A"], key=found.order_key) == ["B", "A"]
+    assert sorted(["A", "B"], key=found.order_key) == ["A", "B"]
+
+
 def test_an_improving_target_without_room_beside_its_bookings_takes_nothing(moves: Moves) -> None:
     """`B` would improve the distribution, but a move booked there takes its room (`room.booked_mib`): nothing is
     asked."""

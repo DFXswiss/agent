@@ -32,8 +32,8 @@ a difference of at least two units; after the move the reverse move does not hol
 forth. Every move lowers the sum of the squared shares, so the moves end once the devices are within one unit of each
 other (convergence). The shares count the moves in flight (`inflight`): an open mark counts on its target and, while
 its session still takes a place there, no longer on its source. The targets are tried in the order of their share once
-they take the session, then their device ID (`order_key`), so with devices of different cores no improving target is
-passed over behind one that does not improve.
+they take the session (`order_key`), so with devices of different cores no improving target is passed over behind one
+that does not improve; equal shares keep the scheduler's order of the plan (load score, then turn), never a device ID.
 
 **How fast**: at most `BALANCE_PER_ROUND` request per source device and round, never while a release was requested on
 the device within the round's interval (`rebalance.requested_lately`, any path), and at most `TRIES_PER_DEVICE`
@@ -136,10 +136,11 @@ class Fleet:
         """The device's share now: its units per weight."""
         return Fraction(self.units[device_id], max(self.weights[device_id], 1))
 
-    def order_key(self, device_id: str) -> tuple[Fraction, str]:
+    def order_key(self, device_id: str) -> Fraction:
         """The order of the targets: the share once the device takes the session (`occupancy.after`, as the
-        scheduler orders), then the device ID."""
-        return occupancy.after(self.units[device_id], self.weights[device_id]), device_id
+        scheduler orders). Equal shares keep the order they come in - the scheduler's order of the plan (its load
+        score, then its turn, `agent_hub.scheduler.core.order`) under a stable sort -, never a device ID."""
+        return occupancy.after(self.units[device_id], self.weights[device_id])
 
 
 def fleet(connection: Connection, devices: dict[str, room.Device], *, locked: bool) -> Fleet:
