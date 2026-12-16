@@ -1,7 +1,8 @@
 # ADR-695: Auto-merge per task and per pull request; people merge only the releases
 
 Status: Accepted (2026-12-11; the owner took the decisions of §9 as proposed, built as §10 says)
-Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5) and the merge is carried out there (P6, after the owner's decision D-1).
+Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5) and the hub merges with its write App (P6, decision D-1 of 2026-12-15).
+The condition `criteria` is checked right before the merge call, by the pre-merge check under the merge lock (decision D-7 of ADR-1316).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -372,7 +373,8 @@ A report of a candidate without facts carries why the device's read failed (`rea
 - `read_throttled` with `source` `device`: GitHub held the device's read by a rate limit (`rate_limited`, `429`, or `403` with no points left) - the incident's case; `read_failed` with `source` `device` for any other failure the device reported.
   The device's cause comes first, also for a link the hub cannot tie or of an unlisted repository: it is the cause of the missing facts.
 - `not_tied`: no involvement row of the link carries a task link of a core pull request, so the hub cannot tie the sealed link to a pull request it reads (ADR-1137) and cannot tell why.
-  It may be a repository outside the core list (the owner's decision D-2 of ADR-1316 on other repositories is open, and there is no fallback), a person's row, rows written before the core pull requests, or a device that does not send the pull request.
+  It may be a repository outside the core list, a person's row, rows written before the core pull requests, or a device that does not send the pull request.
+  The owner decided D-2 of ADR-1316 on 2026-12-15: the hub's coordination covers every repository the hub's Apps are installed on; until that is built, `not_tied` and `not_core` hold for a link outside the core list, and there is no fallback.
 - `not_core`: the link's pull request is in a repository that is no longer on the core list.
 - Without a cause from the device, the hub's reader only where it is what is missing, the hub's own row of the pull request: `read_failed` with `source` `hub` (no App, GitHub does not let the App read the repository, or the reader's newest read failed), `read_throttled` with `source` `hub` (the reader's guard holds every read), or `not_read_yet` (the period of its reconciliation).
 - `read_failed` with `source` `device` and no cause: the hub reads the pull request, but the device read no facts and named no cause (a runner before this addendum).
@@ -392,7 +394,7 @@ The device's rules the build needs are copied into `agent_hub.automerge.rules` (
 A fact the App cannot read is its failing value, as on the device; a build that fails as a whole is kept with its code, and the hub names it to the task (`read_failed`, `source` `hub`, rule 8 of `reads.reason_of`); a head not built yet is `not_read_yet`.
 The reason without facts is therefore the hub's own: its reader's state is named also while it has a row of the pull request, because the reader builds the facts, and `read_failed` with `source` `device` is never decided any more.
 The hub no longer asks for `read_errors`; a `read_error` an older runner sends all the same is taken in its form and ignored like its facts, because a device's read is no cause of facts the hub builds.
-A repository outside the core list stays `not_core` until the owner's decision D-2 of ADR-1316.
+A link of a repository outside the core list stays `not_tied` or `not_core` until the hub's coordination covers it (the owner's decision D-2 of ADR-1316 of 2026-12-15).
 
 Decision A of the owner (2026-12-15): the hub builds every fact except `criteria`.
 The workgroup's merge criteria, separate duties and protected branches are sealed for the hub, and review verdicts and committers live in the device's store, so `criteria` is enforced only where it always was enforced as well: by `github.merge`'s own checks under the merge lock right before the call (`merge_checks`).

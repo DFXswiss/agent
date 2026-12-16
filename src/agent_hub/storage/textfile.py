@@ -39,11 +39,16 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_statement_duration_seconds_max` | gauge | `owner`, `statement` (longest since the copy before) |
 | `agent_hub_statement_info` | gauge | `statement`, `sql` (the first 80 characters of the shape) |
 | `agent_hub_timing_failures_total` | counter | - (failures of the measurement; the work went on) |
+| `agent_hub_urgency_holds` | gauge | `urgency` (`low`, `normal`, `high`: open holds of live sessions, ADR-1148) |
+| `agent_hub_urgency_holds_total` | counter | `urgency` (every hold so far; the rows are never deleted) |
 
 The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
 for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
 The alert rule `agent-hub-pulls-read-failing` fires while the pull reader fails more than 5 times within 15 minutes, for
 15 minutes (ADR-1316 P5; the counter `agent_hub.pulls.metrics.READ_FAILURES`, cumulative in the hub process).
+
+The two lines of the urgency rule (ADR-1148 section 8 point 3) are written only while its switch `urgency_quota_pause`
+is on (`urgency_holds`; switched off the rule is not asked). No alert: a hold is the intended behaviour.
 
 The alert rule `agent-hub-github-budget-low` fires while less than 30 % of a GitHub budget is left more than 15
 minutes before its reset, `agent-hub-github-budget-person-held` (critical) while a read or a write - a step a person
@@ -257,6 +262,39 @@ def _webhook_alarms(apps: Sequence[tuple[str, list[str]]], owners: Sequence[tupl
     return lines
 
 
+@dataclass(frozen=True)
+class Holds:
+    """The holds of the urgency rule per urgency (ADR-1148 section 8 point 3, `agent_hub.urgency.store`): the open
+    holds of live sessions (`open`) and every hold so far (`total`)."""
+
+    open: Mapping[str, int]
+    total: Mapping[str, int]
+
+
+def urgency_holds(connection: psycopg.Connection[Any]) -> Holds | None:
+    """The holds of the urgency rule while its switch `urgency_quota_pause` is on, None while it is off (then no query
+    of the rule runs and the file names no line of it)."""
+    from agent_hub.urgency import rule, store  # noqa: PLC0415 - the urgency area reaches the storage area's readers
+
+    if not rule.enabled():
+        return None
+    return Holds(store.open_counts(connection), store.totals(connection))
+
+
+def _holds(found: Holds | None) -> list[str]:
+    """The lines of the urgency rule (module docstring); none while its switch is off."""
+    if found is None:
+        return []
+    return [
+        "# HELP agent_hub_urgency_holds Open holds of live main sessions by the urgency rule, by the task's urgency.",
+        "# TYPE agent_hub_urgency_holds gauge",
+        *(f'agent_hub_urgency_holds{{urgency="{urgency}"}} {count}' for urgency, count in found.open.items()),
+        "# HELP agent_hub_urgency_holds_total Holds by the urgency rule so far, by the task's urgency.",
+        "# TYPE agent_hub_urgency_holds_total counter",
+        *(f'agent_hub_urgency_holds_total{{urgency="{urgency}"}} {count}' for urgency, count in found.total.items()),
+    ]
+
+
 def render(
     sizes: Sizes,
     active: int,
@@ -270,10 +308,11 @@ def render(
     owners: Sequence[tuple[str, int, int]] = (),
     pulls_reads: Sequence[str] = (),
     timings: timing.Snapshot | None = None,
+    holds: Holds | None = None,
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
-    failures per device, GitHub budgets, the reads of the core pull requests and the durations of requests and
-    statements at Unix time `wall`."""
+    failures per device, GitHub budgets, the reads of the core pull requests, the durations of requests and
+    statements and the holds of the urgency rule at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -297,6 +336,7 @@ def render(
         *_webhook_alarms(apps, owners),
         *pulls_reads,
         *(timing.prom_lines(timings) if timings is not None else []),
+        *_holds(holds),
     ]
     return "\n".join(lines) + "\n"
 
@@ -341,6 +381,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             owners=budget_store.owners(connection, now),
             pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
             timings=taken,
+            holds=urgency_holds(connection),
         ),
     )
     timing.TIMINGS.written()

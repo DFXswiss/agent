@@ -1156,7 +1156,7 @@ class Pipeline:
             # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
             text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))
         else:
-            text = hub_reason(op.type, decision.state, code)
+            text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}
 
     async def _contradicted(self, op: Operation, decision: register.Decision, error: dict[str, Any]) -> Operation:
@@ -1446,7 +1446,7 @@ class Pipeline:
             self.line(f"answer_undeliverable operation_id={op.id} vm_id={op.vm_id} reason={gone}")
         sent = op.answer
         if not delivered:  # a guest before HOT-33 or ADR-390 gets the form it knows (`guest_features`)
-            sent = await guest_features.answer_for(self.env.db, op.vm_id, sent)
+            sent = await guest_features.answer_for(self.env.db, op.vm_id, sent, op.type)
         for attempt in range(0 if delivered else ANSWER_ATTEMPTS):
             assert row is not None
             try:

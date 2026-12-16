@@ -21,7 +21,6 @@ from agent_hub.central import store as central
 from agent_hub.device import runner_version
 from agent_hub.models import dfx
 from agent_hub.operations import placement
-from agent_hub.repos import store as repos
 from agent_hub.scheduler import load, reschedule
 from agent_hub.scheduler.core import CATEGORIES, DEVICE_OUTDATED, Candidate, NoPlacement, Placement, choose, judge
 from agent_hub.stream import presence
@@ -235,15 +234,15 @@ def test_every_central_function_leaves_an_executor_below_the_minimum(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The shared checks of the central executors (`central.store.serving` and `online`, both through `current`), so
-    the request takers, the relay and the secrets follow it, and the GitHub reader of an organization
-    (`repos.store.reader_of`) and the DFX key issuer (`models.dfx.issuer`): an executor whose runner is below the
-    minimum serves none of them."""
+    the request takers, the relay and the secrets follow it, and the DFX key issuer (`models.dfx.issuer`): an executor
+    whose runner is below the minimum serves none of them. (The device reader of the repository overview,
+    `repos.store.reader_of`, is removed, ADR-1137 section 9.)"""
     desk = Desk(org_device_scene(world))
     executor = desk.scene.device
     desk.online(executor)
     desk.execute(
         "UPDATE hub.device SET kind = 'platform', owner_org = NULL, features = %s WHERE id = %s",
-        [central.FEATURES[central.REQUESTS], relay.FEATURE, repos.FEATURE],
+        [central.FEATURES[central.REQUESTS], relay.FEATURE],
         executor.id,
     )
     desk.execute("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", executor.id, desk.hub.clock())
@@ -257,14 +256,13 @@ def test_every_central_function_leaves_an_executor_below_the_minimum(
                 central.serving(connection, root, central.REQUESTS),
                 central.online(connection, [UUID(executor.id)], now=now, online_seconds=window),
                 relay.serves(connection, UUID(executor.id), root, relay.Online(now, window)),
-                repos.reader_of(connection, UUID(desk.org), root, now, window),
                 dfx.issuer(connection, now, window),
             )
 
     device = UUID(executor.id)
-    assert served() == ([device], [device], True, device, device)
+    assert served() == ([device], [device], True, device)
     _set(desk, executor.id, None)
-    assert served() == ([], [], False, None, None)
+    assert served() == ([], [], False, None)
 
 
 def test_the_platform_overview_shows_the_runner_version(world: World, fleet: Fleet) -> None:

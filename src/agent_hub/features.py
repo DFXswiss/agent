@@ -123,6 +123,10 @@ AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
 """The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
 `agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
 ADR-608 works as before."""
+URGENCY_QUOTA_PAUSE = "urgency_quota_pause"
+"""Tasks pause by their urgency while the free subscription quota of their organization is low (ADR-1148): the hold of
+`agent_hub.urgency.rule` over the access order, the hold of a task and the count of "My subscriptions". While it is off
+the hub holds nothing, the next look releases every open hold, and no answer names a hold."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -143,6 +147,7 @@ FEATURES = (
     PULLS_STALE_BY_PERSON,
     AUTO_FIX_CONFLICTS,
     START_DEVICE_CAPACITY,
+    URGENCY_QUOTA_PAUSE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

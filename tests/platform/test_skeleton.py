@@ -97,6 +97,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "telegram",
         "telemetry",
         "terminal",
+        "urgency",
         "usage",
         "users",
         "vault",

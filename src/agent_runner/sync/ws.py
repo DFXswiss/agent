@@ -101,15 +101,16 @@ FEATURES = (
     "terminal.files",
     "task.model",
     "telegram",
+    "code.runner_outdated",
     "model.access_order",
     "orchestrator.lookups",
     "model.relay",
-    "central.repo_overview",
     "profile.tools",
     "mac.booking",
     "vm.cpus",
     "capacity.move",
     "review.once",
+    "subagent.retry",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -139,6 +140,10 @@ resolution, which binds it (ADR-791), counting the week of its model's family (A
 the Telegram bridge of the hosted orchestrator and its device request `telegram.link` (ADR-706), so the hub sends a
 link only to such a device and names an older one (`409 peer_outdated`) instead of letting it answer `upstream_error`
 (production 2026-12-10: the devices still ran a runner without the bridge after the hub's release);
+`code.runner_outdated` - it knows the operation error code `runner_outdated` and the field `runner_outdated: {needs}`
+of a registration answer (`agent_hub.compat`), so the hub answers that code only to such a device and to an older one,
+whose list of codes does not hold it, the code of the same refusal before (`params_invalid`, for a `github.merge`
+`rights_denied`);
 `model.access_order` - it carries out the access order of a session (`sessions[].access`, `child_access`;
 `model.ordered`) and chooses no model access itself towards a hub that decides it (ADR-818 section 5), so the hub
 counts an order for this device as a placement and answers `child_access` to it; `orchestrator.lookups` - it takes
@@ -146,8 +151,6 @@ the hosted orchestrator by the profile name the hub sends and maps the browser t
 `browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device; `model.relay`
 - it reports the guests' boot keys (`relay_key`) and provisions a session on a guest with a boot key with the sealed
 grant the hub lists (`sessions[].relay`, ADR-538 section 3a), so the hub lists such sessions to the central executor;
-`central.repo_overview` - it reads the watched repositories the hub assigns (`github.overview`, ADR-1035): the hub
-assigns them only to a valid central executor (rule E-62), so on every other device the task reads nothing;
 `profile.tools` - it reads `withheld_tools`, `brief` and `children_at_hub` of a profile (rule E-76, ADR-1012 section
 2), so the hub adds them to the profiles of the device state and of `child_profile` only for such a device;
 `mac.booking` - it carries out the hub's booking order of a dedicated Mac (`mac_booking` of the registration answer of
@@ -160,7 +163,10 @@ takes `child_elsewhere` in the registration answer of `subagent.request` (a remo
 hub sends `outside_claims` (ADR-775 section 3), so the hub places a child elsewhere, moves a task and sends those two
 fields only for such a device (protocol compatibility, no switch); `review.once` - it names `review_once` in the
 registration of every type that can write a review comment (ADR-1145), so the hub refuses such a registration without
-the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15)."""
+the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15);
+`subagent.retry` - it follows the hub's next attempt of a subagent a device refused for lack of capacity
+(`subagents.retries`, the owner's order of 2026-12-15), so the hub retries such a child, places the attempt here and
+lists `retry_of` only for such a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

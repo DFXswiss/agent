@@ -119,12 +119,20 @@ def audit_detail(connection: Connection, task: TaskRow, changed: Mapping[str, An
 
 
 def after_update(  # noqa: PLR0917 - the signature of the extension point `agent_hub.tasks.fields.TASK_AFTER`
-    connection: Connection, task: TaskRow, changed: Mapping[str, Any], now: datetime, actor: Actor, effects: Effects
+    connection: Connection,
+    task: TaskRow,
+    changed: Mapping[str, Any],
+    now: datetime,
+    actor: Actor,
+    effects: Effects,
+    *,
+    previous: Mapping[str, Any],
 ) -> None:
     """The neighbours a spread of this request gives new ranks (`agent_hub.boards.ranks.store_neighbours`): their rows,
     after the task's own row - no audit row and no frame of theirs. A request that changed the task's rank keeps the
-    number shifted for its one spread row, which `finish` writes after every other row of the request."""
-    del effects, now, actor
+    number shifted for its one spread row, which `finish` writes after every other row of the request. The values
+    before the request (`previous`) are not needed here."""
+    del effects, now, actor, previous
     planned = _PLAN.get()
     _PLAN.set(None)
     if RANK in changed:

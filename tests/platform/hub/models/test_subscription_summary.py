@@ -273,6 +273,9 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     now = keys.hub.clock()
     assert (general["ahead"]["from"], general["ahead"]["to"]) == (answer["at"], format_time(now + timedelta(hours=1)))
     assert general["preview"]["to"] == format_time(now + timedelta(days=7))
+    # the holds by urgency (ADR-1148 section 7 point 3): the thresholds, and no organization, as the caller's holds no
+    # task (an organization that holds none is left out)
+    assert answer["urgency_holds"] == {"thresholds": {"low": 10.0, "normal": 6.0, "high": 3.0}, "orgs": []}
     _fixture(FIXTURES / "valid" / "fixed-readings.json", answer)
     _fixture(SHOWN, shown(answer))
     assert audit_rows(keys.bill.meter.desk, "read.me.subscriptions.summary")
@@ -500,8 +503,10 @@ def test_a_variant_asked_for_is_the_one_of_both_and_the_other_is_null(keys: Keys
     general = _summary(writer, **query, variant="general").json()
     fable = _summary(writer, **query, variant="fable").json()
     requests = both["owner_requests"]
-    assert general == {"at": both["at"], "owner_requests": requests, "general": both["general"], "fable": None}
-    assert fable == {"at": both["at"], "owner_requests": requests, "general": None, "fable": both["fable"]}
+    # the holds by urgency (ADR-1148) belong to no variant either: every answer names them, the same
+    holds = {"urgency_holds": both["urgency_holds"]}
+    assert general == {"at": both["at"], "owner_requests": requests, "general": both["general"], "fable": None, **holds}
+    assert fable == {"at": both["at"], "owner_requests": requests, "general": None, "fable": both["fable"], **holds}
     refused = writer.browser.get(
         "/v1/me/subscriptions/summary", params={"variant": "both"}, extensions={"contract": False}
     )
