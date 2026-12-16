@@ -1,0 +1,230 @@
+"""U-HUB-passkeys (approval, timing, ADR-1191, ADR-849 section 5): the four routes of the approval passkeys and the
+changed `POST /v1/passkeys/register/finish` answer each call within 100 ms in the hub's process, on a real PostgreSQL,
+at a volume above production's: 100,000 sign-in passkeys and 100,000 approval passkeys of other users, 100,000 used
+ceremonies, and for the measured user 19 active approval passkeys (one below `PER_USER`) besides those the measured
+calls add.
+
+Each call is measured as ADR-1191 section 2 says, by a timer around the hub app's whole ASGI stack (`Timer`, as in
+`tests/platform/hub/autofix/test_autofix_timing.py`): from the hand-over of the request to the app to the hand-over of
+the answer's last byte, so the signature and rights check, the worker thread, the read log and audit, every statement
+and the encoding are inside; the test client's own work is not. The bound is the rule's own (ADR-1191 section 1): every
+one of the `CALLS` measured calls of each route, its maximum, stays below 100 ms. The 99th percentile and the median are
+printed only as an aid for reports. `WARM` calls of each route first, then a full collection of the garbage of the
+seeding (`gc.collect`), the same timer for every call.
+
+What a call needs beforehand - the fresh proof of a sign-in passkey (`POST /v1/me/recovery/begin` and its assertion),
+the begin of a registration and the authenticator's `create`, or an approval passkey to retire - is made before each
+call and outside the timer (`Bench.resets`); the timer then sees exactly the one measured request. The registrations
+lift `PER_USER`, so the quota read covers every approval passkey the measured user gained (up to 240, more than the 20
+production allows)."""
+
+from __future__ import annotations
+
+import gc
+import secrets
+import statistics
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_core.signing import b64url_encode
+from agent_hub.auth import approval_passkeys
+from agent_hub.http import limits
+from tests.platform.hub.auth.authenticator import Account, FakeBrowser, seed_invite
+from tests.platform.hub.auth.test_passkeys_manage import assertion, proof_begin
+from tests.platform.hub.conftest import SignedClient
+
+CALLS = 200
+WARM = 20
+BOUND_SECONDS = 0.100
+"""ADR-1191 section 1, for every single call."""
+OTHERS = 100_000
+ACTIVE = 19
+BASE = "/v1/me/approval-passkeys"
+VOLUME = """
+INSERT INTO hub.passkey (credential_id, user_id, public_key, sign_count, transports, created_at, last_used_at)
+SELECT decode(md5('p' || i) || md5('q' || i), 'hex'), gen_random_uuid(),
+  '\\x04'::bytea || decode(repeat('ab', 64), 'hex'), 0, '{}', %(now)s, %(now)s FROM generate_series(1, %(others)s) AS i;
+INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)
+SELECT decode(md5('a' || i) || md5('b' || i), 'hex'), gen_random_uuid(),
+  '\\x04'::bytea || decode(repeat('cd', 64), 'hex'), 0, %(now)s FROM generate_series(1, %(others)s) AS i;
+INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at, used_at)
+SELECT gen_random_uuid(), 'login', decode(md5('c' || i) || md5('d' || i), 'hex'), %(now)s,
+  %(now)s + interval '300 seconds', %(now)s FROM generate_series(1, %(others)s) AS i;
+INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)
+SELECT decode(md5('m' || i) || md5('n' || i), 'hex'), %(user)s, '\\x04'::bytea || decode(repeat('ef', 64), 'hex'), 0,
+  %(now)s FROM generate_series(1, %(active)s) AS i;
+ANALYZE hub.passkey, hub.approval_passkey, hub.ceremony
+"""
+POINT = b"\x04" + bytes.fromhex("ab" * 64)
+NO_CONTRACT = {"contract": False}
+"""The registrations lift `PER_USER`, so `excludeCredentials` grows beyond the 20 the contract allows in production."""
+
+
+class Timer:
+    """An ASGI wrapper around the app's whole stack: the duration of every HTTP request from its hand-over to the app
+    to the hand-over of its last body byte (ADR-1191 section 2), or to the app's end when no last byte was sent."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+        self.seen: list[float] = []
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started, ended = time.perf_counter(), None
+
+        async def timed(message: Any) -> None:
+            nonlocal ended
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                ended = time.perf_counter()
+
+        try:
+            await self.app(scope, receive, timed)
+        finally:
+            self.seen.append((ended or time.perf_counter()) - started)
+
+
+@dataclass
+class Bench:
+    """The seeded hub with the timer in place, the calls of each route and what each call needs beforehand."""
+
+    timer: Timer
+    routes: dict[str, Callable[[], Any]] = field(default_factory=dict)
+    resets: dict[str, Callable[[], Any]] = field(default_factory=dict)
+
+    def measure(self, name: str, calls: int = CALLS, warm: int = WARM) -> list[float]:
+        """The durations of `calls` calls of a route in seconds, after `warm` calls not counted and a full collection of
+        the garbage left before the loop (module docstring)."""
+        call, reset = self.routes[name], self.resets.get(name, lambda: None)
+        for _ in range(warm):
+            reset()
+            call()
+        gc.collect()
+        found = []
+        for _ in range(calls):
+            reset()
+            before = len(self.timer.seen)
+            call()
+            assert len(self.timer.seen) == before + 1, name
+            found.append(self.timer.seen[-1])
+        return found
+
+
+def ok(response: Any) -> Any:
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@dataclass
+class Prepared:
+    """What the reset of a route made for its one measured call."""
+
+    started: dict[str, Any] = field(default_factory=dict)
+    credential: dict[str, Any] = field(default_factory=dict)
+    retire: str = ""
+
+
+def prepare(
+    browser: FakeBrowser, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Bench, Account, SignedClient]:
+    """Seed the volume, sign the measured user in and put the timer around the app (module docstring)."""
+    for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    hub = browser.hub
+    account = browser.register(seed_invite(hub))
+    client = browser.client(browser.login(account))
+    values = {"now": hub.clock(), "others": OTHERS, "active": ACTIVE, "user": account.user_id}
+    for statement in VOLUME.split(";"):
+        if statement.strip():
+            owner.execute(statement, values if "%(" in statement else None)
+    assert len(ok(client.get(BASE))["approval_passkeys"]) == ACTIVE
+    timer = Timer(hub.app.middleware_stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    prepared = Prepared()
+
+    def proof() -> dict[str, str]:
+        return assertion(browser, account.credential_id, proof_begin(client))
+
+    def approval_begun() -> None:
+        body = {"assertion": proof()}
+        prepared.started = ok(client.post(f"{BASE}/register/begin", json=body, extensions=NO_CONTRACT))
+        prepared.credential = browser.authenticator.create(prepared.started["options"])
+
+    def sign_in_begun() -> None:
+        body = {"add": True, "assertion": proof()}
+        prepared.started = ok(client.post("/v1/passkeys/register/begin", json=body))
+        prepared.credential = browser.authenticator.create(prepared.started["options"])
+
+    def retirable() -> None:
+        raw = secrets.token_bytes(32)
+        owner.execute(
+            "INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)"
+            " VALUES (%s, %s, %s, 0, %s)",
+            (raw, account.user_id, POINT, hub.clock()),
+        )
+        prepared.retire = b64url_encode(raw)
+
+    def finish(path: str) -> Callable[[], Any]:
+        def call() -> Any:
+            body = {"ceremony_id": prepared.started["ceremony_id"], "credential": prepared.credential}
+            return ok(client.post(path, json=body))
+
+        return call
+
+    def begin() -> Any:
+        body = {"assertion": prepared.started["assertion"]}
+        return ok(client.post(f"{BASE}/register/begin", json=body, extensions=NO_CONTRACT))
+
+    def begin_reset() -> None:
+        prepared.started = {"assertion": proof()}
+
+    bench = Bench(timer)
+    bench.routes = {
+        "GET /v1/me/approval-passkeys": lambda: ok(client.get(BASE)),
+        "POST /v1/me/approval-passkeys/register/begin": begin,
+        "POST /v1/me/approval-passkeys/register/finish": finish(f"{BASE}/register/finish"),
+        "DELETE /v1/me/approval-passkeys/{credential_id}": lambda: ok(client.delete(f"{BASE}/{prepared.retire}")),
+        "POST /v1/passkeys/register/finish (further passkey)": finish("/v1/passkeys/register/finish"),
+    }
+    bench.resets = {
+        "POST /v1/me/approval-passkeys/register/begin": begin_reset,
+        "POST /v1/me/approval-passkeys/register/finish": approval_begun,
+        "DELETE /v1/me/approval-passkeys/{credential_id}": retirable,
+        "POST /v1/passkeys/register/finish (further passkey)": sign_in_begun,
+    }
+    return bench, account, client
+
+
+def figures(durations: list[float]) -> tuple[float, float, float]:
+    """`(max, p99, median)` in milliseconds."""
+    ordered = sorted(durations)
+    p99 = statistics.quantiles(ordered, n=100)[98]
+    return ordered[-1] * 1000, p99 * 1000, statistics.median(ordered) * 1000
+
+
+@pytest.mark.timing
+def test_every_route_of_the_approval_passkeys_stays_below_100_ms(
+    browser: FakeBrowser, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bench, _account, _client = prepare(browser, owner, monkeypatch)
+    # the list first, with the measured user's 19 active approval passkeys; the registrations lift the quota after it
+    measured = {"GET /v1/me/approval-passkeys": bench.measure("GET /v1/me/approval-passkeys")}
+    monkeypatch.setattr(approval_passkeys, "PER_USER", 1_000_000)
+    for name in bench.routes:
+        if name not in measured:
+            measured[name] = bench.measure(name)
+    for name, durations in measured.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    over = {
+        name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
+        for name, durations in measured.items()
+    }
+    assert not any(over.values()), {name: found for name, found in over.items() if found}
+    assert all(max(durations) < BOUND_SECONDS for durations in measured.values())
