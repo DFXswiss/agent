@@ -3467,6 +3467,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die frühere Anweisung des Auftraggebers vom 2026-12-14 (06:39 UTC) sagt wörtlich: „If parity would weaken a security property, name it in one line with evidence and choose the variant that keeps it.“
   Bedingung 4 der Anweisung zu Entscheid A (10:05 UTC) setzt diesen Satz um.
   Weitere Erweiterungen erlaubt der Nachtrag nicht ([E-81](#e-81), Nachtrag vom 2026-12-14; [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Nachtrag vom 2026-12-14; [ADR-538](adr/538-a-runner-is-only-hardware.md) §3 und §7).
+- **Nachtrag 2026-12-16 (Auftraggeber, Ausnahme zu Punkt 8):**
+  Neue Runner-Geräte der Plattform kommen jetzt dazu, vor P6 von [ADR-538](adr/538-a-runner-is-only-hardware.md).
+  Der Auftraggeber hat genau das freigegeben, mit den Worten „do it! jetzt umsetzen!“.
+  Bedingungen: keine Datei und keine Einstellung eines Geheimnisses des Betreibers, gleich welcher Art, und `LOGIN_AUTOMATION=off`; alles Übrige wie bei jedem Runner-Gerät ([runner-installation.md](runbooks/runner-installation.md)).
+  P6 entfernt bei ihnen dasselbe wie bei jedem anderen Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6 und §7).
+  Weiter reicht die Ausnahme nicht.
 
 <a id="e-79"></a>
 
