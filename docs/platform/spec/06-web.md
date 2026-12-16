@@ -4028,8 +4028,8 @@ German addresses the person as "du" and says "Session".
   A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
   (an expired one highlighted).
-  An expired token also says why the platform cannot renew it and shows one button "Log in again", which opens the section's login (the flow of "Connect again").
-  A link with `?renew=1` (the action of "My subscriptions" for the own subscription and the notification `subscription.attention` of it) opens that login at once.
+  An expired token also says why the platform cannot renew it, and the section's one control of the subscription login ("Connect again") then reads "Log in again".
+  A link with `?renew=1` (the action of "My subscriptions" for the own subscription and the notification `subscription.attention` of it) opens that login at once; the mark is taken once and the section's anchor stays.
   A `telegram_bot` record is named only, with a link to the section "Telegram" (§8.4)
   instead of "Delete".
   The link names the section's anchor (`/settings/connections#settings-telegram`, the ID of its

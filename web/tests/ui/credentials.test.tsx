@@ -291,11 +291,13 @@ describe('credentials list', () => {
     const expiry = screen.getByTestId('credentials.item.claude_subscription.expiry');
     expect(expiry).toHaveAttribute('data-expired', 'true');
     expect(expiry).toHaveTextContent(/^Expired /);
-    // why the platform cannot renew it, and the one button that logs in again
+    // why the platform cannot renew it; the one control of the login reads "Log in again"
     expect(screen.getByTestId('credentials.item.claude_subscription.why')).toHaveTextContent(
       'a login of Claude Code is renewed only on the computer it comes from',
     );
-    expect(screen.getByTestId('credentials.item.claude_subscription.renew')).toHaveTextContent('Log in again');
+    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Log in again');
+    expect(screen.getByTestId('claude.connect')).toHaveAttribute('data-renew', 'true');
+    expect(screen.getAllByRole('button', { name: 'Log in again' })).toHaveLength(1);
     noSecrets();
   });
 
@@ -305,7 +307,7 @@ describe('credentials list', () => {
     await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });
     credentialsPage(t);
     expect(screen.queryByTestId('claude.flow')).toBeNull();
-    fireEvent.click(await screen.findByTestId('credentials.item.claude_subscription.renew'));
+    fireEvent.click(await screen.findByTestId('claude.connect'));
     expect(await screen.findByTestId('claude.flow')).toBeVisible();
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
@@ -326,17 +328,27 @@ describe('credentials list', () => {
       expect(screen.getByTestId('credentials.item.claude_subscription.origin')).toHaveTextContent('Long-lived token'),
     );
     expect(screen.queryByTestId('credentials.item.claude_subscription.expiry')).toBeNull();
-    expect(screen.queryByTestId('credentials.item.claude_subscription.renew')).toBeNull();
+    expect(screen.queryByTestId('credentials.item.claude_subscription.why')).toBeNull();
+    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Connect again');
+    expect(screen.getByTestId('claude.connect')).toHaveAttribute('data-renew', 'false');
     noSecrets();
   });
 
-  it('opens the login at once from a link that asks for it (`?renew=1`) and takes the mark once', async () => {
+  it('opens the login at once from a link that asks for it (`?renew=1`), takes the mark once and keeps the anchor', async () => {
     const t = await world();
     await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });
-    mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings?renew=1');
+    const { router } = mount(
+      t,
+      [{ path: '/settings', element: <CredentialsSection /> }],
+      '/settings?renew=1&x=2#settings-credentials',
+    );
     expect(await screen.findByTestId('claude.flow')).toBeVisible();
+    await waitFor(() => expect(router.state.location.search).toBe('?x=2'));
+    expect(router.state.location.hash).toBe('#settings-credentials');
+    // the mark is gone: closing the login keeps it closed
     fireEvent.click(screen.getByTestId('claude.close'));
     expect(screen.queryByTestId('claude.flow')).toBeNull();
+    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Log in again');
   });
 
   it('shows a valid login token with its expiry', async () => {
@@ -346,7 +358,8 @@ describe('credentials list', () => {
     const expiry = await screen.findByTestId('credentials.item.claude_subscription.expiry');
     expect(expiry).toHaveAttribute('data-expired', 'false');
     expect(expiry).toHaveTextContent(/^Valid until /);
-    expect(screen.queryByTestId('credentials.item.claude_subscription.renew')).toBeNull();
+    expect(screen.queryByTestId('credentials.item.claude_subscription.why')).toBeNull();
+    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Connect again');
   });
 
   it('shows a long-lived token without expiry', async () => {
