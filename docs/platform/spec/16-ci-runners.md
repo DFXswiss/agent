@@ -2547,8 +2547,8 @@ A restarted controller follows a head again under a new run; the page lists the 
 Repository permissions: Pull requests: write (reading the open pull requests, their files and comments, §18.6, and,
 since 2026-12-06, opening the release pull requests of §18.2); Contents: read (head tarball, the commits and
 `REVIEW.md` the A38 guard's check reads, `.agent/ci.json`, the base's `.agent/migrations.json` and migration
-directories, the comparison of a release rule's branches); Commit statuses: write; Checks: write (the results as
-check runs, `github.check_run`, ADR-871 section 10) (`setup.PERMISSIONS`).
+directories, the comparison of a release rule's branches); Commit statuses: write (`setup.PERMISSIONS`).
+Checks: write, also in `setup.PERMISSIONS`: the results as check runs (`github.check_run`, ADR-871 section 10).
 An app created
 before 2026-12-06 holds Pull requests: read: an owner of the organisation raises it to write in the app's settings and
 approves the changed permissions of each installation (runbook ci-controller.md); until then the controller checks as
