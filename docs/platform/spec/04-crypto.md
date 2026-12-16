@@ -45,7 +45,7 @@ their vectors: [key model](../key-model.md)** (§11).
 - Item: Body JSON
   - Rule: Plaintext inside ciphertext (event bodies, credential bodies, request bodies): UTF-8 JSON with sorted keys and no whitespace, non-ASCII allowed (`ensure_ascii=False`).
     Only *canonical JSON* is used for anything signed or used as AAD/info in clear.
-    A parser refuses invalid UTF-8, repeated keys, NaN/Infinity and any value nested deeper than 64 levels below the root with `header_invalid`, in all three implementations (`parse_json`, `parseJson`, #1367) and in the guest's parser of an opened plaintext (`agent_guest.handover.parse`, which also refuses to seal such a body).
+    A parser refuses invalid UTF-8, repeated keys, NaN/Infinity and any value nested deeper than 64 levels below the root with `header_invalid` in all three implementations (`parse_json`, `parseJson`, #1367); the guest's handover refuses such an opened plaintext (`parse`) and such a params body before sealing (`seal_item`) as `request_invalid` at its pointer.
 - Item: Signed ciphertext
   - Rule: Every signature that covers a ciphertext covers the **raw** ciphertext bytes (b64u-decoded), never the b64u text.
 - Item: IDs
