@@ -23,10 +23,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
+- Routes: 520 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
 - Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
 - Partly measured: 5 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 376 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -485,6 +485,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/device/subscriptions/{id}` | device | plain | not measured |
 | PUT | `/v1/device/subscriptions/{id}` | device | plain | not measured |
 | GET | `/v1/device/tasks/{task}` | device | plain | not measured |
+| GET | `/v1/device/tasks/{task}/ci` | device | plain | not measured |
 | PUT | `/v1/device/tasks/{task}/modes/{mode}` | device | plain | not measured |
 | PUT | `/v1/device/tasks/{task}/modes/{mode}/driver` | device | plain | not measured |
 | PUT | `/v1/device/tasks/{task}/monitor/check` | device | plain | not measured |

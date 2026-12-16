@@ -350,6 +350,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.request",
         "read.device.state",
         "read.device.task",
+        "read.device.task.ci",
         "read.device.workgroup.tasks",
         "read.device.workgroup.usage",
         "read.device.workgroup.audit",

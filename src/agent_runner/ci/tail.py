@@ -1,0 +1,78 @@
+"""The failure tail of a CI check (ADR-080, clarification of 2026-12-16; spec 16 section 18.1).
+
+Owner decision of 2026-12-16: per CI check the hub keeps only the step that failed, its exit code and the last 8 KiB of
+that step's output, secrets masked, sealed with the workgroup key inside the `ci.check` event it already stores. A check
+of `.agent/ci.json` is one step (its one command), so the step is the check itself; the tail is taken only when the
+check ended red with a job (`TAIL_STATES`), never for one that passed or was cancelled. The rule of ADR-080 stays: the
+hub stores no full log.
+
+- `masked`: the output with every form of a secret this module knows replaced by `MASK` - private key blocks, the
+  tokens of GitHub, GitLab, Slack, AWS, Stripe-like `sk-`/`rk-` keys, JSON Web Tokens, the password of a URL, a bearer
+  or basic credential and the value of an assignment whose name says it holds a secret (`PASSWORD=`, `api_key: ...`).
+  A check gets no credential from the platform (spec 16 section 18.1, step 3), so these are secrets a repository or
+  its tools print; masking runs on the whole text read before the tail is cut, so a secret across the cut is masked too.
+  Every pattern has bounded repetitions only, so untrusted output cannot slow the runner.
+- `failure_tail`: the masked last `TAIL_BYTES` bytes of the output as text (a character cut at the start is dropped);
+  None for empty output.
+"""
+
+from __future__ import annotations
+
+import re
+
+TAIL_BYTES = 8192
+"""The bytes of output a failure tail keeps at most (8 KiB, owner decision of 2026-12-16)."""
+TAIL_STATES = frozenset({"failed", "timed_out", "error"})
+"""The end states of a check whose tail is kept: red by the check's own run, never `passed` or `cancelled`."""
+MASK = "[masked]"
+_BEGIN_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY( BLOCK)?-----")
+_END_KEY = re.compile(r"-----END [A-Z0-9 ]{0,40}PRIVATE KEY( BLOCK)?-----")
+_TOKENS = re.compile(
+    "|".join(
+        (
+            r"\bgh[pousr]_[A-Za-z0-9]{20,255}",
+            r"\bgithub_pat_[A-Za-z0-9_]{20,255}",
+            r"\bglpat-[A-Za-z0-9_-]{20,255}",
+            r"\bxox[abposr]-[A-Za-z0-9-]{10,255}",
+            r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
+            r"\b(?:sk|rk)-[A-Za-z0-9_-]{20,255}",
+            r"\beyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}",
+        )
+    )
+)
+_URL_PASSWORD = re.compile(r"(://[^/\s:@]{1,256}:)[^@\s/]{1,256}(@)")
+_AUTHORIZATION = re.compile(r"(?i)(\b(?:bearer|basic|token)\s{1,8})[A-Za-z0-9._~+/=-]{8,4096}")
+_ASSIGNMENT = re.compile(
+    r"(?i)(\b[A-Za-z0-9_.-]{0,64}(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential)"
+    r"[A-Za-z0-9_.-]{0,64}[\"']?\s{0,8}[=:]\s{0,8})(\"[^\"\n]{1,4096}\"|'[^'\n]{1,4096}'|[^\s\"',;]{1,4096})"
+)
+
+
+def _keys_masked(text: str) -> str:
+    """Every line from a private key's BEGIN line to its END line (or to the end of the text) as one `MASK`."""
+    lines, out, inside = text.split("\n"), [], False
+    for line in lines:
+        if not inside and _BEGIN_KEY.search(line):
+            inside = True
+            out.append(MASK)
+        elif not inside:
+            out.append(line)
+        if inside and _END_KEY.search(line):
+            inside = False
+    return "\n".join(out)
+
+
+def masked(text: str) -> str:
+    """`text` with every known form of a secret replaced by `MASK` (module docstring)."""
+    found = _keys_masked(text)
+    found = _TOKENS.sub(MASK, found)
+    found = _URL_PASSWORD.sub(lambda match: f"{match.group(1)}{MASK}{match.group(2)}", found)
+    found = _AUTHORIZATION.sub(lambda match: f"{match.group(1)}{MASK}", found)
+    return _ASSIGNMENT.sub(lambda match: f"{match.group(1)}{MASK}", found)
+
+
+def failure_tail(text: str) -> str | None:
+    """The masked last `TAIL_BYTES` bytes of `text` (module docstring); None when nothing is left."""
+    data = masked(text).encode("utf-8")[-TAIL_BYTES:]
+    cut = data.decode("utf-8", errors="ignore")
+    return cut or None

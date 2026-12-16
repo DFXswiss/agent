@@ -1259,6 +1259,7 @@ class Controller:
         duration_ms: int | None = None,
         workvm_id: str | None = None,
         job_id: str | None = None,
+        check_id: str | None = None,
         basis: str = "pull_request",
     ) -> bool:
         repository, number, sha = head
@@ -1275,6 +1276,8 @@ class Controller:
         }
         if job_id is not None:  # JOB-TIMELINE: only an area that names the job takes the key; an older one refuses it
             detail["job_id"] = job_id
+        if check_id is not None:  # the row's log reference: the check's `ci.check` event (ADR-080, 2026-12-16)
+            detail["check_id"] = check_id
         return await self._audit_row(task_id, target, f"number={number}", result, detail)
 
     async def _audit_row(self, task_id: str, target: str, place: str, result: str, detail: Mapping[str, Any]) -> bool:
@@ -2726,6 +2729,7 @@ class Controller:
             duration_ms=duration_ms,
             workvm_id=workvm_id,
             job_id=job_id,
+            check_id=run.check_id,
             basis=head.attribution.basis,
         )
 

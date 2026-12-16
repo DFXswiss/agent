@@ -139,6 +139,7 @@ from agent_runner.ci.github import REF
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
 from agent_runner.ci.setup import SLUG
+from agent_runner.ci.tail import TAIL_STATES, failure_tail
 from agent_runner.crypto.encoding import format_time
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
@@ -176,10 +177,25 @@ check again under a new key (`Run.attempt`), but a restarted controller that no 
 that ended asks for the first key again (post-merge Review 1 of #895): joining would hand it the stopped check's
 `cancelled` instead of a result."""
 RESULTS = frozenset({"ok", "denied", "failed"})
-DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "cpus", "duration_ms", "workvm_id", "job_id")
-"""The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version). A
-controller of an earlier version names `size` instead of `cpus`: the area reads its old name as cores (`cpus_in`) and
-sends `cpus`, so the hub gets the cores only."""
+DETAIL_KEYS = (
+    "stage",
+    "event",
+    "basis",
+    "reason",
+    "result",
+    "cpus",
+    "duration_ms",
+    "workvm_id",
+    "job_id",
+    "check_id",
+)
+"""The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) and `check_id` (the check whose `ci.check` event holds the
+failure tail: the row's log reference) may be absent (a controller of an earlier version). A controller of an earlier
+version names `size` instead of `cpus`: the area reads its old name as cores (`cpus_in`) and sends `cpus`, so the hub
+gets the cores only."""
+DETAIL_REQUIRED = tuple(key for key in DETAIL_KEYS if key not in ("job_id", "check_id"))
+DETAIL_OPTIONAL = frozenset({"cpus", "job_id", "check_id"})
+"""The keys of a `ci.job` detail that the hub takes absent but never null (`audit`)."""
 FINAL = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_click", "browser_snapshot", "browser_wait"})
 """The actions `agent-ci setup` needs; never typing, uploads or downloads."""
@@ -435,6 +451,9 @@ class Check:
     output_bytes: int = 0
     summary: dict[str, int | None] | None = None
     log: dict[str, Any] | None = None
+    tail: str | None = None
+    """The masked failure tail of a red check (`ci.tail.failure_tail`): only in its `ci.check` event, never in the
+    controller's answer."""
     workvm_id: str | None = None
     job_id: str | None = None
     job_started_at: datetime | None = None
@@ -912,9 +931,12 @@ class Area:
         except WorkVmError:
             answered = False
         else:
-            found.summary = summarize(jobs.text(piece.body)[-TAIL_CHARS:])
+            output = jobs.text(piece.body)
+            found.summary = summarize(output[-TAIL_CHARS:])
             found.output_bytes = max(found.output_bytes, piece.output_bytes)
             found.duration_ms = max(found.duration_ms, piece.duration_ms)
+            if found.state in TAIL_STATES:  # the failure tail of a red check, masked (owner decision of 2026-12-16)
+                found.tail = failure_tail(output)
         found.log = log_reference(found.output_bytes, NOWHERE)
         return answered
 
@@ -1052,8 +1074,9 @@ class Area:
             or TARGET.fullmatch(target) is None
             or result not in RESULTS
             or not isinstance(detail, dict)
-            or set(detail) not in (set(DETAIL_KEYS), set(DETAIL_KEYS) - {"job_id"})
+            or not set(DETAIL_REQUIRED) <= set(detail) <= set(DETAIL_KEYS)
             or not (detail.get("job_id") is None or jobs.JOB_ID_RE.fullmatch(str(detail["job_id"])))
+            or not (detail.get("check_id") is None or CHECK_ID.fullmatch(str(detail["check_id"])))
             or not (detail["cpus"] is None or cpus_in(detail))
         ):
             raise LinkRefused("request_invalid")
@@ -1063,7 +1086,13 @@ class Area:
             "task_id": task,
             "target_kind": "ci_job",
             "target_id": target,
-            "detail": {key: detail[key] for key in DETAIL_KEYS if key in detail},
+            # an optional key is left out rather than sent as null: the hub refuses a null one (`ci.job` of
+            # `contracts/audit`), and a row of an accepted or refused head has no VM, so no cores and no job yet
+            "detail": {
+                key: detail[key]
+                for key in DETAIL_KEYS
+                if key in detail and not (key in DETAIL_OPTIONAL and detail[key] is None)
+            },
         }
         await self.enqueue_audit(item)
         return {}
@@ -1128,11 +1157,13 @@ class Area:
         """The facts of a reported check (`report`): the area's own record of it; the job ID only with a log reference
         (the job had output). An open check has no duration yet (a report is not repeated while it runs)."""
         if found is None:
-            return dict.fromkeys(("check_id", "job_id", "started_at", "duration_ms", "exit_code", "summary", "log"))
+            return dict.fromkeys(
+                ("check_id", "job_id", "started_at", "duration_ms", "exit_code", "summary", "log", "tail")
+            )
         started = found.started
         if not final:
             return {"check_id": found.check_id, "started_at": started} | dict.fromkeys(
-                ("job_id", "duration_ms", "exit_code", "summary", "log")
+                ("job_id", "duration_ms", "exit_code", "summary", "log", "tail")
             )
         return {
             "check_id": found.check_id,
@@ -1142,6 +1173,7 @@ class Area:
             "exit_code": found.exit_code,
             "summary": found.summary,
             "log": found.log,
+            "tail": found.tail,
         }
 
     async def close(self) -> None:
