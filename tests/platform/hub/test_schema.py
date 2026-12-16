@@ -10,12 +10,16 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 
+import agent_hub.db
 from tests.platform.hub.conftest import HubDatabase
+
+MIGRATIONS = Path(agent_hub.db.__file__).parent / "migrations"
 
 U = "uuid"
 T = "text"
@@ -677,6 +681,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("requested_by_role", BOOL),
         # ADR-1032 section 2, migration 20261212110636_subagent_model: the model a child took from the owner's setting
         ("subagent_setting_model", T),
+        # migration 20261215151500_session_retry_of (#1310): for the hub's next attempt of a child a device refused
+        # with `capacity_exhausted` before it worked, the first child of the chain; NULL for every other session
+        ("retry_of", U),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -1115,6 +1122,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("told_key", T),  # 20261214182732_auto_merge_finished
         ("ordered", U),  # 20261214182732_auto_merge_finished
         ("reason_detail", J),  # 20261215194512_auto_merge_read_reasons (ADR-1316 P5)
+        ("class_reason", T),  # 20261216021500_auto_merge_class_reason
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
@@ -1999,6 +2007,24 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "event_audit_cover": [("scope_id", U), ("covered_seq", BI)],
     # what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)
     "event_pruned": [("scope_id", U), ("events", BI), ("seq_xor", BI), ("bytes", BI), ("updated_at", TS)],
+    # the placeholders of the event contents the cleanup removed (owner's decision of 2026-12-15, migration
+    # 20261215135002_event_contents_cleanup, ADR-111 addendum 2026-12-15 on event contents)
+    "event_removed": [
+        ("scope_id", U),
+        ("scope_seq", BI),
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("author_id", U),
+        ("kind", T),
+        ("ts", TS),
+        ("size", INT),
+        ("received_at", TS),
+        ("reason", T),
+        ("removed_at", TS),
+    ],
     # the subscription refuses the read of its quotas (KOR-40, migration 0016)
     "quota_unreadable": [("owner_id", U), ("since", TS), ("device_id", U)],
     # the use of a further subscription as its owner's client tells it (KOR-69, migration 0034, ADR-090 section 3)
@@ -2603,6 +2629,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("published_at", TS),
         ("signature", B),
     ],
+    # the signed anchor after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15, migration
+    # 20261215135608_audit_anchor)
+    "audit_anchor": [
+        ("seq", BI),
+        ("hash", T),
+        ("kept", BI),
+        ("kept_digest", T),
+        ("removed", BI),
+        ("removed_first", BI),
+        ("removed_last", BI),
+        ("session_reads_before", TS),
+        ("device_reads_before", TS),
+        ("hub_key_id", T),
+        ("published_at", TS),
+        ("signature", B),
+    ],
     # the stored verification of the audit chain the job audit.verify moves (ADR-1191, migration
     # 20261215151724_audit_verify)
     "audit_verify": [
@@ -2656,6 +2698,9 @@ NOT_COPIED = ("outbox_receipt", "request_nonce")
 20261214164822_narrow_archives); their archives stay with the rows copied before."""
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
+OWNER_WRITTEN = ("audit_anchor",)
+"""[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15): the
+writer may read them, nothing else."""
 
 UNLOGGED = ("browser_watch", "browser_live", "request_picture")
 """Live state only: the browser's watch leases and live frame (KOR-44) and the relayed picture of a check for humans
@@ -2671,6 +2716,7 @@ APPEND_ONLY = (
     "operation_transition",
     "audit",
     "audit_checkpoint",
+    "audit_anchor",  # ADR-063 addendum of 2026-12-15, migration 20261215135608_audit_anchor
     "price_list",
     "fx_rate",
     "credit_entry",
@@ -2701,6 +2747,9 @@ APPEND_ONLY = (
     "merge_obligation",
     "merge_obligation_step",
     "merge_review",
+    # the placeholders of removed event contents (owner's decision of 2026-12-15, migration
+    # 20261215135002_event_contents_cleanup)
+    "event_removed",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -2728,6 +2777,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "scope_epoch": ("scope", "scope_id", "epoch"),
     "key_wrap": ("scope", "scope_id", "epoch", "recipient_id"),
     "event": ("scope_id", "scope_seq"),
+    "event_removed": ("scope_id", "scope_seq"),  # one placeholder per removed event (20261215135002)
     "task_transition": ("task_id", "seq"),
     "session_transition": ("session_id", "seq"),
     "session_release": ("session_id", "seq"),
@@ -2802,6 +2852,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
     "audit_checkpoint": ("hub_key_id", "seq"),
+    "audit_anchor": ("seq",),
     "audit_verify": ("id",),
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
@@ -2967,6 +3018,34 @@ def test_no_column_names_confidential_plaintext(owner: psycopg.Connection[Any]) 
             assert PLAINTEXT_WORDS.search(column) is None, (table, column)
 
 
+def test_the_audit_guards_its_rows_with_its_own_function(owner: psycopg.Connection[Any]) -> None:
+    """ADR-063 section 6 (migration 20261215135608_audit_anchor): the row trigger of `hub.audit` runs
+    `hub.refuse_audit_change()`, enabled always; every other trigger that guards an append-only table - also the
+    TRUNCATE trigger of `hub.audit` - runs `hub.refuse_change()`, and that function has no branch for the audit, so a
+    migration that replaces it (for example for `hub.event`) neither drops nor needs the audit's branch."""
+    guards = owner.execute(
+        "SELECT c.relname, t.tgname, t.tgenabled, p.proname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid"
+        " WHERE n.nspname = 'hub' AND NOT t.tgisinternal"
+        " AND p.proname IN ('refuse_change', 'refuse_audit_change') ORDER BY 1, 2"
+    ).fetchall()
+    assert ("audit", "audit_no_change", "A", "refuse_audit_change") in guards
+    assert ("audit", "audit_no_truncate", "A", "refuse_change") in guards
+    others = [guard for guard in guards if guard[:2] != ("audit", "audit_no_change")]
+    assert {table for table, *_ in others} >= set(APPEND_ONLY)
+    assert {(function, enabled) for _table, _name, enabled, function in others} == {("refuse_change", "A")}
+    source = owner.execute(
+        "SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace"
+        " WHERE n.nspname = 'hub' AND p.proname = 'refuse_change'"
+    ).fetchone()
+    assert source is not None
+    assert "audit" not in source[0]
+    assert "OLD.kind IN ('session.terminal', 'browser.action')" in source[0]  # the event branch of 0051_storage_bounds
+    migration = MIGRATIONS / "20261215135608_audit_anchor.sql"
+    defines = re.compile(r"CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+hub\.refuse_change\b", re.IGNORECASE)
+    assert defines.search(migration.read_text(encoding="utf-8")) is None
+
+
 def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Connection[Any]) -> None:
     schemas = owner.execute(
         "SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN"
@@ -2999,8 +3078,14 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("keep_row",),
             ("nonce_owner",),
             ("request_nonce_owner",),
+            ("prune_audit_reads",),
             ("prune_browser",),
             ("prune_terminal",),
+            # the owner's rule of 2026-12-15 on stored event contents and the one way they leave the event table
+            # (migration 20261215135002_event_contents_cleanup)
+            ("event_contents_2026_12",),
+            ("prune_event_contents",),
+            ("refuse_audit_change",),
             ("refuse_change",),
             ("session_agent_path",),
             ("session_binding_fixed",),
@@ -3596,8 +3681,10 @@ def _privileges(connection: psycopg.Connection[Any], role: str, table: str) -> s
 def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> None:
     for table in EXPECTED:
         granted = _privileges(owner, migrated_db.writer_role, table)
-        if table == "schema_version" or table in KEEP_TABLES:
-            # the keep tables are written by their triggers only (rule E-66): the hub code cannot forge a row
+        if table in ("schema_version", "event_removed") or table in KEEP_TABLES or table in OWNER_WRITTEN:
+            # the keep tables are written by their triggers only (rule E-66): the hub code cannot forge a row; the
+            # placeholders of removed event contents only by `hub.prune_event_contents` (owner's decision of
+            # 2026-12-15, migration 20261215135002_event_contents_cleanup)
             assert granted == {"SELECT"}, table
         elif table in (
             "event_audit_cover",
@@ -3815,12 +3902,16 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
     assert f"{migrated_db.writer_role}=c/" in database_acl[0]
     functions = (
         "refuse_change",
+        "refuse_audit_change",  # the row guard of `hub.audit` (ADR-063 section 6)
         "task_number",
         "session_agent_path",
         "task_status",
         "task_workflow_status",
         "prune_terminal",
         "prune_browser",
+        "event_contents_2026_12",
+        "prune_event_contents",
+        "prune_audit_reads",  # ADR-063 addendum of 2026-12-15: only the owner calls it, nobody else is granted it
         "device_presence_kept",
         "keep_row",
         "keep_in_place",

@@ -1591,6 +1591,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-60
   - Ref: [E-60](../KONZEPT.md#e-60)
   - Rule (short): Auto-merge is on by default since the owner decision of 2026-12-14 (ADR-695, merge by default): a person may set a pull request `off` (the opt-out) or stop the workgroup's switch, and a session may switch it off; a platform driver, not a model, merges every other linked pull request into an allowed base such as `develop` once every condition holds on exactly its current head;
+    since ADR-1276 only one whose head is in a class that changes nothing in production;
     never into a release branch (`staging`, `main`) and never a change of the merge gate itself; people watch the releases and merge the release pull requests by hand.
   - Status: teils
   - Where: [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (accepted; built as §10 and the addendum "Owner decision of 2026-12-14: merge by default" say; still open there under "Not built"), runbook [auto-merge](../runbooks/auto-merge.md)

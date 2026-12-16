@@ -44,6 +44,7 @@
             "not_core",
             "not_read_yet",
             "unread",
+            "not_eligible",
             "closed",
             "draft",
             "fork",
@@ -233,12 +234,21 @@
       ]
     },
     "change_class": {
-      "description": "ADR-695 addendum of 2026-12-14: the class of the head (markdown, tests or none) of a link whose setting is inherit while its task's mode is off, the default; since the owner decision of 2026-12-14 (merge by default) it decides nothing and is only recorded here; absent for every other link",
+      "description": "ADR-695 addendum of 2026-12-14 and ADR-1276: the class of the head the hub decided on (markdown, tests or none); absent when the report carried none and in a row with reason not_eligible, whose class_reason stands for it",
       "type": "string",
       "enum": [
         "markdown",
         "tests",
         "none"
+      ]
+    },
+    "class_reason": {
+      "description": "ADR-1276: why the head is in no class, only with reason not_eligible (contracts/changes/ADR-1276.md): no_class, unread when a link asked for its class reported none, or not_asked for a link set on or of a task with the mode",
+      "type": "string",
+      "enum": [
+        "unread",
+        "no_class",
+        "not_asked"
       ]
     },
     "review1": {
