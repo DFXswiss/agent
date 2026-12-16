@@ -567,6 +567,11 @@ class Estate:
                 (new_id(), org, self.task, writer.id, now, now, writer.id),
             ),
             (
+                # the task's due day was reached (ADR-906 section 9): the record of the job dates.due
+                "INSERT INTO hub.task_due_day (task_id, day, org_id, wg_id, at) VALUES (%s, %s, %s, %s, %s)",
+                (self.task, now.date(), org, wg, now),
+            ),
+            (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
                 " VALUES (%s, 1, 'working', %s, %s, %s)",
                 (self.session, now, now, device.id),

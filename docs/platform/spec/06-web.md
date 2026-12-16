@@ -5160,10 +5160,16 @@ The parts live in `web/src/ui/work/`, their state in
   through the client's one throttle (`throttled` of `core/attention/load.ts`, one round per second, at most 50
   `GET /v1/tasks/{task}` per round; `core/work/refresh.ts`), never the value read before.
   The client checks only the
-  fields it reads (`watching`, `children`) and keeps every other field of a reader as it came, for the later package
-  that reads it (WM-16b's time sums, WM-07, WM-09): a reader with a field the client does not know is stored, never
+  fields it reads (`watching`, `children`, `overdue`) and keeps every other field of a reader as it came, for the later
+  package that reads it (WM-16b's time sums, WM-07): a reader with a field the client does not know is stored, never
   dropped and read again.
-  WM-09 adds the time zone of the request to these two reads.
+- **The reader's time zone** (`core/work/zone.ts`, WM-09; ADR-906 §12 invariant 15): while the hub has work management
+  on, the two reads that bring readers name the browser's zone in `tz` (`Intl`, asked anew for every read), so
+  `overdue` is the hub's state for the reader's day; the client compares no date with its clock.
+  A zone of another form than the hub takes (`UTC` or a region's zone, `Europe/Zurich`) is sent as `UTC`, and a read the
+  hub refuses at `/tz` (a name its zone database does not list, such as the old `Asia/Calcutta`) is made once more
+  without `tz`, for the UTC day.
+  With the switch off and from an older hub both reads stay exactly as before: no `tz`, nothing new requested.
 - **Names, and what a reader without the organization key sees** (`core/work/names.ts`, `core/work/naming.ts`, the
   one place of invariant 16): the key prefix (`topic.key`), the name of an own type (`type.profile`) and of an own
   status (`workflow.profile`) are pulled once per sign-in (five pages each kind) by a member whose verified log gives

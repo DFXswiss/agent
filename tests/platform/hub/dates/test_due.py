@@ -207,6 +207,16 @@ def test_a_run_that_ends_with_a_crash_leaves_nothing_and_the_next_does_it(
     assert _due_rows(desk, scene.reader) == [(task, TODAY)]
 
 
+def test_the_kind_splits_only_a_day() -> None:
+    from agent_hub.dates import notification_kinds  # noqa: PLC0415
+
+    (entry,) = notification_kinds.KINDS.values()
+    assert (entry.preference, entry.collapse) == ("due", False)
+    assert entry.detail("2026-11-21") == {"day": "2026-11-21"}
+    for other in (None, "", "2026-02-31", "1899-12-31", "2026-11-21T00:00:00.000Z", ":2026-11-21"):
+        assert entry.detail(other) is None
+
+
 def test_the_day_is_the_utc_day_of_the_clock() -> None:
     from datetime import UTC, datetime, timedelta, timezone  # noqa: PLC0415
 

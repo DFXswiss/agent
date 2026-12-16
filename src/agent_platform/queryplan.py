@@ -115,6 +115,11 @@ class Field:
 
 
 HUB_FIELDS: Mapping[str, Field] = {
+    # the start and the due date of a task (ADR-906 section 5, WM-09): calendar days without a time zone; a duration
+    # and a function of the reader's day name the day of their instant in the zone the client sends. First, as the
+    # hub's registry discovers its areas in sorted order (`agent_hub.dates.query_fields`)
+    "start": Field(DAY, nullable=True, row="start_date", order=True, aliases=("startdate",)),
+    "due": Field(DAY, nullable=True, row="due_date", order=True, aliases=("duedate",)),
     "task": Field(TASK, row="task_id"),
     "number": Field(NUMBER, row="number", order=True),
     "workgroup": Field(ID, row="wg_id", group=True, names="workgroups"),
@@ -149,10 +154,6 @@ HUB_FIELDS: Mapping[str, Field] = {
         NUMBER, nullable=True, row="time.remaining", order=True, aliases=("remainingestimate",)
     ),
     "time_spent": Field(NUMBER, row="time.spent", aliases=("timespent",)),
-    # the start and the due date of a task (ADR-906 section 5, WM-09): calendar days without a time zone; a duration
-    # and a function of the reader's day name the day of their instant in the zone the client sends
-    "start": Field(DAY, nullable=True, row="start_date", order=True, aliases=("startdate",)),
-    "due": Field(DAY, nullable=True, row="due_date", order=True, aliases=("duedate",)),
 }
 CLIENT_FIELDS: Mapping[str, Field] = {
     "title": Field(TEXT, CLIENT, nullable=True, row="title", aliases=("summary",), sort=True),

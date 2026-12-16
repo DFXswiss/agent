@@ -168,7 +168,7 @@ def test_the_split_vectors_hold_every_kind_of_value_in_every_kind_of_place() -> 
         *(entry.kind for entry in queryplan.FIELDS.values()),
         *(f"cf:{kind}" for kind in queryplan.CUSTOM_OPERATORS),
     }
-    assert len(places) == 14
+    assert len(places) == 15  # with the kind `day` of the dates (WM-09)
     produced = {"string", "number", "date", "duration", "key", "handle", "fn"}  # the keys of a value of the tree
     assert set(VALUE_KINDS.values()) == produced
     plain = [row for row in SPLIT["values"] if ":" not in row["value"] and row["value"] != "list"]
@@ -523,7 +523,8 @@ def test_the_evaluate_vectors_hold_every_pair_of_a_field_and_an_operator() -> No
     type (for `empty` and `not_empty`: a value, a missing one, one of another type). A field or an operator that a
     package adds to the tables fails this test until its vectors exist."""
     pairs = _pairs()
-    assert len(pairs) == len(set(pairs)) == 270  # with the five fields of WM-03 and the three of the time (WM-16b)
+    # with the five fields of WM-03, the three of the time (WM-16b) and the two dates (WM-09)
+    assert len(pairs) == len(set(pairs)) == 286
     in_cases = {_pair(leaf) for case in EVALUATE["cases"] for leaf in queryplan._leaves(case["where"])}
     assert [pair for pair in pairs if pair not in in_cases] == []
     held: dict[tuple[str, str], set[str]] = {}
