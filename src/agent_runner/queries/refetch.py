@@ -137,9 +137,7 @@ async def withdrawn_tags(conn: AsyncConnection[Any], task_id: str) -> int:
     return len(tags)
 
 
-async def marked(
-    conn: AsyncConnection[Any], scope_id: str, task_id: str, kinds: Collection[str] = ()
-) -> Mark | None:
+async def marked(conn: AsyncConnection[Any], scope_id: str, task_id: str, kinds: Collection[str] = ()) -> Mark | None:
     """The range of the scope to ask the hub again for the task: its wipe mark, widened to the start of the scope when
     the device began the scope at its present position (`begun`, module docstring) and `kinds` holds a kind the begin
     did not load (`inbox.pull.BEGIN_KINDS`); None when there is nothing to ask."""

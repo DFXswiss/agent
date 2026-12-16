@@ -629,13 +629,10 @@ Steps (each idempotent):
   always returned.
   A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
   the older ones with the first page.
-  A workgroup scope the device gets for the first time (no cursor) begins at its present position (ADR-538 §6a): the
-  device loads the state kinds (`settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) up to the
-  position the hub names with them (`heads=true`), sets its cursor there and keeps it in `inbox_start`; it loads no
-  history. What lies below the position is fetched only as something names it (`Inbox.fetch`, the same checks and
-  consumers): a routed prompt by its `scope_seq`, a child's `operation.params` and an operation's `operation.result`
-  by `ref`, a task's chat by `task` (`queries.refetch`). A fetch that fails never stands for "nothing there". The org
-  scope holds only state and is pulled from its start; a scope with a cursor is never begun again.
+  A workgroup scope the device gets for the first time (no cursor) begins at its present position (ADR-538 §6a): the device loads the state kinds (`settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) up to the position the hub names with them (`heads=true`), sets its cursor there and keeps it in `inbox_start`; it loads no history.
+  What lies below the position is fetched only as something names it (`Inbox.fetch`, the same checks and consumers): a routed prompt by its `scope_seq`, a child's `operation.params` and an operation's `operation.result` by `ref`, a task's chat by `task` (`queries.refetch`).
+  A fetch that fails never stands for "nothing there".
+  The org scope holds only state and is pulled from its start; a scope with a cursor is never begun again.
   One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
   §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
   cannot read fails the organization's starts loudly instead of being missing.

@@ -230,6 +230,7 @@ def _cursors(values: list[str]) -> list[pull.Cursor]:
 async def get_pull(
     context: Context,
     principal: ActiveDevice,
+    *,
     cursor: Annotated[list[str] | None, Query()] = None,
     kinds: str | None = None,
     limit: str | None = None,

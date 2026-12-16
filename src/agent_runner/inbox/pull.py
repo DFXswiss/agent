@@ -351,7 +351,8 @@ class Inbox:
         async with conn.transaction():
             await save_cursor(conn, scope_id, head)
             await conn.execute(
-                "INSERT INTO runner.inbox_start (scope_id, start_seq) VALUES (%s, %s) ON CONFLICT (scope_id) DO NOTHING",
+                "INSERT INTO runner.inbox_start (scope_id, start_seq) VALUES (%s, %s)"
+                " ON CONFLICT (scope_id) DO NOTHING",
                 (scope_id, head),
             )
         self.line(f"begun scope={scope_id} at={head} state_events={handled}")
@@ -407,7 +408,9 @@ class Inbox:
             query = f"&kinds={','.join(sorted(kinds))}&limit={limit}{filters}"
             try:
                 for _ in range(MAX_ROUNDS):
-                    items, more = parse_page(await sync.client.request("GET", f"{TARGET}?cursor={scope_id}:{position}{query}"))
+                    items, more = parse_page(
+                        await sync.client.request("GET", f"{TARGET}?cursor={scope_id}:{position}{query}")
+                    )
                     moved = False
                     for item in items:
                         if item.scope_id != scope_id or item.scope_seq <= position:
