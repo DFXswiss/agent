@@ -242,6 +242,7 @@ Each package is its own pull request: it moves its items to the hub, removes the
 - **P10** The approval gate runs as a job of the hub (the task `github_approval_gate`, `agent_cli.a38_guard`), as D-3 decided; it waits for the owner's open decision D-1.
 - **P11a** The coordination part of the CI controller moves to the hub: `ci/controller.py`, `ci/github.py`, `ci/setup.py`, `ci/migrations.py`, `ci/attribution.py`, `ci/publish.py`, `ci/links.py`, `start_gate`, `label_first`, with the hub's write credential; it waits for the owner's open decision D-1.
 - **P11b** The CI job queue lives on the hub (WP-20, E-78), with a read token per job as D-6 decided.
+  Image builds are the exception of [ADR-538](adr/538-a-runner-is-only-hardware.md) section 4c: the hub runs their loop and queue and orders the build VM, and the build VM gets no token - the central executor fetches the code and pushes.
 - **P12** The leftovers: App webhook alarms (`github_budgets`), the event feed, the operator audit, WP-12 (`mode_drivers`) and WP-34 (the Telegram bridge).
 
 ## Limits of the guard
