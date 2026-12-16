@@ -153,12 +153,12 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
     # the second program's streak starts again after its success: one more `429` marks nothing
     assert _observe(keys, codex, "429") == ("ok", None)
     assert _held(keys, second) == []
-    # its `401` blocks its own record only, and the session that runs on it gets no access (`credential`)
+    # its `401` blocks its own record only, and the session that runs on it keeps its order, as a first-program session
+    # on its own subscription does (`_holds`, ADR-818 section 6): its runner continues it on the renewed record
     assert _observe(keys, codex, "401") == ("ok", None)
     assert _held(keys, second) == [("blocked", None, None)]
     assert _held(keys, first) == [("exhausted", until, None)]
-    assert _current(keys, codex)[1:4] == (None, None, None)
-    assert _current(keys, codex)[5]["detail"] == "credential"
+    assert _current(keys, codex)[1:4] == ("subscription", "own", None)
     # another session of the second program does not run on the refused record: it is tried (`_unblocked`)
     assert _pinned(keys, "subscription")
     # a `401` of the first program blocks the first program's record only
@@ -179,6 +179,47 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
         )
     assert _held(keys, second) == [("blocked", None, now)]
     assert _held(keys, first)[-1] == ("blocked", None, None)
+    # the session kept its order through the block and runs on the stored record
+    assert _current(keys, codex)[1:4] == ("subscription", "own", None)
+
+
+def test_a_pinned_session_is_held_on_its_providers_refusal_unless_its_task_read_production_logs(keys: Keys) -> None:
+    """`_holds` for a session pinned to the second program's subscription while its provider refuses the record: its
+    order is kept - except for a task that has read production logs, whose rule leaves the pinned step out, fail
+    closed (ADR-775 section 3)."""
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    _first, second = _keys(keys)
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    now = _now(keys)
+    _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
+    with keys.hub.pool.connection() as connection:
+        facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
+        assert facts is not None
+        current = connection.execute(access.CURRENT, (facts.session,)).fetchone()
+        assert current is not None
+        none = Order(reason=access.UNAVAILABLE)
+
+        def holds(read: access.Facts) -> bool:
+            reader = access.Reader(connection, read, keys.hub.config.model_catalog, read.org)
+            return access._holds(current, none, reader)
+
+        assert holds(facts) is True
+        assert holds(dataclasses.replace(facts, logs=True)) is False
+
+
+def test_a_runner_refusal_of_the_pinned_record_is_no_refusal_of_its_provider(keys: Keys) -> None:
+    """A pinned session keeps its order only while its provider refuses the record (`401`/`403`, `_holds`): the
+    runner's own refusal of the record on its device takes the access of the session that runs on it until the
+    refusal ends, as before."""
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    _wait(keys, 120)
+    assert _refuse(keys, codex) == ("ok", None)
+    ends = _now(keys) + limits.RUNNER_REFUSED_TIME
+    assert _current(keys, codex)[1:4] == (None, None, None)
+    assert _current(keys, codex)[4] == {"until": format_time(ends), "dfx_choice": False}
 
 
 def test_an_observation_changes_no_order_of_the_other_programs_session(keys: Keys) -> None:

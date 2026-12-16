@@ -1900,7 +1900,8 @@ def _program_order(connection: Connection, facts: Facts, runs: Sequence[Any] | N
     (`program_step`) taken like the first program's own step - free: the pinned kind from the own record (`OWN`);
     not usable on the device, or used up: a wait until it is tried again or released (a child session as on a
     used-up access); refused by its provider: no access for the session that runs on it (`runs`, its current order,
-    as `walk` with `on`), free for every other; missing, or nothing to wait for: `combination_unavailable` with the
+    as `walk` with `on`; the decision then keeps that session's order, `_holds`), free for every other; missing, or
+    nothing to wait for: `combination_unavailable` with the
     detail `credential` (`_pinned_order`). No relay, executor or other kind is a condition or a fallback. None for
     every other session.
 
@@ -2099,13 +2100,22 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
     """A session on the owner's own subscription keeps its order while the provider refuses that subscription and no
     other access is allowed (ADR-081 section 4 point 7): the refusal follows a renewal as a rule, the runner continues
     the session on the renewed record, and a session whose access was taken away instead would fail. With another
-    access allowed the hub moves it like any session whose access cannot be used. Only the first program's own
-    subscription: a session pinned to a further program's family runs on no Claude record."""
+    access allowed the hub moves it like any session whose access cannot be used. A session pinned to a further
+    program's family (not relayed) on its own subscription keeps its order the same way while its provider refuses
+    that family's own record (`program_step` `REFUSED`, a block of a `401`/`403`): its own step is its only access,
+    the stored record ends the block (`limits.renewed` with the family), and the second program's credentials work
+    exactly like the first program's (ADR-818 section 6). A refusal of the runner (`UNUSABLE`) or a used-up record is
+    no such case, and neither is a task that has read production logs: its pinned step is left out, fail closed
+    (ADR-775 section 3, `_program_order`)."""
+    own = (current[0], current[1]) == ("subscription", OWN)
+    if not own or order.kind is not None:
+        return False
     pinned = reader.facts.pinned
     if pinned is not None and pinned.further:
-        return False
-    own = (current[0], current[1]) == ("subscription", OWN)
-    return own and order.kind is None and reader.look("subscription").state == REFUSED
+        if pinned.relayed or pinned.kind != "subscription" or reader.facts.logs:
+            return False
+        return program_step(reader.connection, reader.facts).state == REFUSED
+    return reader.look("subscription").state == REFUSED
 
 
 def label_of(order: Order) -> str | None:
