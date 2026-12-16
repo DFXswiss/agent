@@ -584,7 +584,7 @@ function browserLocks(): HostedLocks & { readonly names: string[] } {
 
 describe('startHosted across tabs and waits', () => {
   it('says why a wait ended (stopOf) and knows a pairing another tab confirmed first (isTaken)', () => {
-    for (const kind of ['keys', 'claim', 'claim_failed', 'changed', 'expired'] as const) {
+    for (const kind of ['keys', 'claim', 'claim_failed', 'changed', 'expired', 'unfinished'] as const) {
       expect(stopOf(new HubError('unavailable', 0, { stop: kind }))).toBe(kind);
     }
     // a real `unavailable` (no answer) has no stop; a foreign or malformed one neither
@@ -733,7 +733,7 @@ describe('startHosted across tabs and waits', () => {
     expect(mocks.handOver).toHaveBeenCalledTimes(1);
   });
 
-  it('ends a confirmation whose last steps outlast CLAIM_MS after the acceptance with the stop claim and hands nothing over', async () => {
+  it('ends a confirmation whose last steps outlast CLAIM_MS after the acceptance with the stop unfinished and hands nothing over', async () => {
     const s = await scene();
     s.answers.push(hosted(s.t, running()));
     let accepted = 0;
@@ -745,7 +745,7 @@ describe('startHosted across tabs and waits', () => {
       // the credential-key lock never comes free
       await new Promise<void>((resolve) => (finish = resolve));
     });
-    expect(stopOf(await startHosted(s.env).catch((error: unknown) => error))).toBe('claim');
+    expect(stopOf(await startHosted(s.env).catch((error: unknown) => error))).toBe('unfinished');
     expect(s.t.clock.now - accepted).toBeGreaterThanOrEqual(CLAIM_MS);
     finish();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -758,7 +758,7 @@ describe('startHosted across tabs and waits', () => {
       gate.answered(true);
       late.t.clock.now += CLAIM_MS;
     });
-    expect(stopOf(await startHosted(late.env).catch((error: unknown) => error))).toBe('claim');
+    expect(stopOf(await startHosted(late.env).catch((error: unknown) => error))).toBe('unfinished');
     expect(mocks.handOver).not.toHaveBeenCalled();
   });
 

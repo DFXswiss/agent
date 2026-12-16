@@ -38,8 +38,8 @@
 //    Until the hub accepted the confirmation, it ends at the latest when the pairing expires (stop `expired`; nothing is
 //    sent from then on): it waits for the browser's own jobs, which have no bound of their own, and an expired pairing
 //    can never be confirmed. From the hub's acceptance on, the rest of the confirmation (its log jobs and the
-//    credential-key rotation) and the handover end at the latest `CLAIM_MS` later (stop `claim`; no handover from then
-//    on): the hub holds an accepted pairing only for a short claim window.
+//    credential-key rotation) and the handover end at the latest `CLAIM_MS` later (stop `unfinished`; no handover
+//    from then on): the hub holds an accepted pairing only for a short claim window.
 //    A confirmation or handover the hub refuses with `id_conflict` was made for the same pairing with other values by
 //    another tab or browser of the user (the hub takes a repeat only with the same values): this start sends nothing
 //    more and waits for that claim like its own, it never shows the refusal.
@@ -159,8 +159,9 @@ function fail(code: string): never {
 /** Why a wait ended without what it waited for (module comment): `keys` the session's VM registered no keys within
  * `WAIT_MS`, `claim` it did not claim within `CLAIM_MS`, `claim_failed` the agent list no longer names the pairing as
  * confirmed, `changed` the hub names no or another orchestrator meanwhile, `expired` the confirmation did not end
- * before the pairing expired. */
-export const STOPS = ['keys', 'claim', 'claim_failed', 'changed', 'expired'] as const;
+ * before the pairing expired, `unfinished` the browser's own steps after the hub accepted the confirmation did not end
+ * within `CLAIM_MS` (nothing was handed over). */
+export const STOPS = ['keys', 'claim', 'claim_failed', 'changed', 'expired', 'unfinished'] as const;
 export type Stop = (typeof STOPS)[number];
 
 function stop(kind: Stop): never {
@@ -390,8 +391,8 @@ interface Bound {
  * credential-key lock), which have no bound of their own, before and after its request.
  * - Until the hub accepted the confirmation, by the pairing's expiry `expiresAt` (epoch ms), stop `expired`: a pairing
  *   the hub no longer holds open can never be confirmed.
- * - From the acceptance on, by `CLAIM_MS` after it, stop `claim`: the hub holds an accepted pairing only for a short
- *   claim window, so the rest of the confirmation and the handover must end within it.
+ * - From the acceptance on, by `CLAIM_MS` after it, stop `unfinished`: the hub holds an accepted pairing only for a
+ *   short claim window, so the rest of the confirmation and the handover must end within it.
  * Once the bound passed, `work` sends nothing more: `still` and the gate's `before` refuse at once (also the request a
  * confirmation would send once its waits ended, and the handover).
  */
@@ -415,7 +416,7 @@ async function beforeExpiry(env: HostedEnv, expiresAt: number, work: (bound: Bou
       if (!accepted) return;
       // the hub accepted: from now on the claim window bounds the rest
       deadline = env.now() + CLAIM_MS;
-      kind = 'claim';
+      kind = 'unfinished';
     },
   };
   const done = work({ still, gate }).finally(() => {

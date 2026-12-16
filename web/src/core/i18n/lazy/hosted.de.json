@@ -41,6 +41,8 @@
   "stop.claim_failed.body": "Die Plattform führt die Freigabe des Orchestrators nicht mehr als offen: Seine Sitzung hat sie nicht übernommen.",
   "stop.expired.title": "Die Freigabe ist abgelaufen",
   "stop.expired.body": "Dieser Browser hat die Freigabe des Orchestrators nicht abgeschlossen, bevor sie ablief: Er hat noch auf seine eigene Prüfung deiner Organisationen gewartet. Versuche es erneut.",
+  "stop.unfinished.title": "Dieser Browser hat die Freigabe nicht abgeschlossen",
+  "stop.unfinished.body": "Die Plattform hat die Freigabe des Orchestrators angenommen, aber dieser Browser hat seine eigene Prüfung deiner Organisationen danach nicht rechtzeitig abgeschlossen und deshalb nichts übergeben. Versuche es erneut.",
   "stop.changed.title": "Dein Orchestrator hat sich geändert",
   "stop.changed.body": "Die Plattform nennt keinen Orchestrator oder einen anderen als den, dem diese Seite gefolgt ist.",
   "task.title": "Orchestrator",
