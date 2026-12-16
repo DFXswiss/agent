@@ -1273,6 +1273,9 @@ the column, so the migration writes no history row) keep every overwritten value
 - Table: `relay_key`
   - Columns: PK `id` bigserial, `session_id` → `session`, `device_id`, `boot_key` bytea (32 bytes), `reported_at`; writer grants SELECT, INSERT (hub migration `20261212130513_relay_grants`)
   - Notes: the public boot keys runners reported for their sessions (outbox item `relay_key`, ADR-538 §3a): appended, never changed or deleted (E-66); the newest row of a session counts (`agent_hub.central.relay`)
+- Table: `central_channel` **(Target of ADR-538 §4b, step P4, not built)**
+  - Columns: PK `id` bigserial, `executor_id` → `device`, `url`, `reported_at`; writer grants SELECT, INSERT
+  - Notes: the URLs of the central executors' archive channels (outbox item `central_channel`, accepted only from a valid central executor; 03-api.md §4.16a and §6.1): routing metadata, appended, never changed or deleted (E-66); the newest row per executor counts and is named as `channel` in the answer of `central-checks/route` and in `central.transfers`
 - Table: `relay_grant`
   - Columns: PK `grant_id`, `session_id` → `session`, `executor_id`, `boot_key` bytea (32 bytes), `sealed` bytea (48-3072 bytes), `created_at`; writer grants SELECT, INSERT (hub migration `20261212130513_relay_grants`)
   - Notes: the session grants of the central model relay a central executor issued (`POST /v1/device/relay-grants`): ciphertext sealed to the boot key (04-crypto.md §4.15d) that the hub cannot open; appended, never changed or deleted; the newest row of a session and key counts
