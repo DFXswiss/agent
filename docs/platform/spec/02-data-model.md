@@ -915,7 +915,7 @@ ALWAYS) takes a task out of a closed sprint once it is reopened, for every write
 completed tasks: it sets the sprint to NULL, and `task_tree_sprint` gives a sub-task its parent's sprint while that
 takes tasks. It runs after the row is written because the triggers `task_status` and `task_workflow_status` decide the
 category whatever the write names.
-The capacity of a sprint (100 tasks) is the routes' check under the organization's lock of its sprints, not the
+The capacity of a sprint (50 tasks) is the routes' check under the organization's lock of its sprints, not the
 trigger's, so a write of the previous hub code is never refused (ADR-906 §12 invariant 6).
 The history triggers `sprint_history` and `task_history_sprint` (watching `sprint_id` and `points` of `task`) keep every
 overwritten value (§2.10).

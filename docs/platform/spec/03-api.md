@@ -2339,12 +2339,12 @@ Reading needs org:member, configuring org:admin
     At most 10 live columns (`413 quota_exceeded`, scope `board`), 50 stored (the body's bound), and 10 live, 50 stored boards per topic (`413`, scope `topic`).
     An archived board is restored first (`409 conflict`, `archived`).
     `estimate_unit` (`points`, `time` or `tasks`; WM-07, §4.6.13) is the unit the board counts in; without it the stored unit stays (`tasks` for a new board), and every board answers it.
-    A change from `scrum` to `kanban` is refused while the board has an active sprint (`409 conflict`, `sprint_active`) and archives its planned sprints, their tasks going to the backlog (§4.6.13); while those sprints hold more than 100 tasks together it is refused (`409 conflict`, `sprint_tasks`).
+    A change from `scrum` to `kanban` is refused while the board has an active sprint (`409 conflict`, `sprint_active`) and archives its planned sprints, their tasks going to the backlog (§4.6.13); while those sprints hold more than 50 tasks together it is refused (`409 conflict`, `sprint_tasks`).
     The same body again changes nothing
 - Endpoint: `POST /v1/orgs/{org}/boards/{board}/archive`, `…/unarchive`
   - Right: org:admin
   - Body / response: `{}` → `{board}`: an archived board keeps its columns and map; a topic whose last live board is archived has the computed default board again; restoring needs room among the topic's live boards (`413`, scope `topic`).
-    An archive is refused while the board has an active sprint (`409 conflict`, `sprint_active`) and archives its planned sprints, their tasks going to the backlog, refused while they hold more than 100 tasks together (`sprint_tasks`); a restore restores none of them (WM-07, §4.6.13)
+    An archive is refused while the board has an active sprint (`409 conflict`, `sprint_active`) and archives its planned sprints, their tasks going to the backlog, refused while they hold more than 50 tasks together (`sprint_tasks`); a restore restores none of them (WM-07, §4.6.13)
 - Endpoint: `GET /v1/orgs/{org}/boards/{board}/view`
   - Right: org:member
   - Body / response: `?lane=&query=&tz=` → `{board, columns:[{column_id, statuses, wip_max, count, wip_count, over_limit, cards}], summary:{total, by_category}, readers, lanes?, lanes_total?}`:
@@ -2497,7 +2497,7 @@ transaction for is `409 conflict` (`hierarchy`), never a failure.
 - Endpoint: `POST /v1/orgs/{org}/sprints/{sprint}/complete`
   - Right: org:member (write)
   - Body / response: `{to_sprint_id?}` → `{sprint, moved, to_backlog}`: the active sprint is closed and keeps no open unit - a task with its sub-tasks in the sprint, open while one of them is open, moved whole.
-    The open units the caller may write go to `to_sprint_id` (a planned sprint of the same board, `400` at `/to_sprint_id` otherwise; within its capacity: units that would fill it beyond 100 tasks refuse the whole completion, `413 quota_exceeded` scope `sprint`, and nothing changes), else to the backlog; every other open unit goes to the backlog (ADR-906 §12, invariant 1's container rule).
+    The open units the caller may write go to `to_sprint_id` (a planned sprint of the same board, `400` at `/to_sprint_id` otherwise; within its capacity: units that would fill it beyond 50 tasks refuse the whole completion, `413 quota_exceeded` scope `sprint`, and nothing changes), else to the backlog; every other open unit goes to the backlog (ADR-906 §12, invariant 1's container rule).
     `moved` and `to_backlog` count the tasks the caller reads, never one the caller cannot read; each moved task gets its audit row `task.fields {sprint_id, cause: sprint_complete}` and its frame; `409 conflict` `state` for a sprint that is not active.
     Its assignees are told `sprint.state`
 - Endpoint: `POST /v1/orgs/{org}/sprints/{sprint}/archive`, `…/unarchive`
@@ -2539,7 +2539,7 @@ A closed sprint holds only completed tasks: a task of one that is reopened - its
 category `completed` through this route, a prompt reopens it, or any other writer does - leaves the sprint in the same
 write for the backlog (a sub-task for the sprint its parent is in while that takes tasks), and the task's audit row
 `task.fields` names the new `sprint_id` (ADR-906 §4).
-A sprint holds at most 100 tasks, every task of a unit counted (`413 quota_exceeded`, scope `sprint`; the exception of
+A sprint holds at most 50 tasks, every task of a unit counted (`413 quota_exceeded`, scope `sprint`; the exception of
 a bound of ADR-906 §12 invariant 2).
 The task row carries `sprint_id` and `points`; the per-reader object `points_children` (the sum of the points of the
 task's children that hold points, null when none does) and `points_total` (its own plus those).

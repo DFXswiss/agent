@@ -2,7 +2,7 @@
 sprint, its board or its backlog tells of the tasks the reader cannot read - also not completing or archiving a sprint
 that holds them, which moves them all (the container rule).
 
-The case is built three times - k = 0, 1 and 50 tasks of a workgroup the reader cannot read in the same sprint, half
+The case is built three times - k = 0, 1 and 48 tasks of a workgroup the reader cannot read in the same sprint, half
 of them completed -, each time in a fresh organization, and everything the reader fetches is taken: the backlog with
 both parts page by page, sprint health, the board of the sprint with every column's cards, the list of the board's
 sprints and the sprint, the answers of completing the sprint into the next one and of archiving that one, and the
@@ -37,7 +37,8 @@ from tests.platform.hub.sprints.support import (
 )
 from tests.platform.hub.tasks.support import Desk
 
-COUNTS = (0, 1, 50)
+COUNTS = (0, 1, 48)
+"""48: the most unseen tasks the sprint takes beside the reader's own two (`CAPACITY` 50)."""
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
 SKIPPED = ("number", "wip_count", "over_limit", "next_cursor")
