@@ -259,9 +259,18 @@ def seal_answer(
     ephemeral: X25519PrivateKey | None = None,
 ) -> bytes:
     """`enc || ct` of a pre-check answer (`kind` `check`) or a git metadata answer (`gitstate`) to the device key of
-    the session's runner (`header_invalid` for another kind or body)."""
+    the session's runner (`header_invalid` for another kind or body; `size_exceeded` for a pre-check answer whose
+    encoded seal is above `RELAY_BYTES`, which has no chunked form yet)."""
     info = _answer_info(kind, answer_fields_)
-    return hpke.seal(device_public, info, body_json(_answer_body(kind, body)), ephemeral)
+    sealed = hpke.seal(device_public, info, body_json(_answer_body(kind, body)), ephemeral)
+    _check_size(kind, sealed)
+    return sealed
+
+
+def _check_size(kind: str, sealed: bytes) -> None:
+    """A pre-check answer travels only through the relay: above its bound it is `size_exceeded`."""
+    if kind == "check" and not in_relay(sealed):
+        fail("size_exceeded")
 
 
 def _answer_body(kind: str, body: object) -> dict[str, object]:
@@ -276,8 +285,10 @@ def _answer_body(kind: str, body: object) -> dict[str, object]:
 def open_answer(
     device: X25519PrivateKey, kind: str, answer_fields_: dict[str, object], sealed: bytes
 ) -> dict[str, object]:
-    """The body of an answer sealed to this device (`hpke_short`, `decrypt_failed`, `header_invalid`)."""
+    """The body of an answer sealed to this device (`size_exceeded` for a pre-check answer above the relay's bound,
+    checked before it is opened; `hpke_short`, `decrypt_failed`, `header_invalid`)."""
     info = _answer_info(kind, answer_fields_)
+    _check_size(kind, sealed)
     return _answer_body(kind, parse_json(hpke.open_(device, info, sealed)))
 
 

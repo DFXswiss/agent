@@ -467,6 +467,30 @@ def test_an_item_is_bounded_by_the_b64u_text_of_its_content() -> None:
         handover.open_item(executor.kem, {**sealed, "content": 1}, **named)
 
 
+def test_a_pre_check_answer_above_the_encoded_bound_is_refused() -> None:
+    """A pre-check answer has no chunked form yet: the sender refuses one whose encoded seal is above the relay's bound,
+    and the runner refuses such a value before it opens it (`size_exceeded`)."""
+    device = X25519PrivateKey.generate()
+    public = device.public_key().public_bytes_raw()
+    fields = handover.answer_fields(**IDS)
+    # sealed = enc(32) + body JSON + tag(16); body JSON = {"data":"...","outcome":"passed"} = 30 characters + the text
+    overhead = hpke.ENC_BYTES + aead.TAG_BYTES + len(body_json({"data": "", "outcome": "passed"}))
+    at_bound: Json = {"data": "x" * (AT_BOUND - overhead), "outcome": "passed"}
+    sealed = handover.seal_answer(public, "check", fields, at_bound)
+    assert handover.encoded_bytes(sealed) == handover.RELAY_BYTES
+    assert handover.open_answer(device, "check", fields, sealed) == at_bound
+    one_more: Json = {"data": "x" * (AT_BOUND - overhead + 1), "outcome": "passed"}
+    with refused("size_exceeded"):
+        handover.seal_answer(public, "check", fields, one_more)
+    with refused("size_exceeded"):
+        handover.open_answer(device, "check", fields, bytes(AT_BOUND + 1))
+    # a git metadata answer above the bound is no refusal of the format: it takes the chunked form (`{"large"}`)
+    gitstate: Json = {"base_sha": "x" * AT_BOUND, "merge_prep": None, "modes_kept": None, "workspace_digest": None}
+    large = handover.seal_answer(public, "gitstate", fields, gitstate)
+    assert not handover.in_relay(large)
+    assert handover.open_answer(device, "gitstate", fields, large) == gitstate
+
+
 # -- a kind or direction that is no text -----------------------------------------------------------------------------
 
 NOT_TEXT: list[Any] = [["checkout"], {"kind": "checkout"}, 1, None]
