@@ -77,7 +77,10 @@ The steps, in the order of today's process:
     No new head within `FIX_WAIT` after the job asks the person (`no_push`).
 - Step: `checks`
   - The hub: both reviews of the head are clean and its checks are pending or not started; after `CHECKS_WAIT` it asks the person (`checks`).
-    The checks of the head are those auto-merge judges (`hub.core_pull_facts`, ADR-1316 P5): the light checks of the trusted lifecycle ran and passed, and a skipped, neutral or cancelled check fails; the raw rollup `hub.core_pull.ci`, which counts the cancellers' skipped runs, never decides.
+    The checks of the head are those auto-merge judges (`hub.core_pull_facts`, ADR-1316 P5), taken only while auto-merge itself may decide on them (`hubfacts.fresh`).
+    `fix_checks` comes only for a red check of the head (`red_checks`, the A38 verdicts left out), `closing` only when every check ran and passed (`checks`) and the light checks of the trusted lifecycle have a run (`light_missing` false); everything else waits.
+    The raw rollup `hub.core_pull.ci`, which counts the cancellers' skipped runs, never decides.
+    Auto-merge's build of these facts also takes the pull request of a task with the mode (`hubfacts._COORDINATED`), whatever auto-merge's setting of a link says and also for a pull request linked only by its title; the facts merge nothing by themselves.
 - Step: `closing`, `done`
   - The hub: both reviews are clean and the checks of the head passed: the job `closing` once per head, then `done`.
     From there the existing auto-merge of the hub takes over where it applies (ADR-695, ADR-1276); a person merges everything else.

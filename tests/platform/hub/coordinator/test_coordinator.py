@@ -12,6 +12,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub.autofix.delivery import prompt_id
+from agent_hub.automerge import hubfacts
 from agent_hub.coordinator import jobs, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices.routes import NOTICE_HINT
@@ -88,18 +89,36 @@ def _set(ops: Ops, repo: str, **columns: Any) -> None:
         ops.desk.execute(f"UPDATE hub.core_pull SET {name} = %s WHERE repo_id = %s", value, repo)
 
 
-def _checks(ops: Ops, repo: str, checks: str, *, light_missing: bool = False, head: str = HEAD) -> None:
-    """Auto-merge's facts of the head as the hub built them (`hub.core_pull_facts`, ADR-1316 P5)."""
-    facts = Jsonb({"checks": checks, "light_missing": light_missing})
+def _checks(
+    ops: Ops,
+    repo: str,
+    checks: str,
+    *,
+    built: datetime,
+    light_missing: bool = False,
+    red: bool = False,
+    head: str = HEAD,
+    failure: str | None = None,
+) -> None:
+    """Auto-merge's facts of the head as the hub built them at `built` (`hub.core_pull_facts`, ADR-1316 P5), with a
+    later build's `failure` beside them when one is given; `source_read_at` is the row's newest read or change, as the
+    build records it (`hubfacts._DUE`)."""
+    facts = Jsonb({"checks": checks, "light_missing": light_missing, "red_checks": red})
     ops.desk.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-        " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, now(), now()) ON CONFLICT (repo_id, number) DO"
-        " UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
+        " built_at, source_read_at) SELECT %s, %s, %s, %s, 'develop', %s, true, %s, %s,"
+        " GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts,"
+        " failure = EXCLUDED.failure, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
         repo,
         NUMBER,
         ops.desk.org,
         head,
         facts,
+        failure,
+        built,
+        repo,
+        NUMBER,
     )
 
 
@@ -207,11 +226,21 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     _set(ops, repo, ci="success", labels=["ci"])
     assert _sweep(ops, now + timedelta(minutes=10)) == 0
     assert _state(ops, task).step == "checks"
-    _checks(ops, repo, "success", light_missing=True)  # the light checks have no run on the head yet
-    assert _sweep(ops, now + timedelta(minutes=12)) == 0
-    _checks(ops, repo, "pending", head="d" * 40)  # facts of another head count for nothing
-    assert _sweep(ops, now + timedelta(minutes=13)) == 0
-    _checks(ops, repo, "success")
+    later = now + timedelta(minutes=12)
+    unusable: list[dict[str, Any]] = [
+        {"light_missing": True},  # the light checks have no run on the head yet
+        {"head": "d" * 40},  # facts of another head
+        {"failure": "rate_limited"},  # a later build failed: the old facts stay beside it and count for nothing
+        {"built": later - timedelta(minutes=11)},  # older than auto-merge decides on (`hubfacts.MAX_AGE_S`)
+    ]
+    for case in unusable:
+        _checks(ops, repo, "success", **{"built": later, **case})
+        assert _sweep(ops, later) == 0, case
+        assert _state(ops, task).step == "checks"
+    _checks(ops, repo, "failure", built=later)  # an unread or verdict-only failure is no red check of the head
+    assert _sweep(ops, later) == 0
+    assert _state(ops, task).step == "checks"
+    _checks(ops, repo, "success", built=now + timedelta(minutes=15))
     assert _sweep(ops, now + timedelta(minutes=15)) == 1
     closing = _state(ops, task).order
     assert closing is not None
@@ -243,7 +272,7 @@ def test_a_conflict_waits_for_auto_fix_or_is_given_to_the_session(ops: Ops) -> N
     assert _state(ops, task).order.kind == "conflict"  # type: ignore[union-attr]
     _set(ops, repo, mergeable_current=False)  # GitHub's answer is no longer current for the head
     with ops.hub.pool.connection() as connection:
-        found = store.facts(connection, UUID(task), None)
+        found = store.facts(connection, UUID(task), None, now)
     assert found is not None
     assert (found[0].mergeable, found[0].fixer, str(found[1])) == ("unknown", False, str(ops.device.id))
 
@@ -301,6 +330,31 @@ def test_a_job_that_is_no_longer_current_is_not_delivered(ops: Ops) -> None:
         assert not store.delivered(
             connection, UUID(task), UUID(str(uuid7())), UUID(session), now, device=UUID(str(ops.device.id))
         )
+
+
+def test_the_checks_are_read_as_auto_merge_judges_them() -> None:
+    """`fix_checks` only for a red check of the head (`red_checks`, the A38 verdicts left out), `closing` only when
+    every check ran and passed and the light checks have a run; an unread or merely failed `checks` is pending."""
+    assert store.checks_of(None) == "pending"
+    assert store.checks_of({"checks": "failure", "red_checks": True, "light_missing": False}) == "failure"
+    assert store.checks_of({"checks": "failure", "red_checks": False, "light_missing": False}) == "pending"
+    assert store.checks_of({"checks": "success", "red_checks": False, "light_missing": False}) == "success"
+    assert store.checks_of({"checks": "success", "red_checks": False, "light_missing": True}) == "pending"
+    assert store.checks_of({"checks": "pending", "red_checks": False, "light_missing": False}) == "pending"
+
+
+def test_auto_merge_builds_the_facts_of_the_coordinator_s_pull_request(ops: Ops) -> None:
+    """A pull request the coordinator serves gets its facts built like an auto-merge candidate, also when only its
+    title links it to the task (no involvement row); without the mode it is not due."""
+    task, _session = _on(ops)
+    repo = _pull(ops, task)
+    with ops.hub.pool.connection() as connection:
+        due = [(str(pull.repo_id), pull.number) for pull in hubfacts.due(connection, _now(ops), limit=100)]
+    assert (repo, NUMBER) in due
+    _off(ops, task)
+    with ops.hub.pool.connection() as connection:
+        due = [(str(pull.repo_id), pull.number) for pull in hubfacts.due(connection, _now(ops), limit=100)]
+    assert (repo, NUMBER) not in due
 
 
 def test_the_sweep_takes_every_task_in_turn(ops: Ops) -> None:
