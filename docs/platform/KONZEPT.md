@@ -2265,6 +2265,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
   Ein Kern-Repository ohne `staging` braucht für seinen Release-Pull-Request `develop` → `main` nur dessen eigene Prüfungen, kein Release-Review, kein Cloudflare-Security-Review und kein Release-Gate (Abschnitt 4).
   Für `staging` → `main` ändert sich nichts.
+- **Seit 2026-12-16 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Abschnitt 8, Entscheid des Owners, wörtlich: „das scheint mir ein fehler zu sein“ zu Suiten, die auf einen Start von Hand warten):
+  In `DFXswiss/agent` startet das Release-Gate jede aufwendige Suite auf dem neuesten Head von `staging` selbst, einmal pro Head, auf GitHub Actions.
+  Der Pflichtlauf des Release-Pull-Requests endet grün, und den Merge nach `main` hält allein der Status `release gate`.
 
 <a id="e-60"></a>
 

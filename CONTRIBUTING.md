@@ -223,6 +223,7 @@ The review does not change files.
   Never set a label to start a heavy suite; start one by hand only when a person asks for it.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   A heavy suite that did not run is no missing check: it runs only by hand.
+  The one exception is the newest staging head, where the release gate starts every heavy suite ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8).
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
   The light checks are the ones the trusted `.github/pr-guard.json` of the default branch names: here `check` of `platform-pr-check` (`lifecycle`), which needs a run, and `static` of `platform-static` (`workflow_approval`), which counts once it ran, since the gate starts it only for its paths.
   Per workflow and check name the newest run on the head decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled or failed is.
@@ -560,6 +561,7 @@ Ready for review requires all of:
    The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`).
    The release pull requests (drafts of `auto-release-pr.yaml`) take their light checks from the push run of their head's commit ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)), without a label and without Review 1.
    The heavy suites run only by hand and are no check of the pull request.
+   On the newest staging head the release gate starts them itself; they count for the release gate of `staging` -> `main` only ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8).
    A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
    The local-CI comment schema for **private** product repositories is defined in [docs/local-ci-v1.md](docs/local-ci-v1.md) and verified by `agent local-ci verify`.
 7. Stay draft until both review runs are valid for this head and CI above is green on this head.

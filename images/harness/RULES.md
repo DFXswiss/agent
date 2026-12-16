@@ -736,6 +736,7 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   In
   DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there; only a person's manual start
   does.
+  The one exception there is the release gate on the newest head of `staging` (ADR-1065 section 8 of DFXswiss/agent).
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
 - An artefact only a workflow of the repository produces (visual baselines, goldens) comes from that workflow, started
