@@ -1376,7 +1376,8 @@ class WorkVms:
         which a call or a job runs, or that is starting or being removed, is never ended (`delete(...,
         unless_busy=True)` decides under the VM's lock; else `CallFailed` `unavailable`: try again once it is done). A
         deletion Lima did not finish leaves the row `deleting` for the sweep and still holds the scope: `CallFailed`
-        `unavailable`, try again once the sweep removed it."""
+        `unavailable`, try again once the sweep removed it. A stopped VM whose slot another VM holds stays `stopped`
+        instead (`_delete_parked`): the same answer, and the next call tries the replacement again."""
         self.deps.log(f"runner.workvm resizing workvm_id={vm.id} cpus={vm.cpus} needed={choice.cpus}")
         has, gets = vm_size.label(vm.cpus, vm.memory_mib), vm_size.label(choice.cpus, choice.memory_mib)
         try:
@@ -2008,12 +2009,14 @@ class WorkVms:
 
     async def _drop_one_stopped(self) -> bool:
         """Give the disk of the oldest stopped VM back to a waiting request (the disk quota is short; a stopped VM
-        holds no slot). Visible as `workvm.state` `deleted` with reason `idle`."""
+        holds no slot). Visible as `workvm.state` `deleted` with reason `idle`. True when it left the stopped VMs: a
+        stopped VM whose slot another VM holds and that Lima did not delete stays stopped (`_delete_parked`), so the
+        request waits for the next wake instead of asking Lima again at once."""
         stopped = await records.live(self.deps.db, "stopped")
         if not stopped:
             return False
         await self.delete(stopped[0], reason="idle")
-        return True
+        return not await self._still_usable(stopped[0].id)
 
     async def can_start(self, cpus: int, *, kind: str = WORK) -> bool:
         """Whether a new VM of `cpus` cores would start now as `kind` (a ready image and boundary, a free slot, the

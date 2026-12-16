@@ -700,6 +700,38 @@ def test_a_stopped_vm_that_lima_did_not_delete_stays_and_its_release_says_so(one
     assert any("runner.workvm release_failed" in line for line in one_slot.logs)
 
 
+def test_a_short_disk_quota_does_not_loop_on_a_stopped_vm_that_lima_keeps(world: World) -> None:
+    """The disk quota is short and the oldest stopped VM's slot is held by another VM while Lima fails to delete it:
+    it stays stopped, and the waiting request asks Lima again only at its next wake, not in a tight loop (Review 1 of
+    #1401: 231 deletions in 2 s)."""
+    world.settings = dataclasses.replace(world.settings, slots=3, queue_seconds=2)
+    add_session(world, main_of(TASK_B), TASK_B, "working")
+    add_session(world, main_of(TASK_E), TASK_E, "working")
+
+    async def body(vms: WorkVms) -> tuple[str, str]:
+        await vms.request(of(TASK), {"cpus": 4})
+        stopped = await vm_of(vms, TASK)
+        await vms.stop(stopped, reason="idle")
+        await vms.request(of(TASK_B), {"cpus": 4})
+        await vms.request(of(TASK_C), {"cpus": 4})
+        await vms.request(of(TASK_E), {"cpus": 4})  # the stopped VM's slot, the last one free
+        assert (await vm_of(vms, TASK_E)).slot == stopped.slot
+        await vms.release(of(TASK_C), {})  # a slot is free again; the disk of 2 running VMs and the stopped one is not
+        vms.deps.settings = dataclasses.replace(vms.deps.settings, disk_quota_gib=120)
+        world.fail.add("delete")
+        with pytest.raises(OperationFailed) as waited:
+            await vms.request(of(TASK_D), {"cpus": 4})
+        return stopped.id, waited.value.code
+
+    stopped_id, code = world.run(body)
+    assert code == "timeout"
+    failed = [line for line in world.logs if f"runner.workvm delete_failed workvm_id={stopped_id}" in line]
+    assert 1 <= len(failed) <= 5
+    assert [(row["state"], row["delete_reason"]) for row in rows(world) if row["task_id"] == TASK] == [
+        ("stopped", None)
+    ]
+
+
 def test_a_resume_waits_while_its_stopped_vm_is_being_deleted(one_slot: World) -> None:
     """While a stopped VM is deleted with its slot held by another VM (`parked_deleting`), its resume takes nothing,
     also once the slot is free: it waits, here until its queue time ends, and the VM stays stopped."""
