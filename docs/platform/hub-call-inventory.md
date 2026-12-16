@@ -25,8 +25,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
-- Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
-- Partly measured: 5 rows.
+- Measured per request: 19 rows - 13 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 6 that held in every measured cell (since #1382: M6 and M7 became the violations V12 and V13, P3 became M8).
+- Partly measured: 4 rows.
 - Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
@@ -35,6 +35,11 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 A violation is a call with at least one measured request over 100 ms in a cell.
 Cells (as the pull requests name them): warm, a request to a running hub; audit cold, PostgreSQL and the hub restarted and the page cache emptied, then every table and index of schema hub except hub.audit loaded; fully cold, the same without that load.
 Figures are median, p95 and the slowest request, with the number of requests over 100 ms; "Repair" is the pull request that repairs it, or none yet.
+
+The volume test of #1382 (`tests/platform/hub/volume/test_hub_calls_at_volume.py`, 2026-12-16) measured ten calls at 12,035,898 audit rows, 5,385,500 session transitions and 1,625 tasks on a work VM with 8 CPUs, in two cells: warm, and on fresh connections of the hub's pool (the page cache warm in both).
+Its runs: run 1 and run 2 on head 8286b60, run 3 on head a9246d0; per cell an entry gives the requests over 100 ms of those sent, the slowest request and the slowest statement, as "warm / fresh".
+Run 1 ran on a machine slow overall: V1's 30 reads of context objects took 84.3 ms in all, against 7.4 ms in run 2; that run had no machine baseline yet (run 3 has one: `SELECT 1` median 0.12 ms, an indexed read median 0.14 ms).
+Whether a request over 100 ms seen only in run 1 is the code or the machine is not known; a run on a dedicated runner decides.
 
 ### V1
 
@@ -45,9 +50,8 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Measured: 2026-12-16, by #1341 at its final code (head 517dbfd); KONZEPT part D, row "Die Routen des Routings der Prompts nach Pull Request #1190".
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 105 to 155 ms, 0 of 370 in one run and 6 of 370 in the next (slowest 154.7 ms); the request runs about 106 statements, their sum and single stalls of one of them (a read of context objects 88.7 ms) make the violation.
 - Measured: 2026-12-16 by #1382 (head ae7052b), with the volume test `tests/platform/hub/volume/test_hub_calls_at_volume.py`, two runs on one work VM.
-- The same scene on head 8286b60, run 2 of two on one work VM with 8 CPUs: warm 5 of 370 (slowest 148.7 ms, 100 statements 62.3 ms in all), on fresh connections 0 of 5 (slowest 94.3 ms).
-- Run 1 on that head, on a machine slow overall (every statement slower, the request's 30 reads of context objects 84.3 ms in all against 7.4 ms in run 2): warm 32 of 370 (slowest 252.2 ms), on fresh connections 5 of 5 (slowest 154.0 ms).
-- Measured: 2026-12-16 by #1382 (head 8286b60).
+- Volume test of #1382, warm / fresh: run 1 32 of 370, 252.2 ms, statement 67.1 ms / 5 of 5, 154.0 ms, 14.1 ms; run 2 5 of 370, 148.7 ms, 42.4 ms / 0 of 5, 94.3 ms, 9.6 ms; run 3 2 of 370, 110.2 ms, 52.8 ms / 1 of 5, 105.6 ms, 10.9 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0; over 100 ms in every run, from the sum of about 100 statements, none of them over 100 ms.
 - Repair: none yet; #1341 (merged 2026-12-16) repaired the warm cell (296 ms before).
 
 ### V2
@@ -57,6 +61,9 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - `idle` of a session whose task carries `move_after_turn`: fully cold 386 ms, p95 552 ms, slowest 769 ms, 20 of 20.
 - Volume: as V1; the `move_after_turn` cell at 4,010,980 audit rows and 7,824 sessions in 902 tasks.
 - Measured: 2026-12-16 by #1341 (head 517dbfd); the `move_after_turn` cell 2026-12-15 by #1190 (head 422a84d, merged 2026-12-15); KONZEPT part D, same row as V1.
+- Volume test of #1382, one transition, warm / fresh: run 1 1 of 20, 121.0 ms, statement 23.1 ms / 3 of 5, 126.8 ms, 27.3 ms; run 2 0 of 20, 74.6 ms, 46.2 ms / 0 of 5, 41.0 ms, 3.7 ms; run 3 0 of 20, 66.5 ms, 20.4 ms / 0 of 5, 45.7 ms, 3.5 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0.
+- Not known: whether the requests over 100 ms of run 1, on a machine slow overall, are the code or the machine; a run on a dedicated runner decides.
 - Repair: none yet.
 
 ### V3
@@ -65,6 +72,9 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Cells over 100 ms: fully cold 78 ms, p95 110 ms, slowest 113 ms, 2 of 20.
 - Warm 19 ms and audit cold 41 ms (slowest 58 ms) hold.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
+- Volume test of #1382, warm / fresh: run 1 1 of 20, 100.3 ms, statement 21.3 ms / 0 of 5, 33.1 ms, 5.0 ms; run 2 0 of 20, 31.2 ms, 6.2 ms / 0 of 5, 20.0 ms, 4.0 ms; run 3 0 of 20, 63.4 ms, 4.1 ms / 0 of 5, 23.0 ms, 4.0 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0.
+- Not known: whether the request over 100 ms of run 1, on a machine slow overall, is the code or the machine; a run on a dedicated runner decides.
 - Repair: none yet.
 
 ### V4
@@ -73,6 +83,8 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Cells over 100 ms: fully cold 102 ms, p95 117 ms, slowest 117 ms, 11 of 20 (before #1341 8 of 20).
 - Warm 9 ms and audit cold 41 ms hold.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
+- Volume test of #1382, warm / fresh: run 1 0 of 20, 37.8 ms, statement 3.6 ms / 0 of 5, 29.8 ms, 2.1 ms; run 2 0 of 20, 22.8 ms, 1.7 ms / 0 of 5, 20.4 ms, 1.5 ms; run 3 0 of 20, 24.5 ms, 1.4 ms / 0 of 5, 21.9 ms, 1.6 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0; it held in both cells of every run, so its violation stays the fully cold cell of #1341.
 - Repair: none yet.
 
 ### V5
@@ -89,6 +101,8 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Cells over 100 ms, to a live main session: audit cold 89 ms, p95 111 ms, slowest 115 ms, 5 of 20; fully cold 277 ms, p95 394 ms, 10 of 10.
 - Cells over 100 ms, when it creates a main session: warm 1 of 50 (slowest 148 ms); audit cold 109 ms, p95 119 ms, 15 of 20; fully cold 380 ms, p95 424 ms, 10 of 10.
 - Volume and measurement: as V1 (#1341, 2026-12-16), with 150 tasks of other devices whose newest main session ended.
+- Volume test of #1382, a follow-up to a live main session, warm / fresh: run 1 0 of 20, 69.9 ms, statement 10.8 ms / 0 of 5, 66.9 ms, 4.0 ms; run 2 0 of 20, 49.2 ms, 4.4 ms / 0 of 5, 45.5 ms, 2.8 ms; run 3 0 of 20, 52.3 ms, 4.4 ms / 0 of 5, 46.6 ms, 3.9 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0; it held in both cells of every run, so its violation stays the cells of #1341.
 - Repair: none yet.
 
 ### V7
@@ -98,8 +112,8 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 1 of 370 in one run and 3 of 370 in the next (slowest 200.0 ms), from single stalls of one statement (a read of credentials and their pool 105.8 ms).
 - Measured: 2026-12-16 by #1382 (head ae7052b), as V1.
-- The same scene on head 8286b60, the two runs of V1: run 2 warm 4 of 370 (slowest 123.5 ms, 124 statements 104.7 ms in all), on fresh connections 0 of 5 (slowest 94.6 ms); run 1, on a machine slow overall, warm 51 of 370 (slowest 267.5 ms) and on fresh connections 5 of 5 (slowest 120.6 ms).
-- Measured: 2026-12-16 by #1382 (head 8286b60).
+- Volume test of #1382, warm / fresh: run 1 51 of 370, 267.5 ms, statement 98.4 ms / 5 of 5, 120.6 ms, 4.7 ms; run 2 4 of 370, 123.5 ms, 49.9 ms / 0 of 5, 94.6 ms, 3.5 ms; run 3 1 of 370, 119.0 ms, 52.3 ms / 0 of 5, 70.5 ms, 2.9 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0; over 100 ms in every run, from the sum of about 124 statements, none of them over 100 ms.
 - Repair: none yet.
 
 ### V8
@@ -108,6 +122,8 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Cells over 100 ms: fully cold 98 ms, p95 110 ms, slowest 120 ms, 7 of 20.
 - Warm 22 ms and audit cold 39 ms hold.
 - Volume and measurement: as V1 (#1341, 2026-12-16).
+- Volume test of #1382, warm / fresh: run 1 0 of 20, 47.0 ms, statement 4.9 ms / 0 of 5, 64.1 ms, 5.3 ms; run 2 0 of 20, 31.1 ms, 3.5 ms / 0 of 5, 42.9 ms, 4.9 ms; run 3 0 of 20, 34.9 ms, 3.9 ms / 0 of 5, 30.8 ms, 3.9 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0; it held in both cells of every run, so its violation stays the fully cold cell of #1341.
 - Repair: none yet.
 
 ### V9
@@ -139,6 +155,26 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
 
+### V12
+
+- Call: `GET /v1/orgs/{org}/session-starts`.
+- Cells over 100 ms: warm in run 1 of the volume test of #1382, 1 of 20, slowest 101.3 ms.
+- Volume test of #1382, warm / fresh: run 1 1 of 20, 101.3 ms, statement 15.5 ms / 0 of 5, 51.0 ms, 13.6 ms; run 2 0 of 20, 48.6 ms, 12.2 ms / 0 of 5, 37.0 ms, 9.6 ms; run 3 0 of 20, 33.9 ms, 9.1 ms / 0 of 5, 32.8 ms, 9.3 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0.
+- Before: 1,000 requests, median 31.3 ms, p99 47.4 ms, slowest 50.9 ms, measured by #1300 (merged 2026-12-15) on its scene; until #1382 this call was the entry M6 (held in every measured cell).
+- Not known: whether the request over 100 ms of run 1, on a machine slow overall, is the code or the machine; a run on a dedicated runner decides.
+- Repair: none yet.
+
+### V13
+
+- Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`).
+- Cells over 100 ms: warm in run 1 of the volume test of #1382, 1 of 20, slowest 144.4 ms, of which one `COMMIT` took 121.2 ms.
+- Volume test of #1382, warm / fresh: run 1 1 of 20, 144.4 ms, statement 121.2 ms / 0 of 5, 33.0 ms, 6.1 ms; run 2 0 of 20, 26.3 ms, 4.2 ms / 0 of 5, 24.3 ms, 4.3 ms; run 3 0 of 20, 25.4 ms, 3.9 ms / 0 of 5, 17.4 ms, 3.7 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0.
+- Before: 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms, measured by #1300 (merged 2026-12-15) on its scene; until #1382 this call was the entry M7 (held in every measured cell).
+- Not known: whether the request over 100 ms of run 1, on a machine slow overall, is the code or the machine (the `COMMIT` of 121.2 ms points to the disk of that machine, which proves nothing); a run on a dedicated runner decides.
+- Repair: none yet.
+
 ## Held in every measured cell
 
 ### M1
@@ -169,15 +205,15 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - Call: `GET /v1/me/invitees`: the first request after a start 19.5 to 25.1 ms, after a new platform log entry 6.1 to 6.9 ms.
 - Measured by #1300 (merged 2026-12-15); no series of warm requests.
 
-### M6
+There is no M6 and no M7 since #1382: those two calls went over 100 ms in run 1 of its volume test and are the violations V12 and V13.
 
-- Call: `GET /v1/orgs/{org}/session-starts`: 1,000 requests, median 31.3 ms, p99 47.4 ms, slowest 50.9 ms.
-- Measured by #1300 (merged 2026-12-15).
+### M8
 
-### M7
-
-- Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
-- Measured by #1300 (merged 2026-12-15).
+- Call: `GET /v1/me/host`.
+- Volume test of #1382 (section [Violations](#violations)), warm / fresh: run 1 0 of 20, 25.6 ms, statement 2.2 ms / 0 of 5, 19.0 ms, 2.3 ms; run 2 0 of 20, 17.3 ms, 1.4 ms / 0 of 5, 12.7 ms, 2.8 ms; run 3 0 of 20, 11.9 ms, 1.0 ms / 0 of 5, 13.6 ms, 1.3 ms.
+- Measured: 2026-12-16 by #1382, runs 1 and 2 on head 8286b60, run 3 on head a9246d0: the current code per request at a volume like production's, so the call is no longer only partly measured.
+- Before, as the entry P3 until #1382: measured warm by #1199 on the hub suite's scene (small), work VM with 4 vCPU; on the code of fc514f6, before #1199's recording, 160.8 ms in an earlier three-run measurement (300 requests per call and run) and a slowest request of 128.8 ms in the run at 2147f95; after the recording the slowest request of that run 43.1 ms.
+- Not measured: a cold page cache; the cause of the slow requests on the code before #1199 is not examined.
 
 ## Partly measured
 
@@ -195,12 +231,7 @@ A call measured per request only on an older version of its code, only before it
 - Before #1315 (merged 2026-12-15): p95 of `pulls` 122.8 ms and of the summary 88.6 ms (heavy suite run 49555973701).
 - After #1315 their timing tests passed at the 95th percentile on develop b95144a; no figure per request is published (#1315).
 
-### P3
-
-- Call: `GET /v1/me/host`, measured warm by #1199 before and after its recording of the durations, on the hub suite's scene (small), work VM with 4 vCPU.
-- Before the recording (the code of fc514f6): 160.8 ms in an earlier three-run measurement (300 requests per call and run), and the slowest request of 128.8 ms in the run at 2147f95.
-- After the recording: the slowest request of the run at 2147f95 43.1 ms; for the run at 70f64ff #1199 gives no slowest value of this route, only that no measured sample of that run came near the bound.
-- So the requests over 100 ms were measured only on the code before #1199, and the code since then only on a small scene; the cause of the slow requests is not examined.
+There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume like production's and is the entry M8.
 
 ## Findings
 
@@ -557,7 +588,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | PUT | `/v1/me/credentials/{kind}` | browser | plain | not measured |
 | GET | `/v1/me/devices` | browser | plain | not measured |
 | GET | `/v1/me/github-identities` | browser | plain | not measured |
-| GET | `/v1/me/host` | browser | plain | partly measured [P3](#p3) |
+| GET | `/v1/me/host` | browser | plain | holds [M8](#m8) |
 | PUT | `/v1/me/host` | browser | plain | not measured |
 | POST | `/v1/me/host/answer` | browser | plain | not measured |
 | POST | `/v1/me/host/poll` | browser | long_poll | open, section 5 |
@@ -660,7 +691,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | PUT | `/v1/orgs/{org}/resolutions/{resolution}` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/archive` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/unarchive` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/session-starts` | browser | plain | holds [M6](#m6) |
+| GET | `/v1/orgs/{org}/session-starts` | browser | plain | violation [V12](#v12) |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
@@ -813,7 +844,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | GET | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | browser | plain | not measured |
-| GET | `/v1/workgroups/{wg}/tasks` | browser | plain | holds [M7](#m7) |
+| GET | `/v1/workgroups/{wg}/tasks` | browser | plain | violation [V13](#v13) |
 | POST | `/v1/workgroups/{wg}/vms/{vm}/switch` | browser | plain | not measured |
 | GET | `/v1/wraps` | browser | plain | not measured |
 | POST | `/v1/wraps` | browser | plain | open, section 5 |

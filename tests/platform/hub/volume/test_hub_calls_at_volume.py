@@ -28,7 +28,11 @@ profile; or held in this run, 0 of n) and as one JSON line (`volume-report-json:
 `AGENT_HUB_VOLUME_REPORT` when set). Why: V1 and V7 break the bound in single stalls of one statement; on the same
 head ae7052b one run saw V1 hold (0 of 370) and the next saw it over (6 of 370), so a verdict that depended on a
 listed call would depend on chance and prove nothing. What the test proves: no unlisted measured call breaks the
-bound at this volume on the machine that ran it, and every listed call is measured and reported every run.
+bound at this volume on the machine that ran it, and every listed call is measured and reported every run. A call is
+listed when the inventory names it a violation and a run of this test showed it over: V1 and V7 (over in every run so
+far), V2, V3, V12 and V13 (over in run 1 on 8286b60 only). So the strict verdict judges V4, V6, V8 and M8; the six
+listed calls are measured with `LISTED_WARM` requests and reported. A failure of the hub's measurement itself
+(`Timings.failures`) fails the test in every cell and in the baseline (`measured_whole`).
 
 **The verdict holds for the machine the run was on.** The strict rule judges every single request as it was measured,
 so a slow machine can make an unlisted call red that a quiet one keeps green: on head 8286b60, run 1 ran every
@@ -44,7 +48,8 @@ machine (CONTRIBUTING).
 The list stays honest by rule, not by chance: every row names its inventory entry and the evidence of a run that
 showed it over (date, head, k of n) - evidence, not the newest run, since a field that had to name the last run would
 need a new head after every run - and `tests/platform/test_volume_known_over.py` (a light consistency test) fails on a
-row without them or with an entry the inventory does not have. Removing a row is a person's change after a
+row whose entry is no `### Vn` of the inventory's section "Violations", whose route the section "Routes" does not mark
+`violation Vn`, or whose evidence names a head that entry does not name. Removing a row is a person's change after a
 re-measurement that shows the call holding; the test never removes one. An open call of ADR-1191 section 5 is no
 exception: a call that holds by design (a long poll, a stream kept open) is measured as #1199 records it (a long poll
 to its answer, a stream to its start) and, if it is over, belongs in `KNOWN_OVER` with its entry like every other call,
@@ -196,9 +201,9 @@ CALLS = (
     Call("V6", "POST", "/v1/tasks/{task}/prompts", Bench.follow_up),
     Call("V7", "POST", "/v1/tasks", Bench.new_task),
     Call("V8", "POST", "/v1/tasks/{task}/prompts/{event}/withdraw", Bench.withdraw, Bench.waiting_prompt),
-    Call("M6", "GET", "/v1/orgs/{org}/session-starts", Bench.session_starts),
-    Call("M7", "GET", "/v1/workgroups/{wg}/tasks", Bench.workgroup_tasks),
-    Call("P3", "GET", "/v1/me/host", Bench.host),
+    Call("V12", "GET", "/v1/orgs/{org}/session-starts", Bench.session_starts),
+    Call("V13", "GET", "/v1/workgroups/{wg}/tasks", Bench.workgroup_tasks),
+    Call("M8", "GET", "/v1/me/host", Bench.host),
 )
 
 
@@ -224,8 +229,35 @@ KNOWN_OVER: dict[str, Known] = {
         "2026-12-16, 8286b60, 4 of 370 warm (run 2, worst 123.5 ms, 124 statements 104.7 ms in all; 0 of 5 on fresh"
         " connections); run 1 on the same head, a machine slow overall: 51 of 370 warm (worst 267.5 ms), 5 of 5 fresh",
     ),
+    "POST /v1/device/outbox": Known(
+        "V2",
+        "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 121.0 ms) and 3 of 5 on fresh"
+        " connections (worst 126.8 ms); run 2 on the same head held, 0 of 20 and 0 of 5",
+    ),
+    "GET /v1/tasks/{task}/queue": Known(
+        "V3",
+        "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 100.3 ms); run 2 on the same head"
+        " held, 0 of 20",
+    ),
+    "GET /v1/orgs/{org}/session-starts": Known(
+        "V12",
+        "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 101.3 ms); run 2 on the same head"
+        " held, 0 of 20",
+    ),
+    "GET /v1/workgroups/{wg}/tasks": Known(
+        "V13",
+        "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 144.4 ms with a COMMIT of 121.2 ms);"
+        " run 2 on the same head held, 0 of 20",
+    ),
 }
 """The calls of `CALLS` that break the bound in this scene; checked by `tests/platform/test_volume_known_over.py`."""
+
+
+def measured_whole(found: timing.Snapshot, what: str) -> None:
+    """Fail when the hub's measurement itself failed while `what` ran: `agent_hub.http.timing` catches its own
+    exceptions and only counts them (`Timings.failures`), so a request or statement could otherwise go unmeasured and
+    read as fast."""
+    assert found.failures == 0, f"{what}: the hub's measurement failed {found.failures} times (Timings.failures)"
 
 
 @dataclass
@@ -244,6 +276,7 @@ class Cell:
     """The statements of the slowest request by shape: count, total and longest time, the costliest first."""
 
     def add(self, call: Call, found: timing.Snapshot) -> None:
+        measured_whole(found, call.name)
         routes = [r for r in found.routes if (r.method, r.route) == (call.method, call.route)]
         assert routes, f"{call.name}: the hub recorded no request of the route ({[r.route for r in found.routes]})"
         slowest = max(figures.largest for figures in routes)
@@ -397,7 +430,9 @@ def test_every_call_holds_100_ms_at_production_volume(
     # a runner of this release announces the withdrawal of a waiting prompt on its live channel (`device.features`)
     desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw"], desk.scene.device.id)
     bench = Bench(desk, outbox, template, str(live), origin_seq=outbox.position())
+    monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
     measured_baseline = baseline(hub_pool, template.task)
+    measured_whole(timing.TIMINGS.snapshot(), "the machine baseline")
     cells = {
         (call.name, cold): measure(bench, call, cold, hub_pool, monkeypatch) for call in CALLS for cold in (False, True)
     }
