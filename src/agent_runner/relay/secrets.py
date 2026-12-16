@@ -16,6 +16,17 @@ values in memory only:
   by the secret's ID, with the label as its name (`import_pool`). From then on the hub orders it as a subscription of
   the organization (`source: shared`, ADR-788) and the relay serves it from that record; no token file is read.
 
+The image builds of the CI controller's loop (ADR-538 section 4c point 1, step P4, question Q3) add two kinds, held
+here for the credential steps of the builds the hub orders:
+
+- `registry_token` - the token of a registry with its account and the host of its token service, by the registry host
+  (`registry_token`);
+- `github_app` - the private key of a GitHub App with the App's numeric ID, by the App's slug (`github_app`).
+
+A body of either kind that does not fit is refused when it is opened (`secretformat.body_refusal`, the operator's own
+check, with its code as the reason). The build rules are no central secrets: they are root-signed records at the hub
+(`agent_runner.crypto.centralsecrets.buildrule`).
+
 `verify_open(root, device, kem, item)` checks the root's signature, the recipient and the form and opens the body;
 anything else is refused with its reason and logged by ID. `CentralSecrets` holds the newest opened version of every
 secret; a removed secret (`secret: null`) is held as removed.
@@ -26,12 +37,13 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner.crypto import hpke
+from agent_runner.crypto.centralsecrets import secretformat
 from agent_runner.crypto.encoding import P, b64u_decode, canonical
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
@@ -41,7 +53,9 @@ TARGET = "/v1/device/central-secrets"
 LABEL = b"central-secret\x00"
 LABEL_SIG = b"central-secret-sig\x00"
 MODEL_KEY, MANAGEMENT_KEY, SUBSCRIPTION = "platform_model_key", "platform_management_key", "operator_subscription"
-KINDS = {MODEL_KEY: "platform", MANAGEMENT_KEY: "management", SUBSCRIPTION: None}
+REGISTRY, APP = secretformat.REGISTRY_TOKEN, secretformat.GITHUB_APP
+KINDS = {MODEL_KEY: "platform", MANAGEMENT_KEY: "management", SUBSCRIPTION: None, REGISTRY: None, APP: None}
+BUILD_KINDS = frozenset({REGISTRY, APP})
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -67,11 +81,23 @@ class Opened:
     name: str
     version: int
     value: str | None
+    """The secret: a token, a key or (`github_app`) a private key in PEM form."""
     owner: str | None = None
     expires_at: str | None = None
+    username: str | None = None
+    """`registry_token`: the account the token belongs to."""
+    token_host: str | None = None
+    """`registry_token`: the host of the registry's token service."""
+    app_id: int | None = None
+    """`github_app`: the App's numeric ID."""
 
     def __repr__(self) -> str:
         return f"Opened(kind={self.kind!r}, name={self.name!r}, version={self.version}, value=<redacted>)"
+
+    @property
+    def removed(self) -> bool:
+        """The operator removed the secret (module docstring)."""
+        return self.value is None
 
 
 def _fields(item: Mapping[str, Any]) -> dict[str, Any]:
@@ -80,6 +106,8 @@ def _fields(item: Mapping[str, Any]) -> dict[str, Any]:
     if kind not in KINDS or not isinstance(name, str) or not NAME_RE.fullmatch(name):
         raise Refused(INVALID)
     if KINDS[kind] is not None and name != KINDS[kind]:
+        raise Refused(INVALID)
+    if kind == REGISTRY and secretformat.HOST_RE.fullmatch(name) is None:
         raise Refused(INVALID)
     if isinstance(version, bool) or not isinstance(version, int) or not 1 <= version <= 2**31 - 1:
         raise Refused(INVALID)
@@ -90,11 +118,30 @@ def _fields(item: Mapping[str, Any]) -> dict[str, Any]:
     return fields
 
 
-def _body(kind: str, plaintext: bytes) -> tuple[str | None, str | None, str | None]:
+def _build_body(fields: Mapping[str, Any], body: object) -> Opened:
+    """The opened secret of a kind of the image builds (module docstring); `Refused` with the operator's code."""
+    kind = str(fields["kind"])
+    refusal = secretformat.body_refusal(kind, body)
+    if refusal is not None:
+        raise Refused(refusal)
+    assert isinstance(body, dict)  # `body_refusal` takes only a mapping, and JSON gives a dict
+    opened = Opened(fields["id"], kind, fields["name"], fields["version"], None)
+    secret = body["secret"]
+    if secret is None:
+        return opened
+    if kind == APP:
+        return replace(opened, value=secret, app_id=body["app_id"])
+    return replace(opened, value=secret, username=body["username"], token_host=body["token_host"])
+
+
+def _json(plaintext: bytes) -> object:
     try:
-        body = json.loads(plaintext)
+        return json.loads(plaintext)
     except (ValueError, UnicodeDecodeError):
         raise Refused(INVALID) from None
+
+
+def _body(kind: str, body: object) -> tuple[str | None, str | None, str | None]:
     allowed = {"secret", "owner", "expires_at"} if kind == SUBSCRIPTION else {"secret"}
     if not isinstance(body, dict) or "secret" not in body or not set(body) <= allowed:
         raise Refused(INVALID)
@@ -126,7 +173,10 @@ def verify_open(root_public: bytes, device: str, kem: X25519PrivateKey, item: ob
         plaintext = hpke.open_(kem, P + LABEL + canonical(fields), b64u_decode(sealed))
     except CryptoError:
         raise Refused(UNOPENED) from None
-    secret, owner, expires = _body(fields["kind"], plaintext)
+    body = _json(plaintext)
+    if fields["kind"] in BUILD_KINDS:
+        return _build_body(fields, body)
+    secret, owner, expires = _body(fields["kind"], body)
     return Opened(fields["id"], fields["kind"], fields["name"], fields["version"], secret, owner, expires)
 
 
@@ -179,6 +229,18 @@ class CentralSecrets:
     def pool_tokens(self) -> list[Opened]:
         """The pool secrets, in the order the hub listed them."""
         return [item for (kind, _name), item in self.held.items() if kind == SUBSCRIPTION]
+
+    def _present(self, kind: str, name: str) -> Opened | None:
+        found = self.held.get((kind, name))
+        return None if found is None or found.removed else found
+
+    def registry_token(self, host: str) -> Opened | None:
+        """The token of the registry `host` with its account and token host (module docstring), None without one."""
+        return self._present(REGISTRY, host)
+
+    def github_app(self, slug: str) -> Opened | None:
+        """The private key and the ID of the GitHub App `slug` (module docstring), None without one."""
+        return self._present(APP, slug)
 
     async def import_pool(self, store: Store) -> int:
         """Write every pool secret whose version this daemon has not written yet into the further subscription of

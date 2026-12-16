@@ -28,6 +28,7 @@
 import { parseTime } from '../../encoding/time';
 import { isRecord } from '../../registry';
 import type { Slice, Store } from '../store';
+import { frameOrg } from './session';
 
 /** The categories in the order of the view (`contracts/enums/attention.json`). */
 export const CATEGORIES = ['needs_decision', 'blocked', 'working', 'done'] as const;
@@ -570,7 +571,8 @@ export function flushAttention(store: Store): void {
   pending.delete(store);
   // frames buffered before a sign-out never reach the next user's store
   if (buffered.generation !== store.generation) return;
-  const active = store.getState().session.activeOrg;
+  // the frames came from the live channel: they belong to its org, also while a page shows an org that is not active
+  const active = frameOrg(store.getState());
   store.update('attention', (state) => {
     const next = applyRows(state, buffered.rows, null, active);
     return { ...next, changes: state.changes + 1 };

@@ -175,15 +175,22 @@ describe('the auto-merge of a linked pull request', () => {
     const t = await taskWorld();
     const why = await sealedRow(t, { task: TASK, ref: REF });
     const bare = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
+    const switched = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 9 } });
     await tab(t, [
       { ...why, auto_merge: { ...MERGE, reason: 'not_eligible', class_reason: 'no_class' } },
       { ...bare, auto_merge: { ...MERGE, reason: 'not_eligible' } },
+      { ...switched, auto_merge: { ...MERGE, reason: 'not_eligible', class_reason: 'switch_on' } },
     ]);
-    const [first, second] = screen.getAllByTestId('pulls.auto-merge');
-    expect(first).toHaveTextContent('Auto-merge: waiting – not eligible: the change is not tests only');
+    const [first, second, third] = screen.getAllByTestId('pulls.auto-merge');
+    expect(first).toHaveTextContent(
+      'Auto-merge: waiting – not eligible: the change is neither tests only nor a declared bug fix or feature behind a switch',
+    );
     expect(first).toHaveAttribute('data-class-reason', 'no_class');
     expect(second).toHaveTextContent('not eligible: auto-merge is only for changes that alter nothing in production');
     expect(second).toHaveAttribute('data-class-reason', '');
+    // the owner's correction of 2026-12-16: why a declared class does not hold
+    expect(third).toHaveTextContent('not eligible: the change switches a feature on staging or production');
+    expect(third).toHaveAttribute('data-class-reason', 'switch_on');
   });
 
   it('names why the hub has no facts of the head, with what it knows (ADR-1316 P5)', async () => {

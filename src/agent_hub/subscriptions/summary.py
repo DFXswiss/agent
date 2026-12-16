@@ -29,7 +29,14 @@ rule of a further subscription - figures only, never its owner, its name or the 
 
 A record's category is that of its use (`workspace`: the primary record, a record whose mirrored use -
 `subscription_use`, ADR-090 section 3 - names the pool or an organization, a record that does not verify; `view`:
-measure only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`).
+measure only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`),
+except the one below.
+
+While the switch `multi_agent` is on (`agent_hub.features`, the route decides) the caller's own subscription login of
+the second agent program is a row as well (`program_rows`, source `program`): by its record's ID, provider its
+family, category `workspace`, the newest reading the hub keeps of it and the hub's state and block under the family's
+own key (`own:<family>:<owner>`), its need in `program`. The totals, the preview and the course group the rows by
+category and provider (`groups`, a line per category and provider), so its figure never mixes into the line of Claude.
 
 **One figure per subscription** (`account_free`): what is left is the product of the shares left of its counted
 windows (the 5 hours and the week; a token file its fullest window; with "Fable" also the week of Fable, of the week and
@@ -106,7 +113,14 @@ from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import history
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, released_in, usable_by
-from agent_hub.subscriptions.store import owner_records, readings_of, rows_for
+from agent_hub.subscriptions.store import (
+    blocked_since,
+    family_records,
+    need_of,
+    owner_records,
+    readings_of,
+    rows_for,
+)
 from agent_hub.subscriptions.usage import WINDOWS
 
 Connection = psycopg.Connection[Any]
@@ -277,6 +291,13 @@ class Row:
     one the platform logs in itself has none), or a token file that cannot be read (its operator logs it in on the
     device). A record that takes a token file's reading keeps its own; a subscription of another owner never asks
     the caller."""
+    provider: str = PROVIDER
+    """The provider family it is a subscription of: `PROVIDER` for the first program's, the family of the second
+    agent program's own subscription login (`program_rows`)."""
+    program: dict[str, Any] | None = None
+    """The second agent program's own subscription login (`program_rows`): what the client shows of it besides the
+    figures - its `need` (`store.need_of`), as `GET /v1/me/subscriptions` names it for a record of the first
+    program; None for every other row."""
 
 
 @lru_cache(maxsize=4096)
@@ -649,7 +670,7 @@ def groups(rows: Sequence[Row], now: int) -> list[tuple[str, list[Row], dict[str
     """The rows of one category per provider (by ID) with their totals."""
     found: dict[str, list[Row]] = {}
     for row in rows:
-        found.setdefault(PROVIDER, []).append(row)
+        found.setdefault(row.provider, []).append(row)
     return [(provider, members, totals(members, now)) for provider, members in sorted(found.items())]
 
 
@@ -802,34 +823,34 @@ def changes(rows: Sequence[Row], now: int, length: int = PREVIEW_MS) -> list[int
     return sorted(found)
 
 
-def held_of(rows: Sequence[Row], outlooks: Sequence[Outlook | None], category: str) -> list[dict[str, Any]]:
-    """The subscriptions of a category that do not recover without further use (`Outlook.held`), per reason in the
-    order of `HELD_REASONS`: their number and their keys (`Row.key`, as `subscriptions[].key` names them) in the order
-    of the rows; a reason without one is left out."""
+def held_of(rows: Sequence[Row], outlooks: Sequence[Outlook | None], line: tuple[str, str]) -> list[dict[str, Any]]:
+    """The subscriptions of a line (category and provider) that do not recover without further use (`Outlook.held`),
+    per reason in the order of `HELD_REASONS`: their number and their keys (`Row.key`, as `subscriptions[].key` names
+    them) in the order of the rows; a reason without one is left out."""
     keys: dict[str, list[str]] = {reason: [] for reason in HELD_REASONS}
     for row, found in zip(rows, outlooks, strict=True):
-        if row.category == category and found is not None and found.held is not None:
+        if (row.category, row.provider) == line and found is not None and found.held is not None:
             keys[found.held].append(row.key)
     return [{"reason": reason, "count": len(held), "subscriptions": held} for reason, held in keys.items() if held]
 
 
 class _Lines:
-    """The headline of every category of the preview, kept per moment: a subscription's figure changes only at its own
-    moments (`outlook_moments`), so a moment recomputes only the subscriptions due then and the means of their
-    categories - each mean summed in the order of the rows, as `totals` sums it, so the value at now equals that of
-    `line_totals`."""
+    """The headline of every line (category and provider) of the preview, kept per moment: a subscription's figure
+    changes only at its own moments (`outlook_moments`), so a moment recomputes only the subscriptions due then and the
+    means of their lines - each mean summed in the order of the rows, as `totals` sums the group of a provider, so the
+    value at now equals that of `line_totals`."""
 
     def __init__(self, rows: Sequence[Row], now: int) -> None:
         self.rows, self.now = rows, now
         self.outlooks = [outlook(row, now) for row in rows]
         self.figures = [_part(row, now)[1] for row in rows]
-        self.members: dict[str, list[int]] = {}
+        self.members: dict[tuple[str, str], list[int]] = {}
         for position, row in enumerate(rows):
-            self.members.setdefault(row.category, []).append(position)
-        self.means = {category: self._mean(category) for category in self.members}
+            self.members.setdefault((row.category, row.provider), []).append(position)
+        self.means = {line: self._mean(line) for line in self.members}
 
-    def _mean(self, category: str) -> float | None:
-        figures = (self.figures[position] for position in self.members[category])
+    def _mean(self, line: tuple[str, str]) -> float | None:
+        figures = (self.figures[position] for position in self.members[line])
         found = [figure for figure in figures if figure is not None]
         return sum(found) / len(found) if found else None
 
@@ -838,12 +859,12 @@ class _Lines:
         touched = set()
         for position in due:
             self.figures[position] = outlook_figure(self.outlooks[position], at)
-            touched.add(self.rows[position].category)
-        for category in touched:
-            self.means[category] = self._mean(category)
+            touched.add((self.rows[position].category, self.rows[position].provider))
+        for line in touched:
+            self.means[line] = self._mean(line)
 
     def point(self, lines: Sequence[tuple[str, str]]) -> list[float | None]:
-        return [self.means.get(category) if provider == PROVIDER else None for category, provider in lines]
+        return [self.means.get(line) for line in lines]
 
 
 def preview(
@@ -881,7 +902,7 @@ def preview(
                 "provider": line[1],
                 "values": values[index],
                 "milestones": milestones(x, values[index]),
-                "held": held_of(rows, current.outlooks, line[0]),
+                "held": held_of(rows, current.outlooks, line),
             }
             for index, line in enumerate(lines)
         ],
@@ -1110,9 +1131,9 @@ def course_charts(
     value."""
     found = sources(course, rows)
     figures = _Figures(rows, variants)
-    members: dict[str, list[int]] = {}
+    members: dict[tuple[str, str], list[int]] = {}
     for index, row in enumerate(rows):
-        members.setdefault(row.category, []).append(index)
+        members.setdefault((row.category, row.provider), []).append(index)
     until, step = ms_of(span.until), span.step * 1000
     x: list[str | None] = []
     values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in variants}
@@ -1124,7 +1145,7 @@ def course_charts(
             set()
             if start > now
             else {
-                (row.category, PROVIDER)
+                (row.category, row.provider)
                 for row, sample in zip(rows, samples, strict=True)
                 if fresh(_measurement(sample), start, at)
             }
@@ -1135,7 +1156,7 @@ def course_charts(
                 if line not in measuring:
                     made[index].append(None)
                     continue
-                parts = (figures.at(member, samples[member], at, fable) for member in members.get(line[0], ()))
+                parts = (figures.at(member, samples[member], at, fable) for member in members.get(line, ()))
                 counted = [part for part in parts if part is not None]
                 made[index].append(sum(counted) / len(counted) if counted else None)
         start += step
@@ -1252,6 +1273,59 @@ def _blocked(limit: limits.Limit | None) -> bool:
     return limit is not None and limit.kind == limits.BLOCKED
 
 
+PROGRAM = "program"
+"""The source of the owner's own subscription login of the second agent program (`program_rows`)."""
+
+
+def program_rows(connection: Connection, user: UUID, now: datetime, platform: PlatformState | None) -> list[Row]:
+    """The rows of the caller's own subscription logins of the second agent program, while the switch `multi_agent`
+    is on (the caller of `read` decides; module docstring): one per family (`store.family_records`, its record and
+    the newest reading the hub keeps of it in `subscription_quota`), by the record's ID, provider its family, category
+    `workspace` (it serves only its owner's sessions, as the first program's primary record). Its state is the rule of
+    a further subscription over that reading with the limit the hub keeps under the family's own key
+    (`limits.own_key(user, family)`, `own:<family>:<owner>`; `quotas.further_state`, the state the family's own step of
+    the decision reads, `agent_hub.models.access.program_step`), so a block of it is the block of that key; its need is
+    `store.need_of` of that block and reading, and it asks the caller to act as an own record does. Its verdict is the
+    one rule of the first program's own record (`verdict_rule.verdicts`, `platform` the verified platform state): the
+    record is sealed under the owner's `CK` like the first program's (`agent_hub.crypto.credential.KINDS`), so its
+    stored header, author key, signature and `CK` epoch are checked the same way; one that does not verify is
+    `unverifiable` - no state, no need, in no figure and never usable, as `_records` treats such a record. One read of
+    the records, one of the verdicts, one of the limits."""
+    found = family_records(connection, user)
+    if not found:
+        return []
+    verdicts = verdict_rule.verdicts(connection, user, [item.identity for item in found], platform)
+    keys = {item.family: limits.own_key(user, item.family) for item in found}
+    active = limits.active(connection, list(keys.values()), now)
+    rows = []
+    for item in found:
+        verdict = verdicts.get(item.identity.id, UNVERIFIABLE)
+        known = verdict == VERIFIED
+        held = active.get(keys[item.family], [])
+        limit = limits.state(held)
+        windows = None if item.reading is None else item.reading["windows"]
+        wanted = need_of(None, item.reading, blocked_since(held)) if known else None
+        rows.append(
+            Row(
+                key=str(item.identity.id),
+                source=PROGRAM,
+                category=WORKSPACE,
+                verdict=verdict,
+                reading=reading_of(item.reading),
+                usage=usage_of(further_state(windows, now, limit)) if known else None,
+                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True) if known else None,
+                fable_windows=None,
+                name=None,
+                entry=None,
+                blocked=_blocked(limit),
+                asks=wanted is not None and wanted["blocker"] is not None,
+                provider=item.family,
+                program={"need": wanted},
+            )
+        )
+    return rows
+
+
 def shared_rows(
     connection: Connection, usable: Sequence[Shared], now: datetime, platform: PlatformState | None
 ) -> list[Row]:
@@ -1313,9 +1387,12 @@ def newest_files(per_org: Iterable[list[dict[str, Any]]]) -> list[dict[str, Any]
     return [newest[label] for label in sorted(newest)]
 
 
-def subscription_rows(records: list[Row], files: Sequence[dict[str, Any]], shared: Sequence[Row] = ()) -> list[Row]:
-    """The records, then every token file that is no record, then the subscriptions of other owners (`shared`,
-    ADR-703; module docstring)."""
+def subscription_rows(
+    records: list[Row], files: Sequence[dict[str, Any]], shared: Sequence[Row] = (), programs: Sequence[Row] = ()
+) -> list[Row]:
+    """The records, then the own subscription logins of the second agent program (`programs`, `program_rows`), then
+    every token file that is no record, then the subscriptions of other owners (`shared`, ADR-703; module
+    docstring)."""
     by_name = {row.name: index for index, row in enumerate(records) if row.name is not None}
     listed = []
     for entry in files:
@@ -1334,7 +1411,7 @@ def subscription_rows(records: list[Row], files: Sequence[dict[str, Any]], share
                 blocked=records[index].blocked or file.blocked,
                 deferred_until=file.deferred_until,
             )
-    return [*records, *listed, *shared]
+    return [*records, *programs, *listed, *shared]
 
 
 def _window(window: Window) -> dict[str, Any]:
@@ -1349,7 +1426,7 @@ def subscription(row: Row, now: int) -> dict[str, Any]:
         "key": row.key,
         "source": row.source,
         "category": row.category,
-        "provider": PROVIDER,
+        "provider": row.provider,
         "verdict": row.verdict,
         "measured_at": None if row.reading is None else when(row.reading.at),
         "by_file": row.by_file,
@@ -1367,6 +1444,8 @@ def subscription(row: Row, now: int) -> dict[str, Any]:
     }
     if row.entry is not None:
         found["entry"] = row.entry
+    if row.program is not None:
+        found["program"] = row.program
     return found
 
 
@@ -1441,22 +1520,32 @@ class Inputs:
     files: list[list[tuple[Any, ...]]] | None = None
 
 
-def read(connection: Connection, user: UUID, query: Query, platform: PlatformState | None, now: datetime) -> Inputs:
+def read(
+    connection: Connection,
+    user: UUID,
+    query: Query,
+    platform: PlatformState | None,
+    now: datetime,
+    *,
+    programs: bool = False,
+) -> Inputs:
     """The rows and, with a span, the rows of the samples of the course (module docstring): the reads of the answer,
     nothing computed yet (`compute` runs outside the transaction, and builds the samples there too: at 200
-    subscriptions over 90 days they are 72 000)."""
+    subscriptions over 90 days they are 72 000). `programs`: the switch `multi_agent` is on, so the caller's own
+    subscription logins of the second agent program are rows too (`program_rows`); off, they are read not at all."""
     orgs = _granted(connection, user, platform)
     usable = usable_by(connection, user, platform)
     rows = subscription_rows(
         _records(connection, user, query, now, platform),
         _files(connection, orgs, now),
         shared_rows(connection, usable, now, platform),
+        program_rows(connection, user, now, platform) if programs else (),
     )
     if query.span is None:
         return Inputs(rows)
     span = query.span
     files = [history.operator_rows(connection, org, span) for org in orgs]
-    records = history.own_rows(connection, user, span)
+    records = history.own_rows(connection, user, span, families=programs)
     if usable:
         records += history.shared_rows(connection, [shared.id for shared in usable], span)
     return Inputs(rows, records, files)
@@ -1472,15 +1561,20 @@ def owner_keys(rows: Sequence[Row]) -> list[str]:
     return [row.key for row in rows if row.asks]
 
 
-def owner_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
+def owner_requests(
+    connection: Connection, user: UUID, platform: PlatformState | None, now: datetime, *, programs: bool = False
+) -> int:
     """How many of the caller's subscriptions ask their owner to act (`subscription_requests` of `GET
     /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): `owner_keys`
-    of the caller's records and, for the holder of the role `operator`, the token files of the granted organizations.
-    Without the keys of the sealed names no token file is matched to a record - an unreadable token file named like
-    one of the caller's records counts on its own here, while the page folds it into that record (`owner_keys`) - and
-    the subscriptions of other owners are not read: they never ask the caller."""
+    of the caller's records, with `programs` (the switch `multi_agent` on) of the caller's own subscription logins of
+    the second agent program (`program_rows`) and, for the holder of the role `operator`, the token files of the
+    granted organizations. Without the keys of the sealed names no token file is matched to a record - an unreadable
+    token file named like one of the caller's records counts on its own here, while the page folds it into that record
+    (`owner_keys`) - and the subscriptions of other owners are not read: they never ask the caller."""
     records = _records(connection, user, Query({}, None), now, platform)
-    return len(owner_keys(subscription_rows(records, _files(connection, _granted(connection, user, platform), now))))
+    files = _files(connection, _granted(connection, user, platform), now)
+    own = program_rows(connection, user, now, platform) if programs else ()
+    return len(owner_keys(subscription_rows(records, files, programs=own)))
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:

@@ -104,6 +104,18 @@ def test_a_notice_is_read_only_in_its_form() -> None:
     assert [delivery.notice_of(value) for value in broken] == [None] * len(broken)
 
 
+def test_a_job_of_the_coordinator_is_handed_as_a_mode_s_prompt(hub: Hub, handed: list[Any]) -> None:
+    """ADR-1417: a notice of the kind `coordinator` is handed unchanged with the cause of a mode's prompt."""
+    job = {**ITEM, "kind": "coordinator", "covers": [KEY]}
+    hub.listed += [{"notices": [job]}]
+    hub.posted += [{"state": "delivered"}]
+    RESULTS[:] = [True]
+    assert asyncio.run(delivery.run_once(context())) == 1
+    assert handed == [(SESSION, PROMPT, TEXT, speaker.check(speaker.PLATFORM + LINE), "mode")]
+    posts = [call[2] for call in hub.calls if call[0] == "POST"]
+    assert posts == [{"kind": "coordinator", "outcome": "delivered", "session_id": SESSION, "covers": [KEY]}]
+
+
 def test_a_fetch_hands_the_hub_s_text_unchanged_and_reports_once(hub: Hub, handed: list[Any]) -> None:
     ctx = context()
     hub.listed += [{"notices": [NOTICE]}] * 3 + [{"notices": []}]

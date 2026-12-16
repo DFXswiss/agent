@@ -317,6 +317,31 @@ def test_orchestrator_endpoints_send_the_documented_requests() -> None:
     assert json.loads(seen[5].content) == {"pairing_id": "p", "files": {}}
 
 
+def test_handover_endpoints_send_the_documented_requests() -> None:
+    """03-api.md section 7.1 (ADR-538 section 4b, guest change `ADR-538-P4-transfer`): the executor of an operation,
+    its `params` item and its sealed result; the operation ID is a checked path segment."""
+    seen, client = recorder()
+    operation = "01a27f01-0000-7000-8000-000000000002"
+    request = {"executor": operation, "seq": 3, "kem": "k" * 43, "type": "github.commit"}
+
+    async def body() -> None:
+        async with client:
+            await client.handover_executor(SESSION, operation, request)
+            assert await client.handover_params(SESSION, operation, {"repo": "o/r"}) == {}
+            assert await client.handover_result(SESSION, operation, "c2VhbGVk") == {}
+            with pytest.raises(GuestProtocolError):
+                await client.handover_result(SESSION, "../x", "c2VhbGVk")
+
+    run(body())
+    path = f"/v1/sessions/{SESSION}/handover/{operation}"
+    assert [(r.method, r.url.path) for r in seen] == [
+        ("PUT", path),
+        ("POST", f"{path}/params"),
+        ("POST", f"{path}/result"),
+    ]
+    assert [json.loads(r.content) for r in seen] == [request, {"params": {"repo": "o/r"}}, {"sealed": "c2VhbGVk"}]
+
+
 def test_files_import_and_export() -> None:
     manifest = "a" * 64
     seen: list[httpx.Request] = []

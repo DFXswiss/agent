@@ -536,6 +536,16 @@ RULES: tuple[TableRule, ...] = (
     # the operator's secrets sealed to the central executors (ADR-538 section 5): hub-wide ciphertext, every version
     # kept (E-66), the writer may only insert
     TableRule("central_secret", ALL_ROWS, append_only=True),
+    # the addresses of the central executors' archive channels (ADR-538 section 4b point 3): hub-wide routing metadata
+    # like the certificates that name the executors, every report kept (E-66), the writer may only insert
+    TableRule("central_channel", ALL_ROWS, append_only=True),
+    # the operator's root-signed build rules of the image builds (ADR-538 section 4c): hub-wide, every version kept
+    # (E-66), the writer may only insert
+    TableRule("build_rule", ALL_ROWS, append_only=True),
+    # the states of the central image builds and the reads of the rules' branches (ADR-538 section 4c): hub-wide like
+    # the build rules, every row kept (E-66), the writer may only insert
+    TableRule("central_build", ALL_ROWS, append_only=True),
+    TableRule("central_build_read", ALL_ROWS, append_only=True),
     # The pending renewals runner devices handed to a central executor (ADR-538 section 6, step P2) are hub-wide like
     # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
     # row is kept, its confirmation is set once (E-66).

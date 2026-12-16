@@ -108,6 +108,7 @@ SPEC_OPERATION_ERRORS = (
     " vm_size_invalid"  # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md)
     " merge_release_base"  # ADR-695 addendum of 2026-12-14 (contracts/changes/MERGE-RELEASE-BASE.md)
     " runner_outdated"  # the hub's compatibility window (contracts/changes/RUNNER-OUTDATED.md)
+    " params_lost"  # ADR-538 section 4b point 1, the hand-over of a registration (contracts/changes/ADR-538.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -156,6 +157,7 @@ SPEC_OUTBOX_KINDS = (
     " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
     " orchestrator_claim"  # ADR-320 section 4, 05-runner.md section 17.7
     " relay_key"  # ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md)
+    " central_channel"  # ADR-538 section 4b point 3 (contracts/changes/ADR-538.md, step P4 part 2b)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -285,6 +287,10 @@ ADR1027_CREDENTIALS_AUDIT = "central_credential.put central_credential.remove"
 ADR538_P3_AUDIT = (
     "relay_grant.put central_secret.put"  # ADR-538 sections 3a and 5 (contracts/changes/ADR-538-P3-relay.md)
 )
+# ADR-538 section 4c point 1 (contracts/changes/ADR-538-P4-Q3-build-records.md): a build rule stored
+ADR538_P4_Q3_AUDIT = "build_rule.put"
+# ADR-538 section 4c (contracts/changes/ADR-538-P4-Q3-central-builds.md): a central image build took a new state
+ADR538_BUILDS_AUDIT = "central_build.state central_build.read"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task

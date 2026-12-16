@@ -414,6 +414,9 @@ class Known:
 
     obligations: dict[Key, Obligation]
     reviews: dict[Key, tuple[int, str | None, str | None]]
+    unsaved: list[tuple[UUID, int, str, int, datetime, str | None, str | None]] = field(default_factory=list)
+    """The rows of `hub.merge_review` the report's facts add (`_remember`), written together by `save_reviews`: one
+    statement for a page of `MAX_ITEMS` merged items instead of one per item (ADR-1191)."""
 
 
 _NEWEST_REVIEWS = (
@@ -454,12 +457,14 @@ def observe(
     obligation. Its task is locked; `kept` is what the report read of its links (`known`), kept current here."""
     state = known(connection, [_key(link)]) if kept is None else kept
     if facts is not None:
-        _remember(connection, link, facts, now, state)
+        _remember(link, facts, now, state)
         if facts.unknown or facts.exempt:
             facts = None
     found = _observed(connection, link, facts, now, pull, found=state.obligations.get(_key(link)))
     if found is not None:
         state.obligations[_key(link)] = found
+    if kept is None:
+        save_reviews(connection, state)  # a report with `kept` saves them once after all its items
     return found
 
 
@@ -491,32 +496,50 @@ def _observed(
     return found if facts is None else _facts(connection, found, DEVICE, facts, now)
 
 
-def _remember(connection: Connection, link: Link, facts: Facts, now: datetime, kept: Known) -> None:
+def _remember(link: Link, facts: Facts, now: datetime, kept: Known) -> None:
     """Keep the facts of a merged link a device reported (`hub.merge_review`, module docstring, "Read"): facts that
     are not read only as the first row of the link (it waits for its facts; NULL words), read facts when they differ
-    from the newest row (`kept.reviews`, kept current here)."""
+    from the newest row (`kept.reviews`, kept current here). The row waits in `kept.unsaved` for `save_reviews`."""
     newest = kept.reviews.get(_key(link))
     words: tuple[str | None, str | None] = (None, None) if facts.unknown else (facts.review1, facts.review2)
     if newest is not None and (facts.unknown or tuple(newest[1:]) == words):
         return
     seq = 1 if newest is None else newest[0] + 1
-    connection.execute(
-        "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at, review1, review2)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
-        (link.wg_id, link.epoch, link.tag, seq, now, *words),
-    )
+    kept.unsaved.append((link.wg_id, link.epoch, link.tag, seq, now, *words))
     kept.reviews[_key(link)] = (seq, *words)
+
+
+def save_reviews(connection: Connection, kept: Known) -> None:
+    """Write the rows `_remember` kept (`Known.unsaved`) in one statement, in their order; nothing without one. A
+    report calls it after its items and before anything reads `hub.merge_review` again (`holds_all`)."""
+    if not kept.unsaved:
+        return
+    columns = list(zip(*kept.unsaved, strict=True))
+    connection.execute(
+        "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at, review1, review2) SELECT * FROM"
+        " unnest(%s::uuid[], %s::int[], %s::text[], %s::int[], %s::timestamptz[], %s::text[], %s::text[])",
+        [list(column) for column in columns],
+    )
+    kept.unsaved.clear()
 
 
 _KNOWN = (
     "EXISTS (SELECT 1 FROM hub.merge_review r WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch AND r.tag = l.tag"
     " AND r.review1 IS NOT NULL)"
 )
-_WAITING = (
-    "SELECT DISTINCT l.task_id FROM hub.pr_link l WHERE l.task_id = ANY(%s) AND l.session_id IS NOT NULL"
-    " AND l.outcome = 'merged' AND EXISTS (SELECT 1 FROM hub.merge_review r WHERE r.wg_id = l.wg_id"
-    f" AND r.epoch = l.epoch AND r.tag = l.tag) AND NOT {_KNOWN}"
+_UNREAD = (
+    "l.session_id IS NOT NULL AND l.outcome = 'merged' AND EXISTS (SELECT 1 FROM hub.merge_review r"
+    f" WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch AND r.tag = l.tag) AND NOT {_KNOWN}"
 )
+"""A merged link `hub.pr_link l` of a session that waits for its review facts (`waits_for_facts`)."""
+_WAITING = f"SELECT DISTINCT l.task_id FROM hub.pr_link l WHERE l.task_id = ANY(%s) AND {_UNREAD}"
+
+
+def facts_pending(task: str) -> str:
+    """SQL that holds when the task `task` (an SQL expression of its ID) has a merged link that waits for its review
+    facts (`waits_for_facts`; `agent_hub.tasks.completion.pulls_ended` leaves such a task to the report that brings
+    them)."""
+    return f"EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = {task} AND {_UNREAD})"
 
 
 def waits_for_facts(connection: Connection, task_ids: Collection[UUID]) -> set[UUID]:
@@ -765,6 +788,9 @@ def views(connection: Connection, wg_id: UUID, keys: Iterable[tuple[int, str]]) 
 
 
 _UNMET = "NOT EXISTS (SELECT 1 FROM hub.merge_obligation_step m WHERE m.obligation_id = o.id AND m.kind = 'met')"
+UNMET = _UNMET
+"""SQL that holds for an obligation `hub.merge_obligation o` that is not `met` (`agent_hub.tasks.completion.
+pulls_ended` leaves such a task to the reports that settle it)."""
 OPEN_FILTER = (
     " AND (pr_link.epoch, pr_link.tag) IN (SELECT o.epoch, o.tag FROM hub.merge_obligation o WHERE o.wg_id = %s"
     f" AND o.tag IS NOT NULL AND {_UNMET} UNION ALL SELECT s.epoch, s.tag FROM hub.merge_obligation o"

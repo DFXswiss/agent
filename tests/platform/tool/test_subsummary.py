@@ -26,6 +26,7 @@ from .hubfake import HubFake, Json, User
 from .summary_stubs import (
     ANSWER,
     FILE,
+    FIXTURES,
     NAMED,
     ORG,
     POOL,
@@ -704,15 +705,75 @@ def test_a_line_without_a_figure_or_a_time_it_is_free_again() -> None:
         "DFX Workspace: 0 subscriptions, no figure, not recovering without an action (left out of the preview):"
         " 3 refused by the provider (a new login), 1 not usable without a known end"
     )
-    variant: Json = {"preview": {"lines": [{"category": "workspace", "held": held}, {"category": "view"}]}}
-    assert (subsummary._held(variant, "workspace"), subsummary._held(variant, "view")) == (held, [])
-    # a variant without a preview, or a preview without lines: no milestones and none held, never an error
+    line: Json = {"category": "workspace", "provider": "claude", "held": held}
+    variant: Json = {"preview": {"lines": [line, {"category": "view", "provider": "claude"}]}}
+    [workspace] = subsummary._preview_lines(variant, "workspace")
+    [view] = subsummary._preview_lines(variant, "view")
+    shown = [subsummary._preview_line(found, {}, {}) for found in (workspace, view)]
+    assert [(found["not_recovering"], found["free_again"]) for found in shown] == [(held, []), ([], [])]
+    # a variant without a preview, or a preview without lines: no lines, so no milestones and none held, never an error
     bares: list[Json] = [{}, {"preview": {}}]
     for bare in bares:
-        assert (subsummary._held(bare, "workspace"), subsummary._milestones(bare, "workspace")) == ([], [])
+        assert subsummary._preview_lines(bare, "workspace") == []
+        assert (subsummary._per_line([], "free_again"), subsummary._per_line([], "not_recovering")) == ([], [])
+
+
+def test_a_category_with_a_line_per_provider_shows_every_line_by_its_provider(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """While the hub has `multi_agent` on a category has a line of the preview per provider (the second agent
+    program's own login beside the first program's subscriptions, `valid/second-program.json`). Every line counts:
+    a blocked login of the second program is in `not_recovering` and in the category's line, named by its provider,
+    and `free_again` holds every line's milestones, each with its provider - never the first line alone beside a
+    `net_free` over both. The tool computes nothing: every item is the hub's."""
+    answer = json.loads((FIXTURES / "valid" / "second-program.json").read_text())
+    general = answer["general"]
+    claude, second = general["preview"]["lines"]
+    assert (claude["provider"], second["provider"]) == ("claude", "openai")
+    program = next(item["key"] for item in general["subscriptions"] if item["source"] == "program")
+    blocked = {"reason": "blocked", "count": 1, "subscriptions": [program]}
+    general["preview"]["lines"][1] = {**second, "held": [blocked]}
+    state_of(hub).summary = {**answer, "fable": general}
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    [workspace] = found["categories"]
+    named = {"id": program, "name": "Your ChatGPT subscription"}
+    assert workspace["not_recovering"] == [
+        {"reason": "blocked", "count": 1, "subscriptions": [named], "provider": "openai"}
+    ]
+    assert workspace["free_again"] == [
+        *({**mark, "provider": "claude"} for mark in claude["milestones"]),
+        *({**mark, "provider": "openai"} for mark in second["milestones"]),
+    ]
+    assert [(line["provider"], line["name"]) for line in workspace["preview_lines"]] == [
+        ("claude", "Claude"),
+        ("openai", "ChatGPT"),
+    ]
+    assert workspace["preview_lines"][1]["not_recovering"] == [
+        {"reason": "blocked", "count": 1, "subscriptions": [named]}
+    ]
+    assert workspace["preview_lines"][0]["not_recovering"] == []
+    # the line names each provider before what is its own
+    assert (
+        "ChatGPT: not recovering without an action (left out of the preview): 1 refused by the provider"
+        in (workspace["line"])
+    )
+    assert "Claude: free again without further use: " in workspace["line"]
+    assert workspace["net_free_percent"] == general["sections"][0]["headline"]["free_percent"]
 
 
 def test_the_entries_without_a_name_or_with_their_address() -> None:
     item: dict[str, Any] = {"key": POOL, "source": "record", "verdict": "verified"}
     assert subsummary._name(item, {POOL: {"email": "a@example.com"}}) == "a@example.com"
     assert subsummary._name(item, {}) == "unnamed"
+
+
+def test_the_second_programs_own_login_is_named_by_its_provider_as_the_page_names_it() -> None:
+    """The user's own subscription login of the second agent program (source `program`, while the hub has
+    `multi_agent` on) is sealed under the owner's `CK` like the first program's, and the tool does not open it: it
+    names it by its provider, as the page does (`rowName`), never "unnamed"; a provider the tool does not know names
+    itself; one the hub does not verify is never named by what it claims."""
+    item: dict[str, Any] = {"key": POOL, "source": "program", "provider": "openai", "verdict": "verified"}
+    assert subsummary._name(item, {}) == "Your ChatGPT subscription"
+    assert subsummary._name({**item, "provider": "other"}, {}) == "Your other subscription"
+    assert subsummary._name({**item, "verdict": "unverifiable"}, {}) == "not verifiable"

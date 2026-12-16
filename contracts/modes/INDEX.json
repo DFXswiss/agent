@@ -13,6 +13,10 @@
     {
       "name": "monitor",
       "file": "modes/monitor.json"
+    },
+    {
+      "name": "coordinator",
+      "file": "modes/coordinator.json"
     }
   ]
 }

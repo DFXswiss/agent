@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-task-ci.response.json",
+  "title": "GET /v1/device/tasks/{task}/ci response",
+  "description": "Body of a successful response to GET /v1/device/tasks/{task}/ci (03-api.md section 6.1): the task's ci.check events of its workgroup scope, newest first, in the form of the device pull (agent_hub.device.ci; ADR-080 clarification of 2026-12-16).",
+  "type": "object",
+  "properties": {
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "scope_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "scope_seq": {
+            "$ref": "../common.json#/$defs/positive"
+          },
+          "received_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "event": {
+            "$ref": "../events/objects.json#/$defs/event_other"
+          }
+        },
+        "required": [
+          "scope_id",
+          "scope_seq",
+          "received_at",
+          "event"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
+    "more": {
+      "type": "boolean",
+      "description": "true while older ci.check events of the task exist"
+    },
+    "next_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the before of the next older page; null without one"
+    }
+  },
+  "required": [
+    "events",
+    "more",
+    "next_before"
+  ],
+  "additionalProperties": false
+}

@@ -27,9 +27,11 @@ from agent_hub.device import state as device_state
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.http import limits
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures, ok
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitor.test_monitor import _now, _on
 from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
 
 TASKS = 100
 ENDED_SESSIONS, ORCHESTRATOR_SESSIONS, HOSTED = 200_000, 2_000, 2_000
@@ -51,6 +53,8 @@ OTHER_HOSTED_SQL = (
     " SELECT t.id, gen_random_uuid(), now(), 1 FROM hub.task t WHERE t.number > 100000 AND t.org_id ="
     " (SELECT org_id FROM hub.session WHERE id = %s)"
 )
+SEEDED = ("monitor_notice", "session", "task", "hosted_orchestrator_task")
+"""The tables of schema `hub` `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 OTHERS, OWN = 200_000, 20_000
 OTHERS_SQL = (
     "INSERT INTO hub.monitor_notice (id, task_id, owner_id, event, ordered_at, delivered_at, delivered_by)"
@@ -81,7 +85,7 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPa
     owner.execute("ALTER TABLE hub.session ENABLE TRIGGER session_agent_path")
     owner.execute(HOSTED_SQL, (HOSTED, session))
     owner.execute(OTHER_HOSTED_SQL, (session,))
-    for table in ("monitor_notice", "session", "task", "hosted_orchestrator_task"):
+    for table in SEEDED:
         owner.execute(f"ANALYZE hub.{table}")
     return session, listed
 
@@ -114,9 +118,10 @@ def _measure(
 
 @pytest.mark.timing
 def test_the_notice_routes_stay_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session, listed = _seed(ops, owner, monkeypatch)
+    quiet(migrated_db, *(f"hub.{table}" for table in SEEDED))
     device = ops.fleet.client(ops.device)
     [notice] = ok(device.get("/v1/device/notices"))["notices"]
     assert (notice["id"], len(notice["covers"])) == (listed[-1], TASKS)
@@ -146,13 +151,14 @@ def test_the_notice_routes_stay_below_100_ms(
 
 @pytest.mark.timing
 def test_the_monitor_section_of_the_device_state_stays_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The section `monitor` of `GET /v1/device/state` of the device that serves the hosted orchestrator, at the same
     volume, measured inside each of `CALLS` real calls of the route: it no longer reads the notices (they moved to
     `GET /v1/device/notices`), its `turns` still read the sessions of the device. The whole route's figures are
     printed as an aid; its other sections are not this test's."""
     _seed(ops, owner, monkeypatch)
+    quiet(migrated_db, *(f"hub.{table}" for table in SEEDED))
     spent: list[float] = []
 
     def timed(provide: Callable[[StateRequest], Any]) -> Callable[[StateRequest], Any]:

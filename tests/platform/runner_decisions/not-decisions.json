@@ -124,6 +124,9 @@
     "agent_runner.bulkio": {
       "IDLE_S": "bound"
     },
+    "agent_runner.central.operations": {
+      "KEEP_S": "format"
+    },
     "agent_runner.central_models.checks": {
       "HTTP_TIMEOUT": "transport"
     },
@@ -156,6 +159,10 @@
       "TIMEOUT_S": "transport",
       "TOKEN_KEEP_S": "transport",
       "TOKEN_MARGIN_S": "transport"
+    },
+    "agent_runner.crypto.centralsecrets.buildrule": {
+      "TIMEOUT_DEFAULT": "format",
+      "TIMEOUT_RANGE": "format"
     },
     "agent_runner.crypto.hpke": {
       "_key_schedule": "crypto"
@@ -328,6 +335,7 @@
       "REPORT_S": "bound"
     },
     "agent_runner.quota.parsers": {
+      "MAX_EPOCH_S": "format",
       "MAX_PERCENT": "format",
       "MAX_WINDOWS": "bound"
     },

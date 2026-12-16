@@ -267,7 +267,7 @@ export function WhyTotal({
   readonly fable: boolean;
   readonly testId: string;
 }) {
-  const { t, rowTitle, netText, percent } = useTexts();
+  const { t, rowTitle, netText, percent, statusText } = useTexts();
   // every part of a subscription the page lists (a key the browser has not listed yet has nothing to name it by)
   const parts = totals.parts.flatMap((part) => {
     const entry = entries.get(part.key);
@@ -320,7 +320,7 @@ export function WhyTotal({
                   <Named row={part.entry.row}>
                     {t(`subscriptions.why.left.${reason}`, {
                       name: rowTitle(part.entry.row),
-                      status: t(`subscriptions.status.${part.entry.row.status}`, { code: part.entry.row.code ?? '' }),
+                      status: statusText(part.entry.row),
                     })}
                   </Named>
                 </Item>

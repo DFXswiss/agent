@@ -219,7 +219,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/s/:session`
   - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
     below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure "net free" the hub decided with, written as "My subscriptions" writes it;
-    "the most" only when the hub says so (`most_free`) and the starts in flight did not decide; when they did (`in_flight`: another subscription had the higher figure and the sessions started on it since its reading put it behind) "Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it";
+    "the most" only when the hub says so (`most_free`); for a decision logged before the amendment of 2026-12-16 of ADR-818 whose starts in flight decided (`in_flight`, false for every newer one) "Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it";
     else "It keeps the subscription it runs on while that stays usable"; a session that waits on a subscription says why instead of "Runs on" ("The subscription it waits on, <name>, is used up" / "does not cover its model right now" / "cannot be used right now");
     the owner's own subscription or API key, DFX platform access and "Waits for model quota until <time>" with their own sentences - a session that waits on its owner's own subscription or on DFX access says why it waits on that access, never that it runs on it:
     DFX access is used up, and the own subscription "is used up or does not cover its model right now" ("The owner's own subscription, which it waits on, is used up or does not cover its model right now" - the hub orders that wait for both, and its decision names no cause for an own access, so the sentence never says "used up" alone);
@@ -299,6 +299,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/orchestrator`
   - Screen: the user's one hosted orchestrator (ADR-320, ADR-763, 11-agent-access.md §11a): opening the page finds it, or creates it on first use (the hub refuses a second one), continues it and opens its task; no list, no "New orchestrator"; the hub's status while it starts, "Try again" after a refusal.
     It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a)
+    The page belongs to no organization (ADR-763 §3a): once the orchestrator runs it shows its task here, and opening or using it never changes the selected organization.
+    While the task is shown the live channel of the private organization runs without making it the active one (`AppSession.show`), and its frames belong to that organization (`session.liveOrg`).
+    A click on a link of the page to the orchestrator's own task stays at `/orchestrator`, "← Tasks" leads to the start page of the selected organization, and an old link `/o/<private org>/t/<task>` to it is redirected to `/orchestrator` with its search.
   - Right: user
 - Route: `/monitors`
   - Screen: the monitors of the tasks the user reads: the hub's six figures and the ten most recently changed monitors, "Show all {total}" (§5.1d, ADR-940 §8, ADR-796); outside the navigation tree, reached from a task's monitor block (§5.2b)
@@ -973,6 +976,13 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      third level with a link to "Who used how much",
      the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (every one, never
      cut, ADR-788 §2 l: each group a windowed list, `subscriptions.shared`, §12.4); refreshed every minute.
+     While the hub has `multi_agent` on, the summary also names the user's own subscription login of the second agent
+     program (source `program`): the page shows it with the components of every other row (`programRow` from the
+     summary, as a token file's row comes from its entry), named by its provider's name ("Your <provider> subscription",
+     its record is sealed under the owner's `CK` like the first program's and is managed on "Model access", so this page
+     opens nothing of it), with its figure, its windows and its block in a group and a line of its own, its login on
+     "Model access" (`/subscriptions/access`) when its need asks for one, and "not verifiable" when the hub's verdict
+     does not verify it; the hub names none while the switch is off, so the page shows none.
      Every account names the source of its
      reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
      minutes is marked old.
@@ -2347,8 +2357,9 @@ the look of Claude Code started locally.
   "Exit full screen" / "Vollbild verlassen" or Esc brings it back
   into the frame; in full screen Esc only leaves full screen (it is caught before the input's Esc), and a second Esc in
   the frame interrupts the turn.
-  The page "Orchestrator" opens the orchestrator's task on this tab, so the same holds
+  The page "Orchestrator" shows the orchestrator's task on this tab at its own address `/orchestrator`, so the same holds
   there.
+  Only "← Tasks" differs there: it leads to the start page of the selected organization, never into the private one.
 - **At the newest line** (pull request #1014): the protocol opens at its newest line and stays there while lines
   arrive (new events, a folded run opened, a size change; `useFollowEnd`).
   Scrolled away from the end (more than 24 px)
@@ -3275,6 +3286,11 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
   ended for a log stored before 2026-12-12 (the log viewer of §5.2, text only, one page at a time);
   a check since then names only the size of its output and says "Full log not kept by the hub" (§5.4a).
+  A red check (`failed`, `timed_out`, `error`) whose event carries `tail` shows it in a closed `Disclosure` "Why it
+  failed (last 8 KiB of the output)" / "Warum es fehlschlug (letzte 8 KiB der Ausgabe)": the last 8 KiB of its output
+  with secrets masked by the runner, as text in a `<pre>`, and its check ID only behind the copy control of
+  `NameWithId` (C9) (`FailureTail`, `data-testid="ci.check.tail"`; ADR-080 clarification of 2026-12-16); an event
+  without the field shows nothing of it.
   There is no live log: a running check shows "After
   the end".
   An ended check that names its job (`job_id`) also offers the job's memory and CPU timeline below its row
@@ -4016,6 +4032,8 @@ German addresses the person as "du" and says "Session".
   A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
   (an expired one highlighted).
+  An expired token also says why the platform cannot renew it, and the section's one control of the subscription login ("Connect again") then reads "Log in again".
+  A link with `?renew=1` (the action of "My subscriptions" for the own subscription and the notification `subscription.attention` of it) opens that login at once; the mark is taken once and the section's anchor stays.
   A `telegram_bot` record is named only, with a link to the section "Telegram" (§8.4)
   instead of "Delete".
   The link names the section's anchor (`/settings/connections#settings-telegram`, the ID of its
@@ -4365,6 +4383,7 @@ the client shows nothing of this section and sends no `handling`.
   its vCPUs and of its job limit (vCPUs − 1); a workgroup VM's busy time stands once, in its "CPU" cell (a work VM's
   "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "not measured", like the memory
   inside the VM.
+  Where the runner cannot read a work VM's host process (slot accounts), its "CPU" cell and chart show the cores of the hub's rule instead, the busy share of its vCPUs times its vCPUs (`08-monitoring.md` §6.3a).
   The badge is a judgement of the sample: a row whose sample turned stale shows none.
   The charts add the
   CPU pressure ("CPU pressure", PSI some avg10) and the load and, for a work VM only, "CPU busy" (the busy share of its
