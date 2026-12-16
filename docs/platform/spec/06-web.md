@@ -3134,7 +3134,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   A head in no class shows "Auto-merge: waiting – not eligible: <class_reason>" (`pulls.auto-merge.reason.not_eligible.why` with `pulls.auto-merge.class-reason.<class_reason>`, the hub's `class_reason`; without it the rule itself, `pulls.auto-merge.reason.not_eligible`).
   The line is left out for a link with the setting `inherit` only while the hub has it not in effect and gives no state (for example its task is closed or its pull request ended without the hub's merge); an open link the hub decides on always shows its state.
   Writers of the workgroup get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,
-  off or by default (the hub merges once the pull request is finished), the optional extra conditions (GitHub approvals of the head 0-10,
+  off or by default (the hub merges once the pull request is finished, if it is tests only, ADR-1276), the optional extra conditions (GitHub approvals of the head 0-10,
   at most 20 named checks one per line, a quiet time after the last push of 0-1440 minutes; an out-of-range field is
   named and nothing is sent), and the sentence that the platform never merges into staging or main nor a change of a
   protected path.
